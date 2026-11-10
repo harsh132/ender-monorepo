@@ -260,3 +260,28 @@ test('a write that SQLite rolls back on its own (SQLITE_FULL) stops the store', 
   const b = new SQLite(file, { readonly: true });
   expect((b.query('SELECT count(*) AS n FROM engine_kv').get() as { n: number }).n).toBe(1);
 });
+
+test('a failed read stops the store too', async () => {
+  const sql = memorySql();
+  let failReads = false;
+  const failures: Error[] = [];
+  const store = new SqlStore(
+    {
+      ...sql,
+      all: async (s, p) => {
+        if (failReads) throw new Error('disk I/O error');
+        return sql.all(s, p);
+      },
+    },
+    { onFailure: (e) => failures.push(e) },
+  );
+  const db = new Database(store);
+  await db.put(['fh', '01'], '01');
+  failReads = true;
+  await expect(db.get(['fh', '01'])).rejects.toThrow();
+  failReads = false;
+  // SQLite may have rolled the open transaction back on its own: no write may follow.
+  const next = await db.put(['fh', '02'], '02').then(() => null, (e: Error) => e);
+  expect(String((next?.cause as Error | undefined)?.message)).toMatch(/stopped/);
+  expect(failures).toHaveLength(1);
+});

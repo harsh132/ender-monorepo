@@ -67,6 +67,9 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
   // Counts open attempts. A write from an earlier attempt may finish during a retry; it must not
   // change the state, or count as the retry's failure.
   let attempt = 0;
+  // Set by the engine's `fatal` event: the engine cannot go on in this session. An open that is
+  // still running must not move past it, and a new open fails at once.
+  let fatal: string | null = null;
 
   const read = async (d: Sql, id: string): Promise<Balance[]> => {
     const rows = await d.all<{ bucket: string; token_address: string; raw: string }>(
@@ -108,7 +111,10 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
   engine.onEvent((e) => {
     if (e.event === 'ready') set({ msPerHash: e.report.msPerHash });
     else if (e.event === 'log') log?.(e.level, e.message);
-    else if (e.event === 'fatal') set({ phase: 'error', error: `${e.message} Restart the app to open the wallet again.` });
+    else if (e.event === 'fatal') {
+      fatal = `${e.message} Restart the app to open the wallet again.`;
+      set({ phase: 'error', error: fatal });
+    }
     else if (e.event === 'merkletreeScan') {
       if (e.chain.id !== network.chain.id) return;
       if (e.status === 'Incomplete') scanIncomplete = true;
@@ -134,6 +140,14 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
 
   const open = async (phrase: string): Promise<void> => {
     if (state.phase !== 'locked' && state.phase !== 'error') return;
+    if (fatal) {
+      set({ phase: 'error', error: fatal });
+      return;
+    }
+    /** Throws the fatal error if it came while this open waited. */
+    const alive = (): void => {
+      if (fatal) throw new Error(fatal);
+    };
     // A retry can come with another phrase: nothing of the previous attempt may stay. A new
     // attempt number stops its pending writes from touching the state; they drain into its own
     // database, which then closes.
@@ -180,6 +194,7 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
         await setMeta(d, 'railgun_address', info.railgunAddress);
       }
       walletId = info.id;
+      alive();
       set({ railgunAddress: info.railgunAddress, phase: 'syncing' });
 
       scanIncomplete = false;
@@ -187,9 +202,11 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
       await writes;
       if (writeFailure) throw new Error(writeFailure);
       if (scanIncomplete) throw new Error('The scan did not finish. Open the wallet again to retry.');
+      alive();
       set({ phase: 'ready' });
     } catch (e) {
-      set({ phase: 'error', error: e instanceof Error ? e.message : String(e) });
+      // The fatal error wins: the engine's own failure says less about what to do.
+      set({ phase: 'error', error: fatal ?? (e instanceof Error ? e.message : String(e)) });
     }
   };
 

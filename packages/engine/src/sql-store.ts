@@ -164,7 +164,15 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
 
   /** A read, in order with the writes. */
   read<T>(sql: string, params: SqlValue[]): Promise<T[]> {
-    return this.serial(() => this.sql.all<T>(sql, params));
+    return this.serial(async () => {
+      try {
+        return await this.sql.all<T>(sql, params);
+      } catch (e) {
+        // A read that fails with an I/O error can also make SQLite roll back the open transaction
+        // by itself (vdbeaux.c, sqlite3VdbeHalt). A missing key is no error here: it is no row.
+        throw this.stop(e);
+      }
+    });
   }
 
   /** Runs a write inside the open transaction, and opens one if there is none. */
