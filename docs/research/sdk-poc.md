@@ -37,7 +37,7 @@ Run with `poc/extension/scripts/e2e.mjs` in headless Chromium 1223 (Playwright b
 | Engine WebAssembly | Poseidon 0.09 ms/hash |
 | First open, new profile | Ready in 39 s, including the quick sync of Sepolia. The 0zk address matches the wallet file. |
 | UI page closed and opened again | The new page had the full state in 62 ms. The core kept it. |
-| The page renders the core's state | At the first open, after the reopen, and at the end of the restart, the page's address, phase, source and balance rows equal the core's own state (read from the offscreen document) |
+| The page renders the core's state | At the first open, after the reopen, and at the end of the restart, the core is `ready` with the engine's balances, and the page's address, phase, source and balance rows equal the core's own state (read from the offscreen document) |
 | Wrong phrase | `file is not a database`. The right phrase then opened the file. |
 | Restart, right phrase | Cached balances (5 rows) at 167 ms, the engine's first balances at 2.6 s, ready at 5.8 s |
 | The page shows the cache | A watcher in the side panel page records each state as it renders. In one run: cached balances at 116 ms, engine balances at 3.1 s, then `ready` with the engine's balances. The page followed the core's log within 1 to 4 ms. The run asserts that order, and that the cache rendered before the core's first engine report, which the core stamps when its state changes. |

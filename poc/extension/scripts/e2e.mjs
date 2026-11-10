@@ -77,9 +77,10 @@ const snapshot = async (page) => ({
 });
 
 /**
- * The page renders exactly the core's state: the same wallet, phase, source and balance rows.
- * A state reaches the page over the port a few ms late, and a balance event can still come after
- * `ready`, so the page gets up to 2 s to match the core's latest state.
+ * The core is `ready` with the engine's balances, and the page renders exactly that state: the
+ * same wallet, phase, source and balance rows. Matching states are not enough: a late failed
+ * write would put both in `error`. A state reaches the page over the port a few ms late, and a
+ * balance event can still come after `ready`, so the page gets up to 2 s to match.
  */
 const matchesCore = async (page, core, label) => {
   let want;
@@ -95,7 +96,7 @@ const matchesCore = async (page, core, label) => {
       got.phase === `Phase: ${want.phase}` &&
       got.source === `Source: ${want.source}` &&
       JSON.stringify(got.balances) === JSON.stringify(want.rows);
-    if (same && want.rows.length > 0) return;
+    if (same && want.phase === 'ready' && want.source === 'engine' && want.rows.length > 0) return;
     await new Promise((r) => setTimeout(r, 100));
   }
   check(false, `${label}: the page does not render the core's state (page ${JSON.stringify(got)}, core ${JSON.stringify(want)})`);
