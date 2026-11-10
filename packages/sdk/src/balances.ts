@@ -1,8 +1,8 @@
 import { formatUnits } from 'ethers';
 
-import { getMeta, migrate, setMeta, transaction } from './db';
+import { getMeta, openWalletDb, setMeta, transaction } from './db';
 import type { BalancesEvent, WalletInfo } from './engine/protocol';
-import { engineKey, engineStoreKey, normaliseMnemonic, walletDbKey } from './keys';
+import { engineKey, engineStoreKey, normaliseMnemonic } from './keys';
 import type { Network } from './networks';
 import type { Engine, OpenSql, Sql, Store } from './ports';
 
@@ -161,8 +161,7 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
     await previous?.close().catch(() => {});
     try {
       const mnemonic = normaliseMnemonic(phrase);
-      const d = await openSql('wallet', walletDbKey(mnemonic));
-      await migrate(d);
+      const d = await openWalletDb(openSql, mnemonic);
       db = d;
 
       // The cache first: the user sees the last balances before the engine starts.

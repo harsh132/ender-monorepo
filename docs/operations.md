@@ -14,7 +14,7 @@ bun install
 |---|---|
 | `bun run typecheck` | Type-checks every workspace |
 | `bun run check:sdk` | Fails if `packages/sdk` imports React, React Native, Expo or `chrome` |
-| `bun test` in `packages/sdk` | The service and channel tests, with `bun:sqlite` as the SQL port and a scripted engine |
+| `bun test` in `packages/sdk` | The service, channel and database tests, with `bun:sqlite` as the SQL port and a scripted engine |
 | `bun test` in `packages/engine` | The engine store tests, through RAILGUN's own `Database` class, with `bun:sqlite` as the SQL port |
 
 ## Mobile proof of concept (`poc/mobile`)
