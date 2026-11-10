@@ -1,0 +1,36 @@
+import type { EngineCommand, EngineEvent } from './engine/protocol';
+
+/**
+ * What the SDK needs from its platform. Each app gives the adapters; the SDK imports no
+ * platform module.
+ */
+
+export type SqlValue = string | number | null;
+
+/** An open, keyed SQLite database. */
+export interface Sql {
+  /** Runs one or more statements, with no parameters and no result. */
+  exec(sql: string): Promise<void>;
+  run(sql: string, params?: SqlValue[]): Promise<void>;
+  all<T>(sql: string, params?: SqlValue[]): Promise<T[]>;
+}
+
+/**
+ * Opens a database and keys it with a 32-byte hex key. It must throw when the build has no
+ * cipher (a stock SQLite accepts `PRAGMA key` and writes plaintext) and when the key is wrong.
+ *
+ * Mobile: SQLCipher through `expo-sqlite`. Extension: SQLite3 Multiple Ciphers over OPFS.
+ */
+export type OpenSql = (name: string, keyHex: string) => Promise<Sql>;
+
+/** The RAILGUN engine host, `@ender/engine`: in a WebView on mobile, in the same document in the extension. */
+export interface Engine {
+  send<T = unknown>(command: EngineCommand): Promise<T>;
+  onEvent(listener: (event: EngineEvent) => void): () => void;
+}
+
+/** A value that changes, for `useSyncExternalStore` and for a proxy over a port. */
+export interface Store<S> {
+  getState(): S;
+  subscribe(listener: () => void): () => void;
+}

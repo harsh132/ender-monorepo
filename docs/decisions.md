@@ -4,6 +4,9 @@ Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-10 | The engine host is its own package, `packages/engine` | It needs a browser runtime. Mobile bundles it into the WebView document; the extension will run it in the offscreen document. One code path and one esbuild shim table (`build.mjs`) for both. |
+| 2026-11-10 | RAILGUN wallet 11.3.0 and engine 9.9.1 | Canon's versions, the newest, and Canon's build already works with them. Ender used 10.9. |
+| 2026-11-10 | The SDK reaches the engine only through the `Engine` port, and imports no RAILGUN runtime code | Hermes cannot run the engine. The same protocol works over a WebView (as JSON, with bigints tagged) and in the same document (direct calls). |
 | 2026-11-10 | One monorepo, `ender-monorepo`, for the mobile app, the extension and the SDK | One product, one SDK. Ender (mobile) and Canon (extension) each had their own send, swap, vault and look. |
 | 2026-11-10 | The SDK starts from Ender's core, not Canon's | Ender's core is larger and has the SQLite database and the flows. Its screens already call flow hooks, so the logic is separate from the UI. |
 | 2026-11-10 | The SDK has no React | In the extension, the side panel and the popup stop when they close. Sync, proofs, WalletConnect and dapp requests must continue, so the SDK runs in the offscreen document, where React does not render. |

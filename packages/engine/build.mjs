@@ -1,0 +1,120 @@
+// esbuild settings for any bundle that holds the RAILGUN engine: the mobile engine WebView
+// document and the extension's offscreen document. From Canon's `scripts/build.mjs`, which
+// Ender's `build-engine-html.mjs` started.
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const shims = join(here, 'src', 'shims');
+
+/** A package's folder: the first `node_modules/<name>` from this package up. */
+const pkg = (name) => {
+  for (let dir = here; ; dir = dirname(dir)) {
+    const candidate = join(dir, 'node_modules', name);
+    if (existsSync(join(candidate, 'package.json'))) return candidate;
+    if (dirname(dir) === dir) throw new Error(`${name} is not installed`);
+  }
+};
+
+const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const NODE_ONLY = [
+  'http', 'https', 'http2', 'zlib', 'net', 'tls', 'dns', 'fs', 'readline', 'child_process',
+  'worker_threads', 'cluster', 'dgram', 'module', 'perf_hooks', 'v8', 'vm', 'tty', 'url',
+  'querystring', 'os', 'constants', 'fs/promises', 'util/types', 'async_hooks',
+];
+
+const aliases = () => ({
+  crypto: join(shims, 'node-crypto.js'),
+  stream: join(pkg('stream-browserify'), 'index.js'),
+  path: join(pkg('path-browserify'), 'index.js'),
+  buffer: join(pkg('buffer'), 'index.js'),
+  // The graph client swallows a resolution miss here, and quick sync silently returns nothing.
+  '@graphql-mesh/cross-helpers': join(pkg('@graphql-mesh/cross-helpers'), 'browser.js'),
+  // One copy each: RAILGUN require()s these, and esbuild would otherwise bundle the CJS and
+  // ESM builds side by side.
+  ethers: join(pkg('ethers'), 'lib.esm', 'index.js'),
+  axios: join(pkg('axios'), 'index.js'),
+});
+
+// The two wasm-bindgen packages fetch their .wasm from import.meta.url, and the engine
+// silently falls back to a JS Poseidon about 30 times slower if that fails. Inline the bytes.
+const wasmPackages = () => ({
+  '@railgun-community/poseidon-hash-wasm': {
+    esm: join(pkg('@railgun-community/poseidon-hash-wasm'), 'index.mjs'),
+    wasm: join(pkg('@railgun-community/poseidon-hash-wasm'), 'pkg-esm', 'poseidon_hash_wasm_bg.wasm'),
+    exports: ['poseidon', 'poseidonHex', 'initSync'],
+  },
+  '@railgun-community/curve25519-scalarmult-wasm': {
+    esm: join(pkg('@railgun-community/curve25519-scalarmult-wasm'), 'pkg-esm', 'curve25519_scalarmult_wasm.js'),
+    wasm: join(pkg('@railgun-community/curve25519-scalarmult-wasm'), 'pkg-esm', 'curve25519_scalarmult_wasm_bg.wasm'),
+    exports: ['scalarMultiply', 'initSync'],
+  },
+});
+
+const wasmWrapper = ({ esm, wasm, exports }) => `
+import __init, { ${exports.join(', ')} } from ${JSON.stringify(esm)};
+const __b64 = ${JSON.stringify(readFileSync(wasm).toString('base64'))};
+const __bytes = () => Uint8Array.from(atob(__b64), (c) => c.charCodeAt(0));
+export { ${exports.join(', ')} };
+export default () => __init(__bytes());
+`;
+
+// Quick sync pages are 13 MB against a hard-coded 20 s budget, too short on a phone. Raise it,
+// and fail the build if the call moves.
+const quickSyncPlugin = {
+  name: 'quick-sync-timeout',
+  setup(b) {
+    b.onLoad({ filter: /quick-sync[\\/]graph-query\.js$/ }, (args) => {
+      const src = readFileSync(args.path, 'utf8');
+      const needle = ", 20000, new Error('Timeout querying Graph";
+      if (!src.includes(needle)) throw new Error(`quick-sync timeout moved in ${args.path}`);
+      return { contents: src.replace(needle, ", 300000, new Error('Timeout querying Graph"), loader: 'js' };
+    });
+  },
+};
+
+const shimPlugin = () => {
+  const ALIASES = aliases();
+  const WASM = wasmPackages();
+  return {
+    name: 'node-shims',
+    setup(b) {
+      const empty = join(shims, 'node-empty.js');
+      const names = [...Object.keys(ALIASES), ...NODE_ONLY];
+      b.onResolve({ filter: new RegExp(`^(${names.map(reEscape).join('|')})$`) }, (a) => ({ path: ALIASES[a.path] ?? empty }));
+      b.onResolve({ filter: /^node:/ }, (a) => ({ path: ALIASES[a.path.slice(5)] ?? empty }));
+      b.onResolve({ filter: new RegExp(`^(${Object.keys(WASM).map(reEscape).join('|')})$`) }, (a) => ({
+        path: a.path,
+        namespace: 'wasm-inline',
+      }));
+      b.onLoad({ filter: /.*/, namespace: 'wasm-inline' }, (a) => ({
+        contents: wasmWrapper(WASM[a.path]),
+        resolveDir: here,
+        loader: 'js',
+      }));
+    },
+  };
+};
+
+/** esbuild options for a browser bundle that holds the engine. Spread into `build()`. */
+export const engineBuildOptions = ({ dev = false } = {}) => ({
+  bundle: true,
+  platform: 'browser',
+  format: 'iife',
+  target: 'es2022',
+  define: {
+    'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+    global: 'globalThis',
+    // An IIFE has no import.meta. Only the wasm-bindgen branch that the wrapper bypasses reads it.
+    'import.meta.url': '"about:blank"',
+  },
+  inject: [join(shims, 'inject.js')],
+  plugins: [quickSyncPlugin, shimPlugin()],
+  mainFields: ['browser', 'module', 'main'],
+  conditions: ['browser'],
+  minify: !dev,
+  legalComments: 'none',
+  logLevel: 'warning',
+});

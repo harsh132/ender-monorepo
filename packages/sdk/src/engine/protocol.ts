@@ -1,0 +1,80 @@
+/**
+ * The command protocol between the SDK and the RAILGUN engine host (`@ender/engine`).
+ *
+ * From Ender's `src/lib/railgun/engine-webview/protocol.ts`, cut to the commands that the
+ * proof of concept uses. On mobile the host runs in a WebView and every message crosses as
+ * a JSON string, so bigints use `encode` and `decode`. In the extension the host runs in the
+ * same document and the SDK calls it directly.
+ *
+ * The mnemonic crosses to the host, because the host runs a full RAILGUN wallet: it scans,
+ * holds the notes, signs and proves.
+ */
+
+/** Sent by the host once its WebAssembly is ready. */
+export type EngineReport = {
+  /** Milliseconds for one Poseidon hash. About 0.2 with WebAssembly; about 6 means the slow JS fallback. */
+  msPerHash: number;
+  origin: string;
+  isSecureContext: boolean;
+};
+
+export type Chain = { type: number; id: number };
+
+/** RAILGUN's `RailgunWalletInfo`, the part that the SDK reads. */
+export type WalletInfo = { id: string; railgunAddress: string };
+
+export type EngineCommand =
+  | { type: 'start'; walletSource: string; poiNodeUrls: string[] }
+  | {
+      type: 'loadProvider';
+      networkName: string;
+      /** RAILGUN's `FallbackProviderJsonConfig`, passed through unread. */
+      providerConfig: unknown;
+      pollingInterval: number;
+    }
+  | {
+      type: 'createWallet';
+      /** 32-byte hex. Encrypts the wallet in the host's own store. Not the vault password. */
+      encryptionKey: string;
+      mnemonic: string;
+      creationBlockNumbers?: Record<string, number>;
+    }
+  | { type: 'loadWallet'; encryptionKey: string; railgunWalletID: string }
+  /** Scans the chain for the given wallets. Resolves when the scan ends. */
+  | { type: 'refreshBalances'; chain: Chain; walletIds: string[] };
+
+/** RAILGUN's `RailgunBalancesEvent`, the part that the SDK reads. */
+export type BalancesEvent = {
+  chain: Chain;
+  railgunWalletID: string;
+  /** `Spendable`, `ShieldPending`, `MissingInternalPOI` and the other RAILGUN buckets. */
+  balanceBucket: string;
+  erc20Amounts: { tokenAddress: string; amount: bigint }[];
+};
+
+export type EngineEvent =
+  | { event: 'ready'; report: EngineReport }
+  | { event: 'log'; level: 'log' | 'error'; message: string }
+  | { event: 'merkletreeScan'; chain: Chain; status: string; progress: number }
+  | { event: 'balances'; balances: BalancesEvent };
+
+export type EngineRequest = EngineCommand & { id: number };
+
+export type EngineResponse =
+  | { id: number; ok: true; result: unknown }
+  | { id: number; ok: false; error: string };
+
+export type EngineMessage = EngineResponse | EngineEvent;
+
+export const isEngineEvent = (msg: EngineMessage): msg is EngineEvent => 'event' in msg;
+
+/* `JSON.stringify` throws on a bigint, and amounts are bigints. The tag is unlikely to meet real data. */
+const BIGINT_TAG = '$bigint$';
+
+export const encode = (value: unknown): string =>
+  JSON.stringify(value, (_key, val: unknown) => (typeof val === 'bigint' ? { [BIGINT_TAG]: val.toString() } : val));
+
+export const decode = <T = unknown>(text: string): T =>
+  JSON.parse(text, (_key, val: unknown) =>
+    val !== null && typeof val === 'object' && BIGINT_TAG in val ? BigInt((val as Record<string, string>)[BIGINT_TAG]!) : val,
+  ) as T;

@@ -1,0 +1,28 @@
+{
+  "name": "@ender/poc-mobile",
+  "private": true,
+  "version": "0.0.0",
+  "main": "index.ts",
+  "scripts": {
+    "engine": "bun scripts/build-engine-html.mjs",
+    "android": "bun scripts/build-engine-html.mjs && expo run:android",
+    "start": "expo start",
+    "typecheck": "bun scripts/build-engine-html.mjs && tsc --noEmit"
+  },
+  "dependencies": {
+    "@ender/react": "workspace:*",
+    "@ender/sdk": "workspace:*",
+    "expo": "~57.0.7",
+    "expo-sqlite": "~57.0.1",
+    "expo-status-bar": "~57.0.1",
+    "react": "19.2.3",
+    "react-native": "0.86.0",
+    "react-native-webview": "13.16.1"
+  },
+  "devDependencies": {
+    "@ender/engine": "workspace:*",
+    "@types/react": "~19.2.2",
+    "esbuild": "^0.28.2",
+    "typescript": "~6.0.3"
+  }
+}

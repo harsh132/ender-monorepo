@@ -27,4 +27,10 @@ Steps:
 
 ## State today
 
-The repo has the workspace skeleton only.
+| Part | State |
+|---|---|
+| `packages/sdk` | The `balances` service, the engine protocol and channel, the ports, key derivation and a proof-of-concept schema |
+| `packages/engine` | The engine host for the commands that `balances` uses, and its WebView entry |
+| `packages/react` | `useStore` and `useBalances` |
+| `poc/mobile` | Builds for Android (debug APK) and bundles for Hermes. The device test is not done yet. |
+| `poc/extension` | Not started |

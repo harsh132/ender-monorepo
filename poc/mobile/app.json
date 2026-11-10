@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Ender POC",
+    "slug": "ender-poc",
+    "version": "0.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "android": {
+      "package": "money.ender.poc"
+    },
+    "plugins": [["expo-sqlite", { "useSQLCipher": true }]]
+  }
+}

@@ -3,10 +3,20 @@
   "private": true,
   "version": "0.0.0",
   "description": "Ender: a privacy wallet for Android, iOS and Chrome, on one SDK.",
-  "workspaces": ["apps/*", "packages/*", "poc/*"],
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "poc/*"
+  ],
   "packageManager": "bun@1.4.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "typecheck": "bun run --filter '*' typecheck"
+    "typecheck": "bun run --filter '*' typecheck",
+    "check:sdk": "node scripts/check-sdk-imports.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.0"
   }
 }
