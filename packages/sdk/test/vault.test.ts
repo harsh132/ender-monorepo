@@ -77,11 +77,42 @@ test(
   LONG,
 );
 
-test('one vault for each store: a second one is refused', () => {
-  const { store } = memoryStore();
-  createVault({ secrets: store });
-  expect(() => createVault({ secrets: store })).toThrow(/already has a vault/);
-});
+test(
+  'one vault for each store, also from a second copy of the module: no two creates can both write',
+  async () => {
+    const { store, map } = memoryStore();
+    const first = createVault({ secrets: store });
+    expect(createVault({ secrets: store })).toBe(first);
+    // A second copy of the module (a hot reload, a bundle with two copies) shares the registry.
+    const copy = (await import('../src/vault.ts?copy=1')) as typeof import('../src/vault');
+    expect(copy.createVault).not.toBe(createVault);
+    const second = copy.createVault({ secrets: store });
+    expect(second).toBe(first);
+    await first.load();
+    const results = await Promise.allSettled([
+      first.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD),
+      second.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(map.size).toBe(1);
+  },
+  LONG,
+);
+
+test(
+  'a load that finds a damaged stored value leaves the vault locked, not unlocked without a phrase',
+  async () => {
+    const { store, map } = memoryStore();
+    const vault = createVault({ secrets: store });
+    await vault.load();
+    await vault.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD);
+    map.set(VAULT_KEY, '{not json');
+    await expect(vault.load()).rejects.toThrow('The vault failed.');
+    expect(vault.getState().status).toBe('locked');
+    expect(() => vault.phrase()).toThrow(/locked/);
+  },
+  LONG,
+);
 
 test(
   'a lock that a listener makes when it sees the unlock start still wins',

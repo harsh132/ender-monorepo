@@ -12,9 +12,10 @@ import type { SecretStore, Store } from './ports';
  * every platform, so a keystore written on one opens on another, and Ender's opens here (same
  * storage key, same scrypt cost).
  *
- * One phrase for each device (docs/decisions.md), and one vault for each store: a second vault over
- * the same store object is refused, so that no two can write the keystore at once. A host must use
- * one store object for each storage.
+ * One phrase for each device (docs/decisions.md), and one vault for each store, so that no two can
+ * write the keystore at once: `createVault` with a store that already has a vault returns that vault.
+ * The registry is on `globalThis`, so a second copy of this module (a hot reload, a bundle with two
+ * copies) finds it too. The boundary is one process and one store object for each storage.
  *
  * Every unlock decrypts the keystore with the password, and checks what it decrypts. A quick path
  * (biometrics on mobile, a passkey in the extension) keeps the password behind its own gate and
@@ -112,12 +113,20 @@ const normal = (phrase: string): string => {
   }
 };
 
-/** The stores that have a vault in this process. */
-const owners = new WeakSet<SecretStore>();
+/** The vault of each store in this process, shared by every copy of this module. */
+const registry = globalThis as { [key: symbol]: WeakMap<SecretStore, VaultService> | undefined };
+const vaults = (registry[Symbol.for('@ender/sdk/vaults')] ??= new WeakMap<SecretStore, VaultService>());
 
+/** The vault for this store: the one that it already has, or a new one. */
 export const createVault = ({ secrets }: { secrets: SecretStore }): VaultService => {
-  if (owners.has(secrets)) throw new VaultError('This store already has a vault. Create one vault for each store.');
-  owners.add(secrets);
+  const existing = vaults.get(secrets);
+  if (existing) return existing;
+  const vault = makeVault(secrets);
+  vaults.set(secrets, vault);
+  return vault;
+};
+
+const makeVault = (secrets: SecretStore): VaultService => {
   let state: VaultState = { status: 'loading', address: null, busy: null, progress: null, error: null };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<VaultState>): void => {
@@ -219,8 +228,11 @@ export const createVault = ({ secrets }: { secrets: SecretStore }): VaultService
 
     load: () =>
       run('load', async () => {
-        const json = await secrets.get(VAULT_KEY);
+        // Locked before anything can fail, so that no failure leaves `unlocked` without a phrase.
+        generation += 1;
         mnemonic = null;
+        if (state.status === 'unlocked') set({ status: 'locked' });
+        const json = await secrets.get(VAULT_KEY);
         set(json ? { status: 'locked', address: addressOf(json) } : { status: 'none', address: null });
       }),
 
