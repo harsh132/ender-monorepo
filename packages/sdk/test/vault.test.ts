@@ -1,7 +1,7 @@
 // `bun test` in packages/sdk. The vault with an in-memory secret store. Each scrypt at N = 2^17
 // takes about a second here, so the tests have long time limits.
 import { expect, test } from 'bun:test';
-import { decryptKeystoreJson, Mnemonic, Wallet } from 'ethers';
+import { decryptKeystoreJson, encryptKeystoreJson, Mnemonic, Wallet } from 'ethers';
 
 import { createVault, deriveAccount, IncorrectPasswordError, VAULT_KEY, type SecretStore } from '../src';
 
@@ -68,27 +68,78 @@ test(
     expect(vault.getState()).toMatchObject({ status: 'unlocked', error: null });
     expect(vault.phrase()).toBe(phrase);
 
-    // A new service over the same store starts locked, with the address known.
-    const again = createVault({ secrets: store });
+    // After a restart (a new process, so a new store object over the same data) the vault starts
+    // locked, with the address known.
+    const again = createVault({ secrets: { ...store } });
     await again.load();
     expect(again.getState()).toMatchObject({ status: 'locked', address: deriveAccount(phrase).address });
   },
   LONG,
 );
 
+test('one vault for each store: a second one is refused', () => {
+  const { store } = memoryStore();
+  createVault({ secrets: store });
+  expect(() => createVault({ secrets: store })).toThrow(/already has a vault/);
+});
+
 test(
-  'unlock with a phrase from a quick path: only this vault\'s phrase',
+  'a lock that a listener makes when it sees the unlock start still wins',
   async () => {
     const { store } = memoryStore();
     const vault = createVault({ secrets: store });
     await vault.load();
-    const phrase = Wallet.createRandom().mnemonic!.phrase;
-    await vault.create(phrase, PASSWORD);
+    await vault.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD);
     vault.lock();
-    await expect(vault.unlockWithPhrase(Wallet.createRandom().mnemonic!.phrase)).rejects.toThrow(/not the one in this vault/);
+    let locked = false;
+    const off = vault.subscribe(() => {
+      if (!locked && vault.getState().busy === 'unlock') {
+        locked = true;
+        vault.lock();
+      }
+    });
+    await expect(vault.unlock(PASSWORD)).rejects.toThrow(/locked before it opened/);
+    off();
     expect(vault.getState().status).toBe('locked');
-    await vault.unlockWithPhrase(phrase);
-    expect(vault.getState().status).toBe('unlocked');
+    expect(() => vault.phrase()).toThrow(/locked/);
+  },
+  LONG,
+);
+
+test(
+  'a destroy shows locked until the keystore is gone, and stays locked if the delete fails',
+  async () => {
+    const { store: base, map } = memoryStore();
+    let failDelete = false;
+    let hold = false;
+    let release: () => void = () => {};
+    const store: SecretStore = {
+      ...base,
+      delete: async (k) => {
+        if (hold) await new Promise<void>((r) => (release = r));
+        if (failDelete) throw new Error('disk full');
+        return base.delete(k);
+      },
+    };
+    const vault = createVault({ secrets: store });
+    await vault.load();
+    await vault.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD);
+
+    failDelete = true;
+    await expect(vault.destroy()).rejects.toThrow('The vault failed.');
+    expect(vault.getState().status).toBe('locked');
+    expect(map.has(VAULT_KEY)).toBe(true);
+    expect(() => vault.phrase()).toThrow(/locked/);
+
+    failDelete = false;
+    hold = true;
+    const destroying = vault.destroy();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(vault.getState().status).toBe('locked');
+    release();
+    await destroying;
+    expect(vault.getState().status).toBe('none');
+    expect(map.has(VAULT_KEY)).toBe(false);
   },
   LONG,
 );
@@ -207,26 +258,30 @@ test(
 );
 
 test(
-  'no create over a keystore: not during a load, and not from a stale state',
+  'no create over a keystore: not during a load, and not when one came from outside',
   async () => {
-    const { store, ctl } = gatedStore();
-    const a = createVault({ secrets: store });
-    const b = createVault({ secrets: store });
-    await a.load();
-    await b.load();
+    const { store, map, ctl } = gatedStore();
+    const vault = createVault({ secrets: store });
+    await vault.load();
     // A load in progress keeps every other operation out.
     ctl.holdGet = true;
-    const loading = a.load();
-    await expect(a.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD)).rejects.toThrow(/busy/);
+    const loading = vault.load();
+    await expect(vault.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD)).rejects.toThrow(/busy/);
+    ctl.holdGet = false;
     ctl.release();
     await loading;
-    ctl.holdGet = false;
-    // b still says none, but the store has a's keystore: b must not write over it.
-    await a.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD);
-    expect(b.getState().status).toBe('none');
-    await expect(b.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD)).rejects.toThrow(/already has a wallet/);
-    expect(b.getState().status).toBe('locked');
-    expect(b.getState().address).toBe(a.getState().address);
+    expect(vault.getState().status).toBe('none');
+    // A keystore written by something else (another process, an older build): the state still
+    // says none, but create reads the store and must not write over it.
+    const other = await encryptKeystoreJson(
+      { address: deriveAccount(Wallet.createRandom().mnemonic!.phrase).address, privateKey: Wallet.createRandom().privateKey },
+      PASSWORD,
+      { scrypt: { N: 1024 } },
+    );
+    map.set(VAULT_KEY, other);
+    await expect(vault.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD)).rejects.toThrow(/already has a wallet/);
+    expect(vault.getState().status).toBe('locked');
+    expect(map.get(VAULT_KEY)).toBe(other);
   },
   LONG,
 );

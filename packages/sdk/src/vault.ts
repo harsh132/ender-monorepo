@@ -12,9 +12,13 @@ import type { SecretStore, Store } from './ports';
  * every platform, so a keystore written on one opens on another, and Ender's opens here (same
  * storage key, same scrypt cost).
  *
- * One phrase for each device (docs/decisions.md). The password is the base unlock. A host can add
- * its own quicker path (biometrics on mobile, a passkey in the extension) that gives the phrase
- * back from its own secure storage; `unlockWithPhrase` checks that phrase against this keystore.
+ * One phrase for each device (docs/decisions.md), and one vault for each store: a second vault over
+ * the same store object is refused, so that no two can write the keystore at once. A host must use
+ * one store object for each storage.
+ *
+ * Every unlock decrypts the keystore with the password, and checks what it decrypts. A quick path
+ * (biometrics on mobile, a passkey in the extension) keeps the password behind its own gate and
+ * calls `unlock` with it; the keystore's address alone is plaintext and proves nothing.
  *
  * Errors: the vault shows and throws only its own fixed messages. Errors from below (ethers, the
  * store) can carry the input, a password too, so they become a message with their code only.
@@ -82,8 +86,6 @@ export type VaultService = Store<VaultState> & {
   /** Creates the keystore from a new or an imported phrase, and leaves the vault unlocked. */
   create(phrase: string, password: string): Promise<void>;
   unlock(password: string): Promise<void>;
-  /** For a host's quick path: the phrase must be this vault's. */
-  unlockWithPhrase(phrase: string): Promise<void>;
   /** Locks at once. An open that is still running does not unlock afterwards. */
   lock(): void;
   changePassword(current: string, next: string): Promise<void>;
@@ -110,7 +112,12 @@ const normal = (phrase: string): string => {
   }
 };
 
+/** The stores that have a vault in this process. */
+const owners = new WeakSet<SecretStore>();
+
 export const createVault = ({ secrets }: { secrets: SecretStore }): VaultService => {
+  if (owners.has(secrets)) throw new VaultError('This store already has a vault. Create one vault for each store.');
+  owners.add(secrets);
   let state: VaultState = { status: 'loading', address: null, busy: null, progress: null, error: null };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<VaultState>): void => {
@@ -127,9 +134,11 @@ export const createVault = ({ secrets }: { secrets: SecretStore }): VaultService
    */
   const run = async <T>(busy: NonNullable<VaultState['busy']>, body: (started: number) => Promise<T>): Promise<T> => {
     if (state.busy) throw new VaultError('The vault is busy.');
+    // Before any listener hears of it: a lock that a listener makes on seeing `busy` must count.
+    const started = generation;
     set({ busy, progress: null, error: null });
     try {
-      return await body(generation);
+      return await body(started);
     } catch (e) {
       const err = safe(e);
       set({ error: err.message });
@@ -240,15 +249,6 @@ export const createVault = ({ secrets }: { secrets: SecretStore }): VaultService
         unlocked(await decrypt(json, password), addressOf(json), started);
       }),
 
-    unlockWithPhrase: (phrase) =>
-      run('unlock', async (started) => {
-        const json = await keystore();
-        const phraseNow = normal(phrase);
-        const address = addressOf(json);
-        if (deriveAccount(phraseNow).address !== address) throw new VaultError('This recovery phrase is not the one in this vault.');
-        unlocked(phraseNow, address, started);
-      }),
-
     lock: () => {
       generation += 1;
       mnemonic = null;
@@ -278,8 +278,10 @@ export const createVault = ({ secrets }: { secrets: SecretStore }): VaultService
 
     destroy: () =>
       run('destroy', async () => {
+        // Locked first: if the delete fails, the keystore is still there, and the state says so.
         generation += 1;
         mnemonic = null;
+        if (state.status === 'unlocked') set({ status: 'locked' });
         await secrets.delete(VAULT_KEY);
         set({ status: 'none', address: null });
       }),
