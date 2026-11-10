@@ -144,3 +144,66 @@ test('balances: a retry with another phrase closes the first database and shows 
   expect(svc.getState().phase).toBe('ready');
   expect(svc.getState().railgunAddress).toBe('0zk-2');
 });
+
+/** An SQL port whose balance inserts wait for `release`, and then fail if `fail` is set. */
+const gatedSql = () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const ctl = { gated: true, fail: false, release: () => release() };
+  const base = memorySql([]);
+  const openSql: OpenSql = async (n, k) => {
+    const s = await base(n, k);
+    const gatedHere = ctl.gated;
+    return {
+      ...s,
+      run: async (q, p) => {
+        if (gatedHere && /^INSERT INTO private_balances/.test(q)) {
+          await gate;
+          if (ctl.fail) throw new Error('late failure');
+        }
+        return s.run(q, p);
+      },
+    };
+  };
+  return { openSql, ctl };
+};
+
+/** First refresh: emits a balance, then fails. Later refreshes: emit and succeed. */
+const flakyEngine = () => {
+  const amounts = [9n, 7n];
+  let calls = 0;
+  return fakeEngine((emit, id) => {
+    calls += 1;
+    emit(balancesEvent(id, amounts[calls - 1] ?? 1n));
+    if (calls === 1) throw new Error('engine down');
+  });
+};
+
+test('balances: a pending write from an earlier attempt never shows during a retry', async () => {
+  const { openSql, ctl } = gatedSql();
+  const svc = createBalances({ openSql, engine: flakyEngine(), network: SEPOLIA, rpcUrl: 'x' });
+  await svc.open(phrase());
+  expect(svc.getState().phase).toBe('error');
+  const seen: string[] = [];
+  svc.subscribe(() => seen.push(...svc.getState().balances.map((b) => b.raw)));
+  ctl.gated = false;
+  const retry = svc.open(phrase());
+  ctl.release();
+  await retry;
+  expect(svc.getState().phase).toBe('ready');
+  expect(seen).not.toContain('9');
+  expect(svc.getState().balances.map((b) => b.raw)).toEqual(['7']);
+});
+
+test('balances: a late failure of an earlier attempt does not fail the retry', async () => {
+  const { openSql, ctl } = gatedSql();
+  const svc = createBalances({ openSql, engine: flakyEngine(), network: SEPOLIA, rpcUrl: 'x' });
+  await svc.open(phrase());
+  ctl.gated = false;
+  ctl.fail = true;
+  const retry = svc.open(phrase());
+  ctl.release();
+  await retry;
+  expect(svc.getState().phase).toBe('ready');
+  expect(svc.getState().error).toBeNull();
+});

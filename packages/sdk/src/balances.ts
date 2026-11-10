@@ -64,6 +64,9 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
   let writeFailure: string | null = null;
   // RAILGUN reports a failed scan as an `Incomplete` status and can still resolve the refresh.
   let scanIncomplete = false;
+  // Counts open attempts. A write from an earlier attempt may finish during a retry; it must not
+  // change the state, or count as the retry's failure.
+  let attempt = 0;
 
   const read = async (d: Sql, id: string): Promise<Balance[]> => {
     const rows = await d.all<{ bucket: string; token_address: string; raw: string }>(
@@ -82,7 +85,7 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
     });
   };
 
-  const save = async (d: Sql, id: string, b: BalancesEvent): Promise<void> => {
+  const save = async (d: Sql, id: string, b: BalancesEvent, mine: number): Promise<void> => {
     const now = Date.now();
     await transaction(d, async () => {
       await d.run('DELETE FROM private_balances WHERE wallet_id = ? AND chain_id = ? AND bucket = ?', [id, network.chain.id, b.balanceBucket]);
@@ -98,7 +101,8 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
         ]);
       }
     });
-    set({ balances: await read(d, id), source: 'engine' });
+    const balances = await read(d, id);
+    if (mine === attempt) set({ balances, source: 'engine' });
   };
 
   engine.onEvent((e) => {
@@ -113,12 +117,14 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
       const d = db;
       const id = walletId;
       if (!d || !id || b.railgunWalletID !== id || b.chain.id !== network.chain.id) return;
+      const mine = attempt;
       writes = writes
-        .then(() => save(d, id, b))
+        .then(() => save(d, id, b, mine))
         .catch((err: unknown) => {
           const message = `The balances could not be saved: ${err instanceof Error ? err.message : String(err)}`;
-          writeFailure ??= message;
           log?.('error', message);
+          if (mine !== attempt) return;
+          writeFailure ??= message;
           // During an open, `open` reports it. After one, the shown balances are now stale.
           if (state.phase === 'ready') set({ phase: 'error', error: message });
         });
@@ -127,14 +133,16 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
 
   const open = async (phrase: string): Promise<void> => {
     if (state.phase !== 'locked' && state.phase !== 'error') return;
-    set({ phase: 'opening', error: null, railgunAddress: null, balances: [], source: null, scan: null });
-    // A retry can come with another phrase: nothing of the previous attempt may stay. Its
-    // pending writes go to its own database, which then closes.
+    // A retry can come with another phrase: nothing of the previous attempt may stay. A new
+    // attempt number stops its pending writes from touching the state; they drain into its own
+    // database, which then closes.
+    attempt += 1;
     const previous = db;
     db = null;
     walletId = null;
-    writeFailure = null;
+    set({ phase: 'opening', error: null, railgunAddress: null, balances: [], source: null, scan: null });
     await writes;
+    writeFailure = null;
     await previous?.close().catch(() => {});
     try {
       const mnemonic = normaliseMnemonic(phrase);

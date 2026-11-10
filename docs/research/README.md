@@ -6,4 +6,4 @@ Earlier research for the two source codebases stays in their repos: `harsh132/en
 
 | File | Topic |
 |---|---|
-| [sdk-poc.md](sdk-poc.md) | The SDK proof of concept in Hermes and in a Chrome extension, and encrypted SQLite in a browser (2026-11-10) |
+| [sdk-poc.md](sdk-poc.md) | The SDK proof of concept in Hermes on Android (2026-11-10) |
