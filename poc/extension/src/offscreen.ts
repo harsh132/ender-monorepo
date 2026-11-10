@@ -28,6 +28,9 @@ const balances = createBalances({
   log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
 
+// For the e2e: the core's own state, to compare with what a UI page renders.
+(globalThis as { __pocState?: () => unknown }).__pocState = () => balances.getState();
+
 // One line per phase or source change, for the e2e timing check. `at` is stamped here, when the
 // state changes, so that the check does not depend on when the log line arrives.
 let last = '';

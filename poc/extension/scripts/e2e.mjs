@@ -76,6 +76,31 @@ const snapshot = async (page) => ({
   balances: await page.$$eval('.balance', (els) => els.map((e) => e.textContent)),
 });
 
+/**
+ * The page renders exactly the core's state: the same wallet, phase, source and balance rows.
+ * A state reaches the page over the port a few ms late, and a balance event can still come after
+ * `ready`, so the page gets up to 2 s to match the core's latest state.
+ */
+const matchesCore = async (page, core, label) => {
+  let want;
+  let got;
+  for (let i = 0; i < 20; i++) {
+    want = await core.evaluate(() => {
+      const s = globalThis.__pocState();
+      return { address: s.railgunAddress, phase: s.phase, source: s.source, rows: s.balances.map((b) => `${b.symbol} ${b.amount} · ${b.bucket}`) };
+    });
+    got = await snapshot(page);
+    const same =
+      got.address === want.address &&
+      got.phase === `Phase: ${want.phase}` &&
+      got.source === `Source: ${want.source}` &&
+      JSON.stringify(got.balances) === JSON.stringify(want.rows);
+    if (same && want.rows.length > 0) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  check(false, `${label}: the page does not render the core's state (page ${JSON.stringify(got)}, core ${JSON.stringify(want)})`);
+};
+
 const openWith = async (page, words) => {
   await page.waitForSelector('#phrase');
   await page.$eval('#phrase', (el) => (el.value = ''));
@@ -106,6 +131,7 @@ mkdirSync(profile, { recursive: true });
   if (!/ready/.test(result.firstOpen.phase ?? '')) throw new Error(`first open did not reach ready: ${result.firstOpen.error}`);
   if (wallet.zk) check(result.firstOpen.address === wallet.zk, `the 0zk address is not the wallet file's: ${result.firstOpen.address}`);
   check(result.firstOpen.balances.length > 0, 'the first open shows no balances');
+  await matchesCore(page, core, 'first open');
   // WebAssembly Poseidon is about 0.1 to 0.2 ms; the JS fallback is about 6.
   const msPerHash = Number(/Poseidon: ([\d.]+) ms/.exec(result.firstOpen.runtime ?? '')?.[1]);
   check(msPerHash > 0 && msPerHash < 1, `Poseidon is not WebAssembly speed: ${result.firstOpen.runtime}`);
@@ -121,6 +147,7 @@ mkdirSync(profile, { recursive: true });
       JSON.stringify(result.reopenedUi.balances) === JSON.stringify(result.firstOpen.balances),
     'the reopened UI page does not show the same wallet and balances',
   );
+  await matchesCore(page, core, 'reopened page');
 
   // What the engine's own store holds, read through IndexedDB.
   const markers = { phrase, address: result.firstOpen.address ?? '' };
@@ -219,7 +246,7 @@ mkdirSync(profile, { recursive: true });
 
 // --- Run B ---------------------------------------------------------------------------------
 {
-  const { browser, id, coreLog } = await launch();
+  const { browser, id, core, coreLog } = await launch();
   const page = await ui(browser, id);
   // Each open attempt is followed in the core's log, so a stale phase on the page cannot end it.
   const attempt = async (words) => {
@@ -282,6 +309,7 @@ mkdirSync(profile, { recursive: true });
     balances: right.balances,
   };
   check(reachedEngine, 'the page did not reach ready with the engine balances');
+  await matchesCore(page, core, 'restart');
   check(!!pageCache, 'the page never rendered the cached balances');
   check(!!pageCache && !!pageEngine && pageCache.at < pageEngine.at, 'the page did not render the cache before the engine balances');
   check(!!pageCache && pageCache.at < engineReported, 'the page rendered the cache only after the engine had reported');
