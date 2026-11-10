@@ -28,12 +28,13 @@ const balances = createBalances({
   log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
 
-// One line per phase or source change, for the e2e timing check.
+// One line per phase or source change, for the e2e timing check. `at` is stamped here, when the
+// state changes, so that the check does not depend on when the log line arrives.
 let last = '';
 balances.subscribe(() => {
   const s = balances.getState();
   const line = `${s.phase} source=${s.source} rows=${s.balances.length}`;
-  if (line !== last) console.log('[poc]', (last = line));
+  if (line !== last) console.log('[poc]', (last = line), `at=${Date.now()}`);
 });
 
 /** Each UI page gets the whole state on connect and after each change, and sends actions. */

@@ -269,9 +269,10 @@ mkdirSync(profile, { recursive: true });
   const seen = await page.evaluate(() => window.__seen);
   const pageCache = seen.find((s) => s.source === 'database' && s.rows > 0);
   const pageEngine = seen.find((s) => s.source === 'engine');
-  // Wall clock on one machine for both. The core's time is when this script got its log line,
-  // a few ms after the core wrote it, so this errs toward passing by those few ms.
-  const engineReported = right.lines.find((l) => /source=engine/.test(l.text))?.at ?? 0;
+  // The core stamps `at=` when its state changes; the page stamps its renders. Both read the same
+  // system clock: the offscreen document and the page are on one machine.
+  const engineReported = Number(/ at=(\d+)/.exec(right.lines.find((l) => /source=engine/.test(l.text))?.text ?? '')?.[1] ?? 0);
+  check(engineReported > 0, 'the core gave no time for its first engine report');
   result.restart = {
     seconds: (Date.now() - right.started) / 1000,
     pocLog: right.lines.map((l) => `${l.at - right.started}ms ${l.text}`),

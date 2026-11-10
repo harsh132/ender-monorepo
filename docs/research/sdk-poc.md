@@ -39,7 +39,7 @@ Run with `poc/extension/scripts/e2e.mjs` in headless Chromium 1223 (Playwright b
 | UI page closed and opened again | The new page had the full state in 62 ms. The core kept it. |
 | Wrong phrase | `file is not a database`. The right phrase then opened the file. |
 | Restart, right phrase | Cached balances (5 rows) at 167 ms, the engine's first balances at 2.6 s, ready at 5.8 s |
-| The page shows the cache | A watcher in the side panel page records each state as it renders. In one run: cached balances at 116 ms, engine balances at 3.1 s, then `ready` with the engine's balances. The page followed the core's log within 1 to 4 ms. The run asserts that order, and that the cache rendered before the core's first engine report. |
+| The page shows the cache | A watcher in the side panel page records each state as it renders. In one run: cached balances at 116 ms, engine balances at 3.1 s, then `ready` with the engine's balances. The page followed the core's log within 1 to 4 ms. The run asserts that order, and that the cache rendered before the core's first engine report, which the core stamps when its state changes. |
 | Wallet database on disk | The OPFS pool file has no `SQLite format 3` header, no table name and no phrase |
 | Engine store (`level-js-railgun.db`, IndexedDB, 62,621 records) | No phrase. One record holds the 0zk address as plaintext; it is on disk in a `.ldb` file too. Only the phrase and the address were searched for. The engine source shows more: it writes the wallet's decrypted commitments as plain MessagePack (see the known issues in [summary.md](../summary.md)). |
 
