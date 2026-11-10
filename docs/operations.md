@@ -13,3 +13,25 @@ bun install
 | Command | Does |
 |---|---|
 | `bun run typecheck` | Type-checks every workspace |
+| `bun run check:sdk` | Fails if `packages/sdk` imports React, React Native, Expo or `chrome` |
+| `bun test` in `packages/sdk` | The service and channel tests, with `bun:sqlite` as the SQL port and a scripted engine |
+
+## Mobile proof of concept (`poc/mobile`)
+
+The app runs the SDK's `balances` service in Hermes, and the RAILGUN engine in a hidden WebView. Expo Go does not work: the app needs SQLCipher, so it needs a native build.
+
+1. Copy `poc/mobile/.env.example` to `poc/mobile/.env`. Set `EXPO_PUBLIC_SEPOLIA_RPC` to an RPC that serves archive `eth_getLogs` (Ankr with a key works).
+2. Connect an Android device with USB debugging on. Check that `adb devices` lists it. On Xiaomi phones, also turn on **Install via USB** and **USB debugging (Security settings)** in Developer options.
+3. In `poc/mobile`, run `bun run android`. This builds the engine document, prebuilds `android/`, builds, installs and starts Metro.
+4. Type a Sepolia test wallet's recovery phrase and tap **Open**.
+
+`bun run engine` builds only the engine document (`src/engine-html.generated.ts`, not committed). Run it after a change in `packages/engine` or `packages/sdk/src/engine/protocol.ts`.
+
+### Checks
+
+| Check | How |
+|---|---|
+| The SDK runs in Hermes | The screen shows `Runtime: Hermes` |
+| The engine has WebAssembly | `Poseidon` shows about 0.2 ms/hash. About 6 means the slow JS fallback. |
+| Cached balances show before the scan | `adb logcat -s ReactNativeJS` shows `[poc] opening source=database` before `syncing` |
+| The database is encrypted | `adb exec-out run-as money.ender.poc head -c 16 files/SQLite/wallet.db` does not print `SQLite format 3` |

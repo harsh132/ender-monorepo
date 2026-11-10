@@ -27,4 +27,17 @@ Steps:
 
 ## State today
 
-The repo has the workspace skeleton only.
+| Part | State |
+|---|---|
+| `packages/sdk` | The `balances` service, the engine protocol and channel, the ports, key derivation and a proof-of-concept schema |
+| `packages/engine` | The engine host for the commands that `balances` uses, and its WebView entry |
+| `packages/react` | `useStore` and `useBalances` |
+| `poc/mobile` | Works on an Android 14 phone: every check in [research/sdk-poc.md](research/sdk-poc.md) passes |
+| `poc/extension` | Not started |
+
+## Known issues
+
+- **The RAILGUN engine's own store is not encrypted.** The engine host keeps its data in IndexedDB (`level-js`). The engine encrypts only the wallet credentials there (`putEncrypted`). It writes the wallet's decrypted receive and send commitments (token, amount, and the other note data) as plain MessagePack (`AbstractWallet` in `@railgun-community/engine`). So the SDK's own database is encrypted, but this one is not. Options, not yet decided:
+  1. Back the engine's store with the encrypted SQLite: one key-value table, keys and values both encrypted. Speed is not measured.
+  2. Encrypt only the values in a `level` wrapper. The keys stay plaintext, and they hold tree positions, which tell which on-chain commitments are the wallet's.
+  3. Keep the wallet's records in memory and scan again at each start. Slow on mainnet.

@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // No DOM: the SDK also runs in Hermes, which has none.
+    "lib": ["ES2022"]
+  },
+  "include": ["src"]
+}

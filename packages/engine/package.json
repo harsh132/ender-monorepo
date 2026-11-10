@@ -1,0 +1,35 @@
+{
+  "name": "@ender/engine",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "src/host.ts",
+  "types": "src/host.ts",
+  "exports": {
+    ".": "./src/host.ts",
+    "./build": "./build.mjs",
+    "./webview-entry": "./src/webview-entry.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ender/sdk": "workspace:*",
+    "@railgun-community/curve25519-scalarmult-wasm": "0.1.5",
+    "@railgun-community/engine": "9.9.1",
+    "@railgun-community/poseidon-hash-wasm": "1.0.3",
+    "@railgun-community/shared-models": "8.2.1",
+    "@railgun-community/wallet": "11.3.0",
+    "buffer": "^6.0.3",
+    "crypto-browserify": "^3.12.1",
+    "ethers": "6.14.3",
+    "level-js": "^6.1.0",
+    "localforage": "^1.10.0",
+    "path-browserify": "^1.0.1",
+    "stream-browserify": "^3.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "typescript": "^6.0.0"
+  }
+}

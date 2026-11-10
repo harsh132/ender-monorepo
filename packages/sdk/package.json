@@ -1,0 +1,21 @@
+{
+  "name": "@ender/sdk",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./protocol": "./src/engine/protocol.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ethers": "6.14.3"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.0"
+  }
+}
