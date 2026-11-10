@@ -1,0 +1,19 @@
+node_modules/
+dist/
+build/
+.cache/
+.expo/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+*.tsbuildinfo
+*.generated.ts
+
+# Expo continuous native generation: android/ and ios/ come from app.json.
+poc/mobile/android/
+poc/mobile/ios/
+
+# graphify knowledge graph: regenerable with `graphify update .`.
+graphify-out/

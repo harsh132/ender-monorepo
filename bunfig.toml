@@ -1,0 +1,4 @@
+[install]
+# Hoisted, not isolated: React Native autolinking and Metro expect one flat
+# node_modules, and two copies of React break hooks.
+linker = "hoisted"
