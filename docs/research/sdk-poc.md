@@ -30,7 +30,7 @@ The same checks with `assembleRelease` (signed with the debug key), Metro stoppe
 
 ## Extension
 
-Run with `poc/extension/scripts/e2e.mjs` in headless Chromium 1223 (Playwright build).
+Run with `poc/extension/scripts/e2e.mjs` in headless Chromium 1223 (Playwright build). Each row below is an assertion: the script exits 1 when one fails. A negative control (the same build without `PRAGMA hexkey`) failed it as it should, with the SQLite header, the table name and the address found in `/wallet.db` and its journal.
 
 | Check | Result |
 |---|---|

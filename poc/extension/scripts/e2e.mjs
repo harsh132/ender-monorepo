@@ -30,6 +30,10 @@ process.on('uncaughtException', bail);
 process.on('unhandledRejection', bail);
 const at = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
 const result = {};
+const failures = [];
+const check = (ok, message) => {
+  if (!ok) failures.push(message);
+};
 
 const launch = async () => {
   const browser = await puppeteer.launch({
@@ -154,6 +158,7 @@ mkdirSync(profile, { recursive: true });
     }
     return out;
   }, markers);
+  check(Object.values(result.engineStore).every((d) => d.hits.phrase === 0), 'the phrase is in the engine store');
   await browser.close();
 }
 
@@ -180,30 +185,73 @@ mkdirSync(profile, { recursive: true });
     const buf = readFileSync(f);
     for (const [k, n] of Object.entries(needles)) if (buf.includes(n)) found[k].push(f.slice(profile.length));
     // AccessHandlePoolVFS keeps the SQLite path in a 4096-byte header; the data follows it.
-    if (buf.subarray(0, 512).includes(Buffer.from('/wallet.db'))) {
-      const header = buf.subarray(0, 512);
-      opfsWallet.push({ file: f.slice(profile.length), path: header.subarray(0, header.indexOf(0)).toString(), bytes: buf.length, dataStartsWithSqliteHeader: buf.subarray(4096, 4112).equals(needles.sqliteHeader) });
+    const header = buf.subarray(0, 512);
+    const path = header.subarray(0, Math.max(0, header.indexOf(0))).toString();
+    if (path.startsWith('/wallet.db')) {
+      const data = buf.subarray(4096);
+      opfsWallet.push({
+        file: f.slice(profile.length),
+        path,
+        dataBytes: data.length,
+        plaintext: Object.keys(needles).filter((k) => data.includes(needles[k])),
+      });
     }
   }
   result.disk = { files: files.length, opfsWallet, plaintextFound: found };
+  // The database (and a journal, if one is left) must hold data, and none of it in the clear.
+  check(opfsWallet.some((w) => w.path === '/wallet.db' && w.dataBytes > 0), 'no wallet database with data in the OPFS pool');
+  for (const w of opfsWallet) check(w.plaintext.length === 0, `${w.path} holds plaintext: ${w.plaintext.join(', ')}`);
+  check(found.phrase.length === 0, `the phrase is on disk: ${found.phrase.join(', ')}`);
+  check(found.tableName.length === 0, `a table name is on disk: ${found.tableName.join(', ')}`);
+  // Known issue (docs/summary.md): the engine's IndexedDB holds the address. Nothing else may.
+  const strayAddress = found.address.filter((f) => !/IndexedDB/.test(f));
+  check(strayAddress.length === 0, `the 0zk address is on disk outside IndexedDB: ${strayAddress.join(', ')}`);
 }
 
 // --- Run B ---------------------------------------------------------------------------------
 {
   const { browser, id, coreLog } = await launch();
   const page = await ui(browser, id);
+  // Each open attempt is followed in the core's log, so a stale phase on the page cannot end it.
+  const attempt = async (words) => {
+    const from = coreLog.length;
+    const started = Date.now();
+    await openWith(page, words);
+    const ended = () => coreLog.slice(from).find((l) => /^\[poc\] (ready|error) /.test(l.text));
+    for (let waited = 0; !ended(); waited += 500) {
+      if (waited > SCAN_TIMEOUT) throw new Error('an open attempt did not end');
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    const lines = coreLog.slice(from).filter((l) => l.text.startsWith('[poc]'));
+    return { started, lines, last: ended().text, ...(await snapshot(page)) };
+  };
+
   if (process.env.WRONG_FIRST !== '0') {
-    await openWith(page, Wallet.createRandom().mnemonic.phrase);
-    await waitPhase(page, 'Phase: error', 60_000);
-    result.wrongPhrase = await snapshot(page);
+    const wrong = await attempt(Wallet.createRandom().mnemonic.phrase);
+    result.wrongPhrase = { last: wrong.last, error: wrong.error };
+    check(wrong.last.startsWith('[poc] error') && /not a database/.test(wrong.error ?? ''), `a wrong phrase did not fail as expected: ${wrong.error}`);
   }
 
-  const started = Date.now();
-  await openWith(page, phrase);
-  await waitPhase(page, 'Phase: (ready|error)', SCAN_TIMEOUT);
-  const lines = coreLog.filter((l) => l.at >= started && l.text.startsWith('[poc]')).map((l) => `${l.at - started}ms ${l.text}`);
-  result.restart = { seconds: (Date.now() - started) / 1000, pocLog: lines, ...(await snapshot(page)) };
+  const right = await attempt(phrase);
+  const log = right.lines.map((l) => l.text);
+  result.restart = {
+    seconds: (Date.now() - right.started) / 1000,
+    pocLog: right.lines.map((l) => `${l.at - right.started}ms ${l.text}`),
+    phase: right.phase,
+    error: right.error,
+    balances: right.balances,
+  };
+  check(right.last.startsWith('[poc] ready'), `the right phrase did not reopen the wallet: ${right.error}`);
+  // The cache must show before the engine reports.
+  const cached = log.findIndex((t) => /source=database rows=[1-9]/.test(t));
+  const engine = log.findIndex((t) => /source=engine/.test(t));
+  check(cached !== -1 && (engine === -1 || cached < engine), 'cached balances did not show before the engine balances');
   await browser.close();
 }
 
 console.log(JSON.stringify(result, null, 2));
+if (failures.length) {
+  console.error(`FAILED:\n- ${failures.join('\n- ')}`);
+  process.exit(1);
+}
+console.log('all checks passed');
