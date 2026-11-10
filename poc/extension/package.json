@@ -1,0 +1,27 @@
+{
+  "name": "@ender/poc-extension",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "bun scripts/build.mjs",
+    "e2e": "bun scripts/e2e.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ender/engine": "workspace:*",
+    "@ender/react": "workspace:*",
+    "@ender/sdk": "workspace:*",
+    "@journeyapps/wa-sqlite": "2.0.10",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.0",
+    "@types/react": "~19.2.2",
+    "@types/react-dom": "~19.2.2",
+    "esbuild": "^0.28.2",
+    "puppeteer-core": "^25.16.0",
+    "typescript": "^6.0.0"
+  }
+}

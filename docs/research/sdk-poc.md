@@ -27,3 +27,26 @@ The same checks with `assembleRelease` (signed with the debug key), Metro stoppe
 | Restart, wrong phrase | `file is not a database` |
 | Then the right phrase | Cached balances (4 rows) at 22 ms, the engine's first balances at 3.2 s, ready at 9.1 s |
 | Database file | Not read: `run-as` needs a debuggable app. The native SQLCipher code is the same as in the debug build. |
+
+## Extension
+
+Run with `poc/extension/scripts/e2e.mjs` in headless Chromium 1223 (Playwright build).
+
+| Check | Result |
+|---|---|
+| Engine WebAssembly | Poseidon 0.09 ms/hash |
+| First open, new profile | Ready in 39 s, including the quick sync of Sepolia. The 0zk address matches the wallet file. |
+| UI page closed and opened again | The new page had the full state in 62 ms. The core kept it. |
+| Wrong phrase | `file is not a database`. The right phrase then opened the file. |
+| Restart, right phrase | Cached balances (5 rows) at 167 ms, the engine's first balances at 2.6 s, ready at 5.8 s |
+| Wallet database on disk | The OPFS pool file has no `SQLite format 3` header, no table name and no phrase |
+| Engine store (`level-js-railgun.db`, IndexedDB, 62,621 records) | No phrase. One record holds the 0zk address as plaintext; it is on disk in a `.ldb` file too. Only the phrase and the address were searched for. |
+
+### Encrypted SQLite in a browser
+
+The build is `@journeyapps/wa-sqlite` 2.0.10 (PowerSync's fork), file `dist/mc-wa-sqlite.mjs`: SQLite3 Multiple Ciphers, ChaCha20 by default. The VFS is `AccessHandlePoolVFS` (OPFS sync access handles, in a dedicated worker), the family that expo-sqlite uses on web. Two things were needed:
+
+1. **The cipher VFS layer.** Multiple Ciphers encrypts in a VFS of its own. A JS VFS registered through wa-sqlite has none, so `PRAGMA hexkey` failed with "Encryption is not supported by the VFS". The fix is `sqlite3mc_vfs_create('ender', 1)` after `vfs_register`: it wraps the OPFS VFS as `multipleciphers-ender` and makes it the default.
+2. **The key before any statement.** The first version ran `SELECT sqlite3mc_version()` on the wallet database before the key, to check the build. On a new file this works. On an existing file, preparing any statement loads the schema, which reads page 1 without the key, so every reopen failed with `file is not a database`. The build check now runs on a `:memory:` connection, and the wallet database gets `PRAGMA hexkey` first.
+
+One run left a 16 KB rollback journal in the pool, because `browser.close()` stopped a balance write. A later run did not, and that open recovered nothing; a hot-journal recovery is not yet tested.

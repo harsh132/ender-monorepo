@@ -1,0 +1,209 @@
+// End-to-end check of the extension proof of concept, in Chromium.
+//   CHROME=<chromium binary> PHRASE_FILE=<json with "phrase"> bun scripts/e2e.mjs
+//
+// Run A, new profile: open the wallet, wait for the scan, close and reopen the UI page, read
+// what the engine's IndexedDB holds, then scan the profile on disk for plaintext.
+// Run B, same profile: a wrong phrase must fail; the right one must show the cached balances
+// before the engine scans.
+import { readFileSync, readdirSync, rmSync, statSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+import { Wallet } from 'ethers';
+
+const app = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dist = join(app, 'dist');
+const profile = join(app, '.cache', 'profile');
+const wallet = JSON.parse(readFileSync(process.env.PHRASE_FILE ?? '', 'utf8'));
+const phrase = wallet.phrase;
+if (!phrase || !process.env.CHROME) throw new Error('Set CHROME and PHRASE_FILE.');
+const SCAN_TIMEOUT = 25 * 60_000;
+const t0 = Date.now();
+// A failed step must not leave Chromium running.
+const browsers = new Set();
+const bail = async (e) => {
+  console.error(`${at()} failed:`, e?.message ?? e);
+  for (const b of browsers) await b.close().catch(() => {});
+  process.exit(1);
+};
+process.on('uncaughtException', bail);
+process.on('unhandledRejection', bail);
+const at = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
+const result = {};
+
+const launch = async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME,
+    headless: true,
+    userDataDir: profile,
+    protocolTimeout: 900_000,
+    args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--no-first-run'],
+  });
+  browsers.add(browser);
+  browser.on('disconnected', () => browsers.delete(browser));
+  const sw = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20000 });
+  const id = new URL(sw.url()).host;
+  const core = await (await browser.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20000 })).asPage();
+  const coreLog = [];
+  core.on('console', (m) => {
+    const text = m.text();
+    coreLog.push({ at: Date.now(), text });
+    if (text.startsWith('[poc]') || m.type() === 'error') console.log(`${at()} [core:${m.type()}]`, text.slice(0, 300));
+  });
+  core.on('pageerror', (e) => console.log(`${at()} [core:pageerror]`, String(e).slice(0, 300)));
+  return { browser, id, core, coreLog };
+};
+
+const ui = async (browser, id) => {
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => console.log(`${at()} [ui:pageerror]`, String(e).slice(0, 300)));
+  await page.goto(`chrome-extension://${id}/sidepanel.html`);
+  await page.waitForSelector('#phase', { timeout: 20000 });
+  return page;
+};
+
+const text = (page, sel) => page.$eval(sel, (el) => el.textContent ?? '').catch(() => null);
+const snapshot = async (page) => ({
+  phase: await text(page, '#phase'),
+  runtime: await text(page, '#runtime'),
+  address: await text(page, '#address'),
+  source: await text(page, '#source'),
+  error: await text(page, '#error'),
+  balances: await page.$$eval('.balance', (els) => els.map((e) => e.textContent)),
+});
+
+const openWith = async (page, words) => {
+  await page.waitForSelector('#phrase');
+  await page.$eval('#phrase', (el) => (el.value = ''));
+  await page.type('#phrase', words);
+  await page.click('#open');
+};
+
+const waitPhase = async (page, re, timeout) => {
+  const done = page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#phase')?.textContent ?? ''), { timeout, polling: 500 }, re);
+  const tick = setInterval(async () => console.log(at(), (await text(page, '#phase')) ?? ''), 30_000);
+  try {
+    await done;
+  } finally {
+    clearInterval(tick);
+  }
+};
+
+// --- Run A ---------------------------------------------------------------------------------
+rmSync(profile, { recursive: true, force: true });
+mkdirSync(profile, { recursive: true });
+{
+  const { browser, id, core } = await launch();
+  let page = await ui(browser, id);
+  await openWith(page, phrase);
+  await waitPhase(page, 'Phase: (ready|error)', SCAN_TIMEOUT);
+  result.firstOpen = { seconds: (Date.now() - t0) / 1000, ...(await snapshot(page)) };
+  console.log(at(), 'first open:', result.firstOpen);
+  if (!/ready/.test(result.firstOpen.phase ?? '')) throw new Error(`first open did not reach ready: ${result.firstOpen.error}`);
+  if (wallet.zk) result.addressMatchesWalletFile = result.firstOpen.address === wallet.zk;
+
+  // The UI page closes; the core keeps its state.
+  await page.close();
+  const reopened = Date.now();
+  page = await ui(browser, id);
+  await waitPhase(page, 'Phase: ready', 5000);
+  result.reopenedUi = { ms: Date.now() - reopened, ...(await snapshot(page)) };
+
+  // What the engine's own store holds, read through IndexedDB.
+  const markers = { phrase, address: result.firstOpen.address ?? '' };
+  result.engineStore = await core.evaluate(async (markers) => {
+    const out = {};
+    const asText = (v) => {
+      if (v == null) return '';
+      if (typeof v === 'string') return v;
+      if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) {
+        const bytes = new Uint8Array(v instanceof ArrayBuffer ? v : v.buffer);
+        return new TextDecoder('latin1').decode(bytes);
+      }
+      try {
+        return JSON.stringify(v);
+      } catch {
+        return String(v);
+      }
+    };
+    for (const { name } of await indexedDB.databases()) {
+      const db = await new Promise((res, rej) => {
+        const r = indexedDB.open(name);
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+      const hits = Object.fromEntries(Object.keys(markers).map((k) => [k, 0]));
+      let records = 0;
+      for (const store of db.objectStoreNames) {
+        const [keys, values] = await Promise.all(
+          ['getAllKeys', 'getAll'].map(
+            (fn) =>
+              new Promise((res, rej) => {
+                const r = db.transaction(store).objectStore(store)[fn]();
+                r.onsuccess = () => res(r.result);
+                r.onerror = () => rej(r.error);
+              }),
+          ),
+        );
+        records += values.length;
+        const blob = keys.map(asText).join('\n') + values.map(asText).join('\n');
+        for (const [k, m] of Object.entries(markers)) if (m && blob.includes(m)) hits[k] += 1;
+      }
+      db.close();
+      out[name] = { records, hits };
+    }
+    return out;
+  }, markers);
+  await browser.close();
+}
+
+// The profile on disk: is any plaintext there?
+{
+  const files = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (statSync(p).size > 0) files.push(p);
+    }
+  };
+  walk(profile);
+  const needles = {
+    sqliteHeader: Buffer.from('SQLite format 3\0'),
+    tableName: Buffer.from('private_balances'),
+    address: Buffer.from(result.firstOpen.address ?? 'none'),
+    phrase: Buffer.from(phrase),
+  };
+  const found = Object.fromEntries(Object.keys(needles).map((k) => [k, []]));
+  const opfsWallet = [];
+  for (const f of files) {
+    const buf = readFileSync(f);
+    for (const [k, n] of Object.entries(needles)) if (buf.includes(n)) found[k].push(f.slice(profile.length));
+    // AccessHandlePoolVFS keeps the SQLite path in a 4096-byte header; the data follows it.
+    if (buf.subarray(0, 512).includes(Buffer.from('/wallet.db'))) {
+      const header = buf.subarray(0, 512);
+      opfsWallet.push({ file: f.slice(profile.length), path: header.subarray(0, header.indexOf(0)).toString(), bytes: buf.length, dataStartsWithSqliteHeader: buf.subarray(4096, 4112).equals(needles.sqliteHeader) });
+    }
+  }
+  result.disk = { files: files.length, opfsWallet, plaintextFound: found };
+}
+
+// --- Run B ---------------------------------------------------------------------------------
+{
+  const { browser, id, coreLog } = await launch();
+  const page = await ui(browser, id);
+  if (process.env.WRONG_FIRST !== '0') {
+    await openWith(page, Wallet.createRandom().mnemonic.phrase);
+    await waitPhase(page, 'Phase: error', 60_000);
+    result.wrongPhrase = await snapshot(page);
+  }
+
+  const started = Date.now();
+  await openWith(page, phrase);
+  await waitPhase(page, 'Phase: (ready|error)', SCAN_TIMEOUT);
+  const lines = coreLog.filter((l) => l.at >= started && l.text.startsWith('[poc]')).map((l) => `${l.at - started}ms ${l.text}`);
+  result.restart = { seconds: (Date.now() - started) / 1000, pocLog: lines, ...(await snapshot(page)) };
+  await browser.close();
+}
+
+console.log(JSON.stringify(result, null, 2));

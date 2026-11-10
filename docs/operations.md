@@ -35,3 +35,13 @@ The app runs the SDK's `balances` service in Hermes, and the RAILGUN engine in a
 | The engine has WebAssembly | `Poseidon` shows about 0.2 ms/hash. About 6 means the slow JS fallback. |
 | Cached balances show before the scan | `adb logcat -s ReactNativeJS` shows `[poc] opening source=database` before `syncing` |
 | The database is encrypted | `adb exec-out run-as money.ender.poc head -c 16 files/SQLite/wallet.db` does not print `SQLite format 3` |
+
+## Extension proof of concept (`poc/extension`)
+
+The offscreen document runs the same `balances` service and the engine host. The side panel gets the state over a Chrome port. The wallet database is SQLite3 Multiple Ciphers over OPFS, in a worker.
+
+1. Copy `poc/extension/.env.example` to `poc/extension/.env` and set `SEPOLIA_RPC`.
+2. In `poc/extension`, run `bun run build`.
+3. Load `poc/extension/dist` as an unpacked extension. Click the toolbar icon to open the side panel.
+
+`bun run e2e` runs every check in headless Chromium. It needs `CHROME` (a Chromium binary) and `PHRASE_FILE` (a JSON file with the test wallet's `phrase`, and optionally its `zk` address). It deletes and rebuilds `.cache/profile`. Set `WRONG_FIRST=0` to skip the wrong-phrase step. Results are in [research/sdk-poc.md](research/sdk-poc.md).
