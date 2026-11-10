@@ -241,33 +241,49 @@ mkdirSync(profile, { recursive: true });
     check(wrong.last.startsWith('[poc] error') && /not a database/.test(wrong.error ?? ''), `a wrong phrase did not fail as expected: ${wrong.error}`);
   }
 
-  // The page itself must show the cached balances, not only the core's log: the port could drop
-  // that state. A watcher records it as it renders.
+  // What the page itself renders, not only the core's log: the port or React could delay or
+  // drop a state. A watcher in the page records each distinct state with the time it rendered.
   await page.evaluate(() => {
-    window.__sawCache = false;
+    window.__seen = [];
     const look = () => {
-      const source = document.querySelector('#source')?.textContent ?? '';
-      if (/database/.test(source) && document.querySelectorAll('.balance').length > 0) window.__sawCache = true;
+      const source = /Source: (\w+)/.exec(document.querySelector('#source')?.textContent ?? '')?.[1] ?? '';
+      const phase = /Phase: (\w+)/.exec(document.querySelector('#phase')?.textContent ?? '')?.[1] ?? '';
+      const rows = document.querySelectorAll('.balance').length;
+      const last = window.__seen.at(-1);
+      if (!last || last.source !== source || last.phase !== phase || last.rows !== rows) window.__seen.push({ at: Date.now(), source, phase, rows });
     };
     new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
   const right = await attempt(phrase);
   const log = right.lines.map((l) => l.text);
+  check(right.last.startsWith('[poc] ready'), `the right phrase did not reopen the wallet: ${right.error}`);
+  // The core: the cache first, then an engine report. A refresh that never reports would leave
+  // stale balances on the screen.
+  const cached = log.findIndex((t) => /source=database rows=[1-9]/.test(t));
+  const engine = log.findIndex((t) => /source=engine/.test(t));
+  check(cached !== -1 && engine !== -1 && cached < engine, 'the core did not give the cached balances before the engine balances');
+  // The page: it must reach the engine's state too, not stay on the cache.
+  const reachedEngine = await page
+    .waitForFunction(() => /ready/.test(document.querySelector('#phase')?.textContent ?? '') && /engine/.test(document.querySelector('#source')?.textContent ?? ''), { timeout: 10_000, polling: 100 })
+    .then(() => true, () => false);
+  const seen = await page.evaluate(() => window.__seen);
+  const pageCache = seen.find((s) => s.source === 'database' && s.rows > 0);
+  const pageEngine = seen.find((s) => s.source === 'engine');
+  // Wall clock on one machine for both. The core's time is when this script got its log line,
+  // a few ms after the core wrote it, so this errs toward passing by those few ms.
+  const engineReported = right.lines.find((l) => /source=engine/.test(l.text))?.at ?? 0;
   result.restart = {
     seconds: (Date.now() - right.started) / 1000,
     pocLog: right.lines.map((l) => `${l.at - right.started}ms ${l.text}`),
+    page: seen.map((s) => `${s.at - right.started}ms ${s.phase} source=${s.source} rows=${s.rows}`),
     phase: right.phase,
     error: right.error,
     balances: right.balances,
-    uiShowedCache: await page.evaluate(() => window.__sawCache),
   };
-  check(right.last.startsWith('[poc] ready'), `the right phrase did not reopen the wallet: ${right.error}`);
-  // The cache must show first, and the engine must then report: a refresh that never reports
-  // would leave stale balances on the screen.
-  const cached = log.findIndex((t) => /source=database rows=[1-9]/.test(t));
-  const engine = log.findIndex((t) => /source=engine/.test(t));
-  check(cached !== -1 && engine !== -1 && cached < engine, 'the cached balances did not show before the engine balances');
-  check(result.restart.uiShowedCache, 'the UI page never showed the cached balances');
+  check(reachedEngine, 'the page did not reach ready with the engine balances');
+  check(!!pageCache, 'the page never rendered the cached balances');
+  check(!!pageCache && !!pageEngine && pageCache.at < pageEngine.at, 'the page did not render the cache before the engine balances');
+  check(!!pageCache && pageCache.at < engineReported, 'the page rendered the cache only after the engine had reported');
   await browser.close();
 }
 
