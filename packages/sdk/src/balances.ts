@@ -60,6 +60,10 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
   let walletId: string | null = null;
   // Balance events can arrive close together; one write at a time keeps the transactions apart.
   let writes = Promise.resolve();
+  // The first failed write since the open began. The queue continues, but the open fails.
+  let writeFailure: string | null = null;
+  // RAILGUN reports a failed scan as an `Incomplete` status and can still resolve the refresh.
+  let scanIncomplete = false;
 
   const read = async (d: Sql, id: string): Promise<Balance[]> => {
     const rows = await d.all<{ bucket: string; token_address: string; raw: string }>(
@@ -101,19 +105,37 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
     if (e.event === 'ready') set({ msPerHash: e.report.msPerHash });
     else if (e.event === 'log') log?.(e.level, e.message);
     else if (e.event === 'merkletreeScan') {
-      if (e.chain.id === network.chain.id) set({ scan: { status: e.status, progress: e.progress } });
+      if (e.chain.id !== network.chain.id) return;
+      if (e.status === 'Incomplete') scanIncomplete = true;
+      set({ scan: { status: e.status, progress: e.progress } });
     } else if (e.event === 'balances') {
       const b = e.balances;
       const d = db;
       const id = walletId;
       if (!d || !id || b.railgunWalletID !== id || b.chain.id !== network.chain.id) return;
-      writes = writes.then(() => save(d, id, b)).catch((err: unknown) => log?.('error', `balance write failed: ${String(err)}`));
+      writes = writes
+        .then(() => save(d, id, b))
+        .catch((err: unknown) => {
+          const message = `The balances could not be saved: ${err instanceof Error ? err.message : String(err)}`;
+          writeFailure ??= message;
+          log?.('error', message);
+          // During an open, `open` reports it. After one, the shown balances are now stale.
+          if (state.phase === 'ready') set({ phase: 'error', error: message });
+        });
     }
   });
 
   const open = async (phrase: string): Promise<void> => {
     if (state.phase !== 'locked' && state.phase !== 'error') return;
-    set({ phase: 'opening', error: null });
+    set({ phase: 'opening', error: null, railgunAddress: null, balances: [], source: null, scan: null });
+    // A retry can come with another phrase: nothing of the previous attempt may stay. Its
+    // pending writes go to its own database, which then closes.
+    const previous = db;
+    db = null;
+    walletId = null;
+    writeFailure = null;
+    await writes;
+    await previous?.close().catch(() => {});
     try {
       const mnemonic = normaliseMnemonic(phrase);
       const d = await openSql('wallet', walletDbKey(mnemonic));
@@ -151,8 +173,11 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
       walletId = info.id;
       set({ railgunAddress: info.railgunAddress, phase: 'syncing' });
 
+      scanIncomplete = false;
       await engine.send({ type: 'refreshBalances', chain: network.chain, walletIds: [info.id] });
       await writes;
+      if (writeFailure) throw new Error(writeFailure);
+      if (scanIncomplete) throw new Error('The scan did not finish. Open the wallet again to retry.');
       set({ phase: 'ready' });
     } catch (e) {
       set({ phase: 'error', error: e instanceof Error ? e.message : String(e) });

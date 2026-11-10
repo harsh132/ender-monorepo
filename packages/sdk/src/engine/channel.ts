@@ -2,6 +2,16 @@ import type { Engine } from '../ports';
 import type { EngineEvent, EngineMessage, EngineReport } from './protocol';
 import { decode, encode, isEngineEvent } from './protocol';
 
+type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: Error) => void };
+const deferred = <T>(): Deferred<T> => {
+  let resolve!: (v: T) => void;
+  let reject!: (e: Error) => void;
+  const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
+  // A close with no command waiting must not be an unhandled rejection.
+  promise.catch(() => {});
+  return { promise, resolve, reject };
+};
+
 /**
  * The SDK's side of an engine host that it reaches over a string channel: on mobile, the
  * WebView. From Ender's `engine-webview/bridge.ts`, made a factory so that the module has no
@@ -9,14 +19,15 @@ import { decode, encode, isEngineEvent } from './protocol';
  *
  * Commands wait for the host's `ready` event. They have no timeout: a scan runs for minutes.
  * When the host dies (the WebView renderer can be killed for memory), `close` fails every
- * command in flight, and a new `ready` starts the channel again.
+ * command in flight and every command still waiting for `ready`. A later `ready` starts a new
+ * generation of the channel.
  */
 export const createEngineChannel = (post: (json: string) => void) => {
   const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   const listeners = new Set<(event: EngineEvent) => void>();
   let nextId = 0;
-  let resolveReady!: (report: EngineReport) => void;
-  let ready = new Promise<EngineReport>((r) => (resolveReady = r));
+  let generation = 0;
+  let ready = deferred<EngineReport>();
 
   const receive = (data: string): void => {
     let msg: EngineMessage;
@@ -26,7 +37,7 @@ export const createEngineChannel = (post: (json: string) => void) => {
       return;
     }
     if (isEngineEvent(msg)) {
-      if (msg.event === 'ready') resolveReady(msg.report);
+      if (msg.event === 'ready') ready.resolve(msg.report);
       for (const l of listeners) l(msg);
       return;
     }
@@ -39,14 +50,20 @@ export const createEngineChannel = (post: (json: string) => void) => {
   };
 
   const close = (reason: string): void => {
-    for (const w of waiting.values()) w.reject(new Error(reason));
+    const err = new Error(reason);
+    for (const w of waiting.values()) w.reject(err);
     waiting.clear();
-    ready = new Promise<EngineReport>((r) => (resolveReady = r));
+    generation += 1;
+    ready.reject(err);
+    ready = deferred<EngineReport>();
   };
 
   const engine: Engine = {
     send: async <T>(command: Parameters<Engine['send']>[0]): Promise<T> => {
-      await ready;
+      const gen = generation;
+      await ready.promise;
+      // A close between the call and here belongs to this command too.
+      if (gen !== generation) throw new Error('The engine stopped before the command was sent.');
       const id = nextId++;
       return new Promise<T>((resolve, reject) => {
         waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });

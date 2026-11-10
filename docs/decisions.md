@@ -11,5 +11,5 @@ Newest first.
 | 2026-11-10 | The SDK starts from Ender's core, not Canon's | Ender's core is larger and has the SQLite database and the flows. Its screens already call flow hooks, so the logic is separate from the UI. |
 | 2026-11-10 | The SDK has no React | In the extension, the side panel and the popup stop when they close. Sync, proofs, WalletConnect and dapp requests must continue, so the SDK runs in the offscreen document, where React does not render. |
 | 2026-11-10 | On mobile, the SDK runs in Hermes. Only the engine runs in a WebView. | The SDK logic needs no WebAssembly. This keeps Ender's present split. |
-| 2026-11-10 | Every database is encrypted, on every platform | Balances and activity, including private ones, must not be readable from the disk. Mobile: SQLCipher through `expo-sqlite`. Extension: SQLite3 Multiple Ciphers as WebAssembly, over OPFS. |
+| 2026-11-10 | Every database is encrypted, on every platform | Balances and activity, including private ones, must not be readable from the disk. Mobile: SQLCipher through `expo-sqlite`. Extension: SQLite3 Multiple Ciphers as WebAssembly, over OPFS. The RAILGUN engine's own store does not meet this yet (see the known issues in [summary.md](summary.md)). |
 | 2026-11-10 | `bunfig.toml` sets the hoisted linker | React Native autolinking and Metro expect one flat `node_modules`. |

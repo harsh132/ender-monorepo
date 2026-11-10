@@ -13,11 +13,13 @@ export interface Sql {
   exec(sql: string): Promise<void>;
   run(sql: string, params?: SqlValue[]): Promise<void>;
   all<T>(sql: string, params?: SqlValue[]): Promise<T[]>;
+  close(): Promise<void>;
 }
 
 /**
  * Opens a database and keys it with a 32-byte hex key. It must throw when the build has no
  * cipher (a stock SQLite accepts `PRAGMA key` and writes plaintext) and when the key is wrong.
+ * Each call gives a new connection: a connection that is already keyed ignores a second key.
  *
  * Mobile: SQLCipher through `expo-sqlite`. Extension: SQLite3 Multiple Ciphers over OPFS.
  */
