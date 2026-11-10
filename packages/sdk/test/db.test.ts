@@ -137,3 +137,10 @@ test('the app database: networks and settings', async () => {
   await add('a');
   await expect(add('b')).rejects.toThrow(/UNIQUE/);
 });
+
+test('both databases keep temporary files in memory: the ciphers do not encrypt them', async () => {
+  const open = files();
+  for (const db of [await openWalletDb(open, phrase()), await openAppDb(open, 'bb'.repeat(32))]) {
+    expect(Number((await db.all<{ temp_store: number }>('PRAGMA temp_store'))[0]!.temp_store)).toBe(2);
+  }
+});

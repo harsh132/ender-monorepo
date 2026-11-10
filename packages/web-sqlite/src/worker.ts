@@ -91,6 +91,9 @@ const open = async (sqlite3: Api, name: string, key: string): Promise<number> =>
     await sqlite3.exec(db, `PRAGMA hexkey = '${key}'`);
     // Keying reads no page. This read fails on a wrong key ("file is not a database").
     await all(sqlite3, db, 'SELECT count(*) FROM sqlite_master');
+    // This build keeps temporary files on disk, and the cipher does not encrypt them (a savepoint
+    // journal can hold page 1 in plaintext). Keep them in memory for every database.
+    await sqlite3.exec(db, 'PRAGMA temp_store = MEMORY');
   } catch (e) {
     await sqlite3.close(db);
     throw e;

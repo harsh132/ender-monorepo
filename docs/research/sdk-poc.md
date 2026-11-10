@@ -86,3 +86,21 @@ The first run on the phone failed with `Failed to construct 'URL': Invalid URL`.
 - `/railgun.db` in the OPFS pool: 100 MB on Sepolia, no plaintext of the searched markers (the 0zk address, the phrase, the SQLite header, the table names).
 - The 0zk address is nowhere in the profile. On 2026-11-10 it was in IndexedDB.
 - A plaintext IndexedDB store planted before the first open is deleted as a database. Its bytes stay in Chrome's IndexedDB LevelDB log (`000003.log`) after the run: Chrome removes them when it compacts, and a page cannot force that. The run reports this; it does not fail on it.
+
+## Vault (2026-11-11)
+
+The vault (`packages/sdk/src/vault.ts`) on both hosts, with a test password. `bun test` in `packages/sdk` covers its operations and the keystore format.
+
+| Check | Phone (release build) | Extension (headless Chromium) |
+|---|---|---|
+| Create (scrypt N = 2^17) | 981 ms, native scrypt | About 0.4 s, sync scrypt |
+| Restart | The keystore is still there: `locked` | The same |
+| Wrong password | `Incorrect password.`; the balances stay `locked` | The same |
+| Wrong key on the wallet database | Not tested on the phone | `file is not a database` |
+| Unlock, right password | 870 ms; cached balances 17 ms later; ready at 8.2 s | 391 to 456 ms; restart ready at 5.6 to 6.1 s |
+| Password and phrase on disk | Not readable (the app is not debuggable) | Neither is anywhere in the profile |
+
+Two findings:
+
+- **Timers in the offscreen document.** ethers' async scrypt pauses on a timer to report progress. Chrome slows timers in hidden documents, and an unlock took about 30 s. The extension now registers ethers' sync scrypt for the async one.
+- **A temporary file in plaintext.** One run found a pool file that held a table name, unencrypted, with no SQLite header. SQLite3 Multiple Ciphers encrypts the database and its journal, not temporary files, and it cannot encrypt a savepoint journal ([its VFS notes](https://utelle.github.io/SQLite3MultipleCiphers/docs/architecture/arch_vfs)). The engine store's batch savepoints copied page 1, which holds the schema, into one, and the browser closed before the file was cleared. Every database now has `PRAGMA temp_store = MEMORY`, which keeps statement and savepoint journals in memory ([SQLite check-in](https://www.sqlite.org/src/info/38f8c5a14cd221af)). The finding came after many passing runs: it needs the browser to close during a write. Two runs after the fix passed.

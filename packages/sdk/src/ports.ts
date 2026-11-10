@@ -25,6 +25,17 @@ export interface Sql {
  */
 export type OpenSql = (name: string, keyHex: string) => Promise<Sql>;
 
+/**
+ * Where the vault keeps its keystore. Mobile: `expo-secure-store` (the Keychain or the Keystore).
+ * Extension: the offscreen document's local storage. The keystore is scrypt-protected ciphertext
+ * either way; a secure store adds that the file is also out of other apps' reach.
+ */
+export interface SecretStore {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
 /** The RAILGUN engine host, `@ender/engine`: in a WebView on mobile, in the same document in the extension. */
 export interface Engine {
   send<T = unknown>(command: EngineCommand): Promise<T>;

@@ -12,9 +12,10 @@
     "@ender/engine": "workspace:*",
     "@ender/react": "workspace:*",
     "@ender/sdk": "workspace:*",
+    "@ender/web-sqlite": "workspace:*",
+    "ethers": "6.14.3",
     "react": "19.2.3",
-    "react-dom": "19.2.3",
-    "@ender/web-sqlite": "workspace:*"
+    "react-dom": "19.2.3"
   },
   "devDependencies": {
     "@types/chrome": "^0.1.0",

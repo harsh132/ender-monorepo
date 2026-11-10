@@ -24,7 +24,7 @@ The app runs the SDK's `balances` service in Hermes, and the RAILGUN engine in a
 1. Copy `poc/mobile/.env.example` to `poc/mobile/.env`. Set `EXPO_PUBLIC_SEPOLIA_RPC` to an RPC that serves archive `eth_getLogs` (Ankr with a key works).
 2. Connect an Android device with USB debugging on. Check that `adb devices` lists it. On Xiaomi phones, also turn on **Install via USB** and **USB debugging (Security settings)** in Developer options.
 3. In `poc/mobile`, run `bun run android`. This builds the engine document, prebuilds `android/`, builds, installs and starts Metro.
-4. Type a Sepolia test wallet's recovery phrase and tap **Open**.
+4. On the first run, type a Sepolia test wallet's recovery phrase and a password, and tap **Create**. Later runs ask only for the password (**Unlock**). To start again, clear the app's data (`adb shell pm clear money.ender.poc`).
 
 `bun run engine` builds only the engine document (`src/engine-html.generated.ts`, not committed). Run it after a change in `packages/engine` or `packages/sdk/src/engine/protocol.ts`.
 
@@ -45,4 +45,4 @@ The offscreen document runs the same `balances` service and the engine host. The
 2. In `poc/extension`, run `bun run build`.
 3. Load `poc/extension/dist` as an unpacked extension. Click the toolbar icon to open the side panel.
 
-`bun run e2e` runs every check in headless Chromium. It needs `CHROME` (a Chromium binary) and `PHRASE_FILE` (a JSON file with the test wallet's `phrase`, and optionally its `zk` address). It deletes and rebuilds `.cache/profile`. Set `WRONG_FIRST=0` to skip the wrong-phrase step. Results are in [research/sdk-poc.md](research/sdk-poc.md).
+`bun run e2e` runs every check in headless Chromium. It needs `CHROME` (a Chromium binary) and `PHRASE_FILE` (a JSON file with the test wallet's `phrase`, and optionally its `zk` address). It deletes and rebuilds `.cache/profile`. It creates the vault with a test password, and checks that neither the password nor the phrase reaches the disk. Set `WRONG_FIRST=0` to skip the wrong-password and wrong-key steps. Results are in [research/sdk-poc.md](research/sdk-poc.md).

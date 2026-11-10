@@ -8,6 +8,15 @@
     "android": {
       "package": "money.ender.poc"
     },
-    "plugins": [["expo-sqlite", { "useSQLCipher": true }]]
+    "plugins": [
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ],
+      "expo-secure-store",
+      "./plugins/with-openssl-dedupe"
+    ]
   }
 }

@@ -285,3 +285,10 @@ test('a failed read stops the store too', async () => {
   expect(String((next?.cause as Error | undefined)?.message)).toMatch(/stopped/);
   expect(failures).toHaveLength(1);
 });
+
+test('the store keeps temporary files in memory: the cipher does not encrypt them', async () => {
+  const sql = memorySql();
+  const db = new Database(new SqlStore(sql));
+  await db.put(['fi', '01'], '01');
+  expect(Number((await sql.all<{ temp_store: number }>('PRAGMA temp_store'))[0]!.temp_store)).toBe(2);
+});

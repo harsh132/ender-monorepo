@@ -1,8 +1,12 @@
 export { createBalances } from './balances';
 export type { Balance, BalancesOptions, BalancesService, BalancesState } from './balances';
 export { createEngineChannel } from './engine/channel';
+export { createVault, IncorrectPasswordError, VAULT_KEY } from './vault';
+export type { VaultService, VaultState } from './vault';
+export { MIN_PASSWORD_LENGTH, isAcceptablePassword, scorePassword, type PasswordStrength } from './password';
+export { accountPath, appDbKeyFromPhrase, deriveAccount, generateMnemonic, normaliseMnemonic } from './keys';
 export * from './db';
 export type * from './engine/protocol';
 export { SEPOLIA } from './networks';
 export type { Network } from './networks';
-export type { Engine, OpenSql, Sql, SqlValue, Store } from './ports';
+export type { Engine, OpenSql, SecretStore, Sql, SqlValue, Store } from './ports';

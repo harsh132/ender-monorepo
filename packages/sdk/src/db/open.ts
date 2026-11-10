@@ -12,12 +12,19 @@ export const WALLET_DB = 'wallet';
 export const APP_DB = 'app';
 
 /**
- * Foreign keys are off by default, for each connection, and the setting is ignored inside a
- * transaction: every REFERENCES in the schema is decoration without it, so it comes first.
+ * Two settings for each connection, before anything else.
+ *
+ * Foreign keys are off by default, and the setting is ignored inside a transaction: every
+ * REFERENCES in the schema is decoration without it.
+ *
+ * Temporary files in memory. The ciphers encrypt the database and its journal, not temporary files:
+ * SQLite3 Multiple Ciphers cannot encrypt a savepoint or statement journal at all. A savepoint can
+ * copy page 1 (the schema) into one, and the extension e2e found one in plaintext on disk. With
+ * `temp_store = MEMORY`, statement and savepoint journals stay in memory too.
  */
 const prepare = async (db: Sql, migrations: readonly Migration[]): Promise<Sql> => {
   try {
-    await db.exec('PRAGMA foreign_keys = ON');
+    await db.exec('PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY');
     await migrate(db, migrations);
     return db;
   } catch (e) {

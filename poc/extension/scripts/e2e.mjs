@@ -1,15 +1,15 @@
 // End-to-end check of the extension proof of concept, in Chromium.
 //   CHROME=<chromium binary> PHRASE_FILE=<json with "phrase"> bun scripts/e2e.mjs
 //
-// Run A, new profile: open the wallet, wait for the scan, close and reopen the UI page, read
-// what the engine's IndexedDB holds, then scan the profile on disk for plaintext.
-// Run B, same profile: a wrong phrase must fail; the right one must show the cached balances
-// before the engine scans.
+// Run A, new profile: create the vault from the phrase and a password, wait for the scan, close
+// and reopen the UI page, read what IndexedDB holds, then scan the profile on disk for plaintext
+// (the phrase and the password too).
+// Run B, same profile: the vault starts locked; a wrong password and a wrong database key must
+// fail; the right password must show the cached balances before the engine scans.
 import { readFileSync, readdirSync, rmSync, statSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { Wallet } from 'ethers';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, 'dist');
@@ -102,11 +102,26 @@ const matchesCore = async (page, core, label) => {
   check(false, `${label}: the page does not render the core's state (page ${JSON.stringify(got)}, core ${JSON.stringify(want)})`);
 };
 
-const openWith = async (page, words) => {
-  await page.waitForSelector('#phrase');
-  await page.$eval('#phrase', (el) => (el.value = ''));
-  await page.type('#phrase', words);
-  await page.click('#open');
+/** A test password: the vault holds the phrase; this opens it. It must never reach the disk. */
+const PASSWORD = 'Ender e2e Pass 42';
+
+const fill = async (page, selector, value) => {
+  await page.waitForSelector(selector);
+  await page.$eval(selector, (el) => (el.value = ''));
+  await page.type(selector, value);
+};
+
+/** First run: the phrase and a password make the vault. */
+const createWith = async (page, words, password) => {
+  await fill(page, '#phrase', words);
+  await fill(page, '#password', password);
+  await page.click('#submit');
+};
+
+/** Later runs: the password opens the vault. */
+const unlockWith = async (page, password) => {
+  await fill(page, '#password', password);
+  await page.click('#submit');
 };
 
 const waitPhase = async (page, re, timeout) => {
@@ -141,7 +156,7 @@ mkdirSync(profile, { recursive: true });
         r.onerror = () => reject(r.error);
       }),
   );
-  await openWith(page, phrase);
+  await createWith(page, phrase, PASSWORD);
   await waitPhase(page, 'Phase: (ready|error)', SCAN_TIMEOUT);
   result.firstOpen = { seconds: (Date.now() - t0) / 1000, ...(await snapshot(page)) };
   console.log(at(), 'first open:', result.firstOpen);
@@ -232,6 +247,7 @@ mkdirSync(profile, { recursive: true });
     planted: Buffer.from('planted plaintext note'),
     address: Buffer.from(result.firstOpen.address ?? 'none'),
     phrase: Buffer.from(phrase),
+    password: Buffer.from(PASSWORD),
   };
   const found = Object.fromEntries(Object.keys(needles).map((k) => [k, []]));
   const opfsFiles = [];
@@ -257,6 +273,7 @@ mkdirSync(profile, { recursive: true });
   check(opfsFiles.some((w) => w.path === '/railgun.db' && w.dataBytes > 0), 'no engine store with data in the OPFS pool');
   for (const w of opfsFiles) check(w.plaintext.length === 0, `${w.path} holds plaintext: ${w.plaintext.join(', ')}`);
   check(found.phrase.length === 0, `the phrase is on disk: ${found.phrase.join(', ')}`);
+  check(found.password.length === 0, `the password is on disk: ${found.password.join(', ')}`);
   check(found.tableName.length === 0 && found.engineTable.length === 0, `a table name is on disk: ${[...found.tableName, ...found.engineTable].join(', ')}`);
   check(found.address.length === 0, `the 0zk address is on disk: ${found.address.join(', ')}`);
   // Not asserted: deleteDatabase removes the planted store (asserted above), but Chrome keeps
@@ -270,10 +287,10 @@ mkdirSync(profile, { recursive: true });
   const { browser, id, core, coreLog } = await launch();
   const page = await ui(browser, id);
   // Each open attempt is followed in the core's log, so a stale phase on the page cannot end it.
-  const attempt = async (words) => {
+  const attempt = async (password) => {
     const from = coreLog.length;
     const started = Date.now();
-    await openWith(page, words);
+    await unlockWith(page, password);
     const ended = () => coreLog.slice(from).find((l) => /^\[poc\] (ready|error) /.test(l.text));
     for (let waited = 0; !ended(); waited += 500) {
       if (waited > SCAN_TIMEOUT) throw new Error('an open attempt did not end');
@@ -283,10 +300,22 @@ mkdirSync(profile, { recursive: true });
     return { started, lines, last: ended().text, ...(await snapshot(page)) };
   };
 
+  // The vault kept its keystore: this run starts locked.
+  await page.waitForFunction(() => /Vault: locked/.test(document.querySelector('#vault')?.textContent ?? ''), { timeout: 20_000 });
+
   if (process.env.WRONG_FIRST !== '0') {
-    const wrong = await attempt(Wallet.createRandom().mnemonic.phrase);
-    result.wrongPhrase = { last: wrong.last, error: wrong.error };
-    check(wrong.last.startsWith('[poc] error') && /not a database/.test(wrong.error ?? ''), `a wrong phrase did not fail as expected: ${wrong.error}`);
+    // A wrong password: the vault refuses it, and the balances never open.
+    await unlockWith(page, 'Wrong e2e Pass 99');
+    await page.waitForFunction(() => /Incorrect password/.test(document.querySelector('#vault-error')?.textContent ?? ''), { timeout: 60_000 });
+    const after = await core.evaluate(() => globalThis.__pocState().phase);
+    result.wrongPassword = { vaultError: await text(page, '#vault-error'), balancesPhase: after };
+    check(after === 'locked', `the balances opened after a wrong password: ${after}`);
+    // A wrong key on the database itself: the cipher refuses it, before any unlock opens it.
+    const wrongKey = await core
+      .evaluate((key) => globalThis.__pocOpenWallet(key).then(() => 'opened', (e) => String(e?.message ?? e)), 'ab'.repeat(32))
+      .catch((e) => String(e));
+    result.wrongDatabaseKey = wrongKey;
+    check(/not a database/.test(wrongKey), `the wallet database opened with a wrong key: ${wrongKey}`);
   }
 
   // What the page itself renders, not only the core's log: the port or React could delay or
@@ -302,9 +331,9 @@ mkdirSync(profile, { recursive: true });
     };
     new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
-  const right = await attempt(phrase);
+  const right = await attempt(PASSWORD);
   const log = right.lines.map((l) => l.text);
-  check(right.last.startsWith('[poc] ready'), `the right phrase did not reopen the wallet: ${right.error}`);
+  check(right.last.startsWith('[poc] ready'), `the right password did not reopen the wallet: ${right.error}`);
   // The core: the cache first, then an engine report. A refresh that never reports would leave
   // stale balances on the screen.
   const cached = log.findIndex((t) => /source=database rows=[1-9]/.test(t));

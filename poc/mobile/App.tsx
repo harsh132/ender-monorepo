@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { SEPOLIA, createBalances } from '@ender/sdk';
-import { useBalances } from '@ender/react';
+import { SEPOLIA, createBalances, createVault } from '@ender/sdk';
+import { useBalances, useStore } from '@ender/react';
 
 import { EngineHost, channel } from './src/engine';
+import { secrets } from './src/secrets';
 import { openSql } from './src/sql';
 
 const RPC = process.env.EXPO_PUBLIC_SEPOLIA_RPC ?? '';
@@ -19,6 +20,22 @@ const balances = createBalances({
   log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
 
+// The vault holds the phrase; the password opens it. The balances open with its phrase.
+const vault = createVault({ secrets });
+void vault.load();
+
+/** Times a vault action for logcat: native scrypt at N = 2^17 should take about a second. */
+const timed = async (label: string, action: () => Promise<void>): Promise<void> => {
+  const t = Date.now();
+  try {
+    await action();
+    console.log('[poc]', `vault ${label} ${Date.now() - t}ms`);
+    void balances.open(vault.phrase());
+  } catch {
+    console.log('[poc]', `vault ${label} failed: ${vault.getState().error}`);
+  }
+};
+
 // One logcat line per phase or source change, for the timing check: the cached balances
 // must show before the engine scan.
 let last = '';
@@ -32,7 +49,9 @@ const isHermes = (globalThis as { HermesInternal?: unknown }).HermesInternal != 
 
 export default function App() {
   const s = useBalances(balances);
+  const v = useStore(vault);
   const [phrase, setPhrase] = useState('');
+  const [password, setPassword] = useState('');
   const busy = s.phase === 'opening' || s.phase === 'syncing';
 
   return (
@@ -46,21 +65,44 @@ export default function App() {
         </Text>
         {!RPC && <Text style={styles.error}>EXPO_PUBLIC_SEPOLIA_RPC is not set.</Text>}
 
-        {(s.phase === 'locked' || s.phase === 'error') && (
+        <Text style={styles.line} testID="vault">
+          Vault: {v.status}
+          {v.busy ? ` · ${v.busy}` : ''}
+        </Text>
+        {v.error && <Text style={styles.error}>{v.error}</Text>}
+
+        {v.status === 'none' && (
+          <TextInput
+            testID="phrase"
+            style={styles.input}
+            value={phrase}
+            onChangeText={setPhrase}
+            placeholder="Recovery phrase"
+            placeholderTextColor="#5b6b66"
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry
+          />
+        )}
+        {(v.status === 'none' || v.status === 'locked') && !v.busy && (
           <>
             <TextInput
-              testID="phrase"
+              testID="password"
               style={styles.input}
-              value={phrase}
-              onChangeText={setPhrase}
-              placeholder="Recovery phrase"
+              value={password}
+              onChangeText={setPassword}
+              placeholder="Password"
               placeholderTextColor="#5b6b66"
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
             />
-            <Pressable testID="open" style={styles.button} onPress={() => balances.open(phrase)}>
-              <Text style={styles.buttonText}>Open</Text>
+            <Pressable
+              testID="submit"
+              style={styles.button}
+              onPress={() => (v.status === 'none' ? timed('create', () => vault.create(phrase, password)) : timed('unlock', () => vault.unlock(password)))}
+            >
+              <Text style={styles.buttonText}>{v.status === 'none' ? 'Create' : 'Unlock'}</Text>
             </Pressable>
           </>
         )}
