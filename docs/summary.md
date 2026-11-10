@@ -21,15 +21,15 @@ The SDK starts from the core of the Ender mobile app (`harsh132/ender-wallet`): 
 
 Steps:
 
-1. A proof of concept with one service, `balances`, in two hosts: Hermes on Android (`poc/mobile`), then a Chrome extension (`poc/extension`).
-2. Move Ender's mobile app into `apps/mobile`, and its core into `packages/sdk`.
-3. Build `apps/extension` on the SDK, with Canon's parts.
+1. A proof of concept with one service, `balances`, in two hosts: Hermes on Android (`poc/mobile`), then a Chrome extension (`poc/extension`). Done.
+2. The SDK, from Ender's core, one PR for each part: the database (done), the vault, accounts and networks, public balances and send, the private flows (make private, make public, private send, swap), then Canon's parts (the sponsor, Nox, a public address for each dapp, the ETA). The `poc/` apps stay plain test hosts.
+3. The UI: a new design for both apps (`apps/mobile`, `apps/extension`). It starts when the SDK is far enough along. Ender's and Canon's screens are not moved.
 
 ## State today
 
 | Part | State |
 |---|---|
-| `packages/sdk` | The `balances` service, the engine protocol and channel, the ports, key derivation and a proof-of-concept schema |
+| `packages/sdk` | The `balances` service, the engine protocol and channel, the ports, key derivation, and the database layer: Ender's wallet and app schemas with their migrations, and the settings repository |
 | `packages/engine` | The engine host for the commands that `balances` uses, its WebView entry, and the engine's store on encrypted SQLite (`sql-store.ts`) |
 | `packages/web-sqlite` | Encrypted SQLite (SQLite3 Multiple Ciphers over OPFS) in a worker, and its client for the `Sql` port. Used by the extension's offscreen document and by the mobile engine WebView. |
 | `packages/react` | `useStore` and `useBalances` |
@@ -39,4 +39,3 @@ Steps:
 ## Known issues
 
 - **Deleted plaintext can stay on disk for a time.** Builds before 2026-11-11 kept the RAILGUN engine's store in IndexedDB, with the wallet's decrypted notes. The engine host now deletes that database at start, but Chrome keeps the deleted bytes in its IndexedDB LevelDB files until it compacts them, and a page cannot force that. See [research/sdk-poc.md](research/sdk-poc.md).
-- **One wallet for each session.** The engine's store is keyed for one wallet. To open another wallet, the app (or the extension's offscreen document) must start again.
