@@ -207,3 +207,21 @@ test('balances: a late failure of an earlier attempt does not fail the retry', a
   expect(svc.getState().phase).toBe('ready');
   expect(svc.getState().error).toBeNull();
 });
+
+test('balances: a fatal engine event puts the service in error', async () => {
+  let emitFatal!: () => void;
+  const svc = createBalances({
+    openSql: memorySql([]),
+    engine: fakeEngine((emit, id) => {
+      emit(balancesEvent(id, 3n));
+      emitFatal = () => emit({ event: 'fatal', message: 'The engine store failed, and it is stopped for this session.' });
+    }),
+    network: SEPOLIA,
+    rpcUrl: 'x',
+  });
+  await svc.open(phrase());
+  expect(svc.getState().phase).toBe('ready');
+  emitFatal();
+  expect(svc.getState().phase).toBe('error');
+  expect(svc.getState().error).toContain('Restart the app');
+});

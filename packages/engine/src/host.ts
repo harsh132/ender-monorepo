@@ -92,6 +92,8 @@ export const createEngineHost = (emit: (event: EngineEvent) => void, { openSql }
   );
   let started: Promise<void> | null = null;
   let startedKey: string | null = null;
+  /** Set when the engine store stops: the engine cannot go on in this session. */
+  let stopped: Error | null = null;
 
   const start = async (walletSource: string, poiNodeUrls: string[], storeKey: string): Promise<void> => {
     setLoggers(
@@ -105,7 +107,11 @@ export const createEngineHost = (emit: (event: EngineEvent) => void, { openSql }
     const left = (await indexedDB.databases()).map((d) => d.name);
     emit({ event: 'log', level: 'log', message: `engine store: on encrypted SQLite; IndexedDB holds [${left.join(', ')}]` });
     const store = new SqlStore(await openSql('railgun', storeKey), {
-      onFailure: (err) => emit({ event: 'log', level: 'error', message: describe(err) }),
+      onFailure: (err) => {
+        stopped = err;
+        emit({ event: 'log', level: 'error', message: describe(err) });
+        emit({ event: 'fatal', message: err.message });
+      },
     });
     // shouldDebug true: without it the SDK connects no engine logger, and engine errors are lost.
     await startRailgunEngine(walletSource, store, true, artifactStore(), false, false, poiNodeUrls);
@@ -118,6 +124,7 @@ export const createEngineHost = (emit: (event: EngineEvent) => void, { openSql }
 
   const handle = async (command: EngineCommand): Promise<unknown> => {
     await ready;
+    if (stopped) throw stopped;
     switch (command.type) {
       case 'start':
         // Once per document. A second open of the same wallet (after a lock, or a retry) reuses

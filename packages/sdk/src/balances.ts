@@ -108,6 +108,7 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
   engine.onEvent((e) => {
     if (e.event === 'ready') set({ msPerHash: e.report.msPerHash });
     else if (e.event === 'log') log?.(e.level, e.message);
+    else if (e.event === 'fatal') set({ phase: 'error', error: `${e.message} Restart the app to open the wallet again.` });
     else if (e.event === 'merkletreeScan') {
       if (e.chain.id !== network.chain.id) return;
       if (e.status === 'Incomplete') scanIncomplete = true;

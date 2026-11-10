@@ -62,7 +62,9 @@ export type EngineEvent =
   | { event: 'ready'; report: EngineReport }
   | { event: 'log'; level: 'log' | 'error'; message: string }
   | { event: 'merkletreeScan'; chain: Chain; status: string; progress: number }
-  | { event: 'balances'; balances: BalancesEvent };
+  | { event: 'balances'; balances: BalancesEvent }
+  /** The engine cannot go on in this session (its store stopped). Every later command fails. */
+  | { event: 'fatal'; message: string };
 
 export type EngineRequest = EngineCommand & { id: number };
 

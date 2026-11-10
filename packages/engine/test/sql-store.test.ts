@@ -224,3 +224,39 @@ test('a read during a large batch sees all of it or none of it', async () => {
   await batch;
   expect(first).toBe(last);
 });
+
+test('a write that SQLite rolls back on its own (SQLITE_FULL) stops the store', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const file = join(mkdtempSync(join(tmpdir(), 'ender-store-')), 'store.db');
+  const a = new SQLite(file);
+  const sql: Sql = {
+    exec: async (s) => {
+      a.exec(s);
+    },
+    run: async (s, p = []) => {
+      a.query(s).run(...(p as never[]));
+    },
+    all: async (s, p = []) => a.query(s).all(...(p as never[])) as never,
+    close: async () => a.close(),
+  };
+  const failures: Error[] = [];
+  const store = new SqlStore(sql, { onFailure: (e) => failures.push(e) });
+  const db = new Database(store);
+  await db.put(['ff', '00'], '00');
+  await store.commit();
+  // Room for a few more pages only: a large value fills the file, and SQLite rolls back the
+  // whole open transaction by itself.
+  const pages = (a.query('PRAGMA page_count').get() as { page_count: number }).page_count;
+  a.exec(`PRAGMA max_page_count = ${pages + 2}`);
+  await db.put(['ff', '01'], '01');
+  await expect(db.put(['ff', '02'], 'ab'.repeat(100_000))).rejects.toThrow();
+  // Before the fix, this put succeeded and committed alone, and '01' was gone without an error.
+  // RAILGUN's Database wraps the error as "Failed to put value in database"; the store's is the cause.
+  const third = await db.put(['ff', '03'], '03').then(() => null, (e: Error) => e);
+  expect(String((third?.cause as Error | undefined)?.message)).toMatch(/stopped/);
+  expect(failures).toHaveLength(1);
+  const b = new SQLite(file, { readonly: true });
+  expect((b.query('SELECT count(*) AS n FROM engine_kv').get() as { n: number }).n).toBe(1);
+});

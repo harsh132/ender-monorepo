@@ -222,12 +222,26 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
     );
   }
 
+  /**
+   * One write statement outside a savepoint. If it fails, SQLite may have rolled back the whole
+   * open transaction on its own (SQLITE_FULL, SQLITE_IOERR): the writes before it, already
+   * confirmed to the engine, would be gone, and later writes would commit one by one. So a failed
+   * statement here stops the store.
+   */
+  private async statement(sql: string, params: SqlValue[]): Promise<void> {
+    try {
+      await this.sql.run(sql, params);
+    } catch (e) {
+      throw this.stop(e);
+    }
+  }
+
   _put(key: unknown, value: unknown, _options: unknown, callback: Callback): void {
-    this.write(() => this.sql.run(`INSERT OR REPLACE INTO ${TABLE} (k, v) VALUES (?, ?)`, [toBytes(key), toBytes(value)]), callback);
+    this.write(() => this.statement(`INSERT OR REPLACE INTO ${TABLE} (k, v) VALUES (?, ?)`, [toBytes(key), toBytes(value)]), callback);
   }
 
   _del(key: unknown, _options: unknown, callback: Callback): void {
-    this.write(() => this.sql.run(`DELETE FROM ${TABLE} WHERE k = ?`, [toBytes(key)]), callback);
+    this.write(() => this.statement(`DELETE FROM ${TABLE} WHERE k = ?`, [toBytes(key)]), callback);
   }
 
   /**
@@ -258,7 +272,9 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
         try {
           await this.sql.exec('ROLLBACK TO batch; RELEASE batch');
         } catch (rollbackError) {
-          // Part of the batch may still be in the open transaction: it must never commit.
+          // Part of the batch may still be in the open transaction: it must never commit. This is
+          // also the path when SQLite has rolled back the whole transaction on its own: the
+          // savepoint is then gone.
           throw this.stop(rollbackError);
         }
         throw e;
@@ -271,7 +287,7 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
     if (options.limit !== -1) return super._clear(options as never, callback as never);
     const params: SqlValue[] = [];
     const parts = rangeWhere(options, params);
-    this.write(() => this.sql.run(`DELETE FROM ${TABLE} ${whereClause(parts)}`, params), callback);
+    this.write(() => this.statement(`DELETE FROM ${TABLE} ${whereClause(parts)}`, params), callback);
   }
 
   _iterator(options: IteratorOptions): SqlIterator {
