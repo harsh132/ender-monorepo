@@ -1,6 +1,6 @@
 # SDK proof of concept (2026-11-10)
 
-The SDK service `balances` ran in Hermes on Android (`poc/mobile`), with the engine in a WebView. The test wallet is the Sepolia wallet from Canon's e2e profile.
+One SDK service, `balances`, ran unchanged in two hosts: Hermes on Android (`poc/mobile`), with the engine in a WebView, and a Chrome extension's offscreen document (`poc/extension`), with the engine in the same document. The test wallet is the Sepolia wallet from Canon's e2e profile. Both hosts showed the same 0zk address and the same balances.
 
 ## Mobile
 
