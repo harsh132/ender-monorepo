@@ -24,7 +24,13 @@ export type Chain = { type: number; id: number };
 export type WalletInfo = { id: string; railgunAddress: string };
 
 export type EngineCommand =
-  | { type: 'start'; walletSource: string; poiNodeUrls: string[] }
+  | {
+      type: 'start';
+      walletSource: string;
+      poiNodeUrls: string[];
+      /** 32-byte hex. Keys the encrypted SQLite that holds the engine's store. */
+      storeKey: string;
+    }
   | {
       type: 'loadProvider';
       networkName: string;
@@ -56,7 +62,9 @@ export type EngineEvent =
   | { event: 'ready'; report: EngineReport }
   | { event: 'log'; level: 'log' | 'error'; message: string }
   | { event: 'merkletreeScan'; chain: Chain; status: string; progress: number }
-  | { event: 'balances'; balances: BalancesEvent };
+  | { event: 'balances'; balances: BalancesEvent }
+  /** The engine cannot go on in this session (its store stopped). Every later command fails. */
+  | { event: 'fatal'; message: string };
 
 export type EngineRequest = EngineCommand & { id: number };
 

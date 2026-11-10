@@ -1,27 +1,40 @@
+/// <reference path="./modules.d.ts" />
 /**
- * The encrypted SQLite database, in a dedicated worker: OPFS sync access handles exist only
- * in workers.
+ * Encrypted SQLite in a dedicated worker: OPFS sync access handles exist only in workers.
  *
  * SQLite3 Multiple Ciphers (ChaCha20) compiled to WebAssembly by PowerSync's wa-sqlite fork,
- * over `AccessHandlePoolVFS`, the same VFS family that expo-sqlite uses on web.
+ * over `AccessHandlePoolVFS`, the same VFS family that expo-sqlite uses on web. Used by the
+ * extension's offscreen document (the SDK's database and the engine's store) and by the mobile
+ * engine WebView (the engine's store). See docs/research/sdk-poc.md.
+ *
+ * The first request must be `init`, with the WebAssembly as a URL or as bytes: a worker made
+ * from a blob URL (the mobile WebView) has no URL to find the file next to.
  */
 import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/mc-wa-sqlite.mjs';
 import * as SQLite from '@journeyapps/wa-sqlite';
 import { AccessHandlePoolVFS } from '@journeyapps/wa-sqlite/src/examples/AccessHandlePoolVFS.js';
 
+export type SqlParam = string | number | null | Uint8Array;
+
 /** `open` answers a connection handle; the other requests name it. */
 export type SqlRequest = { id: number } & (
+  | { op: 'init'; wasm: string | ArrayBuffer }
   | { op: 'open'; name: string; key: string }
   | { op: 'exec'; db: number; sql: string }
-  | { op: 'all'; db: number; sql: string; params?: (string | number | null)[] }
+  | { op: 'all'; db: number; sql: string; params?: SqlParam[] }
   | { op: 'close'; db: number }
 );
 export type SqlResponse = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string };
 
-const ready = (async () => {
-  const module = (await SQLiteESMFactory({ locateFile: (file: string) => new URL(file, self.location.href).href })) as {
-    cwrap(name: string, ret: string, args: string[]): (...a: unknown[]) => number;
-  };
+type Module = { cwrap(name: string, ret: string, args: string[]): (...a: unknown[]) => number };
+
+const start = async (wasm: string | ArrayBuffer) => {
+  // With bytes, `locateFile` is still needed: without it the loader builds the file's URL against
+  // `import.meta.url`, and in a worker made from a blob URL that throws "Invalid URL". With
+  // `wasmBinary` set, the name it returns is never fetched.
+  const module = (await SQLiteESMFactory(
+    typeof wasm === 'string' ? { locateFile: () => wasm } : { wasmBinary: wasm, locateFile: (file: string) => file },
+  )) as Module;
   const sqlite3 = SQLite.Factory(module);
   sqlite3.vfs_register(await AccessHandlePoolVFS.create('ender', module), false);
   // SQLite3 Multiple Ciphers encrypts in a VFS layer of its own. A JS VFS registered by
@@ -31,7 +44,7 @@ const ready = (async () => {
   if (rc !== SQLite.SQLITE_OK) throw new Error(`sqlite3mc_vfs_create failed: ${rc}`);
   // A stock SQLite accepts `PRAGMA hexkey` and ignores it: it would write plaintext and report
   // success. Only the cipher build has sqlite3mc_version(). Asked on a memory database, because
-  // on a wallet database any statement before the key loads the schema without the key.
+  // on a real database any statement before the key loads the schema without the key.
   const probe = await sqlite3.open_v2(':memory:');
   try {
     await sqlite3.exec(probe, 'SELECT sqlite3mc_version()');
@@ -39,21 +52,25 @@ const ready = (async () => {
     await sqlite3.close(probe);
   }
   return sqlite3;
-})();
+};
 
-type Api = Awaited<typeof ready>;
+type Api = Awaited<ReturnType<typeof start>>;
+let ready: Promise<Api> | null = null;
+
 /** Open connections by our own id. SQLite reuses the pointer of a closed connection, so the pointer is no handle. */
 const handles = new Map<number, { name: string; db: number }>();
 let nextHandle = 1;
 
-const all = async (sqlite3: Api, db: number, sql: string, params?: (string | number | null)[]) => {
+const all = async (sqlite3: Api, db: number, sql: string, params?: SqlParam[]) => {
   const out: Record<string, unknown>[] = [];
   for await (const stmt of sqlite3.statements(db, sql)) {
-    if (params?.length) sqlite3.bind_collection(stmt, params);
+    if (params?.length) sqlite3.bind_collection(stmt, params as never);
     const cols = sqlite3.column_names(stmt);
     while ((await sqlite3.step(stmt)) === SQLite.SQLITE_ROW) {
       const row = sqlite3.row(stmt);
-      out.push(Object.fromEntries(cols.map((c, i) => [c, row[i]])));
+      // A BLOB comes back as a view into WebAssembly memory: the next step overwrites it, and
+      // postMessage would copy the whole memory. Keep a copy of just its bytes.
+      out.push(Object.fromEntries(cols.map((c, i) => [c, row[i] instanceof Uint8Array ? (row[i] as Uint8Array).slice() : row[i]])));
     }
   }
   return out;
@@ -93,17 +110,23 @@ self.onmessage = (event: MessageEvent<SqlRequest>) => {
   const req = event.data;
   queue = queue.then(async () => {
     try {
-      const sqlite3 = await ready;
       let result: unknown = null;
-      if (req.op === 'open') result = await open(sqlite3, req.name, req.key);
-      else {
-        const c = handles.get(req.db);
-        if (!c) throw new Error('This database connection is closed.');
-        if (req.op === 'close') {
-          handles.delete(req.db);
-          await sqlite3.close(c.db);
-        } else if (req.op === 'exec') await sqlite3.exec(c.db, req.sql);
-        else result = await all(sqlite3, c.db, req.sql, req.params);
+      if (req.op === 'init') {
+        ready ??= start(req.wasm);
+        await ready;
+      } else {
+        if (!ready) throw new Error('The SQL worker has no init yet.');
+        const sqlite3 = await ready;
+        if (req.op === 'open') result = await open(sqlite3, req.name, req.key);
+        else {
+          const c = handles.get(req.db);
+          if (!c) throw new Error('This database connection is closed.');
+          if (req.op === 'close') {
+            handles.delete(req.db);
+            await sqlite3.close(c.db);
+          } else if (req.op === 'exec') await sqlite3.exec(c.db, req.sql);
+          else result = await all(sqlite3, c.db, req.sql, req.params);
+        }
       }
       reply({ id: req.id, ok: true, result });
     } catch (e) {

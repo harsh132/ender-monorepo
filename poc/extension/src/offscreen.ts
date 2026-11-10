@@ -4,14 +4,23 @@
  */
 import { SEPOLIA, createBalances, type Engine, type EngineEvent } from '@ender/sdk';
 import { createEngineHost } from '@ender/engine';
+import { createWebSqlite } from '@ender/web-sqlite';
 
-import { openSql } from './sql';
+// One encrypted SQLite worker for the SDK's database and the engine's store: the OPFS pool VFS
+// has no locks, so one worker owns the files.
+const openSql = createWebSqlite(
+  new Worker(chrome.runtime.getURL('sql-worker.js'), { type: 'module' }),
+  chrome.runtime.getURL('mc-wa-sqlite.wasm'),
+);
 
 // The engine host runs in this document, so the SDK calls it directly: no JSON, no WebView.
 const listeners = new Set<(e: EngineEvent) => void>();
-const host = createEngineHost((e) => {
-  for (const l of listeners) l(e);
-});
+const host = createEngineHost(
+  (e) => {
+    for (const l of listeners) l(e);
+  },
+  { openSql },
+);
 const engine: Engine = {
   send: <T>(command: Parameters<Engine['send']>[0]) => host.handle(command) as Promise<T>,
   onEvent: (l) => {

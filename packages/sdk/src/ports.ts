@@ -5,7 +5,7 @@ import type { EngineCommand, EngineEvent } from './engine/protocol';
  * platform module.
  */
 
-export type SqlValue = string | number | null;
+export type SqlValue = string | number | null | Uint8Array;
 
 /** An open, keyed SQLite database. */
 export interface Sql {
