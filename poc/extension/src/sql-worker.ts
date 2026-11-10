@@ -9,10 +9,12 @@ import SQLiteESMFactory from '@journeyapps/wa-sqlite/dist/mc-wa-sqlite.mjs';
 import * as SQLite from '@journeyapps/wa-sqlite';
 import { AccessHandlePoolVFS } from '@journeyapps/wa-sqlite/src/examples/AccessHandlePoolVFS.js';
 
-export type SqlRequest = { id: number; name: string } & (
-  | { op: 'open'; key: string }
-  | { op: 'exec'; sql: string }
-  | { op: 'all'; sql: string; params?: (string | number | null)[] }
+/** `open` answers a connection handle; the other requests name it. */
+export type SqlRequest = { id: number } & (
+  | { op: 'open'; name: string; key: string }
+  | { op: 'exec'; db: number; sql: string }
+  | { op: 'all'; db: number; sql: string; params?: (string | number | null)[] }
+  | { op: 'close'; db: number }
 );
 export type SqlResponse = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string };
 
@@ -40,7 +42,9 @@ const ready = (async () => {
 })();
 
 type Api = Awaited<typeof ready>;
-const dbs = new Map<string, number>();
+/** Open connections by our own id. SQLite reuses the pointer of a closed connection, so the pointer is no handle. */
+const handles = new Map<number, { name: string; db: number }>();
+let nextHandle = 1;
 
 const all = async (sqlite3: Api, db: number, sql: string, params?: (string | number | null)[]) => {
   const out: Record<string, unknown>[] = [];
@@ -55,13 +59,14 @@ const all = async (sqlite3: Api, db: number, sql: string, params?: (string | num
   return out;
 };
 
-const open = async (sqlite3: Api, name: string, key: string): Promise<void> => {
+const open = async (sqlite3: Api, name: string, key: string): Promise<number> => {
   // PRAGMA takes no bound parameter, so the key is interpolated. It must be hex.
   if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('A database key must be 32 bytes of hex.');
-  const previous = dbs.get(name);
-  if (previous != null) {
-    dbs.delete(name);
-    await sqlite3.close(previous);
+  // One connection per file: the pool VFS has no locks. A new open closes the older one.
+  for (const [h, c] of handles) {
+    if (c.name !== name) continue;
+    handles.delete(h);
+    await sqlite3.close(c.db);
   }
   const db = await sqlite3.open_v2(`${name}.db`);
   try {
@@ -73,7 +78,9 @@ const open = async (sqlite3: Api, name: string, key: string): Promise<void> => {
     await sqlite3.close(db);
     throw e;
   }
-  dbs.set(name, db);
+  const handle = nextHandle++;
+  handles.set(handle, { name, db });
+  return handle;
 };
 
 /** `self` is a worker scope here; the DOM lib types it as a window. */
@@ -88,12 +95,15 @@ self.onmessage = (event: MessageEvent<SqlRequest>) => {
     try {
       const sqlite3 = await ready;
       let result: unknown = null;
-      if (req.op === 'open') await open(sqlite3, req.name, req.key);
+      if (req.op === 'open') result = await open(sqlite3, req.name, req.key);
       else {
-        const db = dbs.get(req.name);
-        if (db == null) throw new Error(`database ${req.name} is not open`);
-        if (req.op === 'exec') await sqlite3.exec(db, req.sql);
-        else result = await all(sqlite3, db, req.sql, req.params);
+        const c = handles.get(req.db);
+        if (!c) throw new Error('This database connection is closed.');
+        if (req.op === 'close') {
+          handles.delete(req.db);
+          await sqlite3.close(c.db);
+        } else if (req.op === 'exec') await sqlite3.exec(c.db, req.sql);
+        else result = await all(sqlite3, c.db, req.sql, req.params);
       }
       reply({ id: req.id, ok: true, result });
     } catch (e) {

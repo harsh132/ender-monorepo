@@ -25,13 +25,14 @@ const call = <T>(body: Body): Promise<T> =>
   });
 
 export const openSql: OpenSql = async (name, key) => {
-  await call({ op: 'open', name, key });
+  const db = await call<number>({ op: 'open', name, key });
   const sql: Sql = {
-    exec: (text) => call({ op: 'exec', name, sql: text }),
+    exec: (text) => call({ op: 'exec', db, sql: text }),
     run: async (text, params) => {
-      await call({ op: 'all', name, sql: text, params });
+      await call({ op: 'all', db, sql: text, params });
     },
-    all: (text, params) => call({ op: 'all', name, sql: text, params }),
+    all: (text, params) => call({ op: 'all', db, sql: text, params }),
+    close: () => call({ op: 'close', db }),
   };
   return sql;
 };

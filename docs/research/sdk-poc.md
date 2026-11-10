@@ -40,7 +40,7 @@ Run with `poc/extension/scripts/e2e.mjs` in headless Chromium 1223 (Playwright b
 | Wrong phrase | `file is not a database`. The right phrase then opened the file. |
 | Restart, right phrase | Cached balances (5 rows) at 167 ms, the engine's first balances at 2.6 s, ready at 5.8 s |
 | Wallet database on disk | The OPFS pool file has no `SQLite format 3` header, no table name and no phrase |
-| Engine store (`level-js-railgun.db`, IndexedDB, 62,621 records) | No phrase. One record holds the 0zk address as plaintext; it is on disk in a `.ldb` file too. Only the phrase and the address were searched for. |
+| Engine store (`level-js-railgun.db`, IndexedDB, 62,621 records) | No phrase. One record holds the 0zk address as plaintext; it is on disk in a `.ldb` file too. Only the phrase and the address were searched for. The engine source shows more: it writes the wallet's decrypted commitments as plain MessagePack (see the known issues in [summary.md](../summary.md)). |
 
 ### Encrypted SQLite in a browser
 
