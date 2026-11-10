@@ -152,3 +152,75 @@ test('group commit: writes reach the file at the commit, all at once', async () 
   a.close();
   rmSync(dir, { recursive: true, force: true });
 });
+
+/** A file database with a second, read-only connection: it sees only what was committed. */
+const fileStore = async (fail: { commit?: boolean; deletes?: boolean; rollback?: boolean; slowInserts?: boolean }) => {
+  const { mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const file = join(mkdtempSync(join(tmpdir(), 'ender-store-')), 'store.db');
+  const a = new SQLite(file);
+  const sql: Sql = {
+    exec: async (s) => {
+      if (fail.commit && s === 'COMMIT') throw new Error('disk I/O error');
+      if (fail.rollback && s.startsWith('ROLLBACK TO')) throw new Error('rollback failed');
+      a.exec(s);
+    },
+    run: async (s, p = []) => {
+      if (fail.deletes && s.startsWith('DELETE')) throw new Error('disk full');
+      if (fail.slowInserts && s.startsWith('INSERT')) await new Promise((r) => setTimeout(r, 20));
+      a.query(s).run(...(p as never[]));
+    },
+    all: async (s, p = []) => a.query(s).all(...(p as never[])) as never,
+    close: async () => a.close(),
+  };
+  const failures: Error[] = [];
+  const store = new SqlStore(sql, { onFailure: (e) => failures.push(e) });
+  const db = new Database(store);
+  await db.put(['ff', '00'], '00'); // opens the store and creates the table
+  await store.commit();
+  const b = new SQLite(file, { readonly: true });
+  const committed = () => (b.query('SELECT count(*) AS n FROM engine_kv').get() as { n: number }).n;
+  return { store, db, committed, failures };
+};
+
+test('a failed COMMIT stops the store: later calls fail, and nothing more is committed', async () => {
+  const fail = { commit: false };
+  const { store, db, committed, failures } = await fileStore(fail);
+  await db.put(['ff', '01'], '01');
+  fail.commit = true;
+  await expect(store.commit()).rejects.toThrow(/stopped/);
+  fail.commit = false;
+  await expect(db.put(['ff', '02'], '02')).rejects.toThrow();
+  await expect(db.get(['ff', '00'])).rejects.toThrow(/stopped/);
+  await expect(store.commit()).rejects.toThrow(/stopped/);
+  expect(committed()).toBe(1);
+  expect(failures).toHaveLength(1);
+});
+
+test('a failed savepoint rollback stops the store, and the rejected batch never commits', async () => {
+  const fail = { deletes: false, rollback: false };
+  const { store, db, committed } = await fileStore(fail);
+  fail.deletes = true;
+  fail.rollback = true;
+  const key = (n: number) => Database.pathToKey(['ff', h(n)]);
+  await expect(db.batch([{ type: 'put', key: key(9), value: '09' }, { type: 'del', key: key(0) }])).rejects.toThrow();
+  fail.deletes = false;
+  fail.rollback = false;
+  await expect(db.put(['ff', '03'], '03')).rejects.toThrow();
+  await expect(store.commit()).rejects.toThrow(/stopped/);
+  expect(committed()).toBe(1);
+});
+
+test('a read during a large batch sees all of it or none of it', async () => {
+  const { db } = await fileStore({ slowInserts: true });
+  const key = (n: number) => Database.pathToKey(['fg', h(n).padStart(4, '0')]);
+  // 250 puts: two INSERT statements, with time between them.
+  const batch = db.batch(Array.from({ length: 250 }, (_, i) => ({ type: 'put' as const, key: key(i), value: 'aa' })));
+  // Between the two INSERTs: each takes 20 ms.
+  await new Promise((r) => setTimeout(r, 30));
+  const found = (n: number) => db.get(['fg', h(n).padStart(4, '0')]).then(() => true, () => false);
+  const [first, last] = await Promise.all([found(0), found(249)]);
+  await batch;
+  expect(first).toBe(last);
+});

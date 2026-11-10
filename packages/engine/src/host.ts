@@ -104,7 +104,9 @@ export const createEngineHost = (emit: (event: EngineEvent) => void, { openSql }
     await deleteDatabase(PLAINTEXT_STORE);
     const left = (await indexedDB.databases()).map((d) => d.name);
     emit({ event: 'log', level: 'log', message: `engine store: on encrypted SQLite; IndexedDB holds [${left.join(', ')}]` });
-    const store = new SqlStore(await openSql('railgun', storeKey));
+    const store = new SqlStore(await openSql('railgun', storeKey), {
+      onFailure: (err) => emit({ event: 'log', level: 'error', message: describe(err) }),
+    });
     // shouldDebug true: without it the SDK connects no engine logger, and engine errors are lost.
     await startRailgunEngine(walletSource, store, true, artifactStore(), false, false, poiNodeUrls);
     // After the start: these callbacks call getEngine().

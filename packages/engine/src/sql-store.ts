@@ -57,11 +57,10 @@ class SqlIterator extends AbstractIterator<unknown, unknown> {
   private count = 0;
 
   constructor(
-    db: SqlStore,
-    private readonly sql: Sql,
+    private readonly store: SqlStore,
     private readonly o: IteratorOptions,
   ) {
-    super(db);
+    super(store);
   }
 
   private async page(): Promise<void> {
@@ -69,7 +68,7 @@ class SqlIterator extends AbstractIterator<unknown, unknown> {
     const parts = rangeWhere(this.o, params);
     if (this.last) parts.push(this.o.reverse ? 'k < ?' : 'k > ?'), params.push(this.last);
     const want = this.o.limit >= 0 ? Math.min(PAGE, this.o.limit - this.count) : PAGE;
-    this.rows = await this.sql.all(
+    this.rows = await this.store.read(
       `SELECT k${this.o.values ? ', v' : ''} FROM ${TABLE} ${whereClause(parts)} ORDER BY k ${this.o.reverse ? 'DESC' : 'ASC'} LIMIT ${want}`,
       params,
     );
@@ -122,29 +121,59 @@ class SqlIterator extends AbstractIterator<unknown, unknown> {
 const COMMIT_MS = 1000;
 
 export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
-  // Writes go one at a time: a batch is several messages to the worker, and another write in
-  // between would join its savepoint.
-  private writes: Promise<unknown> = Promise.resolve();
+  // Every statement goes through one queue, reads too. A batch is several messages to the worker:
+  // another write in between would join its savepoint, and a read in between would see half of
+  // it (one connection, so a savepoint hides nothing from reads).
+  private tail: Promise<unknown> = Promise.resolve();
   private inTransaction = false;
   private commitTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Set when a COMMIT or a rollback fails: the open transaction is then in an unknown state. */
+  private failure: Error | null = null;
 
-  constructor(private readonly sql: Sql) {
+  constructor(
+    private readonly sql: Sql,
+    private readonly options: { onFailure?: (err: Error) => void } = {},
+  ) {
     // abstract-leveldown 7 takes a manifest; @types/abstract-leveldown still types the old location string.
     super({ bufferKeys: true, snapshots: false, permanence: true, clear: true, status: true } as unknown as string);
   }
 
-  private queue<T>(body: () => Promise<T>): Promise<T> {
-    const run = this.writes.then(body);
-    this.writes = run.catch(() => {});
+  private serial<T>(body: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(() => {
+      if (this.failure) throw this.failure;
+      return body();
+    });
+    this.tail = run.catch(() => {});
     return run;
+  }
+
+  /**
+   * Stops the store. Nothing of the open transaction may reach the file, and nothing later may
+   * join it, so every later call fails with this error. The file keeps its last commit; the next
+   * session opens it from there, and the engine scans again from its last committed position.
+   */
+  private stop(cause: unknown): Error {
+    if (this.commitTimer) clearTimeout(this.commitTimer);
+    this.commitTimer = null;
+    if (!this.failure) {
+      this.failure = new Error('The engine store failed, and it is stopped for this session.', { cause });
+      this.options.onFailure?.(this.failure);
+    }
+    return this.failure;
+  }
+
+  /** A read, in order with the writes. */
+  read<T>(sql: string, params: SqlValue[]): Promise<T[]> {
+    return this.serial(() => this.sql.all<T>(sql, params));
   }
 
   /** Runs a write inside the open transaction, and opens one if there is none. */
   private write(body: () => Promise<void>, callback: Callback): void {
-    this.queue(async () => {
+    this.serial(async () => {
       if (!this.inTransaction) {
         await this.sql.exec('BEGIN');
         this.inTransaction = true;
+        // A failed commit stops the store, and the next call reports it.
         this.commitTimer = setTimeout(() => void this.commit().catch(() => {}), COMMIT_MS);
       }
       await body();
@@ -153,12 +182,16 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
 
   /** Commits the open transaction, if any. Reads see its writes before that: one connection. */
   commit(): Promise<void> {
-    return this.queue(async () => {
+    return this.serial(async () => {
       if (this.commitTimer) clearTimeout(this.commitTimer);
       this.commitTimer = null;
       if (!this.inTransaction) return;
+      try {
+        await this.sql.exec('COMMIT');
+      } catch (e) {
+        throw this.stop(e);
+      }
       this.inTransaction = false;
-      await this.sql.exec('COMMIT');
     });
   }
 
@@ -183,7 +216,7 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
   }
 
   _get(key: unknown, options: { asBuffer: boolean }, callback: Callback<unknown>): void {
-    this.sql.all<{ v: Uint8Array }>(`SELECT v FROM ${TABLE} WHERE k = ?`, [toBytes(key)]).then(
+    this.read<{ v: Uint8Array }>(`SELECT v FROM ${TABLE} WHERE k = ?`, [toBytes(key)]).then(
       ([row]) => (row ? callback(null, fromBytes(row.v, options.asBuffer)) : callback(new Error('NotFound'))),
       (err: Error) => callback(err),
     );
@@ -222,7 +255,12 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
         }
         await this.sql.exec('RELEASE batch');
       } catch (e) {
-        await this.sql.exec('ROLLBACK TO batch; RELEASE batch').catch(() => {});
+        try {
+          await this.sql.exec('ROLLBACK TO batch; RELEASE batch');
+        } catch (rollbackError) {
+          // Part of the batch may still be in the open transaction: it must never commit.
+          throw this.stop(rollbackError);
+        }
         throw e;
       }
     }, callback);
@@ -237,18 +275,18 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
   }
 
   _iterator(options: IteratorOptions): SqlIterator {
-    return new SqlIterator(this, this.sql, options);
+    return new SqlIterator(this, options);
   }
 
   /** The number of keys in an inclusive range, in one query. */
   async count(gte: string, lte: string): Promise<number> {
-    const [row] = await this.sql.all<{ n: number }>(`SELECT count(*) AS n FROM ${TABLE} WHERE k >= ? AND k <= ?`, [toBytes(gte), toBytes(lte)]);
+    const [row] = await this.read<{ n: number }>(`SELECT count(*) AS n FROM ${TABLE} WHERE k >= ? AND k <= ?`, [toBytes(gte), toBytes(lte)]);
     return Number(row?.n ?? 0);
   }
 
   /** The keys in an inclusive range, in order, in one query. */
   async keys(gte: string, lte: string): Promise<string[]> {
-    const rows = await this.sql.all<{ k: Uint8Array }>(`SELECT k FROM ${TABLE} WHERE k >= ? AND k <= ? ORDER BY k`, [toBytes(gte), toBytes(lte)]);
+    const rows = await this.read<{ k: Uint8Array }>(`SELECT k FROM ${TABLE} WHERE k >= ? AND k <= ? ORDER BY k`, [toBytes(gte), toBytes(lte)]);
     return rows.map((r) => decoder.decode(r.k));
   }
 }
