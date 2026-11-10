@@ -104,7 +104,11 @@ mkdirSync(profile, { recursive: true });
   result.firstOpen = { seconds: (Date.now() - t0) / 1000, ...(await snapshot(page)) };
   console.log(at(), 'first open:', result.firstOpen);
   if (!/ready/.test(result.firstOpen.phase ?? '')) throw new Error(`first open did not reach ready: ${result.firstOpen.error}`);
-  if (wallet.zk) result.addressMatchesWalletFile = result.firstOpen.address === wallet.zk;
+  if (wallet.zk) check(result.firstOpen.address === wallet.zk, `the 0zk address is not the wallet file's: ${result.firstOpen.address}`);
+  check(result.firstOpen.balances.length > 0, 'the first open shows no balances');
+  // WebAssembly Poseidon is about 0.1 to 0.2 ms; the JS fallback is about 6.
+  const msPerHash = Number(/Poseidon: ([\d.]+) ms/.exec(result.firstOpen.runtime ?? '')?.[1]);
+  check(msPerHash > 0 && msPerHash < 1, `Poseidon is not WebAssembly speed: ${result.firstOpen.runtime}`);
 
   // The UI page closes; the core keeps its state.
   await page.close();
@@ -112,6 +116,11 @@ mkdirSync(profile, { recursive: true });
   page = await ui(browser, id);
   await waitPhase(page, 'Phase: ready', 5000);
   result.reopenedUi = { ms: Date.now() - reopened, ...(await snapshot(page)) };
+  check(
+    result.reopenedUi.address === result.firstOpen.address &&
+      JSON.stringify(result.reopenedUi.balances) === JSON.stringify(result.firstOpen.balances),
+    'the reopened UI page does not show the same wallet and balances',
+  );
 
   // What the engine's own store holds, read through IndexedDB.
   const markers = { phrase, address: result.firstOpen.address ?? '' };
@@ -232,6 +241,16 @@ mkdirSync(profile, { recursive: true });
     check(wrong.last.startsWith('[poc] error') && /not a database/.test(wrong.error ?? ''), `a wrong phrase did not fail as expected: ${wrong.error}`);
   }
 
+  // The page itself must show the cached balances, not only the core's log: the port could drop
+  // that state. A watcher records it as it renders.
+  await page.evaluate(() => {
+    window.__sawCache = false;
+    const look = () => {
+      const source = document.querySelector('#source')?.textContent ?? '';
+      if (/database/.test(source) && document.querySelectorAll('.balance').length > 0) window.__sawCache = true;
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
   const right = await attempt(phrase);
   const log = right.lines.map((l) => l.text);
   result.restart = {
@@ -240,12 +259,15 @@ mkdirSync(profile, { recursive: true });
     phase: right.phase,
     error: right.error,
     balances: right.balances,
+    uiShowedCache: await page.evaluate(() => window.__sawCache),
   };
   check(right.last.startsWith('[poc] ready'), `the right phrase did not reopen the wallet: ${right.error}`);
-  // The cache must show before the engine reports.
+  // The cache must show first, and the engine must then report: a refresh that never reports
+  // would leave stale balances on the screen.
   const cached = log.findIndex((t) => /source=database rows=[1-9]/.test(t));
   const engine = log.findIndex((t) => /source=engine/.test(t));
-  check(cached !== -1 && (engine === -1 || cached < engine), 'cached balances did not show before the engine balances');
+  check(cached !== -1 && engine !== -1 && cached < engine, 'the cached balances did not show before the engine balances');
+  check(result.restart.uiShowedCache, 'the UI page never showed the cached balances');
   await browser.close();
 }
 
