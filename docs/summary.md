@@ -22,14 +22,14 @@ The SDK starts from the core of the Ender mobile app (`harsh132/ender-wallet`): 
 Steps:
 
 1. A proof of concept with one service, `balances`, in two hosts: Hermes on Android (`poc/mobile`), then a Chrome extension (`poc/extension`). Done.
-2. The SDK, from Ender's core, one PR for each part: the database (done), the vault, accounts and networks, public balances and send, the private flows (make private, make public, private send, swap), then Canon's parts (the sponsor, Nox, a public address for each dapp, the ETA). The `poc/` apps stay plain test hosts.
+2. The SDK, from Ender's core, one PR for each part: the database (done), the vault (password done; biometrics on mobile and a passkey in the extension next), accounts and networks, public balances and send, the private flows (make private, make public, private send, swap), then Canon's parts (the sponsor, Nox, a public address for each dapp, the ETA). The `poc/` apps stay plain test hosts.
 3. The UI: a new design for both apps (`apps/mobile`, `apps/extension`). It starts when the SDK is far enough along. Ender's and Canon's screens are not moved.
 
 ## State today
 
 | Part | State |
 |---|---|
-| `packages/sdk` | The `balances` service, the engine protocol and channel, the ports, key derivation, and the database layer: Ender's wallet and app schemas with their migrations, and the settings repository |
+| `packages/sdk` | The `balances` service, the engine protocol and channel, the ports, key derivation, the database layer (Ender's wallet and app schemas with their migrations, and the settings repository), and the vault (Ender's keystore with a password) |
 | `packages/engine` | The engine host for the commands that `balances` uses, its WebView entry, and the engine's store on encrypted SQLite (`sql-store.ts`) |
 | `packages/web-sqlite` | Encrypted SQLite (SQLite3 Multiple Ciphers over OPFS) in a worker, and its client for the `Sql` port. Used by the extension's offscreen document and by the mobile engine WebView. |
 | `packages/react` | `useStore` and `useBalances` |

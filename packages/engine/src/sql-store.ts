@@ -204,9 +204,11 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
   }
 
   _open(_options: unknown, callback: Callback): void {
-    // A 32 MB page cache: the tree's upper pages change in every batch.
+    // A 32 MB page cache: the tree's upper pages change in every batch. Temporary files in memory:
+    // the cipher does not encrypt them, and each batch's savepoint journal is one (see
+    // packages/sdk/src/db/open.ts).
     this.sql
-      .exec(`PRAGMA cache_size = -32768; CREATE TABLE IF NOT EXISTS ${TABLE} (k BLOB PRIMARY KEY NOT NULL, v BLOB NOT NULL) WITHOUT ROWID`)
+      .exec(`PRAGMA cache_size = -32768; PRAGMA temp_store = MEMORY; CREATE TABLE IF NOT EXISTS ${TABLE} (k BLOB PRIMARY KEY NOT NULL, v BLOB NOT NULL) WITHOUT ROWID`)
       .then(() => callback(), (err: Error) => callback(err));
   }
 

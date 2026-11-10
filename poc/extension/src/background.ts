@@ -7,8 +7,8 @@ const ensureCore = async (): Promise<void> => {
   creating ??= chrome.offscreen
     .createDocument({
       url: 'offscreen.html',
-      reasons: [chrome.offscreen.Reason.WORKERS],
-      justification: 'Hosts the wallet SDK, the RAILGUN engine and the encrypted database worker.',
+      reasons: [chrome.offscreen.Reason.WORKERS, chrome.offscreen.Reason.LOCAL_STORAGE],
+      justification: 'Hosts the wallet SDK, the RAILGUN engine, the encrypted database worker and the vault keystore.',
     })
     .finally(() => (creating = null));
   await creating;
