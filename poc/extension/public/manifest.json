@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Ender POC",
+  "version": "0.0.0",
+  "description": "Proof of concept: the Ender SDK in an offscreen document, with an encrypted SQLite database.",
+  "minimum_chrome_version": "120",
+  "action": { "default_title": "Ender POC" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["offscreen", "sidePanel"],
+  "host_permissions": ["https://rpc.ankr.com/*", "https://rail-squid.squids.live/*", "https://ppoi.fdi.network/*"],
+  "side_panel": { "default_path": "sidepanel.html" },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

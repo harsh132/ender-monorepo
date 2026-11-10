@@ -1,0 +1,325 @@
+// End-to-end check of the extension proof of concept, in Chromium.
+//   CHROME=<chromium binary> PHRASE_FILE=<json with "phrase"> bun scripts/e2e.mjs
+//
+// Run A, new profile: open the wallet, wait for the scan, close and reopen the UI page, read
+// what the engine's IndexedDB holds, then scan the profile on disk for plaintext.
+// Run B, same profile: a wrong phrase must fail; the right one must show the cached balances
+// before the engine scans.
+import { readFileSync, readdirSync, rmSync, statSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+import { Wallet } from 'ethers';
+
+const app = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dist = join(app, 'dist');
+const profile = join(app, '.cache', 'profile');
+const wallet = JSON.parse(readFileSync(process.env.PHRASE_FILE ?? '', 'utf8'));
+const phrase = wallet.phrase;
+if (!phrase || !process.env.CHROME) throw new Error('Set CHROME and PHRASE_FILE.');
+const SCAN_TIMEOUT = 25 * 60_000;
+const t0 = Date.now();
+// A failed step must not leave Chromium running.
+const browsers = new Set();
+const bail = async (e) => {
+  console.error(`${at()} failed:`, e?.message ?? e);
+  for (const b of browsers) await b.close().catch(() => {});
+  process.exit(1);
+};
+process.on('uncaughtException', bail);
+process.on('unhandledRejection', bail);
+const at = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
+const result = {};
+const failures = [];
+const check = (ok, message) => {
+  if (!ok) failures.push(message);
+};
+
+const launch = async () => {
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME,
+    headless: true,
+    userDataDir: profile,
+    protocolTimeout: 900_000,
+    args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--no-first-run'],
+  });
+  browsers.add(browser);
+  browser.on('disconnected', () => browsers.delete(browser));
+  const sw = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20000 });
+  const id = new URL(sw.url()).host;
+  const core = await (await browser.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20000 })).asPage();
+  const coreLog = [];
+  core.on('console', (m) => {
+    const text = m.text();
+    coreLog.push({ at: Date.now(), text });
+    if (text.startsWith('[poc]') || m.type() === 'error') console.log(`${at()} [core:${m.type()}]`, text.slice(0, 300));
+  });
+  core.on('pageerror', (e) => console.log(`${at()} [core:pageerror]`, String(e).slice(0, 300)));
+  return { browser, id, core, coreLog };
+};
+
+const ui = async (browser, id) => {
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => console.log(`${at()} [ui:pageerror]`, String(e).slice(0, 300)));
+  await page.goto(`chrome-extension://${id}/sidepanel.html`);
+  await page.waitForSelector('#phase', { timeout: 20000 });
+  return page;
+};
+
+const text = (page, sel) => page.$eval(sel, (el) => el.textContent ?? '').catch(() => null);
+const snapshot = async (page) => ({
+  phase: await text(page, '#phase'),
+  runtime: await text(page, '#runtime'),
+  address: await text(page, '#address'),
+  source: await text(page, '#source'),
+  error: await text(page, '#error'),
+  balances: await page.$$eval('.balance', (els) => els.map((e) => e.textContent)),
+});
+
+/**
+ * The core is `ready` with the engine's balances, and the page renders exactly that state: the
+ * same wallet, phase, source and balance rows. Matching states are not enough: a late failed
+ * write would put both in `error`. A state reaches the page over the port a few ms late, and a
+ * balance event can still come after `ready`, so the page gets up to 2 s to match.
+ */
+const matchesCore = async (page, core, label) => {
+  let want;
+  let got;
+  for (let i = 0; i < 20; i++) {
+    want = await core.evaluate(() => {
+      const s = globalThis.__pocState();
+      return { address: s.railgunAddress, phase: s.phase, source: s.source, rows: s.balances.map((b) => `${b.symbol} ${b.amount} · ${b.bucket}`) };
+    });
+    got = await snapshot(page);
+    const same =
+      got.address === want.address &&
+      got.phase === `Phase: ${want.phase}` &&
+      got.source === `Source: ${want.source}` &&
+      JSON.stringify(got.balances) === JSON.stringify(want.rows);
+    if (same && want.phase === 'ready' && want.source === 'engine' && want.rows.length > 0) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  check(false, `${label}: the page does not render the core's state (page ${JSON.stringify(got)}, core ${JSON.stringify(want)})`);
+};
+
+const openWith = async (page, words) => {
+  await page.waitForSelector('#phrase');
+  await page.$eval('#phrase', (el) => (el.value = ''));
+  await page.type('#phrase', words);
+  await page.click('#open');
+};
+
+const waitPhase = async (page, re, timeout) => {
+  const done = page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#phase')?.textContent ?? ''), { timeout, polling: 500 }, re);
+  const tick = setInterval(async () => console.log(at(), (await text(page, '#phase')) ?? ''), 30_000);
+  try {
+    await done;
+  } finally {
+    clearInterval(tick);
+  }
+};
+
+// --- Run A ---------------------------------------------------------------------------------
+rmSync(profile, { recursive: true, force: true });
+mkdirSync(profile, { recursive: true });
+{
+  const { browser, id, core } = await launch();
+  let page = await ui(browser, id);
+  await openWith(page, phrase);
+  await waitPhase(page, 'Phase: (ready|error)', SCAN_TIMEOUT);
+  result.firstOpen = { seconds: (Date.now() - t0) / 1000, ...(await snapshot(page)) };
+  console.log(at(), 'first open:', result.firstOpen);
+  if (!/ready/.test(result.firstOpen.phase ?? '')) throw new Error(`first open did not reach ready: ${result.firstOpen.error}`);
+  if (wallet.zk) check(result.firstOpen.address === wallet.zk, `the 0zk address is not the wallet file's: ${result.firstOpen.address}`);
+  check(result.firstOpen.balances.length > 0, 'the first open shows no balances');
+  await matchesCore(page, core, 'first open');
+  // WebAssembly Poseidon is about 0.1 to 0.2 ms; the JS fallback is about 6.
+  const msPerHash = Number(/Poseidon: ([\d.]+) ms/.exec(result.firstOpen.runtime ?? '')?.[1]);
+  check(msPerHash > 0 && msPerHash < 1, `Poseidon is not WebAssembly speed: ${result.firstOpen.runtime}`);
+
+  // The UI page closes; the core keeps its state.
+  await page.close();
+  const reopened = Date.now();
+  page = await ui(browser, id);
+  await waitPhase(page, 'Phase: ready', 5000);
+  result.reopenedUi = { ms: Date.now() - reopened, ...(await snapshot(page)) };
+  check(
+    result.reopenedUi.address === result.firstOpen.address &&
+      JSON.stringify(result.reopenedUi.balances) === JSON.stringify(result.firstOpen.balances),
+    'the reopened UI page does not show the same wallet and balances',
+  );
+  await matchesCore(page, core, 'reopened page');
+
+  // What the engine's own store holds, read through IndexedDB.
+  const markers = { phrase, address: result.firstOpen.address ?? '' };
+  result.engineStore = await core.evaluate(async (markers) => {
+    const out = {};
+    const asText = (v) => {
+      if (v == null) return '';
+      if (typeof v === 'string') return v;
+      if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) {
+        const bytes = new Uint8Array(v instanceof ArrayBuffer ? v : v.buffer);
+        return new TextDecoder('latin1').decode(bytes);
+      }
+      try {
+        return JSON.stringify(v);
+      } catch {
+        return String(v);
+      }
+    };
+    for (const { name } of await indexedDB.databases()) {
+      const db = await new Promise((res, rej) => {
+        const r = indexedDB.open(name);
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+      const hits = Object.fromEntries(Object.keys(markers).map((k) => [k, 0]));
+      let records = 0;
+      for (const store of db.objectStoreNames) {
+        const [keys, values] = await Promise.all(
+          ['getAllKeys', 'getAll'].map(
+            (fn) =>
+              new Promise((res, rej) => {
+                const r = db.transaction(store).objectStore(store)[fn]();
+                r.onsuccess = () => res(r.result);
+                r.onerror = () => rej(r.error);
+              }),
+          ),
+        );
+        records += values.length;
+        const blob = keys.map(asText).join('\n') + values.map(asText).join('\n');
+        for (const [k, m] of Object.entries(markers)) if (m && blob.includes(m)) hits[k] += 1;
+      }
+      db.close();
+      out[name] = { records, hits };
+    }
+    return out;
+  }, markers);
+  check(Object.values(result.engineStore).every((d) => d.hits.phrase === 0), 'the phrase is in the engine store');
+  await browser.close();
+}
+
+// The profile on disk: is any plaintext there?
+{
+  const files = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (statSync(p).size > 0) files.push(p);
+    }
+  };
+  walk(profile);
+  const needles = {
+    sqliteHeader: Buffer.from('SQLite format 3\0'),
+    tableName: Buffer.from('private_balances'),
+    address: Buffer.from(result.firstOpen.address ?? 'none'),
+    phrase: Buffer.from(phrase),
+  };
+  const found = Object.fromEntries(Object.keys(needles).map((k) => [k, []]));
+  const opfsWallet = [];
+  for (const f of files) {
+    const buf = readFileSync(f);
+    for (const [k, n] of Object.entries(needles)) if (buf.includes(n)) found[k].push(f.slice(profile.length));
+    // AccessHandlePoolVFS keeps the SQLite path in a 4096-byte header; the data follows it.
+    const header = buf.subarray(0, 512);
+    const path = header.subarray(0, Math.max(0, header.indexOf(0))).toString();
+    if (path.startsWith('/wallet.db')) {
+      const data = buf.subarray(4096);
+      opfsWallet.push({
+        file: f.slice(profile.length),
+        path,
+        dataBytes: data.length,
+        plaintext: Object.keys(needles).filter((k) => data.includes(needles[k])),
+      });
+    }
+  }
+  result.disk = { files: files.length, opfsWallet, plaintextFound: found };
+  // The database (and a journal, if one is left) must hold data, and none of it in the clear.
+  check(opfsWallet.some((w) => w.path === '/wallet.db' && w.dataBytes > 0), 'no wallet database with data in the OPFS pool');
+  for (const w of opfsWallet) check(w.plaintext.length === 0, `${w.path} holds plaintext: ${w.plaintext.join(', ')}`);
+  check(found.phrase.length === 0, `the phrase is on disk: ${found.phrase.join(', ')}`);
+  check(found.tableName.length === 0, `a table name is on disk: ${found.tableName.join(', ')}`);
+  // Known issue (docs/summary.md): the engine's IndexedDB holds the address. Nothing else may.
+  const strayAddress = found.address.filter((f) => !/IndexedDB/.test(f));
+  check(strayAddress.length === 0, `the 0zk address is on disk outside IndexedDB: ${strayAddress.join(', ')}`);
+}
+
+// --- Run B ---------------------------------------------------------------------------------
+{
+  const { browser, id, core, coreLog } = await launch();
+  const page = await ui(browser, id);
+  // Each open attempt is followed in the core's log, so a stale phase on the page cannot end it.
+  const attempt = async (words) => {
+    const from = coreLog.length;
+    const started = Date.now();
+    await openWith(page, words);
+    const ended = () => coreLog.slice(from).find((l) => /^\[poc\] (ready|error) /.test(l.text));
+    for (let waited = 0; !ended(); waited += 500) {
+      if (waited > SCAN_TIMEOUT) throw new Error('an open attempt did not end');
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    const lines = coreLog.slice(from).filter((l) => l.text.startsWith('[poc]'));
+    return { started, lines, last: ended().text, ...(await snapshot(page)) };
+  };
+
+  if (process.env.WRONG_FIRST !== '0') {
+    const wrong = await attempt(Wallet.createRandom().mnemonic.phrase);
+    result.wrongPhrase = { last: wrong.last, error: wrong.error };
+    check(wrong.last.startsWith('[poc] error') && /not a database/.test(wrong.error ?? ''), `a wrong phrase did not fail as expected: ${wrong.error}`);
+  }
+
+  // What the page itself renders, not only the core's log: the port or React could delay or
+  // drop a state. A watcher in the page records each distinct state with the time it rendered.
+  await page.evaluate(() => {
+    window.__seen = [];
+    const look = () => {
+      const source = /Source: (\w+)/.exec(document.querySelector('#source')?.textContent ?? '')?.[1] ?? '';
+      const phase = /Phase: (\w+)/.exec(document.querySelector('#phase')?.textContent ?? '')?.[1] ?? '';
+      const rows = document.querySelectorAll('.balance').length;
+      const last = window.__seen.at(-1);
+      if (!last || last.source !== source || last.phase !== phase || last.rows !== rows) window.__seen.push({ at: Date.now(), source, phase, rows });
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  const right = await attempt(phrase);
+  const log = right.lines.map((l) => l.text);
+  check(right.last.startsWith('[poc] ready'), `the right phrase did not reopen the wallet: ${right.error}`);
+  // The core: the cache first, then an engine report. A refresh that never reports would leave
+  // stale balances on the screen.
+  const cached = log.findIndex((t) => /source=database rows=[1-9]/.test(t));
+  const engine = log.findIndex((t) => /source=engine/.test(t));
+  check(cached !== -1 && engine !== -1 && cached < engine, 'the core did not give the cached balances before the engine balances');
+  // The page: it must reach the engine's state too, not stay on the cache.
+  const reachedEngine = await page
+    .waitForFunction(() => /ready/.test(document.querySelector('#phase')?.textContent ?? '') && /engine/.test(document.querySelector('#source')?.textContent ?? ''), { timeout: 10_000, polling: 100 })
+    .then(() => true, () => false);
+  const seen = await page.evaluate(() => window.__seen);
+  const pageCache = seen.find((s) => s.source === 'database' && s.rows > 0);
+  const pageEngine = seen.find((s) => s.source === 'engine');
+  // The core stamps `at=` when its state changes; the page stamps its renders. Both read the same
+  // system clock: the offscreen document and the page are on one machine.
+  const engineReported = Number(/ at=(\d+)/.exec(right.lines.find((l) => /source=engine/.test(l.text))?.text ?? '')?.[1] ?? 0);
+  check(engineReported > 0, 'the core gave no time for its first engine report');
+  result.restart = {
+    seconds: (Date.now() - right.started) / 1000,
+    pocLog: right.lines.map((l) => `${l.at - right.started}ms ${l.text}`),
+    page: seen.map((s) => `${s.at - right.started}ms ${s.phase} source=${s.source} rows=${s.rows}`),
+    phase: right.phase,
+    error: right.error,
+    balances: right.balances,
+  };
+  check(reachedEngine, 'the page did not reach ready with the engine balances');
+  await matchesCore(page, core, 'restart');
+  check(!!pageCache, 'the page never rendered the cached balances');
+  check(!!pageCache && !!pageEngine && pageCache.at < pageEngine.at, 'the page did not render the cache before the engine balances');
+  check(!!pageCache && pageCache.at < engineReported, 'the page rendered the cache only after the engine had reported');
+  await browser.close();
+}
+
+console.log(JSON.stringify(result, null, 2));
+if (failures.length) {
+  console.error(`FAILED:\n- ${failures.join('\n- ')}`);
+  process.exit(1);
+}
+console.log('all checks passed');

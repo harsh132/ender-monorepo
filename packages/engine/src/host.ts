@@ -1,3 +1,4 @@
+/// <reference path="./modules.d.ts" />
 /**
  * The RAILGUN engine host: it runs the RAILGUN wallet SDK and answers the SDK's engine
  * commands (`@ender/sdk/protocol`).

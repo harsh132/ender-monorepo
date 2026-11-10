@@ -1,6 +1,6 @@
 # SDK proof of concept (2026-11-10)
 
-The SDK service `balances` ran in Hermes on Android (`poc/mobile`), with the engine in a WebView. The test wallet is the Sepolia wallet from Canon's e2e profile.
+One SDK service, `balances`, ran unchanged in two hosts: Hermes on Android (`poc/mobile`), with the engine in a WebView, and a Chrome extension's offscreen document (`poc/extension`), with the engine in the same document. The test wallet is the Sepolia wallet from Canon's e2e profile. Both hosts showed the same 0zk address and the same balances.
 
 ## Mobile
 
@@ -27,3 +27,28 @@ The same checks with `assembleRelease` (signed with the debug key), Metro stoppe
 | Restart, wrong phrase | `file is not a database` |
 | Then the right phrase | Cached balances (4 rows) at 22 ms, the engine's first balances at 3.2 s, ready at 9.1 s |
 | Database file | Not read: `run-as` needs a debuggable app. The native SQLCipher code is the same as in the debug build. |
+
+## Extension
+
+Run with `poc/extension/scripts/e2e.mjs` in headless Chromium 1223 (Playwright build). Each row below is an assertion: the script exits 1 when one fails. A negative control (the same build without `PRAGMA hexkey`) failed it as it should, with the SQLite header, the table name and the address found in `/wallet.db` and its journal.
+
+| Check | Result |
+|---|---|
+| Engine WebAssembly | Poseidon 0.09 ms/hash |
+| First open, new profile | Ready in 39 s, including the quick sync of Sepolia. The 0zk address matches the wallet file. |
+| UI page closed and opened again | The new page had the full state in 62 ms. The core kept it. |
+| The page renders the core's state | At the first open, after the reopen, and at the end of the restart, the core is `ready` with the engine's balances, and the page's address, phase, source and balance rows equal the core's own state (read from the offscreen document) |
+| Wrong phrase | `file is not a database`. The right phrase then opened the file. |
+| Restart, right phrase | Cached balances (5 rows) at 167 ms, the engine's first balances at 2.6 s, ready at 5.8 s |
+| The page shows the cache | A watcher in the side panel page records each state as it renders. In one run: cached balances at 116 ms, engine balances at 3.1 s, then `ready` with the engine's balances. The page followed the core's log within 1 to 4 ms. The run asserts that order, and that the cache rendered before the core's first engine report, which the core stamps when its state changes. |
+| Wallet database on disk | The OPFS pool file has no `SQLite format 3` header, no table name and no phrase |
+| Engine store (`level-js-railgun.db`, IndexedDB, 62,621 records) | No phrase. One record holds the 0zk address as plaintext; it is on disk in a `.ldb` file too. Only the phrase and the address were searched for. The engine source shows more: it writes the wallet's decrypted commitments as plain MessagePack (see the known issues in [summary.md](../summary.md)). |
+
+### Encrypted SQLite in a browser
+
+The build is `@journeyapps/wa-sqlite` 2.0.10 (PowerSync's fork), file `dist/mc-wa-sqlite.mjs`: SQLite3 Multiple Ciphers, ChaCha20 by default. The VFS is `AccessHandlePoolVFS` (OPFS sync access handles, in a dedicated worker), the family that expo-sqlite uses on web. Two things were needed:
+
+1. **The cipher VFS layer.** Multiple Ciphers encrypts in a VFS of its own. A JS VFS registered through wa-sqlite has none, so `PRAGMA hexkey` failed with "Encryption is not supported by the VFS". The fix is `sqlite3mc_vfs_create('ender', 1)` after `vfs_register`: it wraps the OPFS VFS as `multipleciphers-ender` and makes it the default.
+2. **The key before any statement.** The first version ran `SELECT sqlite3mc_version()` on the wallet database before the key, to check the build. On a new file this works. On an existing file, preparing any statement loads the schema, which reads page 1 without the key, so every reopen failed with `file is not a database`. The build check now runs on a `:memory:` connection, and the wallet database gets `PRAGMA hexkey` first.
+
+One run left a 16 KB rollback journal in the pool, because `browser.close()` stopped a balance write. A later run did not, and that open recovered nothing; a hot-journal recovery is not yet tested.

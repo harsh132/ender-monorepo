@@ -4,6 +4,9 @@ Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-11-10 | Extension database: `@journeyapps/wa-sqlite` (SQLite3 Multiple Ciphers build) over `AccessHandlePoolVFS`, in a worker, wrapped with `sqlite3mc_vfs_create` | Maintained (release 2026-10-27), MIT, and the VFS family that expo-sqlite uses on web. Not tested: `sqlite-wasm-cipher` (last release 2025-10) and `@evolu/sqlite-wasm`. Without the wrap, the cipher refuses a JS VFS. See [research/sdk-poc.md](research/sdk-poc.md). |
+| 2026-11-10 | The database key is the first statement on a wallet database; the cipher check runs on `:memory:` | Any earlier statement loads the schema without the key, and the file then fails to open. |
+| 2026-11-10 | The extension's core keeps state in the offscreen document; UI pages get it over a port | A UI page can close at any time. The reopened page had the full state in 62 ms. |
 | 2026-11-10 | The engine host is its own package, `packages/engine` | It needs a browser runtime. Mobile bundles it into the WebView document; the extension will run it in the offscreen document. One code path and one esbuild shim table (`build.mjs`) for both. |
 | 2026-11-10 | RAILGUN wallet 11.3.0 and engine 9.9.1 | Canon's versions, the newest, and Canon's build already works with them. Ender used 10.9. |
 | 2026-11-10 | The SDK reaches the engine only through the `Engine` port, and imports no RAILGUN runtime code | Hermes cannot run the engine. The same protocol works over a WebView (as JSON, with bigints tagged) and in the same document (direct calls). |

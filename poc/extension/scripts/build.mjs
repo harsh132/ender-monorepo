@@ -1,0 +1,48 @@
+// Builds the proof-of-concept extension into dist/.
+import { cpSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { engineBuildOptions } from '@ender/engine/build';
+
+const app = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dist = join(app, 'dist');
+
+const env = {};
+const envFile = join(app, '.env');
+if (existsSync(envFile)) {
+  for (const line of readFileSync(envFile, 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m) env[m[1]] = m[2];
+  }
+}
+const rpc = process.env.SEPOLIA_RPC ?? env.SEPOLIA_RPC ?? '';
+if (!rpc) console.warn('SEPOLIA_RPC is not set: the engine cannot scan.');
+
+const engine = engineBuildOptions();
+const web = { bundle: true, platform: 'browser', target: 'es2022', format: 'esm', outdir: dist, minify: true, logLevel: 'warning' };
+
+rmSync(dist, { recursive: true, force: true });
+cpSync(join(app, 'public'), dist, { recursive: true });
+// The cipher build's WebAssembly, found next to the worker through `locateFile`.
+const waSqlite = dirname(fileURLToPath(import.meta.resolve('@journeyapps/wa-sqlite/package.json')));
+cpSync(join(waSqlite, 'dist', 'mc-wa-sqlite.wasm'), join(dist, 'mc-wa-sqlite.wasm'));
+
+await Promise.all([
+  // The core: the SDK and the engine host.
+  build({
+    ...engine,
+    entryPoints: { offscreen: join(app, 'src', 'offscreen.ts') },
+    outdir: dist,
+    define: { ...engine.define, 'process.env.SEPOLIA_RPC': JSON.stringify(rpc) },
+  }),
+  build({ ...web, entryPoints: { 'sql-worker': join(app, 'src', 'sql-worker.ts') } }),
+  build({ ...web, entryPoints: { background: join(app, 'src', 'background.ts') } }),
+  build({
+    ...web,
+    entryPoints: { sidepanel: join(app, 'src', 'sidepanel.tsx') },
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  }),
+]);
+console.log('built dist/');
