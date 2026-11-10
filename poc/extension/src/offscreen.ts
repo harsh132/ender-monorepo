@@ -61,7 +61,7 @@ const secrets: SecretStore = {
   delete: async (key) => localStorage.removeItem(key),
 };
 const vault = createVault({ secrets });
-void vault.load();
+vault.load().catch(() => {});
 
 /** Opens the balances with the vault's phrase after a create or an unlock. */
 const then = (label: string, action: Promise<void>): void => {

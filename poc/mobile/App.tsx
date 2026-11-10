@@ -22,7 +22,7 @@ const balances = createBalances({
 
 // The vault holds the phrase; the password opens it. The balances open with its phrase.
 const vault = createVault({ secrets });
-void vault.load();
+vault.load().catch(() => {});
 
 /** Times a vault action for logcat: native scrypt at N = 2^17 should take about a second. */
 const timed = async (label: string, action: () => Promise<void>): Promise<void> => {
