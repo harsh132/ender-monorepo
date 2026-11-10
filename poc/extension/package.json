@@ -12,9 +12,9 @@
     "@ender/engine": "workspace:*",
     "@ender/react": "workspace:*",
     "@ender/sdk": "workspace:*",
-    "@journeyapps/wa-sqlite": "2.0.10",
     "react": "19.2.3",
-    "react-dom": "19.2.3"
+    "react-dom": "19.2.3",
+    "@ender/web-sqlite": "workspace:*"
   },
   "devDependencies": {
     "@types/chrome": "^0.1.0",

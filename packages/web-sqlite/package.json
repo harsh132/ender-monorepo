@@ -1,0 +1,23 @@
+{
+  "name": "@ender/web-sqlite",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "src/client.ts",
+  "types": "src/client.ts",
+  "exports": {
+    ".": "./src/client.ts",
+    "./worker": "./src/worker.ts",
+    "./build": "./build.mjs"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ender/sdk": "workspace:*",
+    "@journeyapps/wa-sqlite": "2.0.10"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.0"
+  }
+}

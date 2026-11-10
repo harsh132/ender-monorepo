@@ -2,7 +2,7 @@ import { formatUnits } from 'ethers';
 
 import { getMeta, migrate, setMeta, transaction } from './db';
 import type { BalancesEvent, WalletInfo } from './engine/protocol';
-import { engineKey, normaliseMnemonic, walletDbKey } from './keys';
+import { engineKey, engineStoreKey, normaliseMnemonic, walletDbKey } from './keys';
 import type { Network } from './networks';
 import type { Engine, OpenSql, Sql, Store } from './ports';
 
@@ -157,7 +157,7 @@ export const createBalances = ({ openSql, engine, network, rpcUrl, log }: Balanc
         set({ railgunAddress: await getMeta(d, 'railgun_address'), balances: await read(d, known), source: 'database' });
       }
 
-      await engine.send({ type: 'start', walletSource: 'ender', poiNodeUrls: network.poiNodeUrls });
+      await engine.send({ type: 'start', walletSource: 'ender', poiNodeUrls: network.poiNodeUrls, storeKey: engineStoreKey(mnemonic) });
       await engine.send({
         type: 'loadProvider',
         networkName: network.name,

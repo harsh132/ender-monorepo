@@ -14,7 +14,7 @@ Device: Xiaomi 2107113SI, Android 14, arm64. A debug build, with the JavaScript 
 | Wallet database on the device | `files/SQLite/wallet.db`, 20,480 bytes: no `SQLite format 3` header, no `CREATE TABLE`, no table name |
 | Restart, wrong phrase | `file is not a database` |
 | Then the right phrase, on the same screen | Cached balances (4 rows) at 43 ms, the engine's first balances at 3.9 s, ready at 9.7 s. This also exercises the new-connection fix: a cached expo-sqlite connection keeps the key that it got first. |
-| Engine store | Not read on the device. It is the same engine code as in the extension, so the known issue in [summary.md](../summary.md) applies. |
+| Engine store | Not read on the device. Since 2026-11-11 it is on encrypted SQLite: see the last section. |
 
 ### Release build
 
@@ -42,7 +42,7 @@ Run with `poc/extension/scripts/e2e.mjs` in headless Chromium 1223 (Playwright b
 | Restart, right phrase | Cached balances (5 rows) at 167 ms, the engine's first balances at 2.6 s, ready at 5.8 s |
 | The page shows the cache | A watcher in the side panel page records each state as it renders. In one run: cached balances at 116 ms, engine balances at 3.1 s, then `ready` with the engine's balances. The page followed the core's log within 1 to 4 ms. The run asserts that order, and that the cache rendered before the core's first engine report, which the core stamps when its state changes. |
 | Wallet database on disk | The OPFS pool file has no `SQLite format 3` header, no table name and no phrase |
-| Engine store (`level-js-railgun.db`, IndexedDB, 62,621 records) | No phrase. One record holds the 0zk address as plaintext; it is on disk in a `.ldb` file too. Only the phrase and the address were searched for. The engine source shows more: it writes the wallet's decrypted commitments as plain MessagePack (see the known issues in [summary.md](../summary.md)). |
+| Engine store | On 2026-11-10: `level-js-railgun.db` in IndexedDB (62,621 records). No phrase, but one record held the 0zk address as plaintext, also on disk in a `.ldb` file, and the engine source shows that it writes the wallet's decrypted commitments as plain MessagePack. Since 2026-11-11 it is on encrypted SQLite: see the last section. |
 
 ### Encrypted SQLite in a browser
 
@@ -52,3 +52,37 @@ The build is `@journeyapps/wa-sqlite` 2.0.10 (PowerSync's fork), file `dist/mc-w
 2. **The key before any statement.** The first version ran `SELECT sqlite3mc_version()` on the wallet database before the key, to check the build. On a new file this works. On an existing file, preparing any statement loads the schema, which reads page 1 without the key, so every reopen failed with `file is not a database`. The build check now runs on a `:memory:` connection, and the wallet database gets `PRAGMA hexkey` first.
 
 One run left a 16 KB rollback journal in the pool, because `browser.close()` stopped a balance write. A later run did not, and that open recovered nothing; a hot-journal recovery is not yet tested.
+
+## Encrypted engine store (2026-11-11)
+
+The RAILGUN engine's store moved from `level-js` (IndexedDB) to `packages/engine/src/sql-store.ts`: an `abstract-leveldown` back end over the same encrypted SQLite, in one table, `engine_kv`. The engine host opens it as `railgun.db` with a key from the phrase, and deletes the old IndexedDB store first. `bun test` in `packages/engine` drives the store through RAILGUN's own `Database` class.
+
+### Speed
+
+Extension, first open with a new profile (the full Sepolia scan):
+
+| Store | First open | Restart |
+|---|---|---|
+| `level-js` (IndexedDB, plaintext) | 39 to 46 s | 5.5 to 6.6 s |
+| SQL store, one transaction for each engine batch | 96 to 109 s | 6.6 s |
+| SQL store, group commit (at most one commit a second) | **32 s** | **5.1 s** |
+
+What the slow version spent, timed inside the worker over 92 s: INSERT statements 47 s (8,445 calls, about 5.6 ms each), COMMIT 15 s (2,537 calls). Reads and range reads took less than 3 s. Each of the engine's small batches journaled, encrypted and wrote the same tree pages again. With group commit the INSERTs took 2 s in all, and there were 28 commits.
+
+Two other costs were found on the way and fixed: `countNamespace` and `getNamespaceKeys` walked every key of a tree level through the worker (IndexedDB has native `count()` and `getAllKeys()` for them), and the iterator read 500 rows a page. They now take one query each, and a page is 2,000 rows.
+
+Phone (Xiaomi, Android 14, release build), on the data of the earlier build:
+
+| Check | Result |
+|---|---|
+| First open | Cached balances at 69 ms, engine balances at 28 s, ready at 67.5 s. Before: 76 s (debug) and 106 s (release) on IndexedDB. |
+| Migration | The engine log says `IndexedDB holds []`: the old plaintext store is gone. The engine had no wallet in the new store, logged "Key not found", and the SDK created the wallet again, as it does for any lost engine data. |
+| Restart | Cached balances at 74 ms, engine balances at 4.1 s, ready at 8.4 s |
+
+The first run on the phone failed with `Failed to construct 'URL': Invalid URL`. The WebView's SQL worker comes from a blob URL, and the Emscripten loader builds the WebAssembly file's URL against `import.meta.url` unless it has a `locateFile`, even when it gets the bytes. The worker now always passes one.
+
+### What is on disk now (extension)
+
+- `/railgun.db` in the OPFS pool: 100 MB on Sepolia, no plaintext of the searched markers (the 0zk address, the phrase, the SQLite header, the table names).
+- The 0zk address is nowhere in the profile. On 2026-11-10 it was in IndexedDB.
+- A plaintext IndexedDB store planted before the first open is deleted as a database. Its bytes stay in Chrome's IndexedDB LevelDB log (`000003.log`) after the run: Chrome removes them when it compacts, and a page cannot force that. The run reports this; it does not fail on it.

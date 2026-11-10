@@ -1,4 +1,3 @@
-/// <reference path="./modules.d.ts" />
 /**
  * The RAILGUN engine host: it runs the RAILGUN wallet SDK and answers the SDK's engine
  * commands (`@ender/sdk/protocol`).
@@ -22,9 +21,15 @@ import {
 // engine's own Poseidon. The build inlines both .wasm files (see ../build.mjs).
 import initPoseidonWasm, { poseidonHex } from '@railgun-community/poseidon-hash-wasm';
 import initCurve25519Wasm from '@railgun-community/curve25519-scalarmult-wasm';
-import leveljs from 'level-js';
 import localforage from 'localforage';
+import type { OpenSql } from '@ender/sdk';
 import type { BalancesEvent, EngineCommand, EngineEvent } from '@ender/sdk/protocol';
+
+import { Database } from '@railgun-community/engine';
+
+import { SqlStore, installSqlFastPaths } from './sql-store';
+
+installSqlFastPaths(Database as never);
 
 /** Errors that the engine logs in normal operation. */
 const BENIGN = ['Failed to decrypt', 'Could not decrypt', 'Stopping queue of Railgun TXIDs'];
@@ -62,14 +67,33 @@ const artifactStore = (): ArtifactStore => {
 
 export type EngineHost = { handle(command: EngineCommand): Promise<unknown> };
 
-/** `emit` gets every event. The host sends `ready` once its WebAssembly is up. */
-export const createEngineHost = (emit: (event: EngineEvent) => void): EngineHost => {
+/**
+ * The store of earlier builds: `level-js` over IndexedDB, with the wallet's notes in plaintext.
+ * It is deleted at start. `level-js` prefixes the name that it was given (`railgun.db`).
+ */
+const PLAINTEXT_STORE = 'level-js-railgun.db';
+
+const deleteDatabase = (name: string): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error ?? new Error(`could not delete ${name}`));
+    // Another connection holds it: the delete waits for it. Nothing in this document opens it now.
+    request.onblocked = () => reject(new Error(`${name} is open elsewhere`));
+  });
+
+/**
+ * `emit` gets every event. The host sends `ready` once its WebAssembly is up. `openSql` opens the
+ * encrypted SQLite that holds the engine's store (`./sql-store.ts`).
+ */
+export const createEngineHost = (emit: (event: EngineEvent) => void, { openSql }: { openSql: OpenSql }): EngineHost => {
   const ready = Promise.all([initPoseidonWasm(), initCurve25519Wasm()]).then(() =>
     emit({ event: 'ready', report: { msPerHash: timePoseidon(), origin: location.origin, isSecureContext } }),
   );
   let started: Promise<void> | null = null;
+  let startedKey: string | null = null;
 
-  const start = async (walletSource: string, poiNodeUrls: string[]): Promise<void> => {
+  const start = async (walletSource: string, poiNodeUrls: string[], storeKey: string): Promise<void> => {
     setLoggers(
       (message: string) => emit({ event: 'log', level: 'log', message }),
       (err: string | Error) => {
@@ -77,8 +101,12 @@ export const createEngineHost = (emit: (event: EngineEvent) => void): EngineHost
         if (!BENIGN.some((b) => message.includes(b))) emit({ event: 'log', level: 'error', message });
       },
     );
+    await deleteDatabase(PLAINTEXT_STORE);
+    const left = (await indexedDB.databases()).map((d) => d.name);
+    emit({ event: 'log', level: 'log', message: `engine store: on encrypted SQLite; IndexedDB holds [${left.join(', ')}]` });
+    const store = new SqlStore(await openSql('railgun', storeKey));
     // shouldDebug true: without it the SDK connects no engine logger, and engine errors are lost.
-    await startRailgunEngine(walletSource, leveljs('railgun.db'), true, artifactStore(), false, false, poiNodeUrls);
+    await startRailgunEngine(walletSource, store, true, artifactStore(), false, false, poiNodeUrls);
     // After the start: these callbacks call getEngine().
     setOnUTXOMerkletreeScanCallback((e) =>
       emit({ event: 'merkletreeScan', chain: e.chain, status: e.scanStatus, progress: e.progress }),
@@ -90,9 +118,15 @@ export const createEngineHost = (emit: (event: EngineEvent) => void): EngineHost
     await ready;
     switch (command.type) {
       case 'start':
-        // Once per document. A second open (after a lock, or a retry) reuses the engine.
-        started ??= start(command.walletSource, command.poiNodeUrls).catch((e: unknown) => {
+        // Once per document. A second open of the same wallet (after a lock, or a retry) reuses
+        // the engine. The store is keyed for one wallet; another wallet needs a new document.
+        if (started && startedKey !== command.storeKey) {
+          throw new Error('Another wallet is open in this session. Restart the app to open this one.');
+        }
+        startedKey = command.storeKey;
+        started ??= start(command.walletSource, command.poiNodeUrls, command.storeKey).catch((e: unknown) => {
           started = null;
+          startedKey = null;
           throw e;
         });
         await started;

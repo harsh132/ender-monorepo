@@ -125,6 +125,22 @@ mkdirSync(profile, { recursive: true });
 {
   const { browser, id, core } = await launch();
   let page = await ui(browser, id);
+  // An older build kept the engine's store in IndexedDB, in plaintext. Plant one: the first open
+  // must delete it.
+  await core.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const r = indexedDB.open('level-js-railgun.db');
+        r.onupgradeneeded = () => r.result.createObjectStore('level-js-railgun.db');
+        r.onsuccess = () => {
+          const tx = r.result.transaction('level-js-railgun.db', 'readwrite');
+          tx.objectStore('level-js-railgun.db').put('planted plaintext note', 'k');
+          tx.oncomplete = () => (r.result.close(), resolve());
+          tx.onerror = () => reject(tx.error);
+        };
+        r.onerror = () => reject(r.error);
+      }),
+  );
   await openWith(page, phrase);
   await waitPhase(page, 'Phase: (ready|error)', SCAN_TIMEOUT);
   result.firstOpen = { seconds: (Date.now() - t0) / 1000, ...(await snapshot(page)) };
@@ -143,11 +159,9 @@ mkdirSync(profile, { recursive: true });
   page = await ui(browser, id);
   await waitPhase(page, 'Phase: ready', 5000);
   result.reopenedUi = { ms: Date.now() - reopened, ...(await snapshot(page)) };
-  check(
-    result.reopenedUi.address === result.firstOpen.address &&
-      JSON.stringify(result.reopenedUi.balances) === JSON.stringify(result.firstOpen.balances),
-    'the reopened UI page does not show the same wallet and balances',
-  );
+  // The same wallet. Its balance rows can change after `ready` (a late balance event), so the rows
+  // are compared with the core's state below, not with the first page.
+  check(result.reopenedUi.address === result.firstOpen.address, 'the reopened UI page does not show the same wallet');
   await matchesCore(page, core, 'reopened page');
 
   // What the engine's own store holds, read through IndexedDB.
@@ -195,7 +209,8 @@ mkdirSync(profile, { recursive: true });
     }
     return out;
   }, markers);
-  check(Object.values(result.engineStore).every((d) => d.hits.phrase === 0), 'the phrase is in the engine store');
+  check(Object.values(result.engineStore).every((d) => d.hits.phrase === 0 && d.hits.address === 0), 'the phrase or the address is in IndexedDB');
+  check(!('level-js-railgun.db' in result.engineStore), 'the old plaintext engine store in IndexedDB was not deleted');
   await browser.close();
 }
 
@@ -213,20 +228,22 @@ mkdirSync(profile, { recursive: true });
   const needles = {
     sqliteHeader: Buffer.from('SQLite format 3\0'),
     tableName: Buffer.from('private_balances'),
+    engineTable: Buffer.from('engine_kv'),
+    planted: Buffer.from('planted plaintext note'),
     address: Buffer.from(result.firstOpen.address ?? 'none'),
     phrase: Buffer.from(phrase),
   };
   const found = Object.fromEntries(Object.keys(needles).map((k) => [k, []]));
-  const opfsWallet = [];
+  const opfsFiles = [];
   for (const f of files) {
     const buf = readFileSync(f);
     for (const [k, n] of Object.entries(needles)) if (buf.includes(n)) found[k].push(f.slice(profile.length));
     // AccessHandlePoolVFS keeps the SQLite path in a 4096-byte header; the data follows it.
     const header = buf.subarray(0, 512);
     const path = header.subarray(0, Math.max(0, header.indexOf(0))).toString();
-    if (path.startsWith('/wallet.db')) {
+    if (path.startsWith('/wallet.db') || path.startsWith('/railgun.db')) {
       const data = buf.subarray(4096);
-      opfsWallet.push({
+      opfsFiles.push({
         file: f.slice(profile.length),
         path,
         dataBytes: data.length,
@@ -234,15 +251,18 @@ mkdirSync(profile, { recursive: true });
       });
     }
   }
-  result.disk = { files: files.length, opfsWallet, plaintextFound: found };
+  result.disk = { files: files.length, opfsFiles, plaintextFound: found };
   // The database (and a journal, if one is left) must hold data, and none of it in the clear.
-  check(opfsWallet.some((w) => w.path === '/wallet.db' && w.dataBytes > 0), 'no wallet database with data in the OPFS pool');
-  for (const w of opfsWallet) check(w.plaintext.length === 0, `${w.path} holds plaintext: ${w.plaintext.join(', ')}`);
+  check(opfsFiles.some((w) => w.path === '/wallet.db' && w.dataBytes > 0), 'no wallet database with data in the OPFS pool');
+  check(opfsFiles.some((w) => w.path === '/railgun.db' && w.dataBytes > 0), 'no engine store with data in the OPFS pool');
+  for (const w of opfsFiles) check(w.plaintext.length === 0, `${w.path} holds plaintext: ${w.plaintext.join(', ')}`);
   check(found.phrase.length === 0, `the phrase is on disk: ${found.phrase.join(', ')}`);
-  check(found.tableName.length === 0, `a table name is on disk: ${found.tableName.join(', ')}`);
-  // Known issue (docs/summary.md): the engine's IndexedDB holds the address. Nothing else may.
-  const strayAddress = found.address.filter((f) => !/IndexedDB/.test(f));
-  check(strayAddress.length === 0, `the 0zk address is on disk outside IndexedDB: ${strayAddress.join(', ')}`);
+  check(found.tableName.length === 0 && found.engineTable.length === 0, `a table name is on disk: ${[...found.tableName, ...found.engineTable].join(', ')}`);
+  check(found.address.length === 0, `the 0zk address is on disk: ${found.address.join(', ')}`);
+  // Not asserted: deleteDatabase removes the planted store (asserted above), but Chrome keeps
+  // the deleted bytes in its IndexedDB LevelDB files until it compacts them, and a page cannot
+  // force that. Reported so that docs/research/sdk-poc.md can say how long they stay.
+  result.disk.plantedBytesStillOnDisk = found.planted;
 }
 
 // --- Run B ---------------------------------------------------------------------------------

@@ -1,16 +1,30 @@
 // Bundles the engine host (packages/engine) into one HTML document for the WebView, and writes
 // it as a string into src/engine-html.generated.ts. Metro builds for Hermes, not for a
 // browser, so esbuild does this one job.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { engineBuildOptions } from '@ender/engine/build';
+import { wasmPath, workerBuildOptions } from '@ender/web-sqlite/build';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const entry = join(app, '..', '..', 'packages', 'engine', 'src', 'webview-entry.ts');
 
-const result = await build({ ...engineBuildOptions(), entryPoints: [entry], write: false });
+// The encrypted SQLite worker for the engine's store, and its WebAssembly, go inside the
+// document: the WebView loads one string with no files beside it.
+const worker = await build({ ...workerBuildOptions(), write: false });
+const options = engineBuildOptions();
+const result = await build({
+  ...options,
+  entryPoints: [entry],
+  write: false,
+  define: {
+    ...options.define,
+    __SQL_WORKER__: JSON.stringify(worker.outputFiles[0].text),
+    __SQL_WASM_B64__: JSON.stringify(readFileSync(wasmPath()).toString('base64')),
+  },
+});
 const js = result.outputFiles[0].text;
 
 // The engine talks to RPC endpoints, the squid and the POI node, so connect-src allows https.

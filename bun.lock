@@ -13,11 +13,13 @@
       "version": "0.0.0",
       "dependencies": {
         "@ender/sdk": "workspace:*",
+        "@ender/web-sqlite": "workspace:*",
         "@railgun-community/curve25519-scalarmult-wasm": "0.1.5",
         "@railgun-community/engine": "9.9.1",
         "@railgun-community/poseidon-hash-wasm": "1.0.3",
         "@railgun-community/shared-models": "8.2.1",
         "@railgun-community/wallet": "11.3.0",
+        "abstract-leveldown": "7.2.0",
         "buffer": "^6.0.3",
         "crypto-browserify": "^3.12.1",
         "ethers": "6.14.3",
@@ -27,6 +29,7 @@
         "stream-browserify": "^3.0.0",
       },
       "devDependencies": {
+        "@types/abstract-leveldown": "^7.2.5",
         "esbuild": "^0.28.2",
         "typescript": "^6.0.0",
       },
@@ -55,6 +58,17 @@
         "typescript": "^6.0.0",
       },
     },
+    "packages/web-sqlite": {
+      "name": "@ender/web-sqlite",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ender/sdk": "workspace:*",
+        "@journeyapps/wa-sqlite": "2.0.10",
+      },
+      "devDependencies": {
+        "typescript": "^6.0.0",
+      },
+    },
     "poc/extension": {
       "name": "@ender/poc-extension",
       "version": "0.0.0",
@@ -62,7 +76,7 @@
         "@ender/engine": "workspace:*",
         "@ender/react": "workspace:*",
         "@ender/sdk": "workspace:*",
-        "@journeyapps/wa-sqlite": "2.0.10",
+        "@ender/web-sqlite": "workspace:*",
         "react": "19.2.3",
         "react-dom": "19.2.3",
       },
@@ -244,6 +258,8 @@
     "@ender/react": ["@ender/react@workspace:packages/react"],
 
     "@ender/sdk": ["@ender/sdk@workspace:packages/sdk"],
+
+    "@ender/web-sqlite": ["@ender/web-sqlite@workspace:packages/web-sqlite"],
 
     "@envelop/core": ["@envelop/core@3.0.6", "", { "dependencies": { "@envelop/types": "3.0.2", "tslib": "^2.5.0" } }, "sha512-06t1xCPXq6QFN7W1JUEf68aCwYN0OUDNAIoJe7bAqhaoa2vn7NCcuX1VHkJ/OWpmElUgCsRO6RiBbIru1in0Ig=="],
 
@@ -562,6 +578,8 @@
     "@sindresorhus/is": ["@sindresorhus/is@4.6.0", "", {}, "sha512-t09vSN3MdfsyCHoFcTRCH/iUtG7OJ0CsjzB8cjAmKc/va/kIgeDI/TxsigdncE/4be734m0cvIYwNaV4i2XqAw=="],
 
     "@szmarczak/http-timer": ["@szmarczak/http-timer@5.0.1", "", { "dependencies": { "defer-to-connect": "^2.0.1" } }, "sha512-+PmQX0PiAYPMeVYe237LJAYvOMYW1j2rH5YROyS3b4CTVJum34HfRvKvAzozHAQG0TnHNdUfY9nCeUyRAs//cw=="],
+
+    "@types/abstract-leveldown": ["@types/abstract-leveldown@7.2.5", "", {}, "sha512-/2B0nQF4UdupuxeKTJA2+Rj1D+uDemo6P4kMwKCpbfpnzeVaWSELTsAw4Lxn3VJD6APtRrZOCuYo+4nHUQfTfg=="],
 
     "@types/bn.js": ["@types/bn.js@5.2.0", "", { "dependencies": { "@types/node": "*" } }, "sha512-DLbJ1BPqxvQhIGbeu8VbUC1DiAiahHtAYvA0ZEAa4P31F7IaArc8z3C3BRQdWX4mtLQuABG4yzp76ZrS02Ui1Q=="],
 

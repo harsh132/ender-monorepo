@@ -23,13 +23,15 @@
     "buffer": "^6.0.3",
     "crypto-browserify": "^3.12.1",
     "ethers": "6.14.3",
-    "level-js": "^6.1.0",
     "localforage": "^1.10.0",
     "path-browserify": "^1.0.1",
-    "stream-browserify": "^3.0.0"
+    "stream-browserify": "^3.0.0",
+    "abstract-leveldown": "7.2.0",
+    "@ender/web-sqlite": "workspace:*"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
-    "typescript": "^6.0.0"
+    "typescript": "^6.0.0",
+    "@types/abstract-leveldown": "^7.2.5"
   }
 }

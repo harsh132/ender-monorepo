@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { engineBuildOptions } from '@ender/engine/build';
+import { wasmPath, workerBuildOptions } from '@ender/web-sqlite/build';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, 'dist');
@@ -24,9 +25,8 @@ const web = { bundle: true, platform: 'browser', target: 'es2022', format: 'esm'
 
 rmSync(dist, { recursive: true, force: true });
 cpSync(join(app, 'public'), dist, { recursive: true });
-// The cipher build's WebAssembly, found next to the worker through `locateFile`.
-const waSqlite = dirname(fileURLToPath(import.meta.resolve('@journeyapps/wa-sqlite/package.json')));
-cpSync(join(waSqlite, 'dist', 'mc-wa-sqlite.wasm'), join(dist, 'mc-wa-sqlite.wasm'));
+// The encrypted SQLite worker's WebAssembly. The offscreen document gives the worker its URL.
+cpSync(wasmPath(), join(dist, 'mc-wa-sqlite.wasm'));
 
 await Promise.all([
   // The core: the SDK and the engine host.
@@ -36,7 +36,7 @@ await Promise.all([
     outdir: dist,
     define: { ...engine.define, 'process.env.SEPOLIA_RPC': JSON.stringify(rpc) },
   }),
-  build({ ...web, entryPoints: { 'sql-worker': join(app, 'src', 'sql-worker.ts') } }),
+  build({ ...workerBuildOptions(), outfile: join(dist, 'sql-worker.js') }),
   build({ ...web, entryPoints: { background: join(app, 'src', 'background.ts') } }),
   build({
     ...web,
