@@ -105,13 +105,16 @@ test('a database written by a newer build is refused, and so is a list out of or
   const db = sqlOver(new Database(':memory:'));
   await db.exec('PRAGMA user_version = 9');
   await expect(migrate(db, WALLET_MIGRATIONS)).rejects.toThrow(/newer than this build/);
+  // Out of order: refused before any step runs, so nothing changes.
   const fresh = sqlOver(new Database(':memory:'));
   await expect(
     migrate(fresh, [
-      { to: 2, describe: 'b', up: async () => {} },
-      { to: 1, describe: 'a', up: async () => {} },
+      { to: 2, describe: 'b', up: (d) => d.exec('CREATE TABLE b (x)') },
+      { to: 1, describe: 'a', up: (d) => d.exec('CREATE TABLE a (x)') },
     ]),
   ).rejects.toThrow(/out of order/);
+  expect(await version(fresh)).toBe(0);
+  expect(await tables(fresh)).toEqual([]);
 });
 
 test('the app database: networks and settings', async () => {

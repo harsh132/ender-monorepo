@@ -31,10 +31,12 @@ export const migrate = async (db: Sql, migrations: readonly Migration[]): Promis
   const current = Number(row?.user_version ?? 0);
   const latest = migrations.at(-1)?.to ?? 0;
   if (current > latest) throw new Error(`This database is at version ${current}, newer than this build knows (${latest}).`);
-  let previous = 0;
+  // The whole list first: a step out of order that ran before the check would commit its version,
+  // and a corrected list would then skip the steps below it for good.
+  migrations.forEach((m, i) => {
+    if (m.to <= (migrations[i - 1]?.to ?? 0)) throw new Error(`Migrations are out of order at ${m.to}.`);
+  });
   for (const m of migrations) {
-    if (m.to <= previous) throw new Error(`Migrations are out of order at ${m.to}.`);
-    previous = m.to;
     if (m.to <= current) continue;
     await transaction(db, async () => {
       await m.up(db);
