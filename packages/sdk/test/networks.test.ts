@@ -267,12 +267,16 @@ test('networks: an IPv4 host must be four numbers from 0 to 255, when added and 
   const db = await openAppDb(memorySql(), KEY);
   const networks = createNetworks();
   await networks.open(db);
-  for (const url of ['https://256.1.1.1', 'https://999.999.999.999', 'https://1.2.3', 'https://01.2.3.4', 'https://1.2.3.4.5'])
+  for (const url of ['https://256.1.1.1', 'https://999.999.999.999', 'https://1.2.3', 'https://01.2.3.4', 'https://1.2.3.4.5', 'https://0x100000000', 'https://0x7f000001', 'https://rpc.0xff', 'https://rpc.0X'])
     await expect(networks.add(draft({ rpcUrls: [url] }))).rejects.toThrow('Not an HTTPS URL');
   expect((await networks.add(draft({ rpcUrls: ['https://10.0.0.1:8545'] }))).rpcUrls).toEqual(['https://10.0.0.1:8545']);
   await db.run(
     `INSERT INTO networks (key, chain_id, name, native_symbol, native_name, rpc_urls, color, created_at)
      VALUES ('custom-12', 12, 'Row', 'ETH', 'Ether', '["https://256.1.1.1"]', '#000', 2)`,
+  );
+  await db.run(
+    `INSERT INTO networks (key, chain_id, name, native_symbol, native_name, rpc_urls, color, created_at)
+     VALUES ('custom-13', 13, 'Row', 'ETH', 'Ether', '["https://rpc.0xff"]', '#000', 3)`,
   );
   await networks.close();
   await networks.open(db);
