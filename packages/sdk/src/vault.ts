@@ -244,9 +244,11 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
    */
   const quickOff = async (): Promise<boolean> => {
     if (!gate) {
-      // No gate to delete with here: mark a flag from a host that had one, for its next load.
-      if ((await secrets.get(QUICK_UNLOCK_KEY)) !== null) await secrets.set(QUICK_UNLOCK_KEY, 'off');
-      return true;
+      // No gate to delete with here: mark a flag from a host that had one, for its next load. A
+      // flag means that a copy can still be there.
+      if ((await secrets.get(QUICK_UNLOCK_KEY)) === null) return true;
+      await secrets.set(QUICK_UNLOCK_KEY, 'off');
+      return false;
     }
     await secrets.set(QUICK_UNLOCK_KEY, 'off');
     if (state.quickUnlock) set({ quickUnlock: false });

@@ -576,6 +576,8 @@ test(
     await noGate.load();
     await noGate.destroy();
     expect(map.get(QUICK_UNLOCK_KEY)).toBe('off');
+    // It cannot delete the copy, and says so.
+    expect(noGate.getState()).toMatchObject({ status: 'none', error: expect.stringMatching(/not deleted yet/) });
     // A new wallet with the same password, then a host with the gate again: off, and the copy is gone.
     await noGate.create(Wallet.createRandom().mnemonic!.phrase, next);
     const withGate = createVault({ secrets: { ...store }, gate });
