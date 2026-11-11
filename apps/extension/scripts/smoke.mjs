@@ -252,6 +252,29 @@ try {
   if (!(await page.$(`${sheet} input[type="checkbox"]:checked`))) errors.push('a late answer of the passkey closed the sheet that was opened after it');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  // The same sheet opened again during its operation: the late answer leaves the new opening as it is.
+  await click('Change the password');
+  const fields = `${sheet} input[type="password"]`;
+  const fill = async (values) => {
+    const inputs = await page.$$(fields);
+    for (const [i, value] of values.entries()) await inputs[i].type(value);
+  };
+  await fill([password, password, password]);
+  await click('Change the password', 'button', sheet);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await click('Change the password');
+  await fill(['typed in the new opening']);
+  await page.waitForSelector('button[role="switch"][aria-checked="false"]');
+  await new Promise((done) => setTimeout(done, 300));
+  if ((await page.$eval(fields, (el) => el.value).catch(() => null)) !== 'typed in the new opening') errors.push('a late answer of the password change closed or cleared the sheet that was opened again');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.locator('button[role="switch"]').click();
+  await page.type(fields, password);
+  await click('Turn on the passkey', 'button', sheet);
+  await page.waitForSelector('button[role="switch"][aria-checked="true"]');
+
   // A sheet that closes while the phrase is looked up shows no phrase when it opens again.
   await click('Show the recovery phrase');
   await page.type(`${sheet} input[type="password"]`, password);

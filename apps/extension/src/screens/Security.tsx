@@ -1,5 +1,5 @@
 /** The passkey, the password, the recovery phrase, and the end of the wallet on this browser. */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { useStore } from '@ender/react';
 import { isAcceptablePassword, scorePassword } from '@ender/sdk';
@@ -10,8 +10,27 @@ import { Screen } from './parts';
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** A password, and the action that needs it. The error of a refused password shows at the field. */
-const PasswordForm = ({ action, submit, danger, children }: { action: (password: string) => Promise<unknown>; submit: string; danger?: boolean; children?: ReactNode }) => {
+/**
+ * True while the form that asks is on the page. A sheet takes its form off the page when it closes,
+ * and a sheet that opens again has a new form: a result that comes late belongs to neither.
+ */
+const useOnPage = (): (() => boolean) => {
+  const here = useRef(true);
+  useEffect(
+    () => () => {
+      here.current = false;
+    },
+    [],
+  );
+  return () => here.current;
+};
+
+/**
+ * A password, and the action that needs it. The error of a refused password shows at the field.
+ * `onDone` gets the action's result, and `here`: false when this form is gone from the page.
+ */
+const PasswordForm = <T,>({ action, onDone, submit, danger, children }: { action: (password: string) => Promise<T>; onDone?: (result: T, here: boolean) => void; submit: string; danger?: boolean; children?: ReactNode }) => {
+  const onPage = useOnPage();
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -21,7 +40,10 @@ const PasswordForm = ({ action, submit, danger, children }: { action: (password:
     setBusy(true);
     setError(null);
     action(password)
-      .catch((err) => setError(message(err)))
+      .then(
+        (result) => onDone?.(result, onPage()),
+        (err) => setError(message(err)),
+      )
       .finally(() => setBusy(false));
   };
   return (
@@ -35,8 +57,9 @@ const PasswordForm = ({ action, submit, danger, children }: { action: (password:
   );
 };
 
-const ChangePassword = ({ onDone }: { onDone: () => void }) => {
+const ChangePassword = ({ onDone }: { onDone: (here: boolean) => void }) => {
   const wallet = useWallet();
+  const onPage = useOnPage();
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [again, setAgain] = useState('');
@@ -51,7 +74,10 @@ const ChangePassword = ({ onDone }: { onDone: () => void }) => {
     setError(null);
     wallet.vault
       .changePassword(current, next)
-      .then(onDone, (err) => setError(message(err)))
+      .then(
+        () => onDone(onPage()),
+        (err) => setError(message(err)),
+      )
       .finally(() => setBusy(false));
   };
   return (
@@ -110,11 +136,12 @@ export const Security = () => {
     setKept(false);
   };
   /**
-   * An operation ended. The user can have closed its sheet and opened another one in that time:
-   * only the operation's own sheet closes.
+   * An operation ended. The user can have closed its sheet in that time, and opened another one or
+   * the same one again: the sheet closes only when the form that started the operation is still on
+   * the page (`here`).
    */
-  const finish = (which: NonNullable<typeof sheet>, said: string): void => {
-    setSheet((current) => (current === which ? null : current));
+  const finish = (here: boolean, said: string): void => {
+    if (here) close();
     setNote(said);
   };
   const open = (which: NonNullable<typeof sheet>): void => {
@@ -153,18 +180,15 @@ export const Security = () => {
       <Sheet title="Turn on the passkey" open={sheet === 'passkey'} onClose={close}>
         <PasswordForm
           submit="Turn on the passkey"
-          action={(password) =>
-            wallet.vault.enableQuickUnlock(password).then((on) => {
-              // False: the user closed the passkey prompt. The sheet stays.
-              if (on) finish('passkey', 'The passkey is on.');
-            })
-          }
+          action={(password) => wallet.vault.enableQuickUnlock(password)}
+          // False: the user closed the passkey prompt. The sheet stays.
+          onDone={(on, here) => on && finish(here, 'The passkey is on.')}
         />
       </Sheet>
 
       <Sheet title="Change the password" open={sheet === 'password'} onClose={close}>
         <ChangePassword
-          onDone={() => finish('password', 'The password is changed. The passkey is off: turn it on again with the new password.')}
+          onDone={(here) => finish(here, 'The password is changed. The passkey is off: turn it on again with the new password.')}
         />
       </Sheet>
 
