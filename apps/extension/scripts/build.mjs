@@ -47,9 +47,10 @@ writeFileSync(join(dist, 'ui.css'), `${tokens.join('\n')}\n${readFileSync(join(a
 // multiple, so each file is sharp. The 16-pixel drawing is only for the toolbar and the tab icon on
 // a display at 100% scale: half of the large drawing would be a blur.
 //
-// Chrome's extensions page takes the first file of 48 pixels or more, at every display scale. That
-// is the 96-pixel file: exact at 200%, and scaled down below that. A 64-pixel file would be taken
-// in its place, and scaled up at 150% and 200%, so there is none.
+// Chrome's extensions page takes the first file of 48 pixels or more, at every display scale, and
+// draws it at 36 points (Chrome 151): 72 pixels at 200%. That file is the 96-pixel one, which is
+// scaled down at every scale up to 200%. A 64-pixel file would be taken in its place, and scaled up
+// at 200%, so there is none.
 const png = (eye, scale) => {
   const size = eye.size * scale;
   const raw = Buffer.alloc(size * (size * 4 + 1)); // Each line: a filter byte, then RGBA.
