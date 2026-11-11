@@ -262,3 +262,19 @@ test('app database key: a store that does not keep the key is refused', async ()
   const forgetful: SecretStore = { get: async () => null, set: async () => {}, delete: async () => {} };
   await expect(appDbKeyFrom(forgetful)).rejects.toThrow('did not keep');
 });
+
+test('networks: an IPv4 host must be four numbers from 0 to 255, when added and when read back', async () => {
+  const db = await openAppDb(memorySql(), KEY);
+  const networks = createNetworks();
+  await networks.open(db);
+  for (const url of ['https://256.1.1.1', 'https://999.999.999.999', 'https://1.2.3', 'https://01.2.3.4', 'https://1.2.3.4.5'])
+    await expect(networks.add(draft({ rpcUrls: [url] }))).rejects.toThrow('Not an HTTPS URL');
+  expect((await networks.add(draft({ rpcUrls: ['https://10.0.0.1:8545'] }))).rpcUrls).toEqual(['https://10.0.0.1:8545']);
+  await db.run(
+    `INSERT INTO networks (key, chain_id, name, native_symbol, native_name, rpc_urls, color, created_at)
+     VALUES ('custom-12', 12, 'Row', 'ETH', 'Ether', '["https://256.1.1.1"]', '#000', 2)`,
+  );
+  await networks.close();
+  await networks.open(db);
+  expect(networks.getState().networks.filter((n) => !n.builtIn).map((n) => n.key)).toEqual(['custom-84532']);
+});

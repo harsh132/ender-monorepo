@@ -151,6 +151,10 @@ const webUrl = (u: string, localHttp: boolean): boolean => {
   const m = /^(https?):\/\/([^/?#]*)([/?#]\S*)?$/i.exec(u);
   const hostPort = m && /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)(?::(\d{1,5}))?$/i.exec(m[2]!);
   if (!m || !hostPort || hostPort[1]!.length > 253) return false;
+  // A host whose last part is a number is an IPv4 address (as `URL` reads it): four numbers from 0
+  // to 255, with no leading zero, which `URL` reads as octal.
+  const parts = hostPort[1]!.split('.');
+  if (/^\d+$/.test(parts.at(-1)!) && !(parts.length === 4 && parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255))) return false;
   const port = hostPort[2] === undefined ? 443 : Number(hostPort[2]);
   if (port < 1 || port > 65535) return false;
   return m[1]!.toLowerCase() === 'https' || (localHttp && /^(localhost|127\.0\.0\.1)$/i.test(hostPort[1]!));
