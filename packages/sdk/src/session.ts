@@ -69,7 +69,10 @@ export const createSession = ({ vault, openSql, deleteSql, services, app }: Sess
   // The opens and closes of the databases, one at a time: two connections must not migrate at once.
   let queue: Promise<void> = Promise.resolve();
 
-  const shut = (open: SharedSql[]) => Promise.all(open.map((d) => d.close().catch(() => {})));
+  // Connections whose close failed. They may still be open, and a host can refuse to delete an open
+  // file (expo-sqlite does), so a reset closes them again first.
+  let unclosed: SharedSql[] = [];
+  const shut = (open: SharedSql[]) => Promise.all(open.map((d) => d.close().catch(() => void unclosed.push(d))));
 
   const close = (): void => {
     generation += 1;
@@ -136,6 +139,11 @@ export const createSession = ({ vault, openSql, deleteSql, services, app }: Sess
     // The lock closes the services at once and queues the close of the databases.
     vault.lock();
     const job = queue.then(async () => {
+      // A connection that refuses again stays on the list; if it is still open, the delete fails,
+      // and the next reset tries both again.
+      const left = unclosed;
+      unclosed = [];
+      await shut(left);
       for (const s of services) await s.reset?.();
       await deleteSql(WALLET_DB);
       if (app) await deleteSql(APP_DB);

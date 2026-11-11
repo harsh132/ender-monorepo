@@ -516,9 +516,21 @@ const poolPaths = () => {
 // --- Run C: reset --------------------------------------------------------------------------
 {
   check(poolPaths().length >= 3, `before the reset, the pool holds only ${poolPaths()}`);
-  const { browser, id, coreLog } = await launch();
+  const { browser, id, core, coreLog } = await launch();
   const page = await ui(browser, id);
   await page.waitForFunction(() => /Vault: locked/.test(document.querySelector('#vault')?.textContent ?? ''), { timeout: 20_000 });
+  // An older build's plaintext engine store: a reset before any unlock must delete it too.
+  const indexedDbNames = () => core.evaluate(async () => (await indexedDB.databases()).map((d) => d.name));
+  await core.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const r = indexedDB.open('level-js-railgun.db');
+        r.onupgradeneeded = () => r.result.createObjectStore('level-js-railgun.db');
+        r.onsuccess = () => (r.result.close(), resolve());
+        r.onerror = () => reject(r.error);
+      }),
+  );
+  check((await indexedDbNames()).includes('level-js-railgun.db'), 'the planted plaintext store is not there');
   const from = coreLog.length;
   await page.click('#reset');
   for (let waited = 0; !coreLog.slice(from).some((l) => /^\[poc\] reset (done|failed)/.test(l.text)); waited += 200) {
@@ -532,6 +544,8 @@ const poolPaths = () => {
     .waitForFunction(() => /Vault: none/.test(document.querySelector('#vault')?.textContent ?? ''), { timeout: 30_000, polling: 200 })
     .then(() => true, () => false);
   check(none, `after the reset, the vault is not empty: ${await text(page, '#vault')}`);
+  result.indexedDbAfterReset = await indexedDbNames();
+  check(!result.indexedDbAfterReset.includes('level-js-railgun.db'), 'the reset left the old plaintext engine store');
   await browser.close();
   result.poolAfterReset = poolPaths();
   check(result.poolAfterReset.length === 0, `the reset left databases in the pool: ${result.poolAfterReset}`);

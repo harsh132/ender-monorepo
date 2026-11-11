@@ -125,3 +125,32 @@ test('balances: a reset sends the engine its reset, and a fatal error before it 
   await balances.open(await openWalletDb(openSql, words), words);
   expect(balances.getState()).toMatchObject({ phase: 'ready', error: null });
 });
+
+test('reset: a connection whose close failed is closed again before the delete, in the same session', async () => {
+  const h = harness();
+  let failClose = 1;
+  let open = false;
+  const openSql: OpenSql = async (name, key) => {
+    const sql = await h.openSql(name, key);
+    if (name === 'wallet') open = true;
+    return {
+      ...sql,
+      close: async () => {
+        if (name === 'wallet' && failClose-- > 0) throw new Error('close failed');
+        if (name === 'wallet') open = false;
+        return sql.close();
+      },
+    };
+  };
+  // As expo-sqlite does: no delete of an open file.
+  const deleteSql: DeleteSql = async (name) => {
+    if (name === 'wallet' && open) throw new Error('the database is open');
+    return h.deleteSql(name);
+  };
+  const session = createSession({ vault: h.vault, openSql, deleteSql, services: [] });
+  h.unlock();
+  await Bun.sleep(10);
+  await session.reset();
+  expect(open).toBe(false);
+  expect(h.log.at(-1)).toBe('destroy');
+});

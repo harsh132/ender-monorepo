@@ -153,7 +153,10 @@ export const createEngineHost = (
     }
     await storeSql?.close().catch(() => {});
     storeSql = null;
+    // The worker's delete closes a connection that is left. The old plaintext store goes too: a
+    // reset before any unlock never reached the start, which deletes it.
     await deleteSql('railgun');
+    await deleteDatabase(PLAINTEXT_STORE);
   };
 
   const handle = async (command: EngineCommand): Promise<unknown> => {

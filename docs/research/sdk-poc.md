@@ -158,6 +158,7 @@ The network list on both hosts. The phone opens the app database at start, with 
 |---|---|
 | Reset from the lock screen | `reset done`; the offscreen document reloads and shows `Vault: none` |
 | The OPFS pool after the reset | No file holds a wallet, engine or app database: the pool VFS truncates a deleted file to its header |
+| An old plaintext engine store in IndexedDB, planted before the reset | Deleted by the reset, before any unlock |
 | A wallet from another phrase, same profile | Opens and reaches `ready`; its address book shows index 0 of the new phrase; Sepolia is active |
 | The first wallet on disk | Its phrase, password, 0zk address and address label are nowhere in the profile |
 
