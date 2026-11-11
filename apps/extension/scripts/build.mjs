@@ -44,9 +44,12 @@ const tokens = [
 writeFileSync(join(dist, 'ui.css'), `${tokens.join('\n')}\n${readFileSync(join(app, 'src', 'ui', 'ui.css'), 'utf8')}`);
 
 // The icons, from the eye's two drawings. Every size from 32 up is the 32-pixel drawing at a whole
-// multiple, so each file is sharp; Chrome takes the next larger file where it needs a size between
-// them (48 on its extensions page). The 16-pixel drawing is only for the toolbar and the tab icon
-// on a display at 100% scale: half of the large drawing would be a blur.
+// multiple, so each file is sharp. The 16-pixel drawing is only for the toolbar and the tab icon on
+// a display at 100% scale: half of the large drawing would be a blur.
+//
+// Chrome's extensions page takes the first file of 48 pixels or more, at every display scale. That
+// is the 96-pixel file: exact at 200%, and scaled down below that. A 64-pixel file would be taken
+// in its place, and scaled up at 150% and 200%, so there is none.
 const png = (eye, scale) => {
   const size = eye.size * scale;
   const raw = Buffer.alloc(size * (size * 4 + 1)); // Each line: a filter byte, then RGBA.
@@ -71,7 +74,7 @@ const png = (eye, scale) => {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 };
 mkdirSync(join(dist, 'icons'));
-for (const [eye, scale] of [[EYE_16, 1], [EYE_32, 1], [EYE_32, 2], [EYE_32, 3], [EYE_32, 4]]) {
+for (const [eye, scale] of [[EYE_16, 1], [EYE_32, 1], [EYE_32, 3], [EYE_32, 4]]) {
   writeFileSync(join(dist, 'icons', `${eye.size * scale}.png`), png(eye, scale));
 }
 
