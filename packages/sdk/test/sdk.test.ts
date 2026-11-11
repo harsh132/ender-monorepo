@@ -4,7 +4,7 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { Wallet } from 'ethers';
 
-import { SEPOLIA, createBalances, createEngineChannel, type Engine, type EngineEvent, type OpenSql, type Sql } from '../src';
+import { SEPOLIA, createBalances, createEngineChannel, openWalletDb, type BalancesOptions, type Engine, type EngineEvent, type OpenSql, type Sql } from '../src';
 
 const phrase = () => Wallet.createRandom().mnemonic!.phrase;
 
@@ -84,65 +84,125 @@ test('channel: a command that resumes after a close is not posted', async () => 
   expect(posted).toHaveLength(0);
 });
 
+/** The balances service with `open(words)`: it opens the wallet database for the phrase, as the session does. */
+const balancesOn = (openSql: OpenSql, options: Omit<BalancesOptions, 'network' | 'rpcUrl'>) => {
+  const svc = createBalances({ network: SEPOLIA, rpcUrl: 'x', ...options });
+  return Object.assign(svc, { openWith: async (words: string) => svc.open(await openWalletDb(openSql, words), words) });
+};
+
 test('balances: a failed write fails the open', async () => {
   const opened: Parameters<typeof memorySql>[0] = [];
   const openSql = memorySql(opened);
-  const svc = createBalances({
-    openSql: async (n, k) => {
+  const svc = balancesOn(
+    async (n, k) => {
       const s = await openSql(n, k);
       opened.at(-1)!.failWrites = true;
       return s;
     },
-    engine: fakeEngine((emit, id) => emit(balancesEvent(id, 5n))),
-    network: SEPOLIA,
-    rpcUrl: 'x',
-  });
-  await svc.open(phrase());
+    { engine: fakeEngine((emit, id) => emit(balancesEvent(id, 5n))) },
+  );
+  await svc.openWith(phrase());
   expect(svc.getState().phase).toBe('error');
   expect(svc.getState().error).toContain('disk full');
 });
 
 test('balances: an incomplete scan fails the open, and a retry works', async () => {
   let incomplete = true;
-  const svc = createBalances({
-    openSql: memorySql([]),
+  const svc = balancesOn(memorySql([]), {
     engine: fakeEngine((emit, id) => {
       if (incomplete) emit({ event: 'merkletreeScan', chain: SEPOLIA.chain, status: 'Incomplete', progress: 0.5 });
       emit(balancesEvent(id, 7n));
     }),
-    network: SEPOLIA,
-    rpcUrl: 'x',
   });
   const words = phrase();
-  await svc.open(words);
+  await svc.openWith(words);
   expect(svc.getState().phase).toBe('error');
   incomplete = false;
-  await svc.open(words);
+  await svc.openWith(words);
   expect(svc.getState().phase).toBe('ready');
   expect(svc.getState().balances.map((b) => b.raw)).toEqual(['7']);
 });
 
-test('balances: a retry with another phrase closes the first database and shows nothing of it', async () => {
-  const opened: Parameters<typeof memorySql>[0] = [];
+test('balances: a retry with another phrase shows nothing of the first', async () => {
   let fail = true;
-  const svc = createBalances({
-    openSql: memorySql(opened),
+  const svc = balancesOn(memorySql([]), {
     engine: fakeEngine((emit, id) => {
       emit(balancesEvent(id, 9n));
       if (fail) throw new Error('engine down');
     }),
-    network: SEPOLIA,
-    rpcUrl: 'x',
   });
-  await svc.open(phrase());
+  await svc.openWith(phrase());
   expect(svc.getState().phase).toBe('error');
   fail = false;
-  await svc.open(phrase());
-  expect(opened).toHaveLength(2);
-  expect(opened[0]!.closed).toBe(true);
-  expect(opened[0]!.key).not.toBe(opened[1]!.key);
+  await svc.openWith(phrase());
   expect(svc.getState().phase).toBe('ready');
   expect(svc.getState().railgunAddress).toBe('0zk-2');
+});
+
+test('balances: a close during an open shows nothing more of that open', async () => {
+  let finish!: () => void;
+  const svc = balancesOn(memorySql([]), {
+    engine: fakeEngine((emit, id) => {
+      emit(balancesEvent(id, 9n));
+      finish = () => emit(balancesEvent(id, 8n));
+    }),
+  });
+  const words = phrase();
+  await svc.openWith(words);
+  expect(svc.getState().phase).toBe('ready');
+  svc.close();
+  expect(svc.getState()).toMatchObject({ phase: 'locked', railgunAddress: null, balances: [], source: null });
+  // A balance event after the close does not reach the state.
+  finish();
+  await Bun.sleep(5);
+  expect(svc.getState().balances).toEqual([]);
+
+  // An open that a close stops part way: it never shows `ready` or an error.
+  const slow = Promise.withResolvers<void>();
+  const held = balancesOn(memorySql([]), {
+    engine: { ...fakeEngine((emit, id) => emit(balancesEvent(id, 1n))), send: async () => slow.promise as never },
+  });
+  const running = held.openWith(phrase());
+  await Bun.sleep(5);
+  held.close();
+  slow.resolve();
+  await running;
+  expect(held.getState()).toMatchObject({ phase: 'locked', error: null });
+});
+
+test('balances: after a close, late engine events change nothing, and the close waits for accepted writes', async () => {
+  let emit!: (e: EngineEvent) => void;
+  let id = '';
+  const { openSql, ctl } = gatedSql();
+  const svc = balancesOn(openSql, {
+    engine: fakeEngine((e, walletId) => {
+      emit = e;
+      id = walletId;
+    }),
+  });
+  ctl.gated = true;
+  const words = phrase();
+  const db = await openWalletDb(openSql, words);
+  await svc.open(db, words);
+  expect(svc.getState().phase).toBe('ready');
+  // A balance event whose insert waits: the close must wait for it.
+  emit(balancesEvent(id, 5n));
+  let drained = false;
+  void Promise.resolve(svc.close()).then(() => (drained = true));
+  await Bun.sleep(5);
+  expect(drained).toBe(false);
+  ctl.release();
+  await Bun.sleep(5);
+  expect(drained).toBe(true);
+  expect(await db.all('SELECT raw FROM private_balances')).toEqual([{ raw: '5' }]);
+
+  emit({ event: 'merkletreeScan', chain: SEPOLIA.chain, status: 'Started', progress: 0.3 });
+  emit({ event: 'fatal', message: 'The engine store failed.' });
+  expect(svc.getState()).toMatchObject({ phase: 'locked', scan: null, error: null });
+  // The next open shows the fatal error.
+  await svc.open(db, words);
+  expect(svc.getState().phase).toBe('error');
+  expect(svc.getState().error).toContain('Restart the app');
 });
 
 /** An SQL port whose balance inserts wait for `release`, and then fail if `fail` is set. */
@@ -181,13 +241,16 @@ const flakyEngine = () => {
 
 test('balances: a pending write from an earlier attempt never shows during a retry', async () => {
   const { openSql, ctl } = gatedSql();
-  const svc = createBalances({ openSql, engine: flakyEngine(), network: SEPOLIA, rpcUrl: 'x' });
-  await svc.open(phrase());
+  const svc = balancesOn(openSql, { engine: flakyEngine() });
+  await svc.openWith(phrase());
   expect(svc.getState().phase).toBe('error');
   const seen: string[] = [];
   svc.subscribe(() => seen.push(...svc.getState().balances.map((b) => b.raw)));
   ctl.gated = false;
-  const retry = svc.open(phrase());
+  const words = phrase();
+  const db = await openWalletDb(openSql, words);
+  // The retry starts here, before the earlier write ends.
+  const retry = svc.open(db, words);
   ctl.release();
   await retry;
   expect(svc.getState().phase).toBe('ready');
@@ -197,11 +260,14 @@ test('balances: a pending write from an earlier attempt never shows during a ret
 
 test('balances: a late failure of an earlier attempt does not fail the retry', async () => {
   const { openSql, ctl } = gatedSql();
-  const svc = createBalances({ openSql, engine: flakyEngine(), network: SEPOLIA, rpcUrl: 'x' });
-  await svc.open(phrase());
+  const svc = balancesOn(openSql, { engine: flakyEngine() });
+  await svc.openWith(phrase());
   ctl.gated = false;
   ctl.fail = true;
-  const retry = svc.open(phrase());
+  const words = phrase();
+  const db = await openWalletDb(openSql, words);
+  // The retry starts here, before the earlier write ends.
+  const retry = svc.open(db, words);
   ctl.release();
   await retry;
   expect(svc.getState().phase).toBe('ready');
@@ -210,16 +276,13 @@ test('balances: a late failure of an earlier attempt does not fail the retry', a
 
 test('balances: a fatal engine event puts the service in error', async () => {
   let emitFatal!: () => void;
-  const svc = createBalances({
-    openSql: memorySql([]),
+  const svc = balancesOn(memorySql([]), {
     engine: fakeEngine((emit, id) => {
       emit(balancesEvent(id, 3n));
       emitFatal = () => emit({ event: 'fatal', message: 'The engine store failed, and it is stopped for this session.' });
     }),
-    network: SEPOLIA,
-    rpcUrl: 'x',
   });
-  await svc.open(phrase());
+  await svc.openWith(phrase());
   expect(svc.getState().phase).toBe('ready');
   emitFatal();
   expect(svc.getState().phase).toBe('error');
@@ -233,12 +296,12 @@ test('balances: a fatal event during the refresh is not overwritten, and a new o
     emit({ event: 'fatal', message: 'The engine store failed, and it is stopped for this session.' });
   });
   const engine: Engine = { ...base, send: (c) => (sends++, base.send(c)) };
-  const svc = createBalances({ openSql: memorySql([]), engine, network: SEPOLIA, rpcUrl: 'x' });
-  await svc.open(phrase());
+  const svc = balancesOn(memorySql([]), { engine });
+  await svc.openWith(phrase());
   expect(svc.getState().phase).toBe('error');
   expect(svc.getState().error).toContain('Restart the app');
   const before = sends;
-  await svc.open(phrase());
+  await svc.openWith(phrase());
   expect(svc.getState().phase).toBe('error');
   expect(sends).toBe(before);
 });

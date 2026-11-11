@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { SEPOLIA, createBalances, createVault } from '@ender/sdk';
+import { SEPOLIA, createAccounts, createBalances, createSession, createVault } from '@ender/sdk';
 import { useBalances, useStore } from '@ender/react';
 
 import { EngineHost, channel } from './src/engine';
@@ -14,17 +14,20 @@ const RPC = process.env.EXPO_PUBLIC_SEPOLIA_RPC ?? '';
 // The SDK service lives at module scope, outside React: the same service runs in the
 // extension's offscreen document, where React does not render.
 const balances = createBalances({
-  openSql,
   engine: channel.engine,
   network: SEPOLIA,
   rpcUrl: RPC,
   log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
 
-// The vault holds the phrase; the password opens it, or the fingerprint (quick unlock). The
-// balances open with its phrase.
+// The vault holds the phrase; the password opens it, or the fingerprint (quick unlock).
 const vault = createVault({ secrets, gate });
 vault.load().catch(() => {});
+
+// At each unlock the session opens the wallet database and gives it to the address book and the
+// balances; at each lock it closes them.
+const accounts = createAccounts();
+const session = createSession({ vault, openSql, services: [accounts, balances] });
 
 /** Times a vault action for logcat: native scrypt at N = 2^17 should take about a second. */
 const timed = async (label: string, action: () => Promise<boolean | void>): Promise<void> => {
@@ -32,7 +35,6 @@ const timed = async (label: string, action: () => Promise<boolean | void>): Prom
   try {
     if ((await action()) === false) return console.log('[poc]', `vault ${label} cancelled`);
     console.log('[poc]', `vault ${label} ${Date.now() - t}ms`);
-    void balances.open(vault.phrase());
   } catch {
     console.log('[poc]', `vault ${label} failed: ${vault.getState().error}`);
   }
@@ -52,6 +54,9 @@ const isHermes = (globalThis as { HermesInternal?: unknown }).HermesInternal != 
 export default function App() {
   const s = useBalances(balances);
   const v = useStore(vault);
+  const sess = useStore(session);
+  const book = useStore(accounts);
+  const [label, setLabel] = useState('');
   const [phrase, setPhrase] = useState('');
   const [password, setPassword] = useState('');
   const [quickPassword, setQuickPassword] = useState('');
@@ -82,7 +87,7 @@ export default function App() {
         )}
         {v.status === 'unlocked' && !v.busy && (
           <>
-            {/* Locks the vault only. Closing the services at a lock comes with the accounts work. */}
+            {/* The session closes the services. */}
             <Pressable testID="lock" style={styles.button} onPress={() => vault.lock()}>
               <Text style={styles.buttonText}>Lock</Text>
             </Pressable>
@@ -153,6 +158,42 @@ export default function App() {
               onPress={() => (v.status === 'none' ? timed('create', () => vault.create(phrase, password)) : timed('unlock', () => vault.unlock(password)))}
             >
               <Text style={styles.buttonText}>{v.status === 'none' ? 'Create' : 'Unlock'}</Text>
+            </Pressable>
+          </>
+        )}
+
+        <Text style={styles.line} testID="session">
+          Session: {sess.status} · Addresses: {book.phase}
+        </Text>
+        {sess.error && <Text style={styles.error}>{sess.error}</Text>}
+        {book.error && <Text style={styles.error}>{book.error}</Text>}
+        {book.accounts.map((a) => (
+          <Text key={a.index} style={styles.mono} testID="account">
+            {a.index} {a.label} {a.address.slice(0, 10)}…{a.address.slice(-6)}
+          </Text>
+        ))}
+        {book.phase === 'ready' && (
+          <>
+            <TextInput
+              testID="account-label"
+              style={styles.input}
+              value={label}
+              onChangeText={setLabel}
+              placeholder="Label"
+              placeholderTextColor="#5b6b66"
+              autoCorrect={false}
+            />
+            <Pressable
+              testID="new-account"
+              style={styles.button}
+              onPress={() =>
+                accounts.create({ label }).then(
+                  (a) => console.log('[poc]', `account ${a.index} ${a.address}`),
+                  (e) => console.log('[poc]', `account failed: ${e instanceof Error ? e.message : String(e)}`),
+                )
+              }
+            >
+              <Text style={styles.buttonText}>New address</Text>
             </Pressable>
           </>
         )}

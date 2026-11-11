@@ -6,4 +6,4 @@ Earlier research for the two source codebases stays in their repos: `harsh132/en
 
 | File | Topic |
 |---|---|
-| [sdk-poc.md](sdk-poc.md) | The SDK proof of concept in Hermes on Android and in a Chrome extension, encrypted SQLite over OPFS (2026-11-10), the RAILGUN engine's store on encrypted SQLite, the vault and quick unlock (2026-11-11) |
+| [sdk-poc.md](sdk-poc.md) | The SDK proof of concept in Hermes on Android and in a Chrome extension, encrypted SQLite over OPFS (2026-11-10), the RAILGUN engine's store on encrypted SQLite, the vault and quick unlock (2026-11-11), the address book and the session (2026-11-12) |

@@ -4,13 +4,17 @@
  */
 import {
   SEPOLIA,
+  createAccounts,
   createBalances,
+  createSession,
   createVault,
+  type AccountsState,
   type BalancesState,
   type Engine,
   type EngineEvent,
   type PasswordGate,
   type SecretStore,
+  type SessionState,
   type VaultState,
 } from '@ender/sdk';
 import { createEngineHost } from '@ender/engine';
@@ -54,7 +58,6 @@ const engine: Engine = {
 };
 
 const balances = createBalances({
-  openSql,
   engine,
   network: SEPOLIA,
   rpcUrl: process.env.SEPOLIA_RPC ?? '',
@@ -141,22 +144,25 @@ const gate: PasswordGate = {
 const vault = createVault({ secrets, gate });
 vault.load().catch(() => {});
 
-/** Opens the balances with the vault's phrase after a create or an unlock. False: the user cancelled. */
+// At each unlock the session opens the wallet database and gives it to the address book and the
+// balances; at each lock it closes them.
+const accounts = createAccounts();
+const session = createSession({ vault, openSql, services: [accounts, balances] });
+
+/** Logs a vault action for the e2e. False: the user cancelled. */
 const then = (label: string, action: Promise<boolean | void>): void => {
   const t = Date.now();
-  action
-    .then((done) => {
-      if (done === false) return console.log('[poc]', `vault ${label} cancelled`);
-      console.log('[poc]', `vault ${label} ${Date.now() - t}ms`);
-      return balances.open(vault.phrase());
-    })
-    .catch(() => console.log('[poc]', `vault ${label} failed: ${vault.getState().error}`));
+  action.then(
+    (done) => console.log('[poc]', done === false ? `vault ${label} cancelled` : `vault ${label} ${Date.now() - t}ms`),
+    () => console.log('[poc]', `vault ${label} failed: ${vault.getState().error}`),
+  );
 };
 
 // For the e2e: the core's own state, to compare with what a UI page renders, and a direct open of
 // the wallet database with any key, to check that a wrong key is refused.
 Object.assign(globalThis, {
   __pocState: () => balances.getState(),
+  __pocAccounts: () => accounts.getState(),
   __pocOpenWallet: (key: string) => openSql('wallet', key).then((db) => db.close()),
 });
 
@@ -169,7 +175,7 @@ balances.subscribe(() => {
   if (line !== last) console.log('[poc]', (last = line), `at=${Date.now()}`);
 });
 
-export type CoreState = { vault: VaultState; balances: BalancesState };
+export type CoreState = { vault: VaultState; session: SessionState; accounts: AccountsState; balances: BalancesState };
 export type Action =
   | { type: 'create'; phrase: string; password: string }
   | { type: 'unlock'; password: string }
@@ -178,15 +184,17 @@ export type Action =
   | { type: 'quick-off' }
   /** The page's answer to a `PasskeyAsk`. `error`: the prompt failed for a reason other than a cancel. */
   | { type: 'passkey'; result: PasskeyResult; error?: string }
-  /** Locks the vault only. Closing the services at a lock comes with the accounts work. */
-  | { type: 'lock' };
+  /** The session closes the services. */
+  | { type: 'lock' }
+  | { type: 'new-account'; label: string };
 
 /** Each UI page gets the whole state on connect and after each change, and sends actions. */
 chrome.runtime.onConnect.addListener((port) => {
   // The extension's own pages only: a content script reaches `onConnect` too.
   if (port.name !== 'ender-poc' || !port.sender?.url?.startsWith(chrome.runtime.getURL(''))) return;
-  const push = () => port.postMessage({ vault: vault.getState(), balances: balances.getState() } satisfies CoreState);
-  const offs = [balances.subscribe(push), vault.subscribe(push)];
+  const push = () =>
+    port.postMessage({ vault: vault.getState(), session: session.getState(), accounts: accounts.getState(), balances: balances.getState() } satisfies CoreState);
+  const offs = [balances.subscribe(push), vault.subscribe(push), session.subscribe(push), accounts.subscribe(push)];
   port.onDisconnect.addListener(() => {
     offs.forEach((off) => off());
     // A page that closes during its prompt: the same as a cancel.
@@ -205,6 +213,12 @@ chrome.runtime.onConnect.addListener((port) => {
       if (asker?.port === port) asker.answer?.(msg.error ? new Error(msg.error) : msg.result);
     } else if (msg?.type === 'quick-off') vault.disableQuickUnlock().catch(() => {});
     else if (msg?.type === 'lock') vault.lock();
+    else if (msg?.type === 'new-account') {
+      accounts.create({ label: msg.label }).then(
+        (a) => console.log('[poc]', `account ${a.index} ${a.address}`),
+        (e) => console.log('[poc]', `account failed: ${e instanceof Error ? e.message : String(e)}`),
+      );
+    }
   });
   push();
 });

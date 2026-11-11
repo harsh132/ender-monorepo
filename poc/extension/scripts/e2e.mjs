@@ -3,15 +3,17 @@
 //
 // Run A, new profile: create the vault from the phrase and a password, wait for the scan, close
 // and reopen the UI page, read what IndexedDB holds, then scan the profile on disk for plaintext
-// (the phrase and the password too).
+// (the phrase and the password too). It also adds a public address to the address book.
 // Run B, same profile: the vault starts locked; a wrong password and a wrong database key must
 // fail; the right password must show the cached balances before the engine scans. Then quick
 // unlock: a virtual passkey with PRF turns it on (not with a wrong password), and opens the vault
-// after a lock. The disk is scanned again, with the password sealed in local storage.
+// after a lock. The address book is the same after the restart, and a lock empties the
+// services' state. The disk is scanned again, with the password sealed in local storage.
 import { readFileSync, readdirSync, rmSync, statSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { HDNodeWallet } from 'ethers';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, 'dist');
@@ -106,6 +108,11 @@ const matchesCore = async (page, core, label) => {
 
 /** A test password: the vault holds the phrase; this opens it. It must never reach the disk. */
 const PASSWORD = 'Ender e2e Pass 42';
+/** The label of the e2e's public address. It is in the encrypted wallet database only. */
+const ACCOUNT_LABEL = 'E2E savings 7';
+/** The address book's first address: index 0 of MetaMask's path. */
+const ACCOUNT_ROW = `0 ${ACCOUNT_LABEL} ${HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0").address.toLowerCase()}`;
+const accountRows = (page) => page.$$eval('.account', (els) => els.map((e) => e.textContent));
 
 const fill = async (page, selector, value) => {
   await page.waitForSelector(selector);
@@ -169,6 +176,13 @@ mkdirSync(profile, { recursive: true });
   // WebAssembly Poseidon is about 0.1 to 0.2 ms; the JS fallback is about 6.
   const msPerHash = Number(/Poseidon: ([\d.]+) ms/.exec(result.firstOpen.runtime ?? '')?.[1]);
   check(msPerHash > 0 && msPerHash < 1, `Poseidon is not WebAssembly speed: ${result.firstOpen.runtime}`);
+
+  // The address book shares the wallet database with the balances. Its first address is index 0.
+  await fill(page, '#account-label', ACCOUNT_LABEL);
+  await page.click('#new-account');
+  await page.waitForFunction(() => document.querySelectorAll('.account').length > 0, { timeout: 10_000 });
+  result.accounts = await accountRows(page);
+  check(JSON.stringify(result.accounts) === JSON.stringify([ACCOUNT_ROW]), `the new address is not index 0 of the phrase: ${result.accounts}`);
 
   // The UI page closes; the core keeps its state.
   await page.close();
@@ -250,6 +264,7 @@ const scanDisk = (label) => {
     address: Buffer.from(result.firstOpen.address ?? 'none'),
     phrase: Buffer.from(phrase),
     password: Buffer.from(PASSWORD),
+    accountLabel: Buffer.from(ACCOUNT_LABEL),
   };
   const found = Object.fromEntries(Object.keys(needles).map((k) => [k, []]));
   const opfsFiles = [];
@@ -281,6 +296,7 @@ const scanDisk = (label) => {
   check(found.password.length === 0, `${label}: the password is on disk: ${found.password.join(', ')}`);
   check(found.tableName.length === 0 && found.engineTable.length === 0, `${label}: a table name is on disk: ${[...found.tableName, ...found.engineTable].join(', ')}`);
   check(found.address.length === 0, `${label}: the 0zk address is on disk: ${found.address.join(', ')}`);
+  check(found.accountLabel.length === 0, `${label}: an address label is on disk: ${found.accountLabel.join(', ')}`);
   // Not asserted: deleteDatabase removes the planted store (asserted above), but Chrome keeps
   // the deleted bytes in its IndexedDB LevelDB files until it compacts them, and a page cannot
   // force that. Reported so that docs/research/sdk-poc.md can say how long they stay.
@@ -366,6 +382,8 @@ result.disk = scanDisk('after run A');
   };
   check(reachedEngine, 'the page did not reach ready with the engine balances');
   await matchesCore(page, core, 'restart');
+  const book = await accountRows(page);
+  check(JSON.stringify(book) === JSON.stringify([ACCOUNT_ROW]), `the address book is not the same after the restart: ${book}`);
   check(!!pageCache, 'the page never rendered the cached balances');
   check(!!pageCache && !!pageEngine && pageCache.at < pageEngine.at, 'the page did not render the cache before the engine balances');
   check(!!pageCache && pageCache.at < engineReported, 'the page rendered the cache only after the engine had reported');
@@ -420,8 +438,18 @@ result.disk = scanDisk('after run A');
 
   check((await passkeys()) === 1, 'turning quick unlock on did not make exactly one passkey');
 
+  // A lock closes the services: nothing of the wallet stays in their state or on the page.
   await page.click('#lock');
   await waitVault('Vault: locked');
+  const closed = await page
+    .waitForFunction(
+      () => /Session: locked · Addresses: locked/.test(document.querySelector('#session')?.textContent ?? '') && /Phase: locked/.test(document.querySelector('#phase')?.textContent ?? ''),
+      { timeout: 10_000, polling: 100 },
+    )
+    .then(() => true, () => false);
+  const left = { accounts: (await accountRows(page)).length, balances: (await snapshot(page)).balances.length, address: await text(page, '#address') };
+  result.afterLock = left;
+  check(closed && left.accounts === 0 && left.balances === 0 && left.address === null, `the lock left the wallet's state: ${JSON.stringify(left)}`);
   from = coreLog.length;
   const clicked = Date.now();
   await page.click('#quick-unlock');

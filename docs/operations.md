@@ -14,12 +14,12 @@ bun install
 |---|---|
 | `bun run typecheck` | Type-checks every workspace |
 | `bun run check:sdk` | Fails if `packages/sdk` imports React, React Native, Expo or `chrome` |
-| `bun test` in `packages/sdk` | The service, channel and database tests, with `bun:sqlite` as the SQL port and a scripted engine |
+| `bun test` in `packages/sdk` | The service, session, address book, channel and database tests, with `bun:sqlite` as the SQL port and a scripted engine |
 | `bun test` in `packages/engine` | The engine store tests, through RAILGUN's own `Database` class, with `bun:sqlite` as the SQL port |
 
 ## Mobile proof of concept (`poc/mobile`)
 
-The app runs the SDK's `balances` service in Hermes, and the RAILGUN engine in a hidden WebView. Expo Go does not work: the app needs SQLCipher, so it needs a native build.
+The app runs the SDK's services (the vault, the session, the address book and `balances`) in Hermes, and the RAILGUN engine in a hidden WebView. Expo Go does not work: the app needs SQLCipher, so it needs a native build.
 
 1. Copy `poc/mobile/.env.example` to `poc/mobile/.env`. Set `EXPO_PUBLIC_SEPOLIA_RPC` to an RPC that serves archive `eth_getLogs` (Ankr with a key works).
 2. Connect an Android device with USB debugging on. Check that `adb devices` lists it. On Xiaomi phones, also turn on **Install via USB** and **USB debugging (Security settings)** in Developer options.
@@ -38,14 +38,15 @@ For the measurements, use a release build: in `poc/mobile/android`, run `./gradl
 | The engine has WebAssembly | `Poseidon` shows about 0.2 ms/hash. About 6 means the slow JS fallback. |
 | Cached balances show before the scan | `adb logcat -s ReactNativeJS` shows `[poc] opening source=database` before `syncing` |
 | The database is encrypted | `adb exec-out run-as money.ender.poc head -c 16 files/SQLite/wallet.db` does not print `SQLite format 3` |
+| Address book and lock | Unlock. Type a label and tap **New address**: the address shows with index 0, and `adb logcat -s ReactNativeJS` shows `[poc] account 0 0x…`. Tap **Lock**: the screen shows `Session: locked · Addresses: locked`, with no address and no balances. Unlock again: the address is there. |
 | Quick unlock | Unlock with the password. Type it again under **Turn on fingerprint unlock**, tap the button, and touch the sensor. Tap **Lock**, then **Unlock with fingerprint**, and touch the sensor. `adb logcat -s ReactNativeJS` shows `[poc] vault quick-unlock` with the time. |
 
 ## Extension proof of concept (`poc/extension`)
 
-The offscreen document runs the same `balances` service and the engine host. The side panel gets the state over a Chrome port. The wallet database is SQLite3 Multiple Ciphers over OPFS, in a worker.
+The offscreen document runs the same services and the engine host. The side panel gets the state over a Chrome port. The wallet database is SQLite3 Multiple Ciphers over OPFS, in a worker.
 
 1. Copy `poc/extension/.env.example` to `poc/extension/.env` and set `SEPOLIA_RPC`.
 2. In `poc/extension`, run `bun run build`.
 3. Load `poc/extension/dist` as an unpacked extension. Click the toolbar icon to open the side panel.
 
-`bun run e2e` runs every check in headless Chromium. It needs `CHROME` (a Chromium binary) and `PHRASE_FILE` (a JSON file with the test wallet's `phrase`, and optionally its `zk` address). It deletes and rebuilds `.cache/profile`. It creates the vault with a test password, and checks that neither the password nor the phrase reaches the disk. Then it turns on quick unlock with a virtual passkey that has PRF (a wrong password must be refused), locks, unlocks with the passkey, and scans the disk again. Set `WRONG_FIRST=0` to skip the wrong-password and wrong-key steps. Results are in [research/sdk-poc.md](research/sdk-poc.md).
+`bun run e2e` runs every check in headless Chromium. It needs `CHROME` (a Chromium binary) and `PHRASE_FILE` (a JSON file with the test wallet's `phrase`, and optionally its `zk` address). It deletes and rebuilds `.cache/profile`. It creates the vault with a test password, adds an address to the address book, and checks that neither the password, the phrase nor the address's label reaches the disk. After the restart, the address book must be the same, and a lock must empty the services' state and the page. Then it turns on quick unlock with a virtual passkey that has PRF (a wrong password must be refused), locks, unlocks with the passkey, and scans the disk again. Set `WRONG_FIRST=0` to skip the wrong-password and wrong-key steps. Results are in [research/sdk-poc.md](research/sdk-poc.md).

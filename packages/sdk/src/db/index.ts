@@ -1,4 +1,4 @@
-export { APP_DB, WALLET_DB, openAppDb, openWalletDb } from './open';
+export { APP_DB, WALLET_DB, openAppDb, openWalletDb, type SharedSql } from './open';
 export { migrate, transaction, type Migration } from './migrate';
 export { getMeta, setMeta } from './meta';
 export { SETTING, deleteSetting, readSetting, writeSetting, type SettingKey } from './settings';
