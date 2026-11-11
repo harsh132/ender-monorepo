@@ -1,0 +1,50 @@
+/**
+ * The interface icons, as data: each app draws them with its own SVG elements (`<svg>` in the
+ * extension, `react-native-svg` on mobile).
+ *
+ * Every icon is on a 24 × 24 grid, drawn with a stroke of 2, round caps and joins, and no fill.
+ */
+export type IconShape =
+  | readonly ['path', d: string]
+  | readonly ['circle', cx: number, cy: number, r: number]
+  | readonly ['rect', x: number, y: number, width: number, height: number, rx: number];
+
+export const icons = {
+  send: [['path', 'M7 17 17 7M8 7h9v9']],
+  receive: [['path', 'M17 7 7 17M16 17H7V8']],
+  back: [['path', 'M15 5l-7 7 7 7']],
+  chevronDown: [['path', 'M6 9l6 6 6-6']],
+  plus: [['path', 'M12 5v14M5 12h14']],
+  scan: [['path', 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10']],
+  home: [['path', 'M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z']],
+  portfolio: [
+    ['circle', 12, 12, 9],
+    ['path', 'M12 3v9h9'],
+  ],
+  swap: [['path', 'M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4']],
+  flip: [['path', 'M8 4v15M4 15l4 4 4-4M16 20V5M12 9l4-4 4 4']],
+  /** The private mark. */
+  shield: [['path', 'M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6z']],
+  globe: [
+    ['circle', 12, 12, 9],
+    ['path', 'M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18'],
+  ],
+  /** Show a hidden value. Not the mascot: that is `eye.ts`. */
+  show: [
+    ['path', 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z'],
+    ['circle', 12, 12, 2.8],
+  ],
+  lock: [
+    ['rect', 5, 11, 14, 10, 2.5],
+    ['path', 'M8 11V7.5a4 4 0 0 1 8 0V11'],
+  ],
+  settings: [
+    ['circle', 12, 12, 3],
+    [
+      'path',
+      'M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+    ],
+  ],
+} as const satisfies Record<string, readonly IconShape[]>;
+
+export type IconName = keyof typeof icons;
