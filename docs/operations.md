@@ -17,7 +17,7 @@ bun install
 | `bun test` in `packages/sdk` | The service, session, address book, network list, channel and database tests, with `bun:sqlite` as the SQL port and a scripted engine |
 | `bun test` in `packages/engine` | The engine store tests, through RAILGUN's own `Database` class, with `bun:sqlite` as the SQL port |
 | `bun test` in `packages/design` | The eye's grids and blink, the sigils, and the text contrast of each theme |
-| `bun test` in `apps/extension` | How the screens write amounts, addresses and times, and what the mock wallet must never do (keep what the user types, write over another page's wallet) |
+| `bun test` in `apps/extension` | How the screens write amounts, addresses and times; what each transaction says the chain shows; the mock wallet's transactions; and what the mock must never do (keep a phrase, a password or a receiver that the user types; write over another page's wallet) |
 
 ## Extension (`apps/extension`)
 
@@ -28,7 +28,8 @@ The real extension's UI, on a mock wallet for now: it shows sample data, makes n
 
 The mock wallet (`src/wallet/mock.ts`):
 
-- It keeps no recovery phrase and no password. Every password opens it, except the word `wrong`, which shows the error.
+- It keeps no recovery phrase, no password and no receiver's address. Every password opens it, except the word `wrong`, which shows the error. After the panel opens again, a payment that you made shows without its receiver.
+- A transaction changes the sample balances and adds to the activity. A private one first shows the proof step. A payment to `0x000000000000000000000000000000000000dead` fails, to show the error.
 - Its data is in the extension's local storage. To start again, remove the extension and load it again.
 
 `gallery.html` (open `chrome-extension://<id>/gallery.html`) shows every component in both themes.

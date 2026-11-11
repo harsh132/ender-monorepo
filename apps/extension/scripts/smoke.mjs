@@ -84,7 +84,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v1'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v3'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
@@ -108,6 +108,102 @@ try {
   // The wallet is the same after the page opens again.
   await page.reload();
   await screen('home');
+
+  // Receive: a code and the address, for each balance.
+  const text = (selector) => page.$eval(selector, (el) => el.textContent.trim());
+  const dollars = async (side) => Number((await text(`[data-balance="${side}"]`)).replace(/[$,]/g, ''));
+  const back = async () => {
+    await page.locator('button[aria-label="Back"]').click();
+    await screen('home');
+  };
+  await click('Receive');
+  await screen('receive');
+  if (!(await text('[data-address="private"]')).startsWith('0zk1')) errors.push('receive does not show the private address');
+  await shoot('receive');
+  await click('Public', 'label');
+  if (!/^0x[0-9a-f]{40}$/.test(await text('[data-address="public"]'))) errors.push('receive does not show the public address');
+  if (!(await page.$('.qr path'))) errors.push('receive shows no code');
+  await back();
+
+  // A payment from the private balance to a public address: the form refuses too much, then the
+  // review, the proof, the result, and details that name the balance that paid.
+  const privateBefore = await dollars('private');
+  await click('Send');
+  await screen('send');
+  await page.type('input[placeholder^="0zk"]', '0x1111111111111111111111111111111111111111');
+  await page.type('input[inputmode="decimal"]', '25');
+  await page.waitForSelector('[role="alert"]');
+  await shoot('send');
+  await page.locator('input[inputmode="decimal"]').fill('0.1');
+  await click('Review');
+  await screen('send-review');
+  await shoot('send-review');
+  await click('Send 0.1 ETH');
+  await screen('send-running');
+  await shoot('send-running');
+  await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
+  await shoot('send-done');
+  await click('See the details');
+  await screen('activity-detail');
+  const details = await text('[data-screen="activity-detail"]');
+  if (!details.includes('BalancePrivate')) errors.push('the details of a payment from the private balance do not name that balance');
+  if (!details.includes('Not who sent it')) errors.push('the details of a payment do not say what the chain shows');
+  await back();
+  const privateAfter = await dollars('private');
+  if (!(privateAfter < privateBefore)) errors.push(`the private balance did not go down after a payment: ${privateBefore} to ${privateAfter}`);
+
+  // A payment that the network refuses: the error, and nothing leaves.
+  const publicBefore = await dollars('public');
+  await click('Send');
+  await screen('send');
+  await click('Public', 'label');
+  await page.type('input[placeholder^="0zk"]', '0x000000000000000000000000000000000000dead');
+  await page.type('input[inputmode="decimal"]', '0.01');
+  await click('Review');
+  await click('Send 0.01 ETH');
+  await page.waitForSelector('[data-screen="send-failed"]', { timeout: 20_000 });
+  await shoot('send-failed');
+  await click('Close');
+  await screen('home');
+  if ((await dollars('public')) !== publicBefore) errors.push('a refused payment changed the public balance');
+
+  // Make the public funds private.
+  await click('Make private');
+  await screen('move');
+  await click('Use all');
+  await shoot('move');
+  await click('Review');
+  await screen('move-review');
+  await click('Make private');
+  await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
+  await click('Done');
+  await screen('home');
+  if (!((await dollars('public')) < publicBefore)) errors.push('the public balance did not go down after "make private"');
+
+  // A swap, and from its result to its details.
+  await click('Swap');
+  await screen('swap');
+  await page.type('input[aria-label="Amount to pay"]', '0.5');
+  await page.waitForSelector('[data-quote="ready"]');
+  await shoot('swap');
+  await click('Swap privately');
+  await page.waitForSelector('[data-screen="swap-done"]', { timeout: 20_000 });
+  await click('See the details');
+  await screen('activity-detail');
+  await shoot('activity-detail');
+  await back();
+
+  // A token, and the activity list.
+  await click('Ether');
+  await screen('token');
+  await shoot('token');
+  await back();
+  await click('See all');
+  await screen('activity');
+  const rows = (await page.$$('.row')).length;
+  if (rows !== 8) errors.push(`the activity list has ${rows} rows, not the 5 samples and 3 new ones`);
+  await shoot('activity');
+  await back();
 
   // The gallery draws every component.
   const gallery = await browser.newPage();

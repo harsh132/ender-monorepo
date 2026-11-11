@@ -22,3 +22,44 @@ export const when = (at: number, now = Date.now()): string => {
   if (days < 7) return new Date(at).toLocaleDateString('en-US', { weekday: 'long' });
   return new Date(at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 };
+
+/**
+ * A typed amount as a number: digits with at most one point and at most 18 decimals (no token has
+ * a smaller unit), and more than zero. Null for anything else.
+ */
+export const parseAmount = (text: string): number | null => {
+  const typed = text.trim().replace(/,/g, '');
+  if (!/^(\d+\.?\d{0,18}|\.\d{1,18})$/.test(typed)) return null;
+  const value = Number(typed);
+  return value > 0 && Number.isFinite(value) ? value : null;
+};
+
+/**
+ * A number as text that `parseAmount` reads back, and never above the number, so that "use all" of
+ * a balance is not more than the balance.
+ *
+ * JavaScript's own text of a number reads back as the same number. It has an exponent below one
+ * millionth: then `toFixed` writes the number's own digits, and cutting them, with no arithmetic
+ * and no rounding, cannot go above the number.
+ */
+export const plainAmount = (value: number): string => {
+  const text = String(value);
+  if (/^\d+(\.\d{1,18})?$/.test(text)) return text;
+  // 18 decimals: what `parseAmount` reads, and the smallest unit that a balance can hold.
+  const [whole, digits = ''] = value.toFixed(40).split('.');
+  return `${whole}.${digits.slice(0, 18)}`.replace(/\.?0+$/, '');
+};
+
+export type AddressKind = 'private' | 'public' | 'name';
+
+/**
+ * What a typed receiver looks like: a private address (`0zk…`), a public address, or a name. A
+ * check of the form only: the wallet's core checks the address itself before it sends.
+ */
+export const addressKind = (text: string): AddressKind | null => {
+  const typed = text.trim();
+  if (/^0zk1[0-9a-z]{100,}$/.test(typed)) return 'private';
+  if (/^0x[0-9a-fA-F]{40}$/.test(typed)) return 'public';
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(typed)) return 'name';
+  return null;
+};

@@ -1,7 +1,8 @@
 // `bun test` in apps/extension: how the screens write amounts, addresses and times.
 import { expect, test } from 'bun:test';
 
-import { amount, short, usd, when } from '../src/format';
+import { addressKind, amount, parseAmount, plainAmount, short, usd, when } from '../src/format';
+import { chainShowsMove, chainShowsSend, chainShowsSwap } from '../src/privacy';
 
 test('money and token amounts', () => {
   expect(usd(9648.79)).toBe('$9,648.79');
@@ -26,4 +27,58 @@ test('a time is the hour today, then the day, then the date', () => {
   expect(when(at(9, 9), now)).toBe('Monday');
   expect(when(at(6, 9), now)).toBe('Friday');
   expect(when(at(5, 9), now)).toBe('Nov 5, 2026');
+});
+
+test('a typed amount', () => {
+  expect(parseAmount('0.5')).toBe(0.5);
+  expect(parseAmount(' 1,540.25 ')).toBe(1540.25);
+  expect(parseAmount('.5')).toBe(0.5);
+  expect(parseAmount('3.')).toBe(3);
+  for (const bad of ['', '0', '0.0', '-1', '1e5', '1.2.3', 'abc', '.', 'Infinity']) expect(parseAmount(bad)).toBeNull();
+  // 18 decimals, and no more: the smallest unit of a token.
+  expect(parseAmount('0.000000000000000001')).toBe(1e-18);
+  expect(parseAmount('0.0000000000000000001')).toBeNull();
+  expect(parseAmount('.0000000000000000001')).toBeNull();
+});
+
+test('"use all" of a balance is text that the amount field reads, and not more than the balance', () => {
+  expect(plainAmount(1540)).toBe('1540');
+  expect(plainAmount(0.215)).toBe('0.215');
+  expect(plainAmount(1.0000000161269895e-8)).toBe('0.000000010000000161');
+  expect(plainAmount(5e-10)).toBe('0.0000000005');
+  expect(plainAmount(1e-18)).toBe('0.000000000000000001');
+  // The number that JavaScript holds for 2.5e-17 is a little below it, and the cut does not round.
+  expect(plainAmount(2.5e-17)).toBe('0.000000000000000024');
+  expect(plainAmount(0.1 + 0.2)).toBe('0.30000000000000004');
+  expect(plainAmount(0)).toBe('0');
+  expect(plainAmount(10)).toBe('10');
+  // A product with 1e12 rounds this one up before a floor.
+  expect(plainAmount(1539.9999999999459)).toBe('1539.9999999999459');
+  for (const held of [1.842, 0.12, 177.27, 1.0000000161269895e-8, 123456.789012345, 5e-10, 0.30000000000000004, 1539.9999999999459, 1540 - 5.41e-11, 98765432.10000001, 1e-18, 3.3e-18, 7.123456789e-7]) {
+    const typed = parseAmount(plainAmount(held));
+    expect(typed).not.toBeNull();
+    expect(typed!).toBeLessThanOrEqual(held);
+    expect(held - typed!).toBeLessThan(1e-11);
+  }
+});
+
+test('the form of a receiver', () => {
+  expect(addressKind(`0zk1${'q'.repeat(123)}`)).toBe('private');
+  expect(addressKind(' 0x4F2A9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7C81E ')).toBe('public');
+  expect(addressKind('mira.eth')).toBe('name');
+  expect(addressKind('pay.mira.eth')).toBe('name');
+  for (const bad of ['', '0x4f2a', '0zk1short', 'mira', 'mira.com', '0x' + 'g'.repeat(40)]) expect(addressKind(bad)).toBeNull();
+});
+
+test('each transaction says what the chain shows', () => {
+  // A private payment to a private address is the only one that shows no party and no amount.
+  expect(chainShowsSend('private', 'private')).toContain('Not the sender, the receiver or the amount');
+  expect(chainShowsSend('private', 'public')).toContain('Not who sent it');
+  expect(chainShowsSend('private', 'name')).toBe(chainShowsSend('private', 'public'));
+  expect(chainShowsSend('public', 'private')).toContain('Your address');
+  expect(chainShowsSend('public', 'public')).toBe('Your address, the receiver and the amount.');
+  expect(chainShowsMove('private')).toContain('Your address');
+  expect(chainShowsMove('public')).toContain('Not the private balance');
+  expect(chainShowsSwap('private')).toContain('RAILGUN');
+  expect(chainShowsSwap('public')).toBe('A swap by your address.');
 });
