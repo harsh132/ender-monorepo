@@ -348,15 +348,18 @@ const memoryGate = () => {
   const ctl = {
     copy: null as string | null,
     answer: 'pass' as 'pass' | 'cancel' | 'fail',
-    failSet: false,
+    /** What the user does at the check when the copy is kept. */
+    setAnswer: 'pass' as 'pass' | 'cancel' | 'fail',
     failDelete: false,
     /** While set, the check stays open. */
     wait: null as Promise<void> | null,
   };
   const gate: PasswordGate = {
     set: async (password) => {
-      if (ctl.failSet) throw new Error('the user cancelled');
+      if (ctl.setAnswer === 'cancel') return false;
+      if (ctl.setAnswer === 'fail') throw new Error(`no strong biometrics for ${password}`);
       ctl.copy = password;
+      return true;
     },
     get: async () => {
       if (ctl.wait) await ctl.wait;
@@ -389,14 +392,20 @@ test(
     await expect(vault.enableQuickUnlock('wrong password 1')).rejects.toBeInstanceOf(IncorrectPasswordError);
     expect(ctl.copy).toBeNull();
     expect(map.has(QUICK_UNLOCK_KEY)).toBe(false);
-    // A cancelled check at the gate: still off.
-    ctl.failSet = true;
-    await expect(vault.enableQuickUnlock(PASSWORD)).rejects.toThrow('Quick unlock was not turned on.');
-    expect(vault.getState().quickUnlock).toBe(false);
+    // A cancel at the gate: still off, and no error.
+    ctl.setAnswer = 'cancel';
+    expect(await vault.enableQuickUnlock(PASSWORD)).toBe(false);
+    expect(vault.getState()).toMatchObject({ quickUnlock: false, error: null });
     expect(map.has(QUICK_UNLOCK_KEY)).toBe(false);
-    ctl.failSet = false;
+    // A failed check: still off, with a fixed message.
+    ctl.setAnswer = 'fail';
+    const failed = await vault.enableQuickUnlock(PASSWORD).then(() => null, (e: Error) => e);
+    expect(failed?.message).toBe('Quick unlock was not turned on.');
+    for (const text of [failed?.message, failed?.stack, vault.getState().error]) expect(String(text)).not.toContain(PASSWORD);
+    expect(map.has(QUICK_UNLOCK_KEY)).toBe(false);
+    ctl.setAnswer = 'pass';
 
-    await vault.enableQuickUnlock(PASSWORD);
+    expect(await vault.enableQuickUnlock(PASSWORD)).toBe(true);
     expect(vault.getState()).toMatchObject({ quickUnlock: true, error: null });
     expect(ctl.copy).toBe(PASSWORD);
     expect(map.get(QUICK_UNLOCK_KEY)).toBe('1');
@@ -536,6 +545,44 @@ test(
     await third.load();
     expect(ctl.copy).toBeNull();
     expect(map.has(QUICK_UNLOCK_KEY)).toBe(false);
+  },
+  LONG,
+);
+
+test(
+  'quick unlock: a failed delete shows, and a new wallet never takes over an old copy',
+  async () => {
+    const { store, map } = memoryStore();
+    const { gate, ctl } = memoryGate();
+    const vault = createVault({ secrets: store, gate });
+    await vault.load();
+    await vault.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD);
+    await vault.enableQuickUnlock(PASSWORD);
+
+    // The user turns quick unlock off and the delete fails: the user must know.
+    ctl.failDelete = true;
+    await expect(vault.disableQuickUnlock()).rejects.toThrow(/not deleted yet/);
+    expect(vault.getState().quickUnlock).toBe(false);
+    // A password change succeeds, and says that the copy is still there.
+    const next = 'another Horse 8';
+    await vault.enableQuickUnlock(PASSWORD);
+    await vault.changePassword(PASSWORD, next);
+    expect(vault.getState()).toMatchObject({ quickUnlock: false, error: expect.stringMatching(/not deleted yet/) });
+    ctl.failDelete = false;
+    await vault.enableQuickUnlock(next);
+
+    // A host with no gate destroys the wallet: the copy must not come back on later.
+    const noGate = createVault({ secrets: { ...store } });
+    await noGate.load();
+    await noGate.destroy();
+    expect(map.get(QUICK_UNLOCK_KEY)).toBe('off');
+    // A new wallet with the same password, then a host with the gate again: off, and the copy is gone.
+    await noGate.create(Wallet.createRandom().mnemonic!.phrase, next);
+    const withGate = createVault({ secrets: { ...store }, gate });
+    await withGate.load();
+    expect(withGate.getState()).toMatchObject({ status: 'locked', quickUnlock: false });
+    await expect(withGate.quickUnlock()).rejects.toThrow(/Quick unlock is off/);
+    expect(ctl.copy).toBeNull();
   },
   LONG,
 );

@@ -120,10 +120,11 @@ const fromPage = <T>(port: chrome.runtime.Port, action: () => Promise<T>): Promi
 const gate: PasswordGate = {
   set: async (password) => {
     const made = await ask({ ask: 'create' });
-    if (!made) throw new Error('The user closed the prompt.');
+    if (!made) return false;
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aes(made.key), new TextEncoder().encode(password));
     localStorage.setItem(SEALED_KEY, JSON.stringify({ id: made.id, iv: b64(iv), data: b64(new Uint8Array(data)) } satisfies Sealed));
+    return true;
   },
   get: async () => {
     const s = sealed();
@@ -197,7 +198,7 @@ chrome.runtime.onConnect.addListener((port) => {
     else if (msg?.type === 'quick-unlock') then('quick-unlock', fromPage(port, () => vault.quickUnlock()));
     else if (msg?.type === 'quick-on') {
       fromPage(port, () => vault.enableQuickUnlock(msg.password)).then(
-        () => console.log('[poc]', 'quick unlock on'),
+        (on) => console.log('[poc]', on ? 'quick unlock on' : 'quick unlock on cancelled'),
         () => console.log('[poc]', `quick unlock on failed: ${vault.getState().error}`),
       );
     } else if (msg?.type === 'passkey') {

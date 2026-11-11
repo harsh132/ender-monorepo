@@ -26,6 +26,8 @@ The app runs the SDK's `balances` service in Hermes, and the RAILGUN engine in a
 3. In `poc/mobile`, run `bun run android`. This builds the engine document, prebuilds `android/`, builds, installs and starts Metro.
 4. On the first run, type a Sepolia test wallet's recovery phrase and a password, and tap **Create**. Later runs ask only for the password (**Unlock**). To start again, clear the app's data (`adb shell pm clear money.ender.poc`).
 
+For the measurements, use a release build: in `poc/mobile/android`, run `./gradlew :app:createBundleReleaseJsAndAssets --rerun assembleRelease`, then `adb install -r app/build/outputs/apk/release/app-release.apk`. The `--rerun` is necessary: Gradle watches only `poc/mobile` for the JavaScript bundle, so a change in `packages/` alone does not rebuild it.
+
 `bun run engine` builds only the engine document (`src/engine-html.generated.ts`, not committed). Run it after a change in `packages/engine` or `packages/sdk/src/engine/protocol.ts`.
 
 ### Checks

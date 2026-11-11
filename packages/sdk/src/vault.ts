@@ -36,6 +36,7 @@ export const VAULT_KEY = 'wallet.vault.v1';
 export const QUICK_UNLOCK_KEY = 'wallet.quick-unlock.v1';
 
 const QUICK_RESET = 'Quick unlock was turned off. Unlock with your password, then turn it on again.';
+const COPY_STAYS = 'Quick unlock is off, but its copy of the password is not deleted yet. The app tries again at each start.';
 
 /**
  * scrypt N = 2^17, the Web3 Secret Storage standard. This cost is what makes an offline attack on a
@@ -103,8 +104,8 @@ export type VaultService = Store<VaultState> & {
    * the copy is unreadable or out of date, it turns quick unlock off and throws.
    */
   quickUnlock(): Promise<boolean>;
-  /** Checks the password against the keystore, then keeps it behind the gate (which asks the user). */
-  enableQuickUnlock(password: string): Promise<void>;
+  /** Checks the password against the keystore, then keeps it behind the gate (which asks the user). False when the user cancels. */
+  enableQuickUnlock(password: string): Promise<boolean>;
   /** Works while locked too: the user can always take the copy away. */
   disableQuickUnlock(): Promise<void>;
   /** Locks at once. An open that is still running does not unlock afterwards. */
@@ -238,28 +239,37 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
 
   /**
    * Off first, as 'off': if anything below fails, no quick path is offered, and the next load
-   * deletes the copy again.
+   * deletes the copy again. Also with no gate: a copy from a host that had one must not come back
+   * on, for this wallet or a later one. False when the copy is not deleted yet.
    */
-  const quickOff = async (): Promise<void> => {
-    // With no gate, this vault kept no copy, and it could not delete one.
-    if (!gate) return;
+  const quickOff = async (): Promise<boolean> => {
+    if (!gate) {
+      // No gate to delete with here: mark a flag from a host that had one, for its next load.
+      if ((await secrets.get(QUICK_UNLOCK_KEY)) !== null) await secrets.set(QUICK_UNLOCK_KEY, 'off');
+      return true;
+    }
     await secrets.set(QUICK_UNLOCK_KEY, 'off');
     if (state.quickUnlock) set({ quickUnlock: false });
-    await sweep(gate);
+    return sweep(gate);
   };
 
   /**
    * Deletes the copy, then the flag. A copy that the device voided can refuse its delete, and that
-   * must not stop a destroy or a password change: the flag then stays 'off', and a load tries again.
-   * The copy is never read while the flag is not '1'.
+   * must not stop a destroy or a password change: the flag then stays 'off', a load tries again,
+   * and the operation shows COPY_STAYS. The copy is never read while the flag is not '1'.
    */
-  const sweep = async (gate: PasswordGate): Promise<void> => {
+  const sweep = async (gate: PasswordGate): Promise<boolean> => {
     try {
       await gate.delete();
     } catch {
-      return;
+      return false;
     }
     await secrets.delete(QUICK_UNLOCK_KEY);
+    return true;
+  };
+  /** After an operation that succeeded: the user must know that the copy is still there. */
+  const reportCopy = (swept: boolean): void => {
+    if (!swept) set({ error: COPY_STAYS });
   };
 
   const checkPassword = (password: string): void => {
@@ -302,11 +312,14 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         }
         checkPassword(password);
         const phraseNow = normal(phrase);
+        // A new wallet never takes over quick unlock from an earlier one: the user turns it on.
+        const swept = await quickOff();
         const json = await encrypt(phraseNow, password);
         await secrets.set(VAULT_KEY, json);
         // The keystore is written. A lock that came meanwhile leaves it locked.
         if (generation !== started) set({ status: 'locked', address: addressOf(json) });
         unlocked(phraseNow, addressOf(json), started);
+        reportCopy(swept);
       }),
 
     unlock: (password) =>
@@ -345,16 +358,22 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         if (!gate) throw new VaultError('This device has no quick unlock.');
         // A wrong copy would only fail later, at the lock screen.
         await decrypt(await keystore(), password);
+        let kept: boolean;
         try {
-          await gate.set(password);
+          kept = await gate.set(password);
         } catch {
           throw new VaultError('Quick unlock was not turned on.');
         }
+        if (!kept) return false;
         await secrets.set(QUICK_UNLOCK_KEY, '1');
         set({ quickUnlock: true });
+        return true;
       }),
 
-    disableQuickUnlock: () => run('quick-unlock-off', quickOff),
+    disableQuickUnlock: () =>
+      run('quick-unlock-off', async () => {
+        if (!(await quickOff())) throw new VaultError(COPY_STAYS);
+      }),
 
     lock: () => {
       generation += 1;
@@ -369,7 +388,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         // The new keystore replaces the old in one write: there is never a moment with no keystore.
         await secrets.set(VAULT_KEY, await encrypt(phrase, next));
         // If this fails, the old copy stays; the next quick unlock finds it out of date and turns off.
-        await quickOff();
+        reportCopy(await quickOff());
       }),
 
     verifyPassword: (password) =>
@@ -391,9 +410,10 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         generation += 1;
         mnemonic = null;
         if (state.status === 'unlocked') set({ status: 'locked' });
-        await quickOff();
+        const swept = await quickOff();
         await secrets.delete(VAULT_KEY);
         set({ status: 'none', address: null });
+        reportCopy(swept);
       }),
 
     phrase: () => {

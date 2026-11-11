@@ -109,7 +109,7 @@ export default function App() {
                   style={styles.button}
                   onPress={() =>
                     vault.enableQuickUnlock(quickPassword).then(
-                      () => console.log('[poc]', 'quick unlock on'),
+                      (on) => console.log('[poc]', on ? 'quick unlock on' : 'quick unlock on cancelled'),
                       () => console.log('[poc]', `quick unlock on failed: ${vault.getState().error}`),
                     )
                   }

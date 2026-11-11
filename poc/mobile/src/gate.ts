@@ -24,7 +24,15 @@ const NOT_NOW = /cancel|lockout|too many attempts|timeout|in progress|foreground
 export const gate: PasswordGate = {
   // On Android this write asks for the fingerprint: the item's key needs it to encrypt.
   // ponytail: an iOS Keychain write does not ask; an iOS host must call LocalAuthentication.authenticateAsync first.
-  set: (password) => SecureStore.setItemAsync(KEY, password, OPTIONS),
+  set: async (password) => {
+    try {
+      await SecureStore.setItemAsync(KEY, password, OPTIONS);
+    } catch (e) {
+      if (NOT_NOW.test(e instanceof Error ? e.message : String(e))) return false;
+      throw e;
+    }
+    return true;
+  },
   get: async () => {
     let value: string | null;
     try {

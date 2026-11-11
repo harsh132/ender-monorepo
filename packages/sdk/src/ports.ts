@@ -46,9 +46,10 @@ export interface SecretStore {
 export interface PasswordGate {
   /**
    * Keeps the password. The user must pass the check first: on iOS a Keychain write does not ask
-   * by itself, and without the check anyone holding an unlocked phone could turn this on.
+   * by itself, and without the check anyone holding an unlocked phone could turn this on. False when
+   * the user cancels.
    */
-  set(password: string): Promise<void>;
+  set(password: string): Promise<boolean>;
   /**
    * Asks for the check, then gives the password. Null when the user cancels. Throws when the copy
    * is gone or cannot be read (deleted, or voided by a new fingerprint or face): the vault then
