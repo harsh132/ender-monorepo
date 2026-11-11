@@ -268,7 +268,11 @@ export const Checkbox = ({ checked, onChange, children }: { checked: boolean; on
 
 /**
  * A panel that comes up from the bottom, over the page: a list to choose from, or a short task. A
- * native dialog: it keeps the focus inside, and Escape closes it.
+ * native dialog: it keeps the focus inside.
+ *
+ * `open` alone opens and closes it. Escape and a click outside only ask, through `onClose`: the
+ * owner can then show something else in the same sheet. The content is on the page only while the
+ * sheet is open, so what it holds is gone when it closes.
  */
 export const Sheet = ({ title, open, onClose, children }: { title: string; open: boolean; onClose: () => void; children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null);
@@ -280,7 +284,17 @@ export const Sheet = ({ title, open, onClose, children }: { title: string; open:
   }, [open]);
   return (
     // A click on the dialog itself is a click on its backdrop: the content is in the element below.
-    <dialog ref={ref} className="sheet" aria-label={title} onClose={onClose} onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <dialog
+      ref={ref}
+      className="sheet"
+      aria-label={title}
+      onCancel={(e) => {
+        // Escape: without this, the dialog closes by itself while `open` still says that it is open.
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
       {open && (
         <div className="sheet-body">
           <div className="sheet-head">

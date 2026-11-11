@@ -67,18 +67,46 @@ const ChangePassword = ({ onDone }: { onDone: () => void }) => {
   );
 };
 
+/**
+ * The recovery phrase, after the password. The phrase is this component's state only: the sheet
+ * takes the component off the page when it closes, and a lookup that ends later finds nothing to
+ * give the phrase to.
+ */
+const RevealPhrase = ({ onDone }: { onDone: () => void }) => {
+  const wallet = useWallet();
+  const [phrase, setPhrase] = useState<string | null>(null);
+  if (!phrase) {
+    return (
+      <PasswordForm submit="Show the phrase" action={(password) => wallet.vault.revealPhrase(password).then(setPhrase)}>
+        <Notice>Make sure that no person and no camera sees this window.</Notice>
+      </PasswordForm>
+    );
+  }
+  return (
+    <div className="sheet-pad" data-phrase="shown">
+      <Notice>These words open your wallet on every device. Show them to no person and no site.</Notice>
+      <ol className="words">
+        {phrase.split(' ').map((word, i) => (
+          <li key={i}>{word}</li>
+        ))}
+      </ol>
+      <Button size="lg" block onClick={onDone}>
+        Done
+      </Button>
+    </div>
+  );
+};
+
 export const Security = () => {
   const wallet = useWallet();
   const vault = useStore(wallet.vault);
   const [sheet, setSheet] = useState<'passkey' | 'password' | 'phrase' | 'delete' | null>(null);
-  const [phrase, setPhrase] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [kept, setKept] = useState(false);
 
   const close = (): void => {
     setSheet(null);
-    setPhrase(null);
     setKept(false);
   };
   const open = (which: NonNullable<typeof sheet>): void => {
@@ -138,23 +166,7 @@ export const Security = () => {
       </Sheet>
 
       <Sheet title="Recovery phrase" open={sheet === 'phrase'} onClose={close}>
-        {phrase ? (
-          <div className="sheet-pad" data-phrase="shown">
-            <Notice>These words open your wallet on every device. Show them to no person and no site.</Notice>
-            <ol className="words">
-              {phrase.split(' ').map((word, i) => (
-                <li key={i}>{word}</li>
-              ))}
-            </ol>
-            <Button size="lg" block onClick={close}>
-              Done
-            </Button>
-          </div>
-        ) : (
-          <PasswordForm submit="Show the phrase" action={(password) => wallet.vault.revealPhrase(password).then(setPhrase)}>
-            <Notice>Make sure that no person and no camera sees this window.</Notice>
-          </PasswordForm>
-        )}
+        <RevealPhrase onDone={close} />
       </Sheet>
 
       <Sheet title="Delete the wallet" open={sheet === 'delete'} onClose={close}>

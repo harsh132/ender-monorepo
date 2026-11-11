@@ -243,7 +243,16 @@ try {
   await page.locator(`${sheet} input[type="password"]`).fill(password);
   await click('Turn on the passkey', 'button', sheet);
   await page.waitForSelector('button[role="switch"][aria-checked="true"]');
+  // A sheet that closes while the phrase is looked up shows no phrase when it opens again.
   await click('Show the recovery phrase');
+  await page.type(`${sheet} input[type="password"]`, password);
+  await click('Show the phrase', 'button', sheet);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await new Promise((done) => setTimeout(done, 1200));
+  await click('Show the recovery phrase');
+  await page.waitForSelector(`${sheet} input[type="password"]`);
+  if (await page.$('[data-phrase="shown"]')) errors.push('the recovery phrase shows without the password, after its sheet closed during the lookup');
   await page.type(`${sheet} input[type="password"]`, password);
   await click('Show the phrase', 'button', sheet);
   await page.waitForSelector('[data-phrase="shown"]');
@@ -275,16 +284,20 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-screen="sites"] .row')?.textContent.includes('app.example.org'));
   await shoot('sites');
 
-  // A site asks for a signature while the wallet's page is open: the request comes over the screen.
+  // Two requests while the wallet's page is open: each comes over the screen. Escape says no to the
+  // first one only, and the second one is then on the page.
   const helper = await browser.newPage();
   await helper.goto(`${origin}/gallery.html`);
-  await helper.evaluate(() => chrome.runtime.sendMessage({ type: 'mock-request-arrived', kind: 'sign' }));
+  for (const kind of ['connect', 'sign']) await helper.evaluate((kind) => chrome.runtime.sendMessage({ type: 'mock-request-arrived', kind }), kind);
   await helper.close();
   await page.bringToFront();
+  await page.waitForSelector(`${sheet} [data-request="connect"]`);
+  await page.keyboard.press('Escape');
   await page.waitForSelector(`${sheet} [data-request="sign"]`);
   await shoot('request-sheet');
   await click('Sign', 'button', sheet);
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  if ((await page.$$('[data-screen="sites"] .row')).length !== 1) errors.push('the connect request that Escape refused changed the connected sites');
   await click('Disconnect');
   await page.waitForFunction(() => document.querySelector('[data-screen="sites"] .empty'));
   await back('settings');

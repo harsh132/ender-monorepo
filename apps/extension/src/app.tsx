@@ -73,7 +73,7 @@ const Wallet = () => {
       </div>
       {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
       <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => request && wallet.sites.answer(request.id, false)}>
-        {request && <SiteRequestBody request={request} />}
+        {request && <SiteRequestBody key={request.id} request={request} />}
       </Sheet>
     </NavContext.Provider>
   );
