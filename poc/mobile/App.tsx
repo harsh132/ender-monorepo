@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { SEPOLIA, createAccounts, createBalances, createSession, createVault } from '@ender/sdk';
+import { SEPOLIA, appDbKeyFrom, createAccounts, createBalances, createNetworks, createSession, createVault, openAppDb, type NetworkDraft } from '@ender/sdk';
 import { useBalances, useStore } from '@ender/react';
 
 import { EngineHost, channel } from './src/engine';
@@ -28,6 +28,30 @@ vault.load().catch(() => {});
 // balances; at each lock it closes them.
 const accounts = createAccounts();
 const session = createSession({ vault, openSql, services: [accounts, balances] });
+
+// The network list is in the app database, which opens at start, before any unlock: its random key
+// is in the Keystore, which opens without the password.
+const networks = createNetworks({ rpcOverrides: RPC ? { sepolia: [RPC] } : {} });
+appDbKeyFrom(secrets)
+  .then((key) => openAppDb(openSql, key))
+  .then((db) => networks.open(db))
+  .catch((e) => console.log('[poc]', `app database failed: ${e instanceof Error ? e.message : String(e)}`));
+networks.subscribe(() => {
+  const n = networks.getState();
+  console.log('[poc]', `network ${n.active.key} ${n.phase} n=${n.networks.length}`);
+});
+
+/** The phone check's added network. */
+const BASE_SEPOLIA: NetworkDraft = {
+  chainId: 84532,
+  name: 'Base Sepolia',
+  nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 },
+  rpcUrls: ['https://sepolia.base.org'],
+  blockExplorer: 'https://sepolia.basescan.org',
+  isTestnet: true,
+};
+const networkAction = (action: Promise<unknown>) =>
+  void action.catch((e) => console.log('[poc]', `network failed: ${e instanceof Error ? e.message : String(e)}`));
 
 /** Times a vault action for logcat: native scrypt at N = 2^17 should take about a second. */
 const timed = async (label: string, action: () => Promise<boolean | void>): Promise<void> => {
@@ -56,6 +80,8 @@ export default function App() {
   const v = useStore(vault);
   const sess = useStore(session);
   const book = useStore(accounts);
+  const nets = useStore(networks);
+  const custom = nets.networks.find((n) => !n.builtIn);
   const [label, setLabel] = useState('');
   const [phrase, setPhrase] = useState('');
   const [password, setPassword] = useState('');
@@ -160,6 +186,20 @@ export default function App() {
               <Text style={styles.buttonText}>{v.status === 'none' ? 'Create' : 'Unlock'}</Text>
             </Pressable>
           </>
+        )}
+
+        <Text style={styles.line} testID="network">
+          Network: {nets.active.key} · {nets.phase} · {nets.networks.length} networks
+        </Text>
+        {nets.error && <Text style={styles.error}>{nets.error}</Text>}
+        {nets.phase === 'ready' && (
+          <Pressable
+            testID={custom ? 'network-remove' : 'network-add'}
+            style={styles.button}
+            onPress={() => networkAction(custom ? networks.remove(custom.key) : networks.add(BASE_SEPOLIA).then((n) => networks.select(n.key)))}
+          >
+            <Text style={styles.buttonText}>{custom ? `Remove ${custom.name}` : 'Add Base Sepolia'}</Text>
+          </Pressable>
         )}
 
         <Text style={styles.line} testID="session">

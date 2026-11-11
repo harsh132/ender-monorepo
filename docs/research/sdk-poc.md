@@ -136,3 +136,16 @@ The session opens the wallet database at each unlock and gives it to the address
 | Address label on disk | Not readable (the app is not debuggable) | Not anywhere in the profile |
 
 The cached balances show about 90 ms later on the phone than before the session (17 ms, see the vault table). The probable cause, not measured: the address book derives its HD node (BIP-39's PBKDF2) at each unlock, on the JavaScript thread.
+
+## Network list (2026-11-12)
+
+The network list on both hosts. The phone opens the app database at start, with a random key from the Keystore; the extension's session opens it at each unlock, with a key from the phrase. `bun test` in `packages/sdk` covers the list (the choice and the added networks after a close, the checks on a new network, a failed write, host RPCs, a damaged row), the app database's key, and the session's app database.
+
+| Check | Phone (release build) | Extension (headless Chromium) |
+|---|---|---|
+| Before the unlock | `sepolia · ready · 4 networks`: the list opens at start | The built-ins only (`closed`): the list opens at the unlock |
+| Add Base Sepolia | `custom-84532` active, 5 networks | The same |
+| After a restart | `custom-84532` still active, before the unlock | `custom-84532` still active after the unlock |
+| Remove the active network | `sepolia` active, 4 networks | The same |
+| After a lock | No change: the list does not need the wallet | `sepolia · closed · 4 networks` |
+| App database on disk | Not readable (the app is not debuggable) | The file holds 24 KB of data, none of it in plaintext |

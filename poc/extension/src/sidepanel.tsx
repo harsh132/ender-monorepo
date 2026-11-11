@@ -118,7 +118,8 @@ const App = () => {
   const [quickPassword, setQuickPassword] = useState('');
   const [label, setLabel] = useState('');
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, balances: s } = state;
+  const { vault: v, session, accounts, networks, balances: s } = state;
+  const custom = networks.networks.find((n) => !n.builtIn);
   const busy = s.phase === 'opening' || s.phase === 'syncing';
   const asking = (v.status === 'none' || v.status === 'locked') && !v.busy;
   return (
@@ -175,6 +176,20 @@ const App = () => {
         Session: {session.status} · Addresses: {accounts.phase}
       </div>
       {session.error && <div className="error" id="session-error">{session.error}</div>}
+      <div className="dim" id="network">
+        Network: {networks.active.key} · {networks.phase} · {networks.networks.length} networks
+      </div>
+      {networks.error && <div className="error" id="network-error">{networks.error}</div>}
+      {networks.phase === 'ready' &&
+        (custom ? (
+          <button id="network-remove" onClick={() => core.send({ type: 'network-remove', key: custom.key })}>
+            Remove {custom.name}
+          </button>
+        ) : (
+          <button id="network-add" onClick={() => core.send({ type: 'network-add' })}>
+            Add Base Sepolia
+          </button>
+        ))}
       {accounts.error && <div className="error" id="accounts-error">{accounts.error}</div>}
       {accounts.accounts.map((a) => (
         <div key={a.index} className="mono account">

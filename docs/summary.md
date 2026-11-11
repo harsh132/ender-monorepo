@@ -23,14 +23,14 @@ The SDK starts from the core of the Ender mobile app (`harsh132/ender-wallet`): 
 Steps:
 
 1. A proof of concept with one service, `balances`, in two hosts: Hermes on Android (`poc/mobile`), then a Chrome extension (`poc/extension`). Done.
-2. The SDK, from Ender's core, one PR for each part: the database (done), the vault (done: a password, and quick unlock with biometrics on mobile and a passkey in the extension), accounts (done: the address book, and a session that opens the wallet database at each unlock and closes the services at each lock), networks, public balances and send, the private flows (make private, make public, private send, swap), then Canon's parts (the sponsor, Nox, a public address for each dapp, the ETA). The `poc/` apps stay plain test hosts.
+2. The SDK, from Ender's core, one PR for each part: the database (done), the vault (done: a password, and quick unlock with biometrics on mobile and a passkey in the extension), accounts (done: the address book, and a session that opens the wallet database at each unlock and closes the services at each lock), networks (done: Ender's network list, the user's networks and the active network), public balances and send, the private flows (make private, make public, private send, swap), then Canon's parts (the sponsor, Nox, a public address for each dapp, the ETA). The `poc/` apps stay plain test hosts.
 3. The UI: a new design, Hearth, for both apps. `apps/mobile` is React Native; `apps/extension` is React DOM with CSS, with its own screens. They share `packages/design` (done) and the hooks in `packages/react`. It runs in parallel with the SDK work, on its own branches, and does not change the SDK's packages or `poc/`. Ender's and Canon's screens are not moved.
 
 ## State today
 
 | Part | State |
 |---|---|
-| `packages/sdk` | The `balances` service, the engine protocol and channel, the ports, key derivation, the database layer (Ender's wallet and app schemas with their migrations, and the settings repository), the vault (Ender's keystore with a password, and quick unlock through a `PasswordGate` port), the session (one shared wallet database connection, opened at each unlock and closed at each lock), and the address book (`accounts`) |
+| `packages/sdk` | The `balances` service, the engine protocol and channel, the ports, key derivation, the database layer (Ender's wallet and app schemas with their migrations, and the settings repository), the vault (Ender's keystore with a password, and quick unlock through a `PasswordGate` port), the session (one shared wallet database connection, opened at each unlock and closed at each lock), the address book (`accounts`), and the network list (`networks`) |
 | `packages/engine` | The engine host for the commands that `balances` uses, its WebView entry, and the engine's store on encrypted SQLite (`sql-store.ts`) |
 | `packages/web-sqlite` | Encrypted SQLite (SQLite3 Multiple Ciphers over OPFS) in a worker, and its client for the `Sql` port. Used by the extension's offscreen document and by the mobile engine WebView. |
 | `packages/react` | `useStore` and `useBalances` |
@@ -40,6 +40,7 @@ Steps:
 
 ## Known issues
 
+- **A destroy leaves the wallet database.** `destroy` deletes the keystore, but the wallet database file stays, keyed from the old phrase. A new wallet from another phrase cannot open it. The reset flow must delete the database files, which needs a delete in the `OpenSql` port.
 - **A lock does not unload the RAILGUN wallet.** The services forget the wallet at a lock, but the engine keeps the RAILGUN wallet loaded, with its keys, until the app restarts. The private flows step adds an unload command.
 
 - **Deleted plaintext can stay on disk for a time.** Builds before 2026-11-11 kept the RAILGUN engine's store in IndexedDB, with the wallet's decrypted notes. The engine host now deletes that database at start, but Chrome keeps the deleted bytes in its IndexedDB LevelDB files until it compacts them, and a page cannot force that. See [research/sdk-poc.md](research/sdk-poc.md).

@@ -3,12 +3,13 @@
 //
 // Run A, new profile: create the vault from the phrase and a password, wait for the scan, close
 // and reopen the UI page, read what IndexedDB holds, then scan the profile on disk for plaintext
-// (the phrase and the password too). It also adds a public address to the address book.
+// (the phrase and the password too). It also adds a public address to the address book, and adds
+// a network and makes it active.
 // Run B, same profile: the vault starts locked; a wrong password and a wrong database key must
 // fail; the right password must show the cached balances before the engine scans. Then quick
 // unlock: a virtual passkey with PRF turns it on (not with a wrong password), and opens the vault
-// after a lock. The address book is the same after the restart, and a lock empties the
-// services' state. The disk is scanned again, with the password sealed in local storage.
+// after a lock. The address book and the active network are the same after the restart, a removed
+// active network gives Sepolia, and a lock empties the services' state. The disk is scanned again, with the password sealed in local storage.
 import { readFileSync, readdirSync, rmSync, statSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -113,6 +114,12 @@ const ACCOUNT_LABEL = 'E2E savings 7';
 /** The address book's first address: index 0 of MetaMask's path. */
 const ACCOUNT_ROW = `0 ${ACCOUNT_LABEL} ${HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0").address.toLowerCase()}`;
 const accountRows = (page) => page.$$eval('.account', (els) => els.map((e) => e.textContent));
+/** Waits until the network line matches, and returns whether it did. */
+const networkIs = (page, line) =>
+  page.waitForFunction((want) => document.querySelector('#network')?.textContent === want, { timeout: 15_000, polling: 100 }, line).then(
+    () => true,
+    () => false,
+  );
 
 const fill = async (page, selector, value) => {
   await page.waitForSelector(selector);
@@ -183,6 +190,11 @@ mkdirSync(profile, { recursive: true });
   await page.waitForFunction(() => document.querySelectorAll('.account').length > 0, { timeout: 10_000 });
   result.accounts = await accountRows(page);
   check(JSON.stringify(result.accounts) === JSON.stringify([ACCOUNT_ROW]), `the new address is not index 0 of the phrase: ${result.accounts}`);
+
+  // The network list is in the app database, which the session opens at the unlock.
+  check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `the network list did not open: ${await text(page, '#network')}`);
+  await page.click('#network-add');
+  check(await networkIs(page, 'Network: custom-84532 · ready · 5 networks'), `the added network is not active: ${await text(page, '#network')}`);
 
   // The UI page closes; the core keeps its state.
   await page.close();
@@ -265,12 +277,13 @@ const scanDisk = (label) => {
     phrase: Buffer.from(phrase),
     password: Buffer.from(PASSWORD),
     accountLabel: Buffer.from(ACCOUNT_LABEL),
+    customNetwork: Buffer.from('custom-84532'),
   };
   const found = Object.fromEntries(Object.keys(needles).map((k) => [k, []]));
   const opfsFiles = [];
   // Chrome's code cache holds the extension's own compiled scripts, and they hold the SQL text: a
   // table name there is code, not data. Every other needle is checked in every file.
-  const codeOnly = new Set(['tableName', 'engineTable']);
+  const codeOnly = new Set(['tableName', 'engineTable', 'customNetwork']);
   for (const f of files) {
     const buf = readFileSync(f);
     const code = /[\\/]Code Cache[\\/]/.test(f);
@@ -278,7 +291,7 @@ const scanDisk = (label) => {
     // AccessHandlePoolVFS keeps the SQLite path in a 4096-byte header; the data follows it.
     const header = buf.subarray(0, 512);
     const path = header.subarray(0, Math.max(0, header.indexOf(0))).toString();
-    if (path.startsWith('/wallet.db') || path.startsWith('/railgun.db')) {
+    if (path.startsWith('/wallet.db') || path.startsWith('/railgun.db') || path.startsWith('/app.db')) {
       const data = buf.subarray(4096);
       opfsFiles.push({
         file: f.slice(profile.length),
@@ -291,6 +304,7 @@ const scanDisk = (label) => {
   // The database (and a journal, if one is left) must hold data, and none of it in the clear.
   check(opfsFiles.some((w) => w.path === '/wallet.db' && w.dataBytes > 0), `${label}: no wallet database with data in the OPFS pool`);
   check(opfsFiles.some((w) => w.path === '/railgun.db' && w.dataBytes > 0), `${label}: no engine store with data in the OPFS pool`);
+  check(opfsFiles.some((w) => w.path === '/app.db' && w.dataBytes > 0), `${label}: no app database with data in the OPFS pool`);
   for (const w of opfsFiles) check(w.plaintext.length === 0, `${label}: ${w.path} holds plaintext: ${w.plaintext.join(', ')}`);
   check(found.phrase.length === 0, `${label}: the phrase is on disk: ${found.phrase.join(', ')}`);
   check(found.password.length === 0, `${label}: the password is on disk: ${found.password.join(', ')}`);
@@ -384,6 +398,9 @@ result.disk = scanDisk('after run A');
   await matchesCore(page, core, 'restart');
   const book = await accountRows(page);
   check(JSON.stringify(book) === JSON.stringify([ACCOUNT_ROW]), `the address book is not the same after the restart: ${book}`);
+  check(await networkIs(page, 'Network: custom-84532 · ready · 5 networks'), `the active network is not the same after the restart: ${await text(page, '#network')}`);
+  await page.click('#network-remove');
+  check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `removing the active network did not give Sepolia: ${await text(page, '#network')}`);
   check(!!pageCache, 'the page never rendered the cached balances');
   check(!!pageCache && !!pageEngine && pageCache.at < pageEngine.at, 'the page did not render the cache before the engine balances');
   check(!!pageCache && pageCache.at < engineReported, 'the page rendered the cache only after the engine had reported');
@@ -447,6 +464,7 @@ result.disk = scanDisk('after run A');
       { timeout: 10_000, polling: 100 },
     )
     .then(() => true, () => false);
+  check(await networkIs(page, 'Network: sepolia · closed · 4 networks'), `the lock did not close the network list: ${await text(page, '#network')}`);
   const left = { accounts: (await accountRows(page)).length, balances: (await snapshot(page)).balances.length, address: await text(page, '#address') };
   result.afterLock = left;
   check(closed && left.accounts === 0 && left.balances === 0 && left.address === null, `the lock left the wallet's state: ${JSON.stringify(left)}`);
