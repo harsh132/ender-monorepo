@@ -6,8 +6,12 @@ import type { VaultService } from './vault';
 export type WalletService = {
   /** Gets the wallet database and the phrase at each unlock. It reports its own errors in its state. */
   open(db: SharedSql, phrase: string): Promise<void>;
-  /** Forgets what it read at each lock. A call to `open` that still runs must not show anything after it. */
-  close(): void;
+  /**
+   * Forgets what it read at each lock, at once. A call to `open` that still runs must not show
+   * anything after it. The promise ends when the writes that the service accepted before the lock
+   * are done: the session closes the database after that.
+   */
+  close(): void | Promise<void>;
 };
 
 export type SessionState = { status: 'locked' | 'opening' | 'open' | 'error'; error: string | null };
@@ -34,10 +38,10 @@ export const createSession = ({ vault, openSql, services }: { vault: VaultServic
 
   const close = (): void => {
     generation += 1;
-    for (const s of services) s.close();
+    const drained = Promise.all(services.map((s) => s.close())).catch(() => {});
     const open = db;
     db = null;
-    if (open) queue = queue.then(() => open.close().catch(() => {}));
+    if (open) queue = queue.then(() => drained).then(() => open.close().catch(() => {}));
     set({ status: 'locked', error: null });
   };
 
@@ -59,7 +63,11 @@ export const createSession = ({ vault, openSql, services }: { vault: VaultServic
       db = opened;
       set({ status: 'open' });
       // Not awaited: the balances' open waits for the whole scan, and a lock must not wait for it.
-      for (const s of services) s.open(opened, phrase).catch(() => {});
+      // A listener can lock during each step, so the check is before each service.
+      for (const s of services) {
+        if (mine !== generation) return;
+        s.open(opened, phrase).catch(() => {});
+      }
     });
   };
 

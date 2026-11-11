@@ -114,10 +114,12 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
     else if (e.event === 'log') log?.(e.level, e.message);
     else if (e.event === 'fatal') {
       fatal = `${e.message} Restart the app to open the wallet again.`;
-      set({ phase: 'error', error: fatal });
+      // While locked, the next open shows it.
+      if (state.phase !== 'locked') set({ phase: 'error', error: fatal });
     }
     else if (e.event === 'merkletreeScan') {
-      if (e.chain.id !== network.chain.id) return;
+      // A scan goes on after a lock; a locked service shows none of it.
+      if (e.chain.id !== network.chain.id || state.phase === 'locked') return;
       if (e.status === 'Incomplete') scanIncomplete = true;
       set({ scan: { status: e.status, progress: e.progress } });
     } else if (e.event === 'balances') {
@@ -214,12 +216,16 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
     }
   };
 
-  /** At a lock: nothing of this wallet stays in the state. The engine keeps its wallet loaded. */
-  const close = (): void => {
+  /**
+   * At a lock: nothing of this wallet stays in the state. The engine keeps its wallet loaded. The
+   * promise ends when the balance writes that came before the lock are saved.
+   */
+  const close = (): Promise<void> => {
     attempt += 1;
     db = null;
     walletId = null;
     set({ phase: 'locked', railgunAddress: null, balances: [], source: null, scan: null, error: null });
+    return writes;
   };
 
   return {

@@ -186,3 +186,39 @@ test('session: a vault that is unlocked already opens at once, and a failed open
   expect(session.getState().status).toBe('error');
   expect(session.getState().error).toBe('The wallet database did not open: cannot open with …');
 });
+
+test('session: a lock from a listener when the session opens keeps every service closed', async () => {
+  const words = phrase();
+  const { vault, unlock, lock } = fakeVault(words);
+  const accounts = createAccounts();
+  const a = spy();
+  const session = createSession({ vault, openSql: memorySql(), services: [accounts, a.service] });
+  session.subscribe(() => {
+    if (session.getState().status === 'open') lock();
+  });
+  unlock();
+  await Bun.sleep(10);
+  expect(session.getState().status).toBe('locked');
+  expect(accounts.getState()).toMatchObject({ phase: 'locked', next: null });
+  expect(a.calls).toEqual(['close']);
+});
+
+test('session: the database closes after the writes that a service accepted before the lock', async () => {
+  const ctl = { opens: 0, closes: 0 };
+  const { vault, unlock, lock } = fakeVault(phrase());
+  const drain = Promise.withResolvers<void>();
+  const service: WalletService = { open: async () => {}, close: () => drain.promise };
+  createSession({ vault, openSql: memorySql(ctl), services: [service] });
+  unlock();
+  await Bun.sleep(5);
+  lock();
+  unlock();
+  await Bun.sleep(5);
+  // The close waits for the writes, and the next open waits for the close.
+  expect(ctl.closes).toBe(0);
+  expect(ctl.opens).toBe(1);
+  drain.resolve();
+  await Bun.sleep(5);
+  expect(ctl.closes).toBe(1);
+  expect(ctl.opens).toBe(2);
+});

@@ -170,6 +170,41 @@ test('balances: a close during an open shows nothing more of that open', async (
   expect(held.getState()).toMatchObject({ phase: 'locked', error: null });
 });
 
+test('balances: after a close, late engine events change nothing, and the close waits for accepted writes', async () => {
+  let emit!: (e: EngineEvent) => void;
+  let id = '';
+  const { openSql, ctl } = gatedSql();
+  const svc = balancesOn(openSql, {
+    engine: fakeEngine((e, walletId) => {
+      emit = e;
+      id = walletId;
+    }),
+  });
+  ctl.gated = true;
+  const words = phrase();
+  const db = await openWalletDb(openSql, words);
+  await svc.open(db, words);
+  expect(svc.getState().phase).toBe('ready');
+  // A balance event whose insert waits: the close must wait for it.
+  emit(balancesEvent(id, 5n));
+  let drained = false;
+  void Promise.resolve(svc.close()).then(() => (drained = true));
+  await Bun.sleep(5);
+  expect(drained).toBe(false);
+  ctl.release();
+  await Bun.sleep(5);
+  expect(drained).toBe(true);
+  expect(await db.all('SELECT raw FROM private_balances')).toEqual([{ raw: '5' }]);
+
+  emit({ event: 'merkletreeScan', chain: SEPOLIA.chain, status: 'Started', progress: 0.3 });
+  emit({ event: 'fatal', message: 'The engine store failed.' });
+  expect(svc.getState()).toMatchObject({ phase: 'locked', scan: null, error: null });
+  // The next open shows the fatal error.
+  await svc.open(db, words);
+  expect(svc.getState().phase).toBe('error');
+  expect(svc.getState().error).toContain('Restart the app');
+});
+
 /** An SQL port whose balance inserts wait for `release`, and then fail if `fail` is set. */
 const gatedSql = () => {
   let release!: () => void;

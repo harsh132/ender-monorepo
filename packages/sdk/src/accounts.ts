@@ -37,8 +37,8 @@ export type AccountsState = {
 export type AccountsService = Store<AccountsState> & {
   /** Reads the book from the wallet database. The session calls it at each unlock. */
   open(db: SharedSql, phrase: string): Promise<void>;
-  /** Forgets the book and the keys. The session calls it at each lock. */
-  close(): void;
+  /** Forgets the book and the keys. The session calls it at each lock. The promise ends after the change that runs now. */
+  close(): Promise<void>;
   /** Adds the address at the lowest free index. An empty label gives "Account n". */
   create(draft: { label: string; autoShield?: boolean }): Promise<Account>;
   rename(index: number, label: string): Promise<void>;
@@ -144,6 +144,7 @@ export const createAccounts = (): AccountsService => {
     close: () => {
       session = null;
       set({ phase: 'locked', accounts: [], next: null, error: null });
+      return queue.then(() => {});
     },
     create: (draft) =>
       change(async (s) => {
