@@ -107,12 +107,12 @@ button { cursor: pointer; }
 .link:hover { text-decoration: underline; }
 
 /* ---------- the app's frame ---------- */
-/* The wallet's screen: the shape of a phone inside the panel. Its height is 2.5 times its width,
+/* The wallet's screen: the shape of a phone inside the panel. Its height is 2 times its width,
    or the panel's height where that is less, and it is the same on every page: the title is at the
    top and the actions are at the bottom, as in a phone app. A page with more content than fits
    makes the screen taller, up to the panel's height; then the content scrolls inside it.
    `--screen` is that height, for what must sit on the screen's edge (a sheet). */
-:root { --screen: min(250vw, 1200px, 100vh); }
+:root { --screen: min(200vw, 960px, 100vh); }
 .app { width: 100%; max-width: 480px; min-height: var(--screen); max-height: 100vh; margin: 0 auto; display: flex; flex-direction: column; anchor-name: --screen; }
 .bar { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); flex: none; }
 .bar h1 { flex: 1; min-width: 0; font: 600 15px/20px var(--font-ui); }
