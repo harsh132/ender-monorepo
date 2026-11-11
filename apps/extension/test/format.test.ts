@@ -35,19 +35,25 @@ test('a typed amount', () => {
   expect(parseAmount('.5')).toBe(0.5);
   expect(parseAmount('3.')).toBe(3);
   for (const bad of ['', '0', '0.0', '-1', '1e5', '1.2.3', 'abc', '.', 'Infinity']) expect(parseAmount(bad)).toBeNull();
+  // 18 decimals, and no more: the smallest unit of a token.
+  expect(parseAmount('0.000000000000000001')).toBe(1e-18);
+  expect(parseAmount('0.0000000000000000001')).toBeNull();
+  expect(parseAmount('.0000000000000000001')).toBeNull();
 });
 
 test('"use all" of a balance is text that the amount field reads, and not more than the balance', () => {
   expect(plainAmount(1540)).toBe('1540');
   expect(plainAmount(0.215)).toBe('0.215');
-  expect(plainAmount(1.0000000161269895e-8)).toBe('0.00000001000000016126');
+  expect(plainAmount(1.0000000161269895e-8)).toBe('0.000000010000000161');
   expect(plainAmount(5e-10)).toBe('0.0000000005');
+  expect(plainAmount(1e-18)).toBe('0.000000000000000001');
+  expect(plainAmount(2.5e-17)).toBe('0.000000000000000025');
   expect(plainAmount(0.1 + 0.2)).toBe('0.30000000000000004');
   expect(plainAmount(0)).toBe('0');
   expect(plainAmount(10)).toBe('10');
   // A product with 1e12 rounds this one up before a floor.
   expect(plainAmount(1539.9999999999459)).toBe('1539.9999999999459');
-  for (const held of [1.842, 0.12, 177.27, 1.0000000161269895e-8, 123456.789012345, 5e-10, 0.30000000000000004, 1539.9999999999459, 1540 - 5.41e-11, 98765432.10000001]) {
+  for (const held of [1.842, 0.12, 177.27, 1.0000000161269895e-8, 123456.789012345, 5e-10, 0.30000000000000004, 1539.9999999999459, 1540 - 5.41e-11, 98765432.10000001, 1e-18, 3.3e-18, 7.123456789e-7]) {
     const typed = parseAmount(plainAmount(held));
     expect(typed).not.toBeNull();
     expect(typed!).toBeLessThanOrEqual(held);

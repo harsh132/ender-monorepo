@@ -23,10 +23,13 @@ export const when = (at: number, now = Date.now()): string => {
   return new Date(at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
-/** A typed amount as a number: digits with at most one point, and more than zero. Null for anything else. */
+/**
+ * A typed amount as a number: digits with at most one point and at most 18 decimals (no token has
+ * a smaller unit), and more than zero. Null for anything else.
+ */
 export const parseAmount = (text: string): number | null => {
   const typed = text.trim().replace(/,/g, '');
-  if (!/^(\d+\.?\d*|\.\d+)$/.test(typed)) return null;
+  if (!/^(\d+\.?\d{0,18}|\.\d{1,18})$/.test(typed)) return null;
   const value = Number(typed);
   return value > 0 && Number.isFinite(value) ? value : null;
 };
@@ -41,9 +44,10 @@ export const parseAmount = (text: string): number | null => {
  */
 export const plainAmount = (value: number): string => {
   const text = String(value);
-  if (/^\d+(\.\d+)?$/.test(text)) return text;
+  if (/^\d+(\.\d{1,18})?$/.test(text)) return text;
+  // 18 decimals: what `parseAmount` reads, and the smallest unit that a balance can hold.
   const [whole, digits = ''] = value.toFixed(40).split('.');
-  return `${whole}.${digits.slice(0, 20)}`.replace(/\.?0+$/, '');
+  return `${whole}.${digits.slice(0, 18)}`.replace(/\.?0+$/, '');
 };
 
 export type AddressKind = 'private' | 'public' | 'name';

@@ -1,7 +1,7 @@
 // `bun test` in apps/extension: what the mock wallet must never do.
 import { expect, test } from 'bun:test';
 
-import { plainAmount } from '../src/format';
+import { parseAmount, plainAmount } from '../src/format';
 
 const KEY = 'ender.mock.v2';
 const stored = new Map<string, string>();
@@ -134,6 +134,41 @@ test('a small amount that comes in stays, and "use all" can move it again', asyn
   wallet.transfers.move({ to: 'private', token: 'WETH', amount: Number(plainAmount(held('WETH').public)) });
   expect((await settled()).phase).toBe('done');
   expect(held('WETH')).toMatchObject({ public: 0, private: 0.12 });
+});
+
+test('every balance that a transaction leaves can be typed, and none is below zero', async () => {
+  const { wallet, settled } = await openWallet();
+  // A fixed sequence of pseudo-random numbers, so that a failure repeats.
+  let seed = 20261112;
+  const random = (): number => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+  const symbols = ['ETH', 'USDC', 'WETH', 'DAI'];
+  const sides = ['private', 'public'] as const;
+  for (let step = 0; step < 150; step++) {
+    const tokens = wallet.portfolio.getState().tokens;
+    const side = pick(sides);
+    const token = pick(tokens);
+    const held = token[side];
+    // What a user can type: all of it, a part of it, or a very small amount.
+    const typed = pick([plainAmount(held), plainAmount(held * random()), '0.000000000000000001', '0.0000000005', plainAmount(random() / 1e6)]);
+    const amount = parseAmount(typed);
+    if (amount === null || amount > held) continue;
+    const kind = pick(['send', 'move', 'swap'] as const);
+    if (kind === 'send') wallet.transfers.send({ from: side, to: PRIVATE_RECEIVER, token: token.symbol, amount });
+    else if (kind === 'move') wallet.transfers.move({ to: side === 'private' ? 'public' : 'private', token: token.symbol, amount });
+    else wallet.transfers.swap({ side, from: token.symbol, to: pick(symbols.filter((s) => s !== token.symbol)), amount });
+    expect(await settled()).toMatchObject({ phase: 'done', error: null });
+    wallet.transfers.clear();
+    for (const t of wallet.portfolio.getState().tokens) {
+      for (const s of sides) {
+        expect(t[s]).toBeGreaterThanOrEqual(0);
+        if (t[s] === 0) continue;
+        // "Use all" of this balance is an amount that the form takes.
+        const all = parseAmount(plainAmount(t[s]));
+        expect(`${t.symbol} ${s} ${t[s]}: ${all !== null && all <= t[s]}`).toBe(`${t.symbol} ${s} ${t[s]}: true`);
+      }
+    }
+  }
 });
 
 test('a refused payment and a payment of too much change nothing', async () => {

@@ -187,9 +187,10 @@ export const createMockWallet = (pace = 1): Wallet => {
     changes.reduce((tokens, { symbol, side, by }) => {
       const next = tokenOf(symbol)[side] + by;
       // Floats: what a payment leaves can be a hair under zero, or dust that is not a real balance.
-      // What comes in stays as it is, however small.
+      // What comes in stays, down to the smallest unit of a token (18 decimals): a swap can give less
+      // than that, and no field can show or take it.
       if (next < -1e-9) throw new Error(`Not enough ${symbol} in the ${side} balance.`);
-      return tokens.map((t) => (t.symbol === symbol ? { ...t, [side]: by < 0 && next < 1e-9 ? 0 : next } : t));
+      return tokens.map((t) => (t.symbol === symbol ? { ...t, [side]: next < (by < 0 ? 1e-9 : 1e-18) ? 0 : next } : t));
     }, saved.tokens);
   const quote = ({ from, to, amount }: SwapDraft): Quote => {
     const rate = (tokenOf(from).price / tokenOf(to).price) * (1 - POOL_FEE);
