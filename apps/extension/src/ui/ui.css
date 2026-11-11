@@ -196,3 +196,23 @@ button { cursor: pointer; }
 .empty p { margin-top: 4px; max-width: 240px; font: 400 13px/18px var(--font-ui); color: var(--fg-2); }
 .swap-facts { margin-top: 14px; }
 .cell .link { margin-top: 4px; }
+
+/* ---------- settings and requests ---------- */
+.switch { width: 40px; height: 24px; padding: 2px; border-radius: var(--radius-pill); border: 1px solid var(--line); background: var(--surface-2); flex: none; transition: background-color 0.15s; }
+.switch i { display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--fg-2); transition: transform 0.15s, background-color 0.15s; }
+.switch[aria-checked='true'] { background: var(--accent); border-color: transparent; }
+.switch[aria-checked='true'] i { transform: translateX(16px); background: var(--accent-ink); }
+.switch:disabled { opacity: 0.45; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .switch, .switch i { transition: none; } }
+.row .chev { color: var(--fg-3); flex: none; }
+.row .mark { color: var(--accent); flex: none; }
+.net-dot { width: 10px; height: 10px; margin: 0 9px; border-radius: 50%; flex: none; }
+.request { padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.request-site { display: flex; align-items: center; gap: 10px; }
+.request .trio .btn { height: 42px; }
+.message { margin: 0; max-height: 150px; overflow: auto; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); font: 400 12.5px/19px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sheet-pad { padding: 4px 14px 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.acct { color: var(--fg); cursor: pointer; transition: background-color 0.15s; }
+.acct:hover { background: var(--surface-2); }
+.acct-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-value { font: 400 13px/18px var(--font-ui); max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

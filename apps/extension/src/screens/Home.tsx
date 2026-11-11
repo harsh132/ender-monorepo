@@ -25,16 +25,18 @@ export const Home = () => {
     <>
       <header className="bar">
         {account && (
-          <span className="acct">
+          <button type="button" className="acct" aria-label={`Account: ${account.label}`} onClick={() => nav.go({ name: 'accounts' })}>
             <Sigil seed={account.address} size={26} />
-            {account.label}
-          </span>
+            <span className="acct-name">{account.label}</span>
+            <Icon name="chevronDown" size={14} />
+          </button>
         )}
         <span className="grow" />
         <Chip tone={network.isTestnet ? 'warning' : 'neutral'} dot>
           {network.shortName}
         </Chip>
         <IconButton icon="lock" label="Lock the wallet" onClick={() => wallet.vault.lock()} />
+        <IconButton icon="settings" label="Settings" onClick={() => nav.go({ name: 'settings' })} />
       </header>
       <main className="scroll" data-screen="home">
         <section className="summary" aria-label="Balance">
