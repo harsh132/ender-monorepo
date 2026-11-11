@@ -1,4 +1,4 @@
-import { openWalletDb, type SharedSql } from './db';
+import { openAppDb, openWalletDb, type SharedSql } from './db';
 import type { OpenSql, Store } from './ports';
 import type { VaultService } from './vault';
 
@@ -14,6 +14,21 @@ export type WalletService = {
   close(): void | Promise<void>;
 };
 
+/** A service on the app database. The same rules as a `WalletService`. */
+export type AppService = { open(db: SharedSql): Promise<void>; close(): void | Promise<void> };
+
+export type SessionOptions = {
+  vault: VaultService;
+  openSql: OpenSql;
+  services: WalletService[];
+  /**
+   * For a host with no secure store that opens before an unlock (the extension): the session also
+   * opens the app database at each unlock, with a key from the phrase (`appDbKeyFromPhrase`), and
+   * closes it at each lock. A host with such a store opens the app database itself, at start.
+   */
+  app?: { key: (phrase: string) => string; services: AppService[] };
+};
+
 export type SessionState = { status: 'locked' | 'opening' | 'open' | 'error'; error: string | null };
 
 /**
@@ -21,7 +36,7 @@ export type SessionState = { status: 'locked' | 'opening' | 'open' | 'error'; er
  * service; at each lock it closes the services, then the database. The services share the one
  * connection (`SharedSql`).
  */
-export const createSession = ({ vault, openSql, services }: { vault: VaultService; openSql: OpenSql; services: WalletService[] }): Store<SessionState> => {
+export const createSession = ({ vault, openSql, services, app }: SessionOptions): Store<SessionState> => {
   let state: SessionState = { status: 'locked', error: null };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<SessionState>): void => {
@@ -29,18 +44,21 @@ export const createSession = ({ vault, openSql, services }: { vault: VaultServic
     for (const l of listeners) l();
   };
 
+  const all: Array<WalletService | AppService> = [...services, ...(app?.services ?? [])];
   let unlocked = false;
   // Moves at each unlock and lock: an open from before a lock does not open, or closes what it opened.
   let generation = 0;
-  let db: SharedSql | null = null;
-  // The opens and closes of the database, one at a time: two connections must not migrate at once.
+  let dbs: SharedSql[] = [];
+  // The opens and closes of the databases, one at a time: two connections must not migrate at once.
   let queue: Promise<void> = Promise.resolve();
+
+  const shut = (open: SharedSql[]) => Promise.all(open.map((d) => d.close().catch(() => {})));
 
   const close = (): void => {
     generation += 1;
     // Each service closes, and its writes end, whatever another one does.
     const drained = Promise.allSettled(
-      services.map((s) => {
+      all.map((s) => {
         try {
           return s.close();
         } catch (e) {
@@ -48,9 +66,9 @@ export const createSession = ({ vault, openSql, services }: { vault: VaultServic
         }
       }),
     );
-    const open = db;
-    db = null;
-    if (open) queue = queue.then(() => drained).then(() => open.close().catch(() => {}));
+    const open = dbs;
+    dbs = [];
+    if (open.length) queue = queue.then(() => drained).then(() => shut(open).then(() => {}));
     set({ status: 'locked', error: null });
   };
 
@@ -59,23 +77,30 @@ export const createSession = ({ vault, openSql, services }: { vault: VaultServic
     set({ status: 'opening', error: null });
     queue = queue.then(async () => {
       if (mine !== generation) return;
-      let opened: SharedSql;
+      const opened: SharedSql[] = [];
       try {
-        opened = await openWalletDb(openSql, phrase);
+        opened.push(await openWalletDb(openSql, phrase));
+        if (app) opened.push(await openAppDb(openSql, app.key(phrase)));
       } catch (e) {
+        await shut(opened);
         // A database key is no secret to show, but it is no message either.
         const message = (e instanceof Error ? e.message : String(e)).replace(/[0-9a-f]{64}/gi, '…');
-        if (mine === generation) set({ status: 'error', error: `The wallet database did not open: ${message}` });
+        if (mine === generation) set({ status: 'error', error: `The ${opened.length ? 'app' : 'wallet'} database did not open: ${message}` });
         return;
       }
-      if (mine !== generation) return opened.close().catch(() => {});
-      db = opened;
+      if (mine !== generation) return void (await shut(opened));
+      dbs = opened;
+      const [wallet, appDb] = opened as [SharedSql, SharedSql | undefined];
       set({ status: 'open' });
       // Not awaited: the balances' open waits for the whole scan, and a lock must not wait for it.
       // A listener can lock during each step, so the check is before each service.
       for (const s of services) {
         if (mine !== generation) return;
-        s.open(opened, phrase).catch(() => {});
+        s.open(wallet, phrase).catch(() => {});
+      }
+      for (const s of app?.services ?? []) {
+        if (mine !== generation) return;
+        s.open(appDb!).catch(() => {});
       }
     });
   };

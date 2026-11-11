@@ -4,13 +4,17 @@
  */
 import {
   SEPOLIA,
+  appDbKeyFromPhrase,
   createAccounts,
   createBalances,
+  createNetworks,
   createSession,
   createVault,
   type AccountsState,
   type BalancesState,
   type Engine,
+  type NetworkDraft,
+  type NetworksState,
   type EngineEvent,
   type PasswordGate,
   type SecretStore,
@@ -145,9 +149,27 @@ const vault = createVault({ secrets, gate });
 vault.load().catch(() => {});
 
 // At each unlock the session opens the wallet database and gives it to the address book and the
-// balances; at each lock it closes them.
+// balances; at each lock it closes them. The extension has no secure store that opens before an
+// unlock, so the session opens the app database (the network list) at the unlock too.
 const accounts = createAccounts();
-const session = createSession({ vault, openSql, services: [accounts, balances] });
+const networks = createNetworks({ rpcOverrides: process.env.SEPOLIA_RPC ? { sepolia: [process.env.SEPOLIA_RPC] } : {} });
+const session = createSession({ vault, openSql, services: [accounts, balances], app: { key: appDbKeyFromPhrase, services: [networks] } });
+
+/** The e2e's added network. */
+const BASE_SEPOLIA: NetworkDraft = {
+  chainId: 84532,
+  name: 'Base Sepolia',
+  nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 },
+  rpcUrls: ['https://sepolia.base.org'],
+  blockExplorer: 'https://sepolia.basescan.org',
+  isTestnet: true,
+};
+/** Logs a network action for the e2e. */
+const logged = (label: string, action: Promise<unknown>): void =>
+  void action.then(
+    () => console.log('[poc]', `network ${label} -> ${networks.getState().active.key}`),
+    (e) => console.log('[poc]', `network ${label} failed: ${e instanceof Error ? e.message : String(e)}`),
+  );
 
 /** Logs a vault action for the e2e. False: the user cancelled. */
 const then = (label: string, action: Promise<boolean | void>): void => {
@@ -175,7 +197,7 @@ balances.subscribe(() => {
   if (line !== last) console.log('[poc]', (last = line), `at=${Date.now()}`);
 });
 
-export type CoreState = { vault: VaultState; session: SessionState; accounts: AccountsState; balances: BalancesState };
+export type CoreState = { vault: VaultState; session: SessionState; accounts: AccountsState; networks: NetworksState; balances: BalancesState };
 export type Action =
   | { type: 'create'; phrase: string; password: string }
   | { type: 'unlock'; password: string }
@@ -186,15 +208,24 @@ export type Action =
   | { type: 'passkey'; result: PasskeyResult; error?: string }
   /** The session closes the services. */
   | { type: 'lock' }
-  | { type: 'new-account'; label: string };
+  | { type: 'new-account'; label: string }
+  /** Adds Base Sepolia and makes it active. */
+  | { type: 'network-add' }
+  | { type: 'network-remove'; key: string };
 
 /** Each UI page gets the whole state on connect and after each change, and sends actions. */
 chrome.runtime.onConnect.addListener((port) => {
   // The extension's own pages only: a content script reaches `onConnect` too.
   if (port.name !== 'ender-poc' || !port.sender?.url?.startsWith(chrome.runtime.getURL(''))) return;
   const push = () =>
-    port.postMessage({ vault: vault.getState(), session: session.getState(), accounts: accounts.getState(), balances: balances.getState() } satisfies CoreState);
-  const offs = [balances.subscribe(push), vault.subscribe(push), session.subscribe(push), accounts.subscribe(push)];
+    port.postMessage({
+      vault: vault.getState(),
+      session: session.getState(),
+      accounts: accounts.getState(),
+      networks: networks.getState(),
+      balances: balances.getState(),
+    } satisfies CoreState);
+  const offs = [balances, vault, session, accounts, networks].map((s) => s.subscribe(push));
   port.onDisconnect.addListener(() => {
     offs.forEach((off) => off());
     // A page that closes during its prompt: the same as a cancel.
@@ -213,6 +244,8 @@ chrome.runtime.onConnect.addListener((port) => {
       if (asker?.port === port) asker.answer?.(msg.error ? new Error(msg.error) : msg.result);
     } else if (msg?.type === 'quick-off') vault.disableQuickUnlock().catch(() => {});
     else if (msg?.type === 'lock') vault.lock();
+    else if (msg?.type === 'network-add') logged('add', networks.add(BASE_SEPOLIA).then((n) => networks.select(n.key)));
+    else if (msg?.type === 'network-remove') logged('remove', networks.remove(msg.key));
     else if (msg?.type === 'new-account') {
       accounts.create({ label: msg.label }).then(
         (a) => console.log('[poc]', `account ${a.index} ${a.address}`),
