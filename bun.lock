@@ -8,6 +8,13 @@
         "typescript": "^6.0.0",
       },
     },
+    "packages/design": {
+      "name": "@ender/design",
+      "version": "0.0.0",
+      "devDependencies": {
+        "typescript": "^6.0.0",
+      },
+    },
     "packages/engine": {
       "name": "@ender/engine",
       "version": "0.0.0",
@@ -76,6 +83,7 @@
         "@ender/react": "workspace:*",
         "@ender/sdk": "workspace:*",
         "@ender/web-sqlite": "workspace:*",
+        "ethers": "6.14.3",
         "react": "19.2.3",
         "react-dom": "19.2.3",
       },
@@ -253,6 +261,8 @@
     "@babel/types": ["@babel/types@7.29.11", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.11", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-WCsemW40Cpc6gouC1SrY6PBaZ+oLRlEVY9XBvZBI7il/HyUrb2nJ505wE1MHEFyDZNnrWDEuy4jL50WVHfTTSQ=="],
 
     "@craftzdog/react-native-buffer": ["@craftzdog/react-native-buffer@6.1.2", "", { "dependencies": { "ieee754": "^1.2.1", "react-native-quick-base64": "^3.0.0" } }, "sha512-KV1HitN05FHLLDG7Zb/yftDsa+mKBYBzFMQ0PMldvUicq6vWOtAvz9mDavt7Fzozh+WNqORE+yFDkkdWysZ/SA=="],
+
+    "@ender/design": ["@ender/design@workspace:packages/design"],
 
     "@ender/engine": ["@ender/engine@workspace:packages/engine"],
 
