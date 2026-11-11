@@ -1,8 +1,8 @@
-import { Interface, Transaction, formatUnits, getAddress, isError, parseUnits, type AbstractProvider } from 'ethers';
+import { Interface, JsonRpcProvider, Transaction, formatUnits, getAddress, isError, parseUnits, type AbstractProvider } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { SharedSql } from './db';
-import { BUILT_IN_TOKENS, type NetworksState } from './networks';
+import { BUILT_IN_TOKENS, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import type { WalletService } from './session';
@@ -135,6 +135,32 @@ const refused = (e: unknown): boolean => {
   const x = e as { info?: { error?: { message?: unknown } }; error?: { message?: unknown } };
   const m = x?.info?.error?.message ?? x?.error?.message;
   return typeof m === 'string' && REFUSALS.test(m);
+};
+
+/**
+ * `eth_sendRawTransaction` to each RPC of the network, on its own: one RPC's refusal says nothing
+ * of another's answer (a FallbackProvider throws at the first refusal, while another RPC can still
+ * accept). It ends at the first RPC that accepts; it rejects with every error only when each RPC
+ * has failed.
+ */
+const broadcast = (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, signed: string): Promise<void> => {
+  const list = n.rpcUrls.map((u) => new JsonRpcProvider(u, n.chainId, { staticNetwork: true }));
+  if (!list.length) return Promise.reject([new Error('The network has no RPC.')]);
+  const sends = list.map((p) => p.send('eth_sendRawTransaction', [signed]));
+  // Destroyed when every answer is in: an early destroy could cancel a request still in its batch.
+  void Promise.allSettled(sends).then(() => list.forEach((p) => p.destroy()));
+  return new Promise<void>((resolve, reject) => {
+    const errors: unknown[] = [];
+    for (const s of sends) {
+      s.then(
+        () => resolve(),
+        (e: unknown) => {
+          errors.push(e);
+          if (errors.length === sends.length) reject(errors);
+        },
+      );
+    }
+  });
 };
 
 /** The receipt is asked for this long, then the row stays pending until the next unlock. */
@@ -429,15 +455,16 @@ export const createSend = ({
             }
             show(s, r);
             try {
-              // `eth_sendRawTransaction` alone. ethers' `broadcastTransaction` also asks for the block
-              // number, and a failure there says nothing about the transaction.
-              await provider._perform({ method: 'broadcastTransaction', signedTransaction: signed });
-            } catch (e) {
-              if (refused(e)) {
+              // Not ethers' `broadcastTransaction`: it also asks for the block number, and a failure
+              // there says nothing about the transaction.
+              await broadcast(n, signed);
+            } catch (errors) {
+              // Every RPC refused it for a reason in the transaction: it is on none of them.
+              if ((errors as unknown[]).every(refused)) {
                 // ponytail: if this delete fails, the row stays pending for good (no receipt comes);
                 // mark it failed at the next unlock if that is ever seen.
                 await forget(s, r).catch(() => {});
-                throw mapError(e);
+                throw mapError((errors as unknown[])[0]);
               }
               watch(s, r);
               throw new SendError('The network did not answer. The transaction can still arrive: it shows as pending.', 'network');

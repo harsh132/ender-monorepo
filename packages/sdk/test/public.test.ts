@@ -282,19 +282,50 @@ it('send: nothing is sent when the record fails; a send that the RPC refuses lea
   expect(await chain.getTransactionCount(w.address)).toBe(0);
 });
 
-it('send: an accepted broadcast keeps its record when another call to the RPC fails', async () => {
-  // A proxy to anvil that fails every eth_blockNumber with an internal error.
-  const proxy = Bun.serve({
+type Call = { id: number; method: string };
+/** A JSON-RPC proxy to anvil. `hook` answers a call itself, or gives null to pass it on (after any wait). */
+const rpcProxy = (hook: (b: Call) => Promise<object | null>) =>
+  Bun.serve({
     port: 0,
     fetch: async (req) => {
-      const body = (await req.json()) as { id: number; method: string } | Array<{ id: number; method: string }>;
-      const answer = async (b: { id: number; method: string }) =>
-        b.method === 'eth_blockNumber'
-          ? { jsonrpc: '2.0', id: b.id, error: { code: -32603, message: 'internal error' } }
-          : (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json();
+      const body = (await req.json()) as Call | Call[];
+      const answer = async (b: Call) =>
+        (await hook(b)) ?? (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json();
       return Response.json(Array.isArray(body) ? await Promise.all(body.map(answer)) : await answer(body));
     },
   });
+const rpcError = (b: Call, code: number, message: string) => ({ jsonrpc: '2.0', id: b.id, error: { code, message } });
+
+it('send: with two RPCs, one refusal does not delete what the other accepts', async () => {
+  // The first refuses every broadcast at once; the second passes it on 300 ms later.
+  const refuses = rpcProxy(async (b) => (b.method === 'eth_sendRawTransaction' ? rpcError(b, -32000, 'insufficient funds for gas * price + value') : null));
+  const slow = rpcProxy(async (b) => (b.method === 'eth_sendRawTransaction' ? (await Bun.sleep(300), null) : null));
+  try {
+    const w = await wallet();
+    await fund(w.address, '1');
+    const two = network([`http://127.0.0.1:${refuses.port}`, `http://127.0.0.1:${slow.port}`]);
+    const send = createSend({ networks: networksStore(two), accounts: w.accounts, pollMs: 20 });
+    await send.open(w.db, w.words);
+    const to = Wallet.createRandom().address;
+    const hash = await send.send(await send.preview({ from: 0, to, token: null, amount: '0.1' }));
+    expect(await chain.getBalance(to)).toBe(parseEther('0.1'));
+    expect(await (w.db as SharedSql).all('SELECT hash FROM transactions')).toEqual([{ hash }]);
+    await until(() => send.getState().transactions[0]?.status === 'confirmed');
+
+    // Both refuse: the record goes.
+    const both = createSend({ networks: networksStore(network([`http://127.0.0.1:${refuses.port}`, `http://127.0.0.1:${refuses.port}`])), accounts: w.accounts });
+    await both.open(w.db, w.words);
+    await expect(both.send(await both.preview({ from: 0, to, token: null, amount: '0.1' }))).rejects.toThrow('The balance cannot pay the amount and the fee.');
+    expect(await (w.db as SharedSql).all('SELECT hash FROM transactions')).toEqual([{ hash }]);
+  } finally {
+    refuses.stop(true);
+    slow.stop(true);
+  }
+});
+
+it('send: an accepted broadcast keeps its record when another call to the RPC fails', async () => {
+  // A proxy to anvil that fails every eth_blockNumber with an internal error.
+  const proxy = rpcProxy(async (b) => (b.method === 'eth_blockNumber' ? rpcError(b, -32603, 'internal error') : null));
   try {
     const w = await wallet();
     await fund(w.address, '1');
