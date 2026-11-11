@@ -24,7 +24,7 @@ Steps:
 
 1. A proof of concept with one service, `balances`, in two hosts: Hermes on Android (`poc/mobile`), then a Chrome extension (`poc/extension`). Done.
 2. The SDK, from Ender's core, one PR for each part: the database (done), the vault (done: a password, and quick unlock with biometrics on mobile and a passkey in the extension), accounts (done: the address book, and a session that opens the wallet database at each unlock and closes the services at each lock), networks (done: Ender's network list, the user's networks and the active network), public balances and send, the private flows (make private, make public, private send, swap), then Canon's parts (the sponsor, Nox, a public address for each dapp, the ETA). The `poc/` apps stay plain test hosts.
-3. The UI: a new design, Hearth, for both apps. `apps/mobile` is React Native; `apps/extension` is React DOM with CSS, with its own screens. They share `packages/design` (done) and the hooks in `packages/react`. It runs in parallel with the SDK work, on its own branches, and does not change the SDK's packages or `poc/`. Ender's and Canon's screens are not moved.
+3. The UI: a new design, Hearth, for both apps. `apps/mobile` is React Native; `apps/extension` is React DOM with CSS, with its own screens. They share `packages/design` (done) and the hooks in `packages/react`. The extension comes first, on a mock wallet with sample data, so that the whole UI can be tried; the SDK is connected after that. It runs in parallel with the SDK work, on its own branches, and does not change the SDK's packages or `poc/`. Ender's and Canon's screens are not moved.
 
 ## State today
 
@@ -34,7 +34,8 @@ Steps:
 | `packages/engine` | The engine host for the commands that `balances` uses, its WebView entry, and the engine's store on encrypted SQLite (`sql-store.ts`) |
 | `packages/web-sqlite` | Encrypted SQLite (SQLite3 Multiple Ciphers over OPFS) in a worker, and its client for the `Sql` port. Used by the extension's offscreen document and by the mobile engine WebView. |
 | `packages/react` | `useStore` and `useBalances` |
-| `packages/design` | The dark and the light theme, the type scale, the icons, and the eye (32 and 16 pixels) with its blink. No app uses it yet. |
+| `packages/design` | The dark and the light theme, the type scale, the icons, and the eye (32 and 16 pixels) with its blink, and the sigils (the avatars of addresses) |
+| `apps/extension` | Works in Chromium, on a mock wallet: sample data, no keys, no SDK. It has the components, the setup flow (a new wallet or a recovery phrase, a password, the passkey offer), the lock screen and the home screen, in the side panel and in both themes. |
 | `poc/mobile` | Works on an Android 14 phone: every check in [research/sdk-poc.md](research/sdk-poc.md) passes |
 | `poc/extension` | Works in Chromium: every check in [research/sdk-poc.md](research/sdk-poc.md) passes |
 

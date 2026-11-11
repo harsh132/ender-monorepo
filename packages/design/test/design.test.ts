@@ -1,7 +1,7 @@
 // `bun test` in packages/design: the eye's grids and blink, and the contrast of each theme.
 import { expect, test } from 'bun:test';
 
-import { BLINK, EYE_16, EYE_32, EYE_COLORS, blinkClosure, eyeRows, eyeRuns, themes, type PixelArt } from '../src';
+import { BLINK, EYE_16, EYE_32, EYE_COLORS, blinkClosure, eyeRows, eyeRuns, sigil, themes, type PixelArt } from '../src';
 
 const EYES: [string, PixelArt][] = [
   ['EYE_32', EYE_32],
@@ -91,4 +91,13 @@ test.each(Object.entries(themes))('%s: text has a contrast of 4.5 or more', (_na
     [t.accentInk, t.accentPress],
   ];
   for (const [ink, on] of pairs) expect(`${ink} on ${on}: ${contrast(ink, on) >= 4.5}`).toBe(`${ink} on ${on}: true`);
+});
+
+test('a sigil is four shapes, the same for one seed in any case', () => {
+  const a = sigil('0x4F2A9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7C81E');
+  expect(a.length).toBe(4);
+  expect(sigil('0x4f2a9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7c81e')).toEqual(a);
+  // Seeds spread over the glyphs: a hundred seeds must not all share one face.
+  const faces = new Set(Array.from({ length: 100 }, (_, i) => JSON.stringify(sigil(`seed-${i}`))));
+  expect(faces.size).toBeGreaterThan(50);
 });
