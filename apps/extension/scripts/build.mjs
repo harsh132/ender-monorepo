@@ -77,7 +77,7 @@ await Promise.all([
   build({ ...web, entryPoints: { background: join(app, 'src', 'background.ts') } }),
   build({
     ...web,
-    entryPoints: { sidepanel: join(app, 'src', 'sidepanel.tsx'), gallery: join(app, 'src', 'gallery.tsx') },
+    entryPoints: { sidepanel: join(app, 'src', 'sidepanel.tsx'), request: join(app, 'src', 'request.tsx'), gallery: join(app, 'src', 'gallery.tsx') },
     jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' },
   }),

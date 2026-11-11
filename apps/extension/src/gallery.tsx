@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { icons, text, themes } from '@ender/design';
 import type { IconName, ThemeName } from '@ender/design';
 
-import { Amount, Button, Card, Checkbox, Chip, Disc, Eye, Field, Icon, IconButton, KeyValue, Meter, Notice, Row, SectionHeader, Segmented, Sigil, TokenMark } from './ui';
+import { Amount, Button, Card, Checkbox, Chip, Disc, Eye, Fact, Field, Icon, IconButton, KeyValue, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, TokenMark } from './ui';
 
 const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
 
@@ -19,6 +19,7 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
 const Components = ({ theme }: { theme: ThemeName }) => {
   const [balance, setBalance] = useState<'all' | 'private' | 'public'>('all');
   const [checked, setChecked] = useState(true);
+  const [sheet, setSheet] = useState(false);
   const [name, setName] = useState('');
   return (
     <div className="gallery-theme" data-theme={theme}>
@@ -118,6 +119,7 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <KeyValue label="Rate">1 ETH = 3,412.50 USDC</KeyValue>
           <KeyValue label="Seen on-chain as">A swap by RAILGUN</KeyValue>
           <KeyValue label="Gas">Sponsored</KeyValue>
+          <Fact label="The chain shows">A swap by RAILGUN. Not who swapped.</Fact>
         </Card>
       </Section>
       <Section title="Rows">
@@ -126,6 +128,7 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Row leading={<TokenMark symbol="ETH" />} title="Ether" meta="2.057 ETH · 90% private" trailing="$7,019.51" trailingMeta="72.8%" onClick={() => {}} />
           <Row leading={<Sigil seed="0x71c7656ec7ab88b098defb751b7401b5f6d89a3f" />} title="0x71c7…9a3f" meta="Received · 11:47" trailing={<span className="accent">+$1,200.00</span>} />
           <Row leading={<Disc icon="swap" />} title="ETH to USDC" meta="Private swap · Yesterday" trailing="0.3 ETH" />
+          <Row title="Unlock with a passkey" meta="A setting with a switch" end={<Switch label="Unlock with a passkey" checked={checked} onChange={setChecked} />} />
         </div>
       </Section>
       <Section title="Meter and notices">
@@ -135,6 +138,18 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Notice>This build uses sample data.</Notice>
           <Notice tone="negative">The two passwords are different.</Notice>
         </div>
+      </Section>
+      <Section title="Code and sheet">
+        <div className="gallery-row">
+          <Qr text="0x4f2a9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7c81e" size={120} label="A code of an address" />
+          <Button variant="secondary" onClick={() => setSheet(true)}>
+            Open a sheet
+          </Button>
+        </div>
+        <Sheet title="Token" open={sheet} onClose={() => setSheet(false)}>
+          <Row leading={<TokenMark symbol="ETH" />} title="Ether" meta="ETH" trailing="1.842" trailingMeta="$6,285.83" onClick={() => setSheet(false)} />
+          <Row leading={<TokenMark symbol="USDC" />} title="USD Coin" meta="USDC" trailing="1,540" trailingMeta="$1,540.00" onClick={() => setSheet(false)} />
+        </Sheet>
       </Section>
     </div>
   );

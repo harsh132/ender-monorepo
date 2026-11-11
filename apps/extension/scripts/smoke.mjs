@@ -84,7 +84,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v1'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v4'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
@@ -108,6 +108,239 @@ try {
   // The wallet is the same after the page opens again.
   await page.reload();
   await screen('home');
+
+  // Receive: a code and the address, for each balance.
+  const text = (selector) => page.$eval(selector, (el) => el.textContent.trim());
+  const dollars = async (side) => Number((await text(`[data-balance="${side}"]`)).replace(/[$,]/g, ''));
+  const back = async (to = 'home') => {
+    await page.locator('button[aria-label="Back"]').click();
+    await screen(to);
+  };
+  await click('Receive');
+  await screen('receive');
+  if (!(await text('[data-address="private"]')).startsWith('0zk1')) errors.push('receive does not show the private address');
+  await shoot('receive');
+  await click('Public', 'label');
+  if (!/^0x[0-9a-f]{40}$/.test(await text('[data-address="public"]'))) errors.push('receive does not show the public address');
+  if (!(await page.$('.qr path'))) errors.push('receive shows no code');
+  await back();
+
+  // A payment from the private balance to a public address: the form refuses too much, then the
+  // review, the proof, the result, and details that name the balance that paid.
+  const privateBefore = await dollars('private');
+  await click('Send');
+  await screen('send');
+  await page.type('input[placeholder^="0zk"]', '0x1111111111111111111111111111111111111111');
+  await page.type('input[inputmode="decimal"]', '25');
+  await page.waitForSelector('[role="alert"]');
+  await shoot('send');
+  await page.locator('input[inputmode="decimal"]').fill('0.1');
+  await click('Review');
+  await screen('send-review');
+  await shoot('send-review');
+  await click('Send 0.1 ETH');
+  await screen('send-running');
+  await shoot('send-running');
+  await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
+  await shoot('send-done');
+  await click('See the details');
+  await screen('activity-detail');
+  const details = await text('[data-screen="activity-detail"]');
+  if (!details.includes('BalancePrivate')) errors.push('the details of a payment from the private balance do not name that balance');
+  if (!details.includes('Not who sent it')) errors.push('the details of a payment do not say what the chain shows');
+  await back();
+  const privateAfter = await dollars('private');
+  if (!(privateAfter < privateBefore)) errors.push(`the private balance did not go down after a payment: ${privateBefore} to ${privateAfter}`);
+
+  // A payment that the network refuses: the error, and nothing leaves.
+  const publicBefore = await dollars('public');
+  await click('Send');
+  await screen('send');
+  await click('Public', 'label');
+  await page.type('input[placeholder^="0zk"]', '0x000000000000000000000000000000000000dead');
+  await page.type('input[inputmode="decimal"]', '0.01');
+  await click('Review');
+  await click('Send 0.01 ETH');
+  await page.waitForSelector('[data-screen="send-failed"]', { timeout: 20_000 });
+  await shoot('send-failed');
+  await click('Close');
+  await screen('home');
+  if ((await dollars('public')) !== publicBefore) errors.push('a refused payment changed the public balance');
+
+  // Make the public funds private.
+  await click('Make private');
+  await screen('move');
+  await click('Use all');
+  await shoot('move');
+  await click('Review');
+  await screen('move-review');
+  await click('Make private');
+  await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
+  await click('Done');
+  await screen('home');
+  if (!((await dollars('public')) < publicBefore)) errors.push('the public balance did not go down after "make private"');
+
+  // A swap, and from its result to its details.
+  await click('Swap');
+  await screen('swap');
+  await page.type('input[aria-label="Amount to pay"]', '0.5');
+  await page.waitForSelector('[data-quote="ready"]');
+  await shoot('swap');
+  await click('Swap privately');
+  await page.waitForSelector('[data-screen="swap-done"]', { timeout: 20_000 });
+  await click('See the details');
+  await screen('activity-detail');
+  await shoot('activity-detail');
+  await back();
+
+  // A token, and the activity list.
+  await click('Ether');
+  await screen('token');
+  await shoot('token');
+  await back();
+  await click('See all');
+  await screen('activity');
+  const rows = (await page.$$('.row')).length;
+  if (rows !== 8) errors.push(`the activity list has ${rows} rows, not the 5 samples and 3 new ones`);
+  await shoot('activity');
+  await back();
+
+  // Settings: the theme, an account and its name, a network.
+  const password = 'a long test password';
+  const sheet = 'dialog[open]';
+  await page.locator('button[aria-label="Settings"]').click();
+  await screen('settings');
+  await shoot('settings');
+  const forced = () => page.evaluate(() => document.documentElement.dataset.theme ?? null);
+  await click('Dark', 'label');
+  if ((await forced()) !== 'dark') errors.push('the dark theme is not set on the page');
+  await click('System', 'label');
+  if ((await forced()) !== null) errors.push('the system theme leaves a theme on the page');
+  await click('Accounts');
+  await screen('accounts');
+  await click('Add an account');
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="accounts"] .row').length === 2);
+  await page.locator('[data-screen="accounts"] input').fill('Savings');
+  await click('Save');
+  await page.waitForFunction(() => [...document.querySelectorAll('.row-title')].some((el) => el.textContent === 'Savings'));
+  await shoot('accounts');
+  await back('settings');
+  await click('Networks');
+  await screen('networks');
+  await click('Arbitrum One');
+  await page.waitForFunction(() => document.querySelector('.row:has(.mark)')?.textContent.includes('Arbitrum One'));
+  await shoot('networks');
+  await click('Sepolia Testnet');
+  await back('settings');
+
+  // Security: the passkey needs the password; the phrase shows after it.
+  await click('Security');
+  await screen('security');
+  await page.locator('button[role="switch"]').click();
+  await page.type(`${sheet} input[type="password"]`, 'wrong');
+  await click('Turn on the passkey', 'button', sheet);
+  await page.waitForSelector(`${sheet} [role="alert"]`);
+  await page.locator(`${sheet} input[type="password"]`).fill(password);
+  await click('Turn on the passkey', 'button', sheet);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  // The answer comes after its sheet was closed and another one was opened: that one stays.
+  await click('Delete the wallet from this browser');
+  await click('I have my recovery phrase', 'label', sheet);
+  await page.waitForSelector('button[role="switch"][aria-checked="true"]');
+  await new Promise((done) => setTimeout(done, 300));
+  if (!(await page.$(`${sheet} input[type="checkbox"]:checked`))) errors.push('a late answer of the passkey closed the sheet that was opened after it');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  // The same sheet opened again during its operation: the late answer leaves the new opening as it is.
+  await click('Change the password');
+  const fields = `${sheet} input[type="password"]`;
+  const fill = async (values) => {
+    const inputs = await page.$$(fields);
+    for (const [i, value] of values.entries()) await inputs[i].type(value);
+  };
+  await fill([password, password, password]);
+  await click('Change the password', 'button', sheet);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await click('Change the password');
+  await fill(['typed in the new opening']);
+  await page.waitForSelector('button[role="switch"][aria-checked="false"]');
+  await new Promise((done) => setTimeout(done, 300));
+  if ((await page.$eval(fields, (el) => el.value).catch(() => null)) !== 'typed in the new opening') errors.push('a late answer of the password change closed or cleared the sheet that was opened again');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await page.locator('button[role="switch"]').click();
+  await page.type(fields, password);
+  await click('Turn on the passkey', 'button', sheet);
+  await page.waitForSelector('button[role="switch"][aria-checked="true"]');
+
+  // A sheet that closes while the phrase is looked up shows no phrase when it opens again.
+  await click('Show the recovery phrase');
+  await page.type(`${sheet} input[type="password"]`, password);
+  await click('Show the phrase', 'button', sheet);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await new Promise((done) => setTimeout(done, 1200));
+  await click('Show the recovery phrase');
+  await page.waitForSelector(`${sheet} input[type="password"]`);
+  if (await page.$('[data-phrase="shown"]')) errors.push('the recovery phrase shows without the password, after its sheet closed during the lookup');
+  await page.type(`${sheet} input[type="password"]`, password);
+  await click('Show the phrase', 'button', sheet);
+  await page.waitForSelector('[data-phrase="shown"]');
+  if ((await page.$$('[data-phrase="shown"] li')).length !== 12) errors.push('the shown recovery phrase does not have 12 words');
+  await shoot('phrase-shown');
+  await click('Done', 'button', sheet);
+  await shoot('security');
+  await back('settings');
+  await back();
+  await page.locator('button[aria-label="Lock the wallet"]').click();
+  await screen('unlock');
+  await click('Unlock with a passkey');
+  await screen('home');
+
+  // A site asks to connect. This page is a tab, not the side panel, so the request gets its own window.
+  await page.locator('button[aria-label="Settings"]').click();
+  await screen('settings');
+  await click('A site asks to connect');
+  const popup = await (await browser.waitForTarget((t) => t.url().includes('/request.html'), { timeout: 20_000 })).asPage();
+  popup.on('pageerror', (e) => errors.push(`request window error: ${e.message}`));
+  await popup.waitForSelector('[data-request="connect"]', { timeout: 10_000 });
+  await shoot('request-window', popup);
+  const closed = new Promise((done) => popup.once('close', done));
+  await popup.locator('.request .btn-primary').click();
+  await Promise.race([closed, new Promise((_, fail) => setTimeout(() => fail(new Error('the request window did not close after the answer')), 10_000))]);
+  await page.bringToFront();
+  await click('Connected sites');
+  await screen('sites');
+  await page.waitForFunction(() => document.querySelector('[data-screen="sites"] .row')?.textContent.includes('app.example.org'));
+  await shoot('sites');
+
+  // Two requests while the wallet's page is open: each comes over the screen. Escape says no to the
+  // first one only, and the second one is then on the page.
+  const helper = await browser.newPage();
+  await helper.goto(`${origin}/gallery.html`);
+  for (const kind of ['connect', 'sign']) await helper.evaluate((kind) => chrome.runtime.sendMessage({ type: 'mock-request-arrived', kind }), kind);
+  await helper.close();
+  await page.bringToFront();
+  await page.waitForSelector(`${sheet} [data-request="connect"]`);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(`${sheet} [data-request="sign"]`);
+  await shoot('request-sheet');
+  await click('Sign', 'button', sheet);
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  if ((await page.$$('[data-screen="sites"] .row')).length !== 1) errors.push('the connect request that Escape refused changed the connected sites');
+  await click('Disconnect');
+  await page.waitForFunction(() => document.querySelector('[data-screen="sites"] .empty'));
+  await back('settings');
+
+  // The end of the wallet on this browser: the setup starts again.
+  await click('Security');
+  await screen('security');
+  await click('Delete the wallet from this browser');
+  await click('I have my recovery phrase', 'label', sheet);
+  await click('Delete the wallet', 'button', sheet);
+  await screen('welcome');
 
   // The gallery draws every component.
   const gallery = await browser.newPage();

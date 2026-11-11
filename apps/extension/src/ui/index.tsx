@@ -2,7 +2,8 @@
  * The extension's components: React DOM and CSS (`ui.css`). The mobile app has its own set in React
  * Native, with the same names and props. What both draw comes from `@ender/design`.
  */
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import qrcode from 'qrcode-generator';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
 import { BLINK, EYE_16, EYE_32, SIGIL_STROKE, blinkClosure, eyeRuns, icons, sigil } from '@ender/design';
 import type { IconName, IconShape } from '@ender/design';
@@ -140,6 +141,14 @@ export const KeyValue = ({ label, children }: { label: string; children: ReactNo
   </div>
 );
 
+/** A fact in a card whose value is a sentence: the label above, the sentence below. */
+export const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="fact">
+    <span>{label}</span>
+    <p>{children}</p>
+  </div>
+);
+
 type FieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
   label: string;
   /** The label stays for readers, but is not shown. */
@@ -148,7 +157,7 @@ type FieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
   /** A control at the end of the field, such as "show the password". */
   trailing?: ReactNode;
   error?: string | null;
-  hint?: string | null;
+  hint?: ReactNode;
   /** A text area with this many rows, for a recovery phrase. */
   rows?: number;
   /** For a text area: `onChange` of an input does not fit its element. */
@@ -188,11 +197,13 @@ type RowProps = {
   meta?: ReactNode;
   trailing?: ReactNode;
   trailingMeta?: ReactNode;
+  /** A control or a mark at the end, as it is: a switch, a link, an arrow. */
+  end?: ReactNode;
   /** With it, the row is a button. */
   onClick?: () => void;
 };
 
-export const Row = ({ leading, title, meta, trailing, trailingMeta, onClick }: RowProps) => {
+export const Row = ({ leading, title, meta, trailing, trailingMeta, end, onClick }: RowProps) => {
   const body = (
     <>
       {leading}
@@ -206,6 +217,7 @@ export const Row = ({ leading, title, meta, trailing, trailingMeta, onClick }: R
           {trailingMeta && <span className="row-meta">{trailingMeta}</span>}
         </span>
       )}
+      {end}
     </>
   );
   return onClick ? (
@@ -252,6 +264,75 @@ export const Checkbox = ({ checked, onChange, children }: { checked: boolean; on
     <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
     <span>{children}</span>
   </label>
+);
+
+/**
+ * A panel that comes up from the bottom, over the page: a list to choose from, or a short task. A
+ * native dialog: it keeps the focus inside.
+ *
+ * `open` alone opens and closes it. Escape and a click outside only ask, through `onClose`: the
+ * owner can then show something else in the same sheet. The content is on the page only while the
+ * sheet is open, so what it holds is gone when it closes.
+ */
+export const Sheet = ({ title, open, onClose, children }: { title: string; open: boolean; onClose: () => void; children: ReactNode }) => {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+  return (
+    // A click on the dialog itself is a click on its backdrop: the content is in the element below.
+    <dialog
+      ref={ref}
+      className="sheet"
+      aria-label={title}
+      onCancel={(e) => {
+        // Escape: without this, the dialog closes by itself while `open` still says that it is open.
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      {open && (
+        <div className="sheet-body">
+          <div className="sheet-head">
+            <h2>{title}</h2>
+            <IconButton icon="close" label="Close" onClick={onClose} />
+          </div>
+          {children}
+        </div>
+      )}
+    </dialog>
+  );
+};
+
+/** A QR code. Always dark on white, in both themes: a camera reads it best that way. */
+export const Qr = ({ text, size = 200, label }: { text: string; size?: number; label: string }) => {
+  const path = useMemo(() => {
+    const code = qrcode(0, 'M');
+    code.addData(text);
+    code.make();
+    const count = code.getModuleCount();
+    let d = '';
+    for (let row = 0; row < count; row++) for (let col = 0; col < count; col++) if (code.isDark(row, col)) d += `M${col} ${row}h1v1h-1z`;
+    return { d, count };
+  }, [text]);
+  // Four modules of white on each side: the code's quiet zone.
+  return (
+    <svg className="qr" width={size} height={size} viewBox={`-4 -4 ${path.count + 8} ${path.count + 8}`} shapeRendering="crispEdges" role="img" aria-label={label}>
+      <rect x={-4} y={-4} width={path.count + 8} height={path.count + 8} fill="#fff" />
+      <path d={path.d} fill="#000" />
+    </svg>
+  );
+};
+
+/** A setting that is on or off, and changes at once. */
+export const Switch = ({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) => (
+  <button type="button" role="switch" className="switch" aria-label={label} aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)}>
+    <i />
+  </button>
 );
 
 /** The head of a list: its name, and one action at the end. */
