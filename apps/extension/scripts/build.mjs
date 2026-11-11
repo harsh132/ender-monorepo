@@ -1,0 +1,85 @@
+// Builds the extension into dist/. Load dist/ as an unpacked extension.
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
+import { build } from 'esbuild';
+import { EYE_16, EYE_32, EYE_COLORS, fonts, radius, text, themes } from '@ender/design';
+
+const app = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dist = join(app, 'dist');
+const require = createRequire(import.meta.url);
+
+rmSync(dist, { recursive: true, force: true });
+cpSync(join(app, 'public'), dist, { recursive: true });
+
+// The fonts come with the extension: a wallet must not tell a font host when it opens.
+const FONT_FILES = {
+  display: ['@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2', '200 800'],
+  ui: ['@fontsource-variable/geist/files/geist-latin-wght-normal.woff2', '100 900'],
+  mono: ['@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2', '100 900'],
+};
+const FALLBACK = { display: 'Georgia,serif', ui: 'system-ui,sans-serif', mono: 'ui-monospace,monospace' };
+mkdirSync(join(dist, 'fonts'));
+const faces = Object.entries(FONT_FILES).map(([key, [file, weights]]) => {
+  cpSync(require.resolve(file), join(dist, 'fonts', `${key}.woff2`));
+  return `@font-face{font-family:'${fonts[key]}';src:url(fonts/${key}.woff2) format('woff2');font-weight:${weights};font-display:swap}`;
+});
+
+// The design's values as CSS. The theme follows the system; `data-theme` on an element sets one.
+const kebab = (key) => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
+const colors = (name) => `color-scheme:${name};${Object.entries(themes[name]).map(([k, v]) => `--${kebab(k)}:${v}`).join(';')}`;
+const tokens = [
+  ...faces,
+  `:root{${Object.keys(fonts).map((k) => `--font-${k}:'${fonts[k]}',${FALLBACK[k]}`).join(';')};${Object.entries(radius).map(([k, v]) => `--radius-${k}:${v}px`).join(';')}}`,
+  `:root{${colors('light')}}`,
+  `@media (prefers-color-scheme:dark){:root{${colors('dark')}}}`,
+  `[data-theme=light]{${colors('light')}}`,
+  `[data-theme=dark]{${colors('dark')}}`,
+  ...Object.entries(text).map(
+    ([name, s]) => `.t-${name}{font:${s.weight} ${s.size}px/${s.line}px var(--font-${s.font});letter-spacing:${s.tracking ?? 0}px${s.uppercase ? ';text-transform:uppercase' : ''}}`,
+  ),
+];
+writeFileSync(join(dist, 'ui.css'), `${tokens.join('\n')}\n${readFileSync(join(app, 'src', 'ui', 'ui.css'), 'utf8')}`);
+
+// The toolbar and store icons, from the eye's grids: each size is a whole multiple of a grid.
+const png = (eye, scale) => {
+  const size = eye.size * scale;
+  const raw = Buffer.alloc(size * (size * 4 + 1)); // Each line: a filter byte, then RGBA.
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const hex = EYE_COLORS[eye.rows[Math.floor(y / scale)][Math.floor(x / scale)]];
+      if (hex) raw.writeUInt32BE(((parseInt(hex.slice(1), 16) << 8) | 0xff) >>> 0, y * (size * 4 + 1) + 1 + x * 4);
+    }
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(size, 0);
+  head.writeUInt32BE(size, 4);
+  head.set([8, 6, 0, 0, 0], 8); // 8 bits, RGBA.
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+};
+mkdirSync(join(dist, 'icons'));
+for (const [size, eye, scale] of [[16, EYE_16, 1], [32, EYE_32, 1], [48, EYE_16, 3], [128, EYE_32, 4]]) {
+  writeFileSync(join(dist, 'icons', `${size}.png`), png(eye, scale));
+}
+
+const web = { bundle: true, platform: 'browser', target: 'es2022', format: 'esm', outdir: dist, minify: true, logLevel: 'warning' };
+await Promise.all([
+  build({ ...web, entryPoints: { background: join(app, 'src', 'background.ts') } }),
+  build({
+    ...web,
+    entryPoints: { sidepanel: join(app, 'src', 'sidepanel.tsx'), gallery: join(app, 'src', 'gallery.tsx') },
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  }),
+]);
+console.log('built dist/');
