@@ -2,7 +2,17 @@
  * The core: the SDK and the engine host, in the offscreen document. It stays open when the side
  * panel closes, so the scan and the state continue.
  */
-import { SEPOLIA, createBalances, createVault, type BalancesState, type Engine, type EngineEvent, type SecretStore, type VaultState } from '@ender/sdk';
+import {
+  SEPOLIA,
+  createBalances,
+  createVault,
+  type BalancesState,
+  type Engine,
+  type EngineEvent,
+  type PasswordGate,
+  type SecretStore,
+  type VaultState,
+} from '@ender/sdk';
 import { createEngineHost } from '@ender/engine';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
@@ -60,14 +70,83 @@ const secrets: SecretStore = {
   set: async (key, value) => localStorage.setItem(key, value),
   delete: async (key) => localStorage.removeItem(key),
 };
-const vault = createVault({ secrets });
+
+/**
+ * Quick unlock in the extension: a passkey. Its PRF output, which the authenticator gives only after
+ * the user's touch or PIN, is an AES-GCM key that seals the password. A hidden document cannot show
+ * the passkey prompt, so the gate asks the page whose action runs, and waits for its answer. The
+ * prompt is then inside the vault's operation, as on mobile: a lock during it wins.
+ */
+const SEALED_KEY = 'wallet.passkey.v1';
+type Sealed = { id: string; iv: string; data: string };
+/** The core asks the page for a passkey prompt. */
+export type PasskeyAsk = { ask: 'create' } | { ask: 'get'; id: string };
+/** The credential and its PRF output (base64), or null when the user closed the prompt. */
+export type PasskeyResult = { id: string; key: string } | null;
+
+const b64 = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes));
+const unb64 = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+const aes = (key: string): Promise<CryptoKey> => crypto.subtle.importKey('raw', unb64(key), 'AES-GCM', false, ['encrypt', 'decrypt']);
+/** The sealed record, or null when there is none or it is damaged: then the vault turns quick unlock off. */
+const sealed = (): Sealed | null => {
+  try {
+    const s = JSON.parse(localStorage.getItem(SEALED_KEY) ?? 'null') as Partial<Sealed> | null;
+    return typeof s?.id === 'string' && typeof s.iv === 'string' && typeof s.data === 'string' ? (s as Sealed) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The page whose quick-unlock action runs, and the answer that the gate waits for. One at a time. */
+let asker: { port: chrome.runtime.Port; answer?: (result: PasskeyResult | Error) => void } | null = null;
+const ask = (question: PasskeyAsk): Promise<PasskeyResult> =>
+  new Promise((resolve, reject) => {
+    if (!asker) return reject(new Error('No page to ask.'));
+    const current = asker;
+    // One answer for each question: a second reply finds nothing to resolve.
+    current.answer = (r) => {
+      current.answer = undefined;
+      if (r instanceof Error) reject(r);
+      else resolve(r);
+    };
+    asker.port.postMessage(question);
+  });
+const fromPage = <T>(port: chrome.runtime.Port, action: () => Promise<T>): Promise<T> => {
+  if (asker) return Promise.reject(new Error('A passkey action is running.'));
+  asker = { port };
+  return action().finally(() => (asker = null));
+};
+
+const gate: PasswordGate = {
+  set: async (password) => {
+    const made = await ask({ ask: 'create' });
+    if (!made) return false;
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aes(made.key), new TextEncoder().encode(password));
+    localStorage.setItem(SEALED_KEY, JSON.stringify({ id: made.id, iv: b64(iv), data: b64(new Uint8Array(data)) } satisfies Sealed));
+    return true;
+  },
+  get: async () => {
+    const s = sealed();
+    if (!s) throw new Error('No sealed password.');
+    const got = await ask({ ask: 'get', id: s.id });
+    if (!got) return null;
+    // A wrong key fails the AES-GCM tag check; the vault then turns quick unlock off.
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(s.iv) }, await aes(got.key), unb64(s.data));
+    return new TextDecoder().decode(plain);
+  },
+  delete: async () => localStorage.removeItem(SEALED_KEY),
+};
+
+const vault = createVault({ secrets, gate });
 vault.load().catch(() => {});
 
-/** Opens the balances with the vault's phrase after a create or an unlock. */
-const then = (label: string, action: Promise<void>): void => {
+/** Opens the balances with the vault's phrase after a create or an unlock. False: the user cancelled. */
+const then = (label: string, action: Promise<boolean | void>): void => {
   const t = Date.now();
   action
-    .then(() => {
+    .then((done) => {
+      if (done === false) return console.log('[poc]', `vault ${label} cancelled`);
       console.log('[poc]', `vault ${label} ${Date.now() - t}ms`);
       return balances.open(vault.phrase());
     })
@@ -91,17 +170,41 @@ balances.subscribe(() => {
 });
 
 export type CoreState = { vault: VaultState; balances: BalancesState };
-export type Action = { type: 'create'; phrase: string; password: string } | { type: 'unlock'; password: string };
+export type Action =
+  | { type: 'create'; phrase: string; password: string }
+  | { type: 'unlock'; password: string }
+  | { type: 'quick-unlock' }
+  | { type: 'quick-on'; password: string }
+  | { type: 'quick-off' }
+  /** The page's answer to a `PasskeyAsk`. `error`: the prompt failed for a reason other than a cancel. */
+  | { type: 'passkey'; result: PasskeyResult; error?: string }
+  /** Locks the vault only. Closing the services at a lock comes with the accounts work. */
+  | { type: 'lock' };
 
 /** Each UI page gets the whole state on connect and after each change, and sends actions. */
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'ender-poc') return;
+  // The extension's own pages only: a content script reaches `onConnect` too.
+  if (port.name !== 'ender-poc' || !port.sender?.url?.startsWith(chrome.runtime.getURL(''))) return;
   const push = () => port.postMessage({ vault: vault.getState(), balances: balances.getState() } satisfies CoreState);
-  push();
   const offs = [balances.subscribe(push), vault.subscribe(push)];
-  port.onDisconnect.addListener(() => offs.forEach((off) => off()));
+  port.onDisconnect.addListener(() => {
+    offs.forEach((off) => off());
+    // A page that closes during its prompt: the same as a cancel.
+    if (asker?.port === port) asker.answer?.(null);
+  });
   port.onMessage.addListener((msg: Action) => {
     if (msg?.type === 'create') then('create', vault.create(msg.phrase, msg.password));
     else if (msg?.type === 'unlock') then('unlock', vault.unlock(msg.password));
+    else if (msg?.type === 'quick-unlock') then('quick-unlock', fromPage(port, () => vault.quickUnlock()));
+    else if (msg?.type === 'quick-on') {
+      fromPage(port, () => vault.enableQuickUnlock(msg.password)).then(
+        (on) => console.log('[poc]', on ? 'quick unlock on' : 'quick unlock on cancelled'),
+        () => console.log('[poc]', `quick unlock on failed: ${vault.getState().error}`),
+      );
+    } else if (msg?.type === 'passkey') {
+      if (asker?.port === port) asker.answer?.(msg.error ? new Error(msg.error) : msg.result);
+    } else if (msg?.type === 'quick-off') vault.disableQuickUnlock().catch(() => {});
+    else if (msg?.type === 'lock') vault.lock();
   });
+  push();
 });

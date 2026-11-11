@@ -26,6 +26,8 @@ The app runs the SDK's `balances` service in Hermes, and the RAILGUN engine in a
 3. In `poc/mobile`, run `bun run android`. This builds the engine document, prebuilds `android/`, builds, installs and starts Metro.
 4. On the first run, type a Sepolia test wallet's recovery phrase and a password, and tap **Create**. Later runs ask only for the password (**Unlock**). To start again, clear the app's data (`adb shell pm clear money.ender.poc`).
 
+For the measurements, use a release build: in `poc/mobile/android`, run `./gradlew :app:createBundleReleaseJsAndAssets --rerun assembleRelease`, then `adb install -r app/build/outputs/apk/release/app-release.apk`. The `--rerun` is necessary: Gradle watches only `poc/mobile` for the JavaScript bundle, so a change in `packages/` alone does not rebuild it.
+
 `bun run engine` builds only the engine document (`src/engine-html.generated.ts`, not committed). Run it after a change in `packages/engine` or `packages/sdk/src/engine/protocol.ts`.
 
 ### Checks
@@ -36,6 +38,7 @@ The app runs the SDK's `balances` service in Hermes, and the RAILGUN engine in a
 | The engine has WebAssembly | `Poseidon` shows about 0.2 ms/hash. About 6 means the slow JS fallback. |
 | Cached balances show before the scan | `adb logcat -s ReactNativeJS` shows `[poc] opening source=database` before `syncing` |
 | The database is encrypted | `adb exec-out run-as money.ender.poc head -c 16 files/SQLite/wallet.db` does not print `SQLite format 3` |
+| Quick unlock | Unlock with the password. Type it again under **Turn on fingerprint unlock**, tap the button, and touch the sensor. Tap **Lock**, then **Unlock with fingerprint**, and touch the sensor. `adb logcat -s ReactNativeJS` shows `[poc] vault quick-unlock` with the time. |
 
 ## Extension proof of concept (`poc/extension`)
 
@@ -45,4 +48,4 @@ The offscreen document runs the same `balances` service and the engine host. The
 2. In `poc/extension`, run `bun run build`.
 3. Load `poc/extension/dist` as an unpacked extension. Click the toolbar icon to open the side panel.
 
-`bun run e2e` runs every check in headless Chromium. It needs `CHROME` (a Chromium binary) and `PHRASE_FILE` (a JSON file with the test wallet's `phrase`, and optionally its `zk` address). It deletes and rebuilds `.cache/profile`. It creates the vault with a test password, and checks that neither the password nor the phrase reaches the disk. Set `WRONG_FIRST=0` to skip the wrong-password and wrong-key steps. Results are in [research/sdk-poc.md](research/sdk-poc.md).
+`bun run e2e` runs every check in headless Chromium. It needs `CHROME` (a Chromium binary) and `PHRASE_FILE` (a JSON file with the test wallet's `phrase`, and optionally its `zk` address). It deletes and rebuilds `.cache/profile`. It creates the vault with a test password, and checks that neither the password nor the phrase reaches the disk. Then it turns on quick unlock with a virtual passkey that has PRF (a wrong password must be refused), locks, unlocks with the passkey, and scans the disk again. Set `WRONG_FIRST=0` to skip the wrong-password and wrong-key steps. Results are in [research/sdk-poc.md](research/sdk-poc.md).
