@@ -121,16 +121,20 @@ const mapError = (e: unknown): SendError => {
   return new SendError((e instanceof Error ? e.message : String(e)).slice(0, 120));
 };
 
+/** What a node says when it refuses a transaction for a reason in the transaction itself. */
+const REFUSALS =
+  /nonce too (low|high)|insufficient funds|intrinsic gas too low|gas limit|underpriced|fee cap|max fee per gas less than|less than (the )?block base fee|tip (is )?higher than|invalid sender|(tx|transaction) type not supported|invalid chain ?id/i;
+
 /**
- * The RPC answered, and refused the transaction: it is not on the network. Anything else (no
- * answer, an HTTP error) may have reached the network.
+ * The broadcast's own answer refused the transaction for a reason in it (a used nonce, too little
+ * gas or funds, too low a fee): it is not on the network. Anything else (no answer, an internal
+ * error, a rate limit) may have reached the network, so the record stays.
  */
 const refused = (e: unknown): boolean => {
-  const x = e as { info?: { error?: { code?: unknown; message?: unknown } }; error?: { code?: unknown; message?: unknown } };
-  const rpc = x?.info?.error ?? x?.error;
-  // "Already known": an endpoint has it, so it is on its way.
-  if (typeof rpc?.message === 'string' && /already known|known transaction/i.test(rpc.message)) return false;
-  return typeof rpc?.code === 'number' || isError(e, 'INSUFFICIENT_FUNDS') || isError(e, 'NONCE_EXPIRED') || isError(e, 'REPLACEMENT_UNDERPRICED');
+  if (isError(e, 'INSUFFICIENT_FUNDS') || isError(e, 'NONCE_EXPIRED') || isError(e, 'REPLACEMENT_UNDERPRICED')) return true;
+  const x = e as { info?: { error?: { message?: unknown } }; error?: { message?: unknown } };
+  const m = x?.info?.error?.message ?? x?.error?.message;
+  return typeof m === 'string' && REFUSALS.test(m);
 };
 
 /** The receipt is asked for this long, then the row stays pending until the next unlock. */
@@ -425,7 +429,9 @@ export const createSend = ({
             }
             show(s, r);
             try {
-              await provider.broadcastTransaction(signed);
+              // `eth_sendRawTransaction` alone. ethers' `broadcastTransaction` also asks for the block
+              // number, and a failure there says nothing about the transaction.
+              await provider._perform({ method: 'broadcastTransaction', signedTransaction: signed });
             } catch (e) {
               if (refused(e)) {
                 // ponytail: if this delete fails, the row stays pending for good (no receipt comes);

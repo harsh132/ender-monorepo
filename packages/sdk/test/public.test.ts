@@ -282,6 +282,34 @@ it('send: nothing is sent when the record fails; a send that the RPC refuses lea
   expect(await chain.getTransactionCount(w.address)).toBe(0);
 });
 
+it('send: an accepted broadcast keeps its record when another call to the RPC fails', async () => {
+  // A proxy to anvil that fails every eth_blockNumber with an internal error.
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const body = (await req.json()) as { id: number; method: string } | Array<{ id: number; method: string }>;
+      const answer = async (b: { id: number; method: string }) =>
+        b.method === 'eth_blockNumber'
+          ? { jsonrpc: '2.0', id: b.id, error: { code: -32603, message: 'internal error' } }
+          : (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json();
+      return Response.json(Array.isArray(body) ? await Promise.all(body.map(answer)) : await answer(body));
+    },
+  });
+  try {
+    const w = await wallet();
+    await fund(w.address, '1');
+    const send = createSend({ networks: networksStore(network([`http://127.0.0.1:${proxy.port}`])), accounts: w.accounts, pollMs: 20 });
+    await send.open(w.db, w.words);
+    const to = Wallet.createRandom().address;
+    const hash = await send.send(await send.preview({ from: 0, to, token: null, amount: '0.1' }));
+    expect(await chain.getBalance(to)).toBe(parseEther('0.1'));
+    expect(send.getState().transactions.map((t) => t.hash)).toEqual([hash]);
+    expect(await (w.db as SharedSql).all('SELECT hash FROM transactions')).toEqual([{ hash }]);
+  } finally {
+    proxy.stop(true);
+  }
+});
+
 it('send: a chain with no base fee gets a legacy transaction at its gas price', async () => {
   const port = PORT + 1;
   const old = await startAnvil(port, 31338, ['--hardfork', 'berlin']);
