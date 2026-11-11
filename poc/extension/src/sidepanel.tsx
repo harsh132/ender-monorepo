@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { Store } from '@ender/sdk';
 import { useStore } from '@ender/react';
 
-import type { Action, CoreState } from './offscreen';
+import type { Action, CoreState, PasskeyAsk, PasskeyResult } from './offscreen';
 
 /**
  * The core's state across a Chrome port: the same `Store` interface as a service in the offscreen
@@ -17,7 +17,9 @@ const connect = () => {
     // Chrome can close the offscreen document; the service worker opens it again.
     await chrome.runtime.sendMessage('ensure-core');
     port = chrome.runtime.connect({ name: 'ender-poc' });
-    port.onMessage.addListener((m: CoreState) => {
+    const own = port;
+    port.onMessage.addListener((m: CoreState | PasskeyAsk) => {
+      if ('ask' in m) return void answer(m).then((reply) => own.postMessage(reply satisfies Action));
       state = m;
       for (const l of listeners) l();
     });
@@ -41,7 +43,8 @@ const connect = () => {
 const core = connect();
 
 /**
- * Quick unlock's passkey prompts. They run here, in a page that the user sees; the core gets only
+ * Quick unlock's passkey prompts. They run here, in a page that the user sees, when the core asks
+ * from inside a vault operation (after the password check, for a new passkey); the core gets only
  * the PRF output. No server checks these passkeys: the challenge is random only because the API
  * needs one. What counts is that the authenticator gives the PRF output only after the user's touch
  * or PIN (`userVerification: 'required'`).
@@ -63,6 +66,8 @@ const passkeyKey = async (id: string): Promise<string> =>
     await navigator.credentials.get({
       publicKey: {
         challenge: random(32),
+        // A prompt holds the vault busy: it must end.
+        timeout: 120_000,
         allowCredentials: [{ type: 'public-key', id: unb64(id) }],
         userVerification: 'required',
         extensions: { prf: { eval: { first: SALT } } },
@@ -77,6 +82,8 @@ const newPasskey = async (): Promise<{ id: string; key: string }> => {
       rp: { name: 'Ender Wallet' },
       user: { id: random(16), name: 'Ender Wallet', displayName: 'Ender Wallet' },
       challenge: random(32),
+      // A prompt holds the vault busy: it must end.
+      timeout: 120_000,
       pubKeyCredParams: [
         { type: 'public-key', alg: -7 },
         { type: 'public-key', alg: -257 },
@@ -89,20 +96,30 @@ const newPasskey = async (): Promise<{ id: string; key: string }> => {
   return { id, key: cred.getClientExtensionResults().prf?.results?.first ? prfOf(cred) : await passkeyKey(id) };
 };
 
+/**
+ * Runs the prompt that the core asks for. NotAllowedError is a cancel or a timeout; WebAuthn gives
+ * the same error for a passkey that is gone, on purpose, so that a page cannot probe for passkeys.
+ */
+const answer = async (q: PasskeyAsk): Promise<Action> => {
+  try {
+    const result: PasskeyResult = q.ask === 'create' ? await newPasskey() : { id: q.id, key: await passkeyKey(q.id) };
+    return { type: 'passkey', result };
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'NotAllowedError') return { type: 'passkey', result: null };
+    console.warn('[poc] passkey prompt failed:', e);
+    return { type: 'passkey', result: null, error: e instanceof Error ? e.name : 'Error' };
+  }
+};
+
 const App = () => {
   const state = useStore(core);
   const [phrase, setPhrase] = useState('');
   const [password, setPassword] = useState('');
   const [quickPassword, setQuickPassword] = useState('');
-  const [passkeyError, setPasskeyError] = useState<string | null>(null);
   if (!state) return <main className="dim">Connecting…</main>;
   const { vault: v, balances: s } = state;
   const busy = s.phase === 'opening' || s.phase === 'syncing';
   const asking = (v.status === 'none' || v.status === 'locked') && !v.busy;
-  const prompt = (run: () => Promise<void>) => {
-    setPasskeyError(null);
-    run().catch((e: unknown) => setPasskeyError(e instanceof Error ? e.message : String(e)));
-  };
   return (
     <main>
       <h1>Ender SDK POC</h1>
@@ -115,9 +132,8 @@ const App = () => {
         {v.busy ? ` · ${v.busy}` : ''}
       </div>
       {v.error && <div className="error" id="vault-error">{v.error}</div>}
-      {passkeyError && <div className="error" id="passkey-error">{passkeyError}</div>}
-      {asking && v.status === 'locked' && v.quickUnlock && state.passkey && (
-        <button id="quick-unlock" onClick={() => prompt(async () => core.send({ type: 'quick-unlock', key: await passkeyKey(state.passkey!) }))}>
+      {asking && v.status === 'locked' && v.quickUnlock && (
+        <button id="quick-unlock" onClick={() => core.send({ type: 'quick-unlock' })}>
           Unlock with passkey
         </button>
       )}
@@ -132,9 +148,8 @@ const App = () => {
             </button>
           ) : (
             <>
-              {/* ponytail: the passkey is made before the core checks the password, so a wrong password leaves an unused passkey; the product UI checks first. */}
               <input id="quick-password" type="password" placeholder="Password" value={quickPassword} onChange={(e) => setQuickPassword(e.target.value)} />
-              <button id="quick-on" onClick={() => prompt(async () => core.send({ type: 'quick-on', password: quickPassword, passkey: await newPasskey() }))}>
+              <button id="quick-on" onClick={() => core.send({ type: 'quick-on', password: quickPassword })}>
                 Turn on passkey unlock
               </button>
             </>

@@ -349,6 +349,7 @@ const memoryGate = () => {
     copy: null as string | null,
     answer: 'pass' as 'pass' | 'cancel' | 'fail',
     failSet: false,
+    failDelete: false,
     /** While set, the check stays open. */
     wait: null as Promise<void> | null,
   };
@@ -365,6 +366,7 @@ const memoryGate = () => {
       return ctl.copy;
     },
     delete: async () => {
+      if (ctl.failDelete) throw new Error('the key refuses its delete');
       ctl.copy = null;
     },
   };
@@ -501,6 +503,39 @@ test(
     expect(vault.getState()).toMatchObject({ status: 'none', quickUnlock: false });
     expect(ctl.copy).toBeNull();
     expect(map.size).toBe(0);
+  },
+  LONG,
+);
+
+test(
+  'quick unlock: a copy that refuses its delete does not stop a destroy, and each load deletes it again',
+  async () => {
+    const { store, map } = memoryStore();
+    const { gate, ctl } = memoryGate();
+    const vault = createVault({ secrets: store, gate });
+    await vault.load();
+    await vault.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD);
+    await vault.enableQuickUnlock(PASSWORD);
+
+    // A voided copy must not keep the wallet on the device.
+    ctl.failDelete = true;
+    await vault.destroy();
+    expect(vault.getState()).toMatchObject({ status: 'none', quickUnlock: false });
+    expect(map.has(VAULT_KEY)).toBe(false);
+    expect(ctl.copy).toBe(PASSWORD);
+    expect(map.get(QUICK_UNLOCK_KEY)).toBe('off');
+
+    // A load whose delete fails again still loads.
+    const again = createVault({ secrets: { ...store }, gate });
+    await again.load();
+    expect(again.getState()).toMatchObject({ status: 'none', quickUnlock: false });
+    expect(ctl.copy).toBe(PASSWORD);
+
+    ctl.failDelete = false;
+    const third = createVault({ secrets: { ...store }, gate });
+    await third.load();
+    expect(ctl.copy).toBeNull();
+    expect(map.has(QUICK_UNLOCK_KEY)).toBe(false);
   },
   LONG,
 );

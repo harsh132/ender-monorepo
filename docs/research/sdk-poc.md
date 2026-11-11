@@ -107,17 +107,18 @@ Two findings:
 
 ## Quick unlock (2026-11-11)
 
-Quick unlock on both hosts: the vault password behind biometrics on the phone, and behind a passkey's PRF output in the extension. `bun test` in `packages/sdk` covers the vault's side: the password check before a copy is kept, cancel, a voided or out-of-date copy, a password change, a destroy, and a lock during the check.
+Quick unlock on both hosts: the vault password behind biometrics on the phone, and behind a passkey's PRF output in the extension. `bun test` in `packages/sdk` covers the vault's side: the password check before a copy is kept, cancel, a voided or out-of-date copy, a password change, a destroy, a copy that refuses its delete, and a lock during the check.
 
 | Check | Phone (release build, power-button fingerprint sensor) | Extension (headless Chromium, virtual authenticator with PRF) |
 |---|---|---|
-| Turn on with a wrong password | Not tested on the phone | `Incorrect password.`; nothing is sealed |
+| Turn on with a wrong password | Not tested on the phone | `Incorrect password.`; nothing is sealed, and no passkey is made |
 | Turn on | The fingerprint prompt shows after the password check; on after the touch | On; the sealed record holds no password text |
-| Unlock after a lock | Not measured yet: it needs a person to touch the sensor | 399 to 519 ms in the core; 515 to 617 ms from the click |
-| Cancel at the prompt | `cancelled`: the vault stays `locked`, quick unlock stays on, no error | Not tested: the virtual authenticator always passes |
+| Unlock after a lock | Not measured yet: it needs a person to touch the sensor | 398 to 519 ms in the core; 425 to 617 ms from the click |
+| Cancel at the prompt | `cancelled`: the vault stays `locked`, quick unlock stays on, no error | The same, with a failed user check |
 | Password on disk | Not readable (the app is not debuggable) | Not anywhere in the profile, with quick unlock on |
 
 Findings:
 
 - **WebAuthn works in an extension page.** The RP ID is the extension's ID. Chromium 148 reports `extension:prf` in `getClientCapabilities()`, and the virtual authenticator gives the PRF output already at create, and the same 32 bytes at each sign-in.
+- **The virtual authenticator blocks its user check after one failure**, as a CTAP 2.1 authenticator does after failed attempts, so the cancel step runs last.
 - **Chrome's code cache holds the extension's scripts.** After a second run, `Default/Code Cache` held the table names, because the scripts contain the SQL text. The disk scan now skips the table-name check in the code cache only.

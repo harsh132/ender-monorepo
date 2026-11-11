@@ -74,50 +74,78 @@ const secrets: SecretStore = {
 /**
  * Quick unlock in the extension: a passkey. Its PRF output, which the authenticator gives only after
  * the user's touch or PIN, is an AES-GCM key that seals the password. A hidden document cannot show
- * the passkey prompt, so the side panel runs it and sends the key with its action; the gate uses
- * the key for that one action only.
+ * the passkey prompt, so the gate asks the page whose action runs, and waits for its answer. The
+ * prompt is then inside the vault's operation, as on mobile: a lock during it wins.
  */
 const SEALED_KEY = 'wallet.passkey.v1';
 type Sealed = { id: string; iv: string; data: string };
-let passkey: { id?: string; key: Uint8Array } | null = null;
+/** The core asks the page for a passkey prompt. */
+export type PasskeyAsk = { ask: 'create' } | { ask: 'get'; id: string };
+/** The credential and its PRF output (base64), or null when the user closed the prompt. */
+export type PasskeyResult = { id: string; key: string } | null;
+
 const b64 = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes));
 const unb64 = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-const aes = (key: Uint8Array): Promise<CryptoKey> => crypto.subtle.importKey('raw', new Uint8Array(key), 'AES-GCM', false, ['encrypt', 'decrypt']);
-const sealed = (): Sealed | null => JSON.parse(localStorage.getItem(SEALED_KEY) ?? 'null') as Sealed | null;
+const aes = (key: string): Promise<CryptoKey> => crypto.subtle.importKey('raw', unb64(key), 'AES-GCM', false, ['encrypt', 'decrypt']);
+/** The sealed record, or null when there is none or it is damaged: then the vault turns quick unlock off. */
+const sealed = (): Sealed | null => {
+  try {
+    const s = JSON.parse(localStorage.getItem(SEALED_KEY) ?? 'null') as Partial<Sealed> | null;
+    return typeof s?.id === 'string' && typeof s.iv === 'string' && typeof s.data === 'string' ? (s as Sealed) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The page whose quick-unlock action runs, and the answer that the gate waits for. One at a time. */
+let asker: { port: chrome.runtime.Port; answer?: (result: PasskeyResult | Error) => void } | null = null;
+const ask = (question: PasskeyAsk): Promise<PasskeyResult> =>
+  new Promise((resolve, reject) => {
+    if (!asker) return reject(new Error('No page to ask.'));
+    const current = asker;
+    // One answer for each question: a second reply finds nothing to resolve.
+    current.answer = (r) => {
+      current.answer = undefined;
+      if (r instanceof Error) reject(r);
+      else resolve(r);
+    };
+    asker.port.postMessage(question);
+  });
+const fromPage = <T>(port: chrome.runtime.Port, action: () => Promise<T>): Promise<T> => {
+  if (asker) return Promise.reject(new Error('A passkey action is running.'));
+  asker = { port };
+  return action().finally(() => (asker = null));
+};
 
 const gate: PasswordGate = {
   set: async (password) => {
-    if (!passkey?.id) throw new Error('No passkey.');
+    const made = await ask({ ask: 'create' });
+    if (!made) throw new Error('The user closed the prompt.');
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aes(passkey.key), new TextEncoder().encode(password));
-    localStorage.setItem(SEALED_KEY, JSON.stringify({ id: passkey.id, iv: b64(iv), data: b64(new Uint8Array(data)) } satisfies Sealed));
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aes(made.key), new TextEncoder().encode(password));
+    localStorage.setItem(SEALED_KEY, JSON.stringify({ id: made.id, iv: b64(iv), data: b64(new Uint8Array(data)) } satisfies Sealed));
   },
   get: async () => {
     const s = sealed();
     if (!s) throw new Error('No sealed password.');
-    if (!passkey) return null;
+    const got = await ask({ ask: 'get', id: s.id });
+    if (!got) return null;
     // A wrong key fails the AES-GCM tag check; the vault then turns quick unlock off.
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(s.iv) }, await aes(passkey.key), unb64(s.data));
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(s.iv) }, await aes(got.key), unb64(s.data));
     return new TextDecoder().decode(plain);
   },
   delete: async () => localStorage.removeItem(SEALED_KEY),
 };
 
-/** Gives the gate the side panel's passkey key for one action, and only one at a time. */
-const withPasskey = <T>(given: NonNullable<typeof passkey>, action: () => Promise<T>): Promise<T> => {
-  if (passkey) return Promise.reject(new Error('A passkey action is running.'));
-  passkey = given;
-  return action().finally(() => (passkey = null));
-};
-
 const vault = createVault({ secrets, gate });
 vault.load().catch(() => {});
 
-/** Opens the balances with the vault's phrase after a create or an unlock. */
-const then = (label: string, action: Promise<void>): void => {
+/** Opens the balances with the vault's phrase after a create or an unlock. False: the user cancelled. */
+const then = (label: string, action: Promise<boolean | void>): void => {
   const t = Date.now();
   action
-    .then(() => {
+    .then((done) => {
+      if (done === false) return console.log('[poc]', `vault ${label} cancelled`);
       console.log('[poc]', `vault ${label} ${Date.now() - t}ms`);
       return balances.open(vault.phrase());
     })
@@ -140,15 +168,15 @@ balances.subscribe(() => {
   if (line !== last) console.log('[poc]', (last = line), `at=${Date.now()}`);
 });
 
-/** `passkey`: the quick-unlock passkey's credential id, for the side panel's prompt. Not a secret. */
-export type CoreState = { vault: VaultState; balances: BalancesState; passkey: string | null };
+export type CoreState = { vault: VaultState; balances: BalancesState };
 export type Action =
   | { type: 'create'; phrase: string; password: string }
   | { type: 'unlock'; password: string }
-  /** `key`: the passkey's PRF output, base64. */
-  | { type: 'quick-unlock'; key: string }
-  | { type: 'quick-on'; password: string; passkey: { id: string; key: string } }
+  | { type: 'quick-unlock' }
+  | { type: 'quick-on'; password: string }
   | { type: 'quick-off' }
+  /** The page's answer to a `PasskeyAsk`. `error`: the prompt failed for a reason other than a cancel. */
+  | { type: 'passkey'; result: PasskeyResult; error?: string }
   /** Locks the vault only. Closing the services at a lock comes with the accounts work. */
   | { type: 'lock' };
 
@@ -156,27 +184,26 @@ export type Action =
 chrome.runtime.onConnect.addListener((port) => {
   // The extension's own pages only: a content script reaches `onConnect` too.
   if (port.name !== 'ender-poc' || !port.sender?.url?.startsWith(chrome.runtime.getURL(''))) return;
-  const push = () =>
-    port.postMessage({ vault: vault.getState(), balances: balances.getState(), passkey: sealed()?.id ?? null } satisfies CoreState);
-  push();
+  const push = () => port.postMessage({ vault: vault.getState(), balances: balances.getState() } satisfies CoreState);
   const offs = [balances.subscribe(push), vault.subscribe(push)];
-  port.onDisconnect.addListener(() => offs.forEach((off) => off()));
+  port.onDisconnect.addListener(() => {
+    offs.forEach((off) => off());
+    // A page that closes during its prompt: the same as a cancel.
+    if (asker?.port === port) asker.answer?.(null);
+  });
   port.onMessage.addListener((msg: Action) => {
     if (msg?.type === 'create') then('create', vault.create(msg.phrase, msg.password));
     else if (msg?.type === 'unlock') then('unlock', vault.unlock(msg.password));
-    else if (msg?.type === 'quick-unlock') {
-      then(
-        'quick-unlock',
-        withPasskey({ key: unb64(msg.key) }, async () => {
-          if (!(await vault.quickUnlock())) throw new Error('No passkey key.');
-        }),
-      );
-    } else if (msg?.type === 'quick-on') {
-      withPasskey({ id: msg.passkey.id, key: unb64(msg.passkey.key) }, () => vault.enableQuickUnlock(msg.password)).then(
+    else if (msg?.type === 'quick-unlock') then('quick-unlock', fromPage(port, () => vault.quickUnlock()));
+    else if (msg?.type === 'quick-on') {
+      fromPage(port, () => vault.enableQuickUnlock(msg.password)).then(
         () => console.log('[poc]', 'quick unlock on'),
         () => console.log('[poc]', `quick unlock on failed: ${vault.getState().error}`),
       );
+    } else if (msg?.type === 'passkey') {
+      if (asker?.port === port) asker.answer?.(msg.error ? new Error(msg.error) : msg.result);
     } else if (msg?.type === 'quick-off') vault.disableQuickUnlock().catch(() => {});
     else if (msg?.type === 'lock') vault.lock();
   });
+  push();
 });

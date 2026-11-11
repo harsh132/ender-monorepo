@@ -29,7 +29,10 @@ import type { PasswordGate, SecretStore, Store } from './ports';
 /** Ender's storage key, so that an Ender keystore opens here. */
 export const VAULT_KEY = 'wallet.vault.v1';
 
-/** '1' while quick unlock is on. No secret: the password copy is behind the gate. */
+/**
+ * '1' while quick unlock is on; 'off' while a copy may still be behind the gate, so that each load
+ * deletes it again. No secret: the password copy is behind the gate.
+ */
 export const QUICK_UNLOCK_KEY = 'wallet.quick-unlock.v1';
 
 const QUICK_RESET = 'Quick unlock was turned off. Unlock with your password, then turn it on again.';
@@ -234,14 +237,29 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
   };
 
   /**
-   * The flag goes first: if the delete below fails, the vault must not keep offering a quick path
-   * that cannot work. The copy is never read with the flag off, and a copy that the device voided
-   * can refuse its delete, so a failed delete is not an error.
+   * Off first, as 'off': if anything below fails, no quick path is offered, and the next load
+   * deletes the copy again.
    */
   const quickOff = async (): Promise<void> => {
-    await secrets.delete(QUICK_UNLOCK_KEY);
+    // With no gate, this vault kept no copy, and it could not delete one.
+    if (!gate) return;
+    await secrets.set(QUICK_UNLOCK_KEY, 'off');
     if (state.quickUnlock) set({ quickUnlock: false });
-    await gate?.delete().catch(() => {});
+    await sweep(gate);
+  };
+
+  /**
+   * Deletes the copy, then the flag. A copy that the device voided can refuse its delete, and that
+   * must not stop a destroy or a password change: the flag then stays 'off', and a load tries again.
+   * The copy is never read while the flag is not '1'.
+   */
+  const sweep = async (gate: PasswordGate): Promise<void> => {
+    try {
+      await gate.delete();
+    } catch {
+      return;
+    }
+    await secrets.delete(QUICK_UNLOCK_KEY);
   };
 
   const checkPassword = (password: string): void => {
@@ -265,7 +283,10 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         mnemonic = null;
         if (state.status === 'unlocked') set({ status: 'locked' });
         const json = await secrets.get(VAULT_KEY);
-        const quick = !!json && !!gate && (await secrets.get(QUICK_UNLOCK_KEY)) === '1';
+        const flag = await secrets.get(QUICK_UNLOCK_KEY);
+        // A cleanup that fails again must not stop the load.
+        if (flag === 'off' && gate) await sweep(gate).catch(() => {});
+        const quick = !!json && !!gate && flag === '1';
         set(json ? { status: 'locked', address: addressOf(json), quickUnlock: quick } : { status: 'none', address: null, quickUnlock: false });
       }),
 

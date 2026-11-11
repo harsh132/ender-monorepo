@@ -374,7 +374,7 @@ result.disk = scanDisk('after run A');
   // phone or a security key, and passes the user check by itself.
   const cdp = await page.createCDPSession();
   await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
     options: {
       protocol: 'ctap2',
       ctap2Version: 'ctap2_1',
@@ -398,13 +398,16 @@ result.disk = scanDisk('after run A');
     page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#vault')?.textContent ?? ''), { timeout: 60_000, polling: 100 }, re);
   const sealedNow = () => core.evaluate(() => localStorage.getItem('wallet.passkey.v1'));
 
-  // A wrong password: the vault keeps nothing.
+  const passkeys = async () => (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length;
+
+  // A wrong password: the vault keeps nothing, and no passkey is made (the check comes first).
   let from = coreLog.length;
   await fill(page, '#quick-password', 'Wrong e2e Pass 99');
   await page.click('#quick-on');
   const refused = await waitLog(from, /quick unlock on/);
   check(/failed: Incorrect password/.test(refused), `quick unlock was turned on with a wrong password: ${refused}`);
   check((await sealedNow()) === null, 'a wrong password was sealed');
+  check((await passkeys()) === 0, 'a wrong password made a passkey');
 
   from = coreLog.length;
   await fill(page, '#quick-password', PASSWORD);
@@ -415,6 +418,8 @@ result.disk = scanDisk('after run A');
   const sealed = await sealedNow();
   check(!!sealed && !sealed.includes(PASSWORD), 'the sealed password is missing, or it is in the clear');
 
+  check((await passkeys()) === 1, 'turning quick unlock on did not make exactly one passkey');
+
   await page.click('#lock');
   await waitVault('Vault: locked');
   from = coreLog.length;
@@ -424,7 +429,18 @@ result.disk = scanDisk('after run A');
   await waitVault('Vault: unlocked');
   result.quickUnlock = { msFromClick: Date.now() - clicked, core: opened };
   check(/vault quick-unlock \d+ms/.test(opened), `the passkey did not unlock the vault: ${opened}`);
-  check((await text(page, '#passkey-error')) === null, `the passkey prompt failed: ${await text(page, '#passkey-error')}`);
+
+  // A failed user check (the user closed the prompt): no error, still locked, quick unlock still on.
+  // Last: after one failed check, the virtual authenticator refuses every later check too.
+  await page.click('#lock');
+  await waitVault('Vault: locked');
+  await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false });
+  from = coreLog.length;
+  await page.click('#quick-unlock');
+  const cancelled = await waitLog(from, /vault quick-unlock/, 150_000);
+  check(cancelled === '[poc] vault quick-unlock cancelled', `a closed passkey prompt did not count as a cancel: ${cancelled}`);
+  await waitVault('Vault: locked · quick unlock on$');
+  check((await text(page, '#vault-error')) === null, `a closed passkey prompt shows an error: ${await text(page, '#vault-error')}`);
   await browser.close();
 }
 // Quick unlock is on now: the password is sealed in the offscreen document's local storage.
