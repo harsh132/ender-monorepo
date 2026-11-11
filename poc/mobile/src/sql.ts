@@ -1,5 +1,5 @@
-import { openDatabaseAsync } from 'expo-sqlite';
-import type { OpenSql } from '@ender/sdk';
+import { deleteDatabaseAsync, openDatabaseAsync } from 'expo-sqlite';
+import { withUnclosed, type DeleteSql, type OpenSql } from '@ender/sdk';
 
 /**
  * SQLCipher through expo-sqlite (`useSQLCipher` in app.json). From Ender's `src/lib/db/driver.ts`.
@@ -21,8 +21,10 @@ export const openSql: OpenSql = async (name, keyHex) => {
     await db.execAsync(`PRAGMA key = "x'${keyHex}'"`);
     await db.getFirstAsync('SELECT count(*) FROM sqlite_master');
   } catch (e) {
-    await db.closeAsync().catch(() => {});
-    throw e;
+    // A connection that stays open blocks its file's delete at a reset: the error carries it.
+    let closed = true;
+    await db.closeAsync().catch(() => (closed = false));
+    throw closed ? e : withUnclosed(e, { close: () => db.closeAsync() });
   }
   return {
     exec: (sql) => db.execAsync(sql),
@@ -32,4 +34,19 @@ export const openSql: OpenSql = async (name, keyHex) => {
     all: (sql, params = []) => db.getAllAsync(sql, params),
     close: () => db.closeAsync(),
   };
+};
+
+/**
+ * expo-sqlite deletes one file by name, and throws for a file that is not there ("not found",
+ * matched on the message: it gives no code). A journal that a crash left would roll the old
+ * wallet's pages into the next one, so it goes too.
+ */
+export const deleteSql: DeleteSql = async (name) => {
+  for (const file of [`${name}.db`, `${name}.db-journal`, `${name}.db-wal`, `${name}.db-shm`]) {
+    try {
+      await deleteDatabaseAsync(file);
+    } catch (e) {
+      if (!/not found/i.test(e instanceof Error ? e.message : String(e))) throw e;
+    }
+  }
 };

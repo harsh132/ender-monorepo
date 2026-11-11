@@ -24,7 +24,7 @@ const worker = new Worker(URL.createObjectURL(new Blob([__SQL_WORKER__], { type:
 const wasm = Uint8Array.from(atob(__SQL_WASM_B64__), (c) => c.charCodeAt(0)).buffer;
 
 const send = (msg: EngineMessage): void => window.ReactNativeWebView?.postMessage(encode(msg));
-const host = createEngineHost(send, { openSql: createWebSqlite(worker, wasm) });
+const host = createEngineHost(send, createWebSqlite(worker, wasm));
 
 const onMessage = (event: MessageEvent): void => {
   let request: EngineRequest;

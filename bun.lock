@@ -144,6 +144,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@journeyapps/wa-sqlite@2.0.10": "patches/@journeyapps%2Fwa-sqlite@2.0.10.patch",
+  },
   "packages": {
     "@adraffy/ens-normalize": ["@adraffy/ens-normalize@1.10.1", "", {}, "sha512-96Z2IP3mYmF1Xg2cDm8f1gWGf/HUVedQ3FMifV4kG/PQ4yEP51xDtRAEfhVNt5f/uzpNkZHwWQuUcu6D6K+Ekw=="],
 

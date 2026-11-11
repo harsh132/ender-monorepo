@@ -1,0 +1,19 @@
+diff --git a/src/examples/AccessHandlePoolVFS.js b/src/examples/AccessHandlePoolVFS.js
+index 5cbb2e87df3229d2327eca7cbf4bfab280fd4032..e38ec7fdf30cf1a46c0a93e58909ca49e3676a40 100644
+--- a/src/examples/AccessHandlePoolVFS.js
++++ b/src/examples/AccessHandlePoolVFS.js
+@@ -480,9 +480,11 @@ export class AccessHandlePoolVFS extends FacadeVFS {
+   #deletePath(path) {
+     const accessHandle = this.#mapPathToAccessHandle.get(path);
+     if (accessHandle) {
+-      // Un-associate the SQLite path from the OPFS file.
+-      this.#mapPathToAccessHandle.delete(path);
++      // Un-associate the SQLite path from the OPFS file. Ender's patch: the map entry goes only
++      // after the header is cleared and the file truncated, so a failed write leaves the path, and
++      // a second delete tries again instead of reporting a file that is still on disk as gone.
+       this.#setAssociatedPath(accessHandle, '', 0);
++      this.#mapPathToAccessHandle.delete(path);
+     }
+   }
+ }
+\ No newline at end of file

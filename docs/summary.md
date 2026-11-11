@@ -30,7 +30,7 @@ Steps:
 
 | Part | State |
 |---|---|
-| `packages/sdk` | The `balances` service, the engine protocol and channel, the ports, key derivation, the database layer (Ender's wallet and app schemas with their migrations, and the settings repository), the vault (Ender's keystore with a password, and quick unlock through a `PasswordGate` port), the session (one shared wallet database connection, opened at each unlock and closed at each lock), the address book (`accounts`), and the network list (`networks`) |
+| `packages/sdk` | The `balances` service, the engine protocol and channel, the ports, key derivation, the database layer (Ender's wallet and app schemas with their migrations, and the settings repository), the vault (Ender's keystore with a password, and quick unlock through a `PasswordGate` port), the session (one shared wallet database connection, opened at each unlock and closed at each lock; a reset that deletes the wallet's databases and the engine's store), the address book (`accounts`), and the network list (`networks`) |
 | `packages/engine` | The engine host for the commands that `balances` uses, its WebView entry, and the engine's store on encrypted SQLite (`sql-store.ts`) |
 | `packages/web-sqlite` | Encrypted SQLite (SQLite3 Multiple Ciphers over OPFS) in a worker, and its client for the `Sql` port. Used by the extension's offscreen document and by the mobile engine WebView. |
 | `packages/react` | `useStore` and `useBalances` |
@@ -41,7 +41,6 @@ Steps:
 
 ## Known issues
 
-- **A destroy leaves the wallet database.** `destroy` deletes the keystore, but the wallet database file stays, keyed from the old phrase. A new wallet from another phrase cannot open it. The reset flow must delete the database files, which needs a delete in the `OpenSql` port.
-- **A lock does not unload the RAILGUN wallet.** The services forget the wallet at a lock, but the engine keeps the RAILGUN wallet loaded, with its keys, until the app restarts. The private flows step adds an unload command.
+- **A lock does not unload the RAILGUN wallet.** The services forget the wallet at a lock, but the engine keeps the RAILGUN wallet loaded, with its viewing keys, and its store open, until the app restarts. RAILGUN 9.9.1 cannot stop its engine and start it again in one document: `unloadNetwork` returns at once for a network that is loaded, so the network listeners stay.
 
 - **Deleted plaintext can stay on disk for a time.** Builds before 2026-11-11 kept the RAILGUN engine's store in IndexedDB, with the wallet's decrypted notes. The engine host now deletes that database at start, but Chrome keeps the deleted bytes in its IndexedDB LevelDB files until it compacts them, and a page cannot force that. See [research/sdk-poc.md](research/sdk-poc.md).

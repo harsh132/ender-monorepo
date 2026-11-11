@@ -1,14 +1,14 @@
-import type { OpenSql, Sql } from '@ender/sdk';
+import type { DeleteSql, OpenSql, Sql } from '@ender/sdk';
 
 import type { SqlRequest, SqlResponse } from './worker';
 
 type Body = SqlRequest extends infer R ? (R extends SqlRequest ? Omit<R, 'id'> : never) : never;
 
 /**
- * The SDK's `OpenSql` port over `./worker.ts`. `wasm` is the cipher build's WebAssembly: a URL,
- * or the bytes when the worker has no URL to load it from.
+ * The SDK's `OpenSql` and `DeleteSql` ports over `./worker.ts`. `wasm` is the cipher build's
+ * WebAssembly: a URL, or the bytes when the worker has no URL to load it from.
  */
-export const createWebSqlite = (worker: Worker, wasm: string | ArrayBuffer): OpenSql => {
+export const createWebSqlite = (worker: Worker, wasm: string | ArrayBuffer): { openSql: OpenSql; deleteSql: DeleteSql } => {
   const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   let nextId = 0;
 
@@ -30,7 +30,7 @@ export const createWebSqlite = (worker: Worker, wasm: string | ArrayBuffer): Ope
   // Queued first: the worker answers requests in order.
   const init = call({ op: 'init', wasm });
 
-  return async (name, key) => {
+  const openSql: OpenSql = async (name, key) => {
     await init;
     const db = await call<number>({ op: 'open', name, key });
     const sql: Sql = {
@@ -43,4 +43,9 @@ export const createWebSqlite = (worker: Worker, wasm: string | ArrayBuffer): Ope
     };
     return sql;
   };
+  const deleteSql: DeleteSql = async (name) => {
+    await init;
+    await call({ op: 'delete', name });
+  };
+  return { openSql, deleteSql };
 };

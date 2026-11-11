@@ -1,7 +1,7 @@
 import { hexlify, randomBytes } from 'ethers';
 
 import { walletDbKey } from '../keys';
-import type { OpenSql, SecretStore, Sql } from '../ports';
+import { withUnclosed, type OpenSql, type SecretStore, type Sql } from '../ports';
 import { APP_MIGRATIONS } from './app-schema';
 import { migrate, transaction, type Migration } from './migrate';
 import { WALLET_MIGRATIONS } from './wallet-schema';
@@ -57,8 +57,9 @@ const prepare = async (db: Sql, migrations: readonly Migration[]): Promise<Share
     await migrate(db, migrations);
     return shared(db);
   } catch (e) {
-    await db.close().catch(() => {});
-    throw e;
+    let closed = true;
+    await db.close().catch(() => (closed = false));
+    throw closed ? e : withUnclosed(e, db);
   }
 };
 

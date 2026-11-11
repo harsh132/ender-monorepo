@@ -26,6 +26,8 @@ export type BalancesService = Store<BalancesState> &
   WalletService & {
     /** Shows the balances in the wallet database, then starts the engine and scans. Again after an error: a retry. */
     open(db: SharedSql, phrase: string): Promise<void>;
+    /** At a reset: the engine deletes its store. */
+    reset(): Promise<void>;
   };
 
 export type BalancesOptions = {
@@ -141,6 +143,15 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
     }
   });
 
+  /**
+   * At a reset, after the close: the engine stops and deletes its store. The host restarts the
+   * engine after that, so an earlier fatal error no longer holds.
+   */
+  const reset = async (): Promise<void> => {
+    await engine.send({ type: 'reset' });
+    fatal = null;
+  };
+
   /** Thrown inside an open that a close or a newer open replaced: it stops with no change. */
   const STALE = new Error('stale');
 
@@ -236,5 +247,6 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
     },
     open,
     close,
+    reset,
   };
 };

@@ -18,5 +18,8 @@
   },
   "devDependencies": {
     "typescript": "^6.0.0"
+  },
+  "patchedDependencies": {
+    "@journeyapps/wa-sqlite@2.0.10": "patches/@journeyapps%2Fwa-sqlite@2.0.10.patch"
   }
 }

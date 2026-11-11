@@ -9,12 +9,15 @@
 // fail; the right password must show the cached balances before the engine scans. Then quick
 // unlock: a virtual passkey with PRF turns it on (not with a wrong password), and opens the vault
 // after a lock. The address book and the active network are the same after the restart, a removed
-// active network gives Sepolia, and a lock empties the services' state. The disk is scanned again, with the password sealed in local storage.
+// active network gives Sepolia, and a lock empties the services' state. The disk is scanned
+// again, with the password sealed in local storage.
+// Run C, same profile: a reset from the lock screen deletes the wallet, engine and app databases.
+// Run D, same profile: a wallet from another phrase opens, and nothing of the first is on disk.
 import { readFileSync, readdirSync, rmSync, statSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { HDNodeWallet } from 'ethers';
+import { HDNodeWallet, Wallet } from 'ethers';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, 'dist');
@@ -491,6 +494,82 @@ result.disk = scanDisk('after run A');
 }
 // Quick unlock is on now: the password is sealed in the offscreen document's local storage.
 result.diskAfterQuickUnlock = scanDisk('after run B');
+
+/** The databases that the OPFS pool holds now. The pool VFS clears a deleted file's path. */
+const poolPaths = () => {
+  const out = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else {
+        const header = readFileSync(p).subarray(0, 512);
+        const path = header.subarray(0, Math.max(0, header.indexOf(0))).toString();
+        if (/^\/(wallet|railgun|app)\.db/.test(path)) out.push(path);
+      }
+    }
+  };
+  walk(profile);
+  return out;
+};
+
+// --- Run C: reset --------------------------------------------------------------------------
+{
+  check(poolPaths().length >= 3, `before the reset, the pool holds only ${poolPaths()}`);
+  const { browser, id, core, coreLog } = await launch();
+  const page = await ui(browser, id);
+  await page.waitForFunction(() => /Vault: locked/.test(document.querySelector('#vault')?.textContent ?? ''), { timeout: 20_000 });
+  // An older build's plaintext engine store: a reset before any unlock must delete it too.
+  const indexedDbNames = () => core.evaluate(async () => (await indexedDB.databases()).map((d) => d.name));
+  await core.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const r = indexedDB.open('level-js-railgun.db');
+        r.onupgradeneeded = () => r.result.createObjectStore('level-js-railgun.db');
+        r.onsuccess = () => (r.result.close(), resolve());
+        r.onerror = () => reject(r.error);
+      }),
+  );
+  check((await indexedDbNames()).includes('level-js-railgun.db'), 'the planted plaintext store is not there');
+  const from = coreLog.length;
+  await page.click('#reset');
+  for (let waited = 0; !coreLog.slice(from).some((l) => /^\[poc\] reset (done|failed)/.test(l.text)); waited += 200) {
+    if (waited > 60_000) throw new Error('the reset did not end');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  result.reset = coreLog.slice(from).filter((l) => l.text.startsWith('[poc]')).map((l) => l.text);
+  check(result.reset.includes('[poc] reset done'), `the reset failed: ${result.reset}`);
+  // The core reloads; the page connects again and finds no wallet.
+  const none = await page
+    .waitForFunction(() => /Vault: none/.test(document.querySelector('#vault')?.textContent ?? ''), { timeout: 30_000, polling: 200 })
+    .then(() => true, () => false);
+  check(none, `after the reset, the vault is not empty: ${await text(page, '#vault')}`);
+  result.indexedDbAfterReset = await indexedDbNames();
+  check(!result.indexedDbAfterReset.includes('level-js-railgun.db'), 'the reset left the old plaintext engine store');
+  await browser.close();
+  result.poolAfterReset = poolPaths();
+  check(result.poolAfterReset.length === 0, `the reset left databases in the pool: ${result.poolAfterReset}`);
+}
+
+// --- Run D: a wallet from another phrase ---------------------------------------------------
+{
+  const other = Wallet.createRandom().mnemonic.phrase;
+  const { browser, id } = await launch();
+  const page = await ui(browser, id);
+  await createWith(page, other, PASSWORD);
+  await waitPhase(page, 'Phase: (ready|error)', SCAN_TIMEOUT);
+  const opened = await snapshot(page);
+  result.otherWallet = { phase: opened.phase, error: opened.error, session: await text(page, '#session'), next: await text(page, '#new-account') };
+  check(/ready/.test(opened.phase ?? ''), `a wallet from another phrase did not open: ${opened.error}`);
+  check(opened.address !== result.firstOpen.address, 'the new wallet shows the old 0zk address');
+  check(result.otherWallet.session === 'Session: open · Addresses: ready', `the new wallet's address book did not open: ${result.otherWallet.session}`);
+  const first = HDNodeWallet.fromPhrase(other, undefined, "m/44'/60'/0'/0/0").address.toLowerCase().slice(0, 8);
+  check(!!result.otherWallet.next?.includes(first), `the address book is not the new phrase's: ${result.otherWallet.next}`);
+  check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `the new wallet does not start on the default network: ${await text(page, '#network')}`);
+  await browser.close();
+}
+// Nothing of the first wallet: its phrase, password, 0zk address and label are checked again.
+result.diskAfterOtherWallet = scanDisk('after a reset and a new wallet');
 
 console.log(JSON.stringify(result, null, 2));
 if (failures.length) {

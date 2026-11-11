@@ -15,6 +15,7 @@ import {
   setOnBalanceUpdateCallback,
   setOnUTXOMerkletreeScanCallback,
   startRailgunEngine,
+  stopRailgunEngine,
   ArtifactStore,
 } from '@railgun-community/wallet';
 // The same module instance that the engine binds, so that the timing below measures the
@@ -22,7 +23,7 @@ import {
 import initPoseidonWasm, { poseidonHex } from '@railgun-community/poseidon-hash-wasm';
 import initCurve25519Wasm from '@railgun-community/curve25519-scalarmult-wasm';
 import localforage from 'localforage';
-import type { OpenSql } from '@ender/sdk';
+import type { DeleteSql, OpenSql, Sql } from '@ender/sdk';
 import type { BalancesEvent, EngineCommand, EngineEvent } from '@ender/sdk/protocol';
 
 import { Database } from '@railgun-community/engine';
@@ -84,9 +85,13 @@ const deleteDatabase = (name: string): Promise<void> =>
 
 /**
  * `emit` gets every event. The host sends `ready` once its WebAssembly is up. `openSql` opens the
- * encrypted SQLite that holds the engine's store (`./sql-store.ts`).
+ * encrypted SQLite that holds the engine's store (`./sql-store.ts`); `deleteSql` deletes it at a
+ * reset.
  */
-export const createEngineHost = (emit: (event: EngineEvent) => void, { openSql }: { openSql: OpenSql }): EngineHost => {
+export const createEngineHost = (
+  emit: (event: EngineEvent) => void,
+  { openSql, deleteSql }: { openSql: OpenSql; deleteSql: DeleteSql },
+): EngineHost => {
   const ready = Promise.all([initPoseidonWasm(), initCurve25519Wasm()]).then(() =>
     emit({ event: 'ready', report: { msPerHash: timePoseidon(), origin: location.origin, isSecureContext } }),
   );
@@ -94,6 +99,14 @@ export const createEngineHost = (emit: (event: EngineEvent) => void, { openSql }
   let startedKey: string | null = null;
   /** Set when the engine store stops: the engine cannot go on in this session. */
   let stopped: Error | null = null;
+  /** The store's connection, which the store leaves to its caller to close. */
+  let storeSql: Sql | null = null;
+  /**
+   * Set at a reset. RAILGUN 9.9.1 cannot start again in the same document: `unloadNetwork` returns
+   * at once for a network that is loaded, so a stopped engine keeps its network listeners, and a new
+   * one would run beside them. Only a new document (the host restarts) starts clean.
+   */
+  let spent: Error | null = null;
 
   const start = async (walletSource: string, poiNodeUrls: string[], storeKey: string): Promise<void> => {
     setLoggers(
@@ -106,8 +119,11 @@ export const createEngineHost = (emit: (event: EngineEvent) => void, { openSql }
     await deleteDatabase(PLAINTEXT_STORE);
     const left = (await indexedDB.databases()).map((d) => d.name);
     emit({ event: 'log', level: 'log', message: `engine store: on encrypted SQLite; IndexedDB holds [${left.join(', ')}]` });
-    const store = new SqlStore(await openSql('railgun', storeKey), {
+    storeSql = await openSql('railgun', storeKey);
+    const store = new SqlStore(storeSql, {
       onFailure: (err) => {
+        // After a reset, a write that comes late fails on purpose: no fatal.
+        if (spent) return;
         stopped = err;
         emit({ event: 'log', level: 'error', message: describe(err) });
         emit({ event: 'fatal', message: err.message });
@@ -122,8 +138,31 @@ export const createEngineHost = (emit: (event: EngineEvent) => void, { openSql }
     setOnBalanceUpdateCallback((b) => emit({ event: 'balances', balances: b as unknown as BalancesEvent }));
   };
 
+  /**
+   * Stops the engine, closes its store and deletes the file. Again after a failure, or after a
+   * store failure: a reset must always be able to delete the store.
+   */
+  const reset = async (): Promise<void> => {
+    spent ??= new Error('The engine was reset. It works again after the app restarts it.');
+    const running = started;
+    started = null;
+    if (running) {
+      await running.catch(() => {});
+      // Unloads the wallets, and commits and closes the store: later writes fail at the level layer.
+      await stopRailgunEngine().catch((e: unknown) => emit({ event: 'log', level: 'error', message: `stop at reset: ${describe(e)}` }));
+    }
+    await storeSql?.close().catch(() => {});
+    storeSql = null;
+    // The worker's delete closes a connection that is left. The old plaintext store goes too: a
+    // reset before any unlock never reached the start, which deletes it.
+    await deleteSql('railgun');
+    await deleteDatabase(PLAINTEXT_STORE);
+  };
+
   const handle = async (command: EngineCommand): Promise<unknown> => {
     await ready;
+    if (command.type === 'reset') return reset().then(() => null);
+    if (spent) throw spent;
     if (stopped) throw stopped;
     switch (command.type) {
       case 'start':

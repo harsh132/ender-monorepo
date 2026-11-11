@@ -47,7 +47,12 @@ export type EngineCommand =
     }
   | { type: 'loadWallet'; encryptionKey: string; railgunWalletID: string }
   /** Scans the chain for the given wallets. Resolves when the scan ends. */
-  | { type: 'refreshBalances'; chain: Chain; walletIds: string[] };
+  | { type: 'refreshBalances'; chain: Chain; walletIds: string[] }
+  /**
+   * At a wallet reset: stops the engine and deletes its store. The host then refuses every
+   * command until it is restarted (a new document): RAILGUN cannot start again in the same one.
+   */
+  | { type: 'reset' };
 
 /** RAILGUN's `RailgunBalancesEvent`, the part that the SDK reads. */
 export type BalancesEvent = {
