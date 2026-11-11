@@ -56,7 +56,9 @@ export const createEngineChannel = (post: (json: string) => void, reload: (doc: 
     else w.reject(Object.assign(new Error(msg.error.split('\n')[0]!.replace(/^Error:\s*/, '')), { stack: msg.error }));
   };
 
-  const close = (reason: string): void => {
+  /** `from`: the document that died. A message about an earlier one changes nothing. */
+  const close = (reason: string, from = doc): void => {
+    if (from !== doc) return;
     const err = new Error(reason);
     for (const w of waiting.values()) w.reject(err);
     waiting.clear();

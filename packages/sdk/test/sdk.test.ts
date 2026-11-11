@@ -481,3 +481,24 @@ test('channel: after a restart, a message from the earlier document is dropped',
   ch.receive(JSON.stringify({ id: JSON.parse(posted[0]!).id, ok: true, result: null }), 1);
   await expect(next).resolves.toBeNull();
 });
+
+test('channel: the death of an earlier document does not close the channel for the new one', async () => {
+  const posted: string[] = [];
+  const ch = createEngineChannel((j) => posted.push(j), () => {});
+  const ready = JSON.stringify({ event: 'ready', report: { msPerHash: 0.1, origin: '', isSecureContext: true } });
+  ch.receive(ready, 0);
+  ch.engine.restart();
+  const next = ch.engine.send({ type: 'stop' });
+  // The old renderer dies late: no effect on the command that waits for document 1.
+  ch.close('engine renderer process gone', 0);
+  ch.receive(ready, 1);
+  await Bun.sleep(1);
+  expect(posted).toHaveLength(1);
+  ch.receive(JSON.stringify({ id: JSON.parse(posted[0]!).id, ok: true, result: null }), 1);
+  await expect(next).resolves.toBeNull();
+  // The current document's death closes it.
+  const last = ch.engine.send({ type: 'stop' });
+  await Bun.sleep(1);
+  ch.close('engine renderer process gone', 1);
+  await expect(last).rejects.toThrow('engine renderer process gone');
+});

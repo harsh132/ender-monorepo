@@ -9,13 +9,18 @@ let webview: WebView | null = null;
 
 /**
  * The SDK's engine port on mobile: the engine host in a hidden WebView. Hermes has no WebAssembly.
- * A restart (at each lock, and after a reset) reloads the WebView: a new document, with nothing of
- * the old one in memory.
+ * A restart (at each lock, and after a reset) mounts a new WebView: a new document, with nothing of
+ * the old one in memory. The number of the current document lives here, outside React, so that a
+ * restart while `EngineHost` is not mounted is not lost.
  */
+let currentDoc = 0;
 let showDoc: ((doc: number) => void) | null = null;
 export const channel = createEngineChannel(
   (json) => webview?.postMessage(json),
-  (doc) => showDoc?.(doc),
+  (doc) => {
+    currentDoc = doc;
+    showDoc?.(doc);
+  },
 );
 
 /**
@@ -27,9 +32,11 @@ export const channel = createEngineChannel(
 export const EngineHost = () => {
   // A new WebView for each engine document (a new key): its messages carry its number, and the old
   // one's are dropped. A reload of the same view would keep its listener.
-  const [doc, setDoc] = useState(0);
+  const [doc, setDoc] = useState(currentDoc);
   useEffect(() => {
     showDoc = setDoc;
+    // A restart between the render and this effect.
+    setDoc(currentDoc);
     return () => {
       showDoc = null;
     };
@@ -57,7 +64,8 @@ export const EngineHost = () => {
       javaScriptCanOpenWindowsAutomatically={false}
       webviewDebuggingEnabled={__DEV__}
       // The renderer is a separate process and can be killed for memory.
-      onRenderProcessGone={() => channel.close('engine renderer process gone')}
+      // An old view's death after a restart must not close the channel for the new one.
+      onRenderProcessGone={() => channel.close('engine renderer process gone', doc)}
       style={styles.webview}
     />
   </View>
