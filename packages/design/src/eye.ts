@@ -85,9 +85,11 @@ export const EYE_16: PixelArt = {
 /**
  * The eye with its lids closed by `closure`, from 0 (open) to 1 (shut). The lids come from the top
  * and the bottom and meet in the middle; they cover only the eye's own pixels, so its outline stays.
+ * A closure that is not a number counts as open.
  */
 export const eyeRows = (eye: PixelArt, closure = 0): string[] => {
-  const lid = Math.round((Math.min(1, Math.max(0, closure)) * eye.size) / 2);
+  // `closure > 0` is false for NaN, which every other comparison would let through as "shut".
+  const lid = Math.round(((closure > 0 ? Math.min(1, closure) : 0) * eye.size) / 2);
   return eye.rows.map((row, y) => (y >= lid && y < eye.size - lid ? row : row.replace(/[^.]/g, y < eye.size / 2 ? 'O' : 'D')));
 };
 
@@ -105,7 +107,7 @@ export const BLINK = { every: 5000, close: 120, hold: 60, open: 200 };
 
 /** The closure at `ms` after a blink starts. 0 before it and after it. */
 export const blinkClosure = (ms: number): number => {
-  if (ms < 0) return 0;
+  if (!(ms >= 0)) return 0;
   if (ms < BLINK.close) return ms / BLINK.close;
   if (ms < BLINK.close + BLINK.hold) return 1;
   return Math.max(0, 1 - (ms - BLINK.close - BLINK.hold) / BLINK.open);

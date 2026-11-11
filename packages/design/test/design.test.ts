@@ -30,12 +30,28 @@ test.each(EYES)('%s: a blink keeps the outline and ends in the two lid colours',
   expect(eyeRows(eye, 0)).toEqual([...eye.rows]);
   for (const closure of [0.25, 0.5, 1]) expect(shape(eyeRows(eye, closure))).toEqual(shape(eye.rows));
 
-  const half = eyeRows(eye, 0.5);
-  expect(half.join('')).toContain('P');
-  expect(half[0]).not.toMatch(/[^.O]/);
+  // Half shut: a quarter of the rows under each lid, and the middle as drawn.
+  const quarter = eye.size / 4;
+  eyeRows(eye, 0.5).forEach((row, y) => {
+    if (y < quarter) expect(row).not.toMatch(/[^.O]/);
+    else if (y >= eye.size - quarter) expect(row).not.toMatch(/[^.D]/);
+    else expect(row).toBe(eye.rows[y]!);
+  });
 
   const shut = eyeRows(eye, 1);
   shut.forEach((row, y) => expect(row).not.toMatch(y < eye.size / 2 ? /[^.O]/ : /[^.D]/));
+});
+
+test.each(EYES)('%s: the lid moves by whole rows, and a closure out of range is clamped', (_name, eye) => {
+  // The first row that a lid changes: the rows above it are outline only.
+  const first = eye.rows.findIndex((row) => /[^.O]/.test(row));
+  const closureFor = (rows: number) => rows / (eye.size / 2);
+  expect(eyeRows(eye, closureFor(first + 0.4))[first]).toBe(eye.rows[first]!);
+  expect(eyeRows(eye, closureFor(first + 0.5))[first]).not.toMatch(/[^.O]/);
+
+  expect(eyeRows(eye, -1)).toEqual([...eye.rows]);
+  expect(eyeRows(eye, Number.NaN)).toEqual([...eye.rows]);
+  expect(eyeRows(eye, 2)).toEqual(eyeRows(eye, 1));
 });
 
 test('a blink closes, holds and opens', () => {
@@ -44,7 +60,10 @@ test('a blink closes, holds and opens', () => {
   expect(blinkClosure(0)).toBe(0);
   expect(blinkClosure(BLINK.close / 2)).toBe(0.5);
   expect(blinkClosure(BLINK.close)).toBe(1);
+  expect(blinkClosure(BLINK.close + BLINK.hold - 1)).toBe(1);
+  expect(blinkClosure(BLINK.close + BLINK.hold)).toBe(1);
   expect(blinkClosure(BLINK.close + BLINK.hold + BLINK.open / 2)).toBe(0.5);
+  expect(blinkClosure(Number.NaN)).toBe(0);
   expect(blinkClosure(end)).toBe(0);
   expect(blinkClosure(end + 1000)).toBe(0);
   expect(end).toBeLessThan(BLINK.every);
