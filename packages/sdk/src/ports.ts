@@ -26,6 +26,13 @@ export interface Sql {
 export type OpenSql = (name: string, keyHex: string) => Promise<Sql>;
 
 /**
+ * Deletes a database file and a journal that a crash left beside it. The SDK closes its
+ * connections to the file first. A file that does not exist is no error: a reset that failed part
+ * way must be able to run again.
+ */
+export type DeleteSql = (name: string) => Promise<void>;
+
+/**
  * Where the vault keeps its keystore. Mobile: `expo-secure-store` (the Keychain or the Keystore).
  * Extension: the offscreen document's local storage. The keystore is scrypt-protected ciphertext
  * either way; a secure store adds that the file is also out of other apps' reach.

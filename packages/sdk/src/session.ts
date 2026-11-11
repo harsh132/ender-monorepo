@@ -1,5 +1,5 @@
-import { openAppDb, openWalletDb, type SharedSql } from './db';
-import type { OpenSql, Store } from './ports';
+import { APP_DB, WALLET_DB, openAppDb, openWalletDb, type SharedSql } from './db';
+import type { DeleteSql, OpenSql, Store } from './ports';
 import type { VaultService } from './vault';
 
 /** A service that needs the unlocked wallet. */
@@ -12,6 +12,8 @@ export type WalletService = {
    * are done: the session closes the database after that. It must end, or no later unlock opens.
    */
   close(): void | Promise<void>;
+  /** At a reset, after `close`: deletes what the service keeps outside the databases (the engine's store). */
+  reset?(): Promise<void>;
 };
 
 /** A service on the app database. The same rules as a `WalletService`. */
@@ -20,6 +22,7 @@ export type AppService = { open(db: SharedSql): Promise<void>; close(): void | P
 export type SessionOptions = {
   vault: VaultService;
   openSql: OpenSql;
+  deleteSql: DeleteSql;
   services: WalletService[];
   /**
    * For a host with no secure store that opens before an unlock (the extension): the session also
@@ -31,12 +34,26 @@ export type SessionOptions = {
 
 export type SessionState = { status: 'locked' | 'opening' | 'open' | 'error'; error: string | null };
 
+export type SessionService = Store<SessionState> & {
+  /**
+   * Deletes the wallet from this device: locks, closes the services and the databases, deletes
+   * what each service keeps (the engine's store), the wallet database and an app database that the
+   * session opens, and then the vault. It works while locked too, for a lost password. The files go
+   * first: a failure leaves the vault, and the reset can run again. The host must then restart the
+   * engine host (a new document), which RAILGUN needs for another wallet.
+   *
+   * A host that opens the app database itself keeps it: it holds preferences, under a key that no
+   * phrase gives.
+   */
+  reset(): Promise<void>;
+};
+
 /**
  * Follows the vault: at each unlock it opens the wallet database once and gives it to each
  * service; at each lock it closes the services, then the database. The services share the one
  * connection (`SharedSql`).
  */
-export const createSession = ({ vault, openSql, services, app }: SessionOptions): Store<SessionState> => {
+export const createSession = ({ vault, openSql, deleteSql, services, app }: SessionOptions): SessionService => {
   let state: SessionState = { status: 'locked', error: null };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<SessionState>): void => {
@@ -115,7 +132,21 @@ export const createSession = ({ vault, openSql, services, app }: SessionOptions)
   vault.subscribe(follow);
   follow();
 
+  const reset = (): Promise<void> => {
+    // The lock closes the services at once and queues the close of the databases.
+    vault.lock();
+    const job = queue.then(async () => {
+      for (const s of services) await s.reset?.();
+      await deleteSql(WALLET_DB);
+      if (app) await deleteSql(APP_DB);
+      await vault.destroy();
+    });
+    queue = job.catch(() => {});
+    return job;
+  };
+
   return {
+    reset,
     getState: () => state,
     subscribe: (l) => {
       listeners.add(l);

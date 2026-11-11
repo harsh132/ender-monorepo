@@ -149,3 +149,18 @@ The network list on both hosts. The phone opens the app database at start, with 
 | Remove the active network | `sepolia` active, 4 networks | The same |
 | After a lock | No change: the list does not need the wallet | `sepolia · closed · 4 networks` |
 | App database on disk | Not readable (the app is not debuggable) | The file holds 24 KB of data, none of it in plaintext |
+
+## Reset (2026-11-12)
+
+`session.reset()` deletes the wallet database, an app database that the session opens, and the engine's store, then the vault; the host then restarts the engine's document. `bun test` in `packages/sdk` covers the order, a reset while locked, a failed delete (the vault stays, and the reset runs again), an unlock during the reset, and the balances' reset.
+
+| Check | Extension (headless Chromium) |
+|---|---|
+| Reset from the lock screen | `reset done`; the offscreen document reloads and shows `Vault: none` |
+| The OPFS pool after the reset | No file holds a wallet, engine or app database: the pool VFS truncates a deleted file to its header |
+| A wallet from another phrase, same profile | Opens and reaches `ready`; its address book shows index 0 of the new phrase; Sepolia is active |
+| The first wallet on disk | Its phrase, password, 0zk address and address label are nowhere in the profile |
+
+Before this change, a wallet from another phrase could not open the old wallet database, and the engine refused a second store key until the app restarted.
+
+The phone reset is not tested yet: it deletes the phone's test wallet and turns quick unlock off.

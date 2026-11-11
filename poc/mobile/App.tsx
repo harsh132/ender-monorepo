@@ -4,10 +4,10 @@ import { StatusBar } from 'expo-status-bar';
 import { SEPOLIA, appDbKeyFrom, createAccounts, createBalances, createNetworks, createSession, createVault, openAppDb, type NetworkDraft } from '@ender/sdk';
 import { useBalances, useStore } from '@ender/react';
 
-import { EngineHost, channel } from './src/engine';
+import { EngineHost, channel, restartEngine } from './src/engine';
 import { canQuickUnlock, gate } from './src/gate';
 import { secrets } from './src/secrets';
-import { openSql } from './src/sql';
+import { deleteSql, openSql } from './src/sql';
 
 const RPC = process.env.EXPO_PUBLIC_SEPOLIA_RPC ?? '';
 
@@ -27,7 +27,7 @@ vault.load().catch(() => {});
 // At each unlock the session opens the wallet database and gives it to the address book and the
 // balances; at each lock it closes them.
 const accounts = createAccounts();
-const session = createSession({ vault, openSql, services: [accounts, balances] });
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances] });
 
 // The network list is in the app database, which opens at start, before any unlock: its random key
 // is in the Keystore, which opens without the password.
@@ -105,6 +105,23 @@ export default function App() {
           {v.busy ? ` · ${v.busy}` : ''}
         </Text>
         {v.error && <Text style={styles.error}>{v.error}</Text>}
+        {(v.status === 'locked' || v.status === 'unlocked') && !v.busy && (
+          <Pressable
+            testID="reset"
+            style={styles.button}
+            onPress={() =>
+              session.reset().then(
+                () => {
+                  console.log('[poc]', 'reset done');
+                  restartEngine();
+                },
+                (e) => console.log('[poc]', `reset failed: ${e instanceof Error ? e.message : String(e)}`),
+              )
+            }
+          >
+            <Text style={styles.buttonText}>Delete the wallet from this device</Text>
+          </Pressable>
+        )}
 
         {v.status === 'locked' && v.quickUnlock && !v.busy && (
           <Pressable testID="quick-unlock" style={styles.button} onPress={() => timed('quick-unlock', () => vault.quickUnlock())}>

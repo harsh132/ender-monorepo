@@ -40,7 +40,7 @@ scrypt.register(async (passwd, salt, N, r, p, dkLen, progress) => {
 
 // One encrypted SQLite worker for the SDK's database and the engine's store: the OPFS pool VFS
 // has no locks, so one worker owns the files.
-const openSql = createWebSqlite(
+const { openSql, deleteSql } = createWebSqlite(
   new Worker(chrome.runtime.getURL('sql-worker.js'), { type: 'module' }),
   chrome.runtime.getURL('mc-wa-sqlite.wasm'),
 );
@@ -51,7 +51,7 @@ const host = createEngineHost(
   (e) => {
     for (const l of listeners) l(e);
   },
-  { openSql },
+  { openSql, deleteSql },
 );
 const engine: Engine = {
   send: <T>(command: Parameters<Engine['send']>[0]) => host.handle(command) as Promise<T>,
@@ -153,7 +153,7 @@ vault.load().catch(() => {});
 // unlock, so the session opens the app database (the network list) at the unlock too.
 const accounts = createAccounts();
 const networks = createNetworks({ rpcOverrides: process.env.SEPOLIA_RPC ? { sepolia: [process.env.SEPOLIA_RPC] } : {} });
-const session = createSession({ vault, openSql, services: [accounts, balances], app: { key: appDbKeyFromPhrase, services: [networks] } });
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances], app: { key: appDbKeyFromPhrase, services: [networks] } });
 
 /** The e2e's added network. */
 const BASE_SEPOLIA: NetworkDraft = {
@@ -211,7 +211,9 @@ export type Action =
   | { type: 'new-account'; label: string }
   /** Adds Base Sepolia and makes it active. */
   | { type: 'network-add' }
-  | { type: 'network-remove'; key: string };
+  | { type: 'network-remove'; key: string }
+  /** Deletes the wallet from this device, then reloads this document: the engine needs a new one. */
+  | { type: 'reset' };
 
 /** Each UI page gets the whole state on connect and after each change, and sends actions. */
 chrome.runtime.onConnect.addListener((port) => {
@@ -244,7 +246,15 @@ chrome.runtime.onConnect.addListener((port) => {
       if (asker?.port === port) asker.answer?.(msg.error ? new Error(msg.error) : msg.result);
     } else if (msg?.type === 'quick-off') vault.disableQuickUnlock().catch(() => {});
     else if (msg?.type === 'lock') vault.lock();
-    else if (msg?.type === 'network-add') logged('add', networks.add(BASE_SEPOLIA).then((n) => networks.select(n.key)));
+    else if (msg?.type === 'reset') {
+      session.reset().then(
+        () => {
+          console.log('[poc]', 'reset done');
+          location.reload();
+        },
+        (e) => console.log('[poc]', `reset failed: ${e instanceof Error ? e.message : String(e)}`),
+      );
+    } else if (msg?.type === 'network-add') logged('add', networks.add(BASE_SEPOLIA).then((n) => networks.select(n.key)));
     else if (msg?.type === 'network-remove') logged('remove', networks.remove(msg.key));
     else if (msg?.type === 'new-account') {
       accounts.create({ label: msg.label }).then(

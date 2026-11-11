@@ -176,7 +176,7 @@ test('session: the app database opens at each unlock with the key from the phras
   const networks = createNetworks();
   const seen: unknown[] = [];
   const spy: AppService = { open: async (db) => void seen.push(db), close: () => {} };
-  const session = createSession({ vault, openSql: memorySql(ctl), services: [], app: { key: appDbKeyFromPhrase, services: [networks, spy] } });
+  const session = createSession({ vault, deleteSql: async () => {}, openSql: memorySql(ctl), services: [], app: { key: appDbKeyFromPhrase, services: [networks, spy] } });
   unlock();
   await Bun.sleep(10);
   expect(session.getState().status).toBe('open');
@@ -202,7 +202,7 @@ test('session: an app database that does not open closes the wallet database and
     return base(name, key);
   };
   const { vault, unlock } = fakeVault(words);
-  const session = createSession({ vault, openSql, services: [], app: { key: appDbKeyFromPhrase, services: [createNetworks()] } });
+  const session = createSession({ vault, deleteSql: async () => {}, openSql, services: [], app: { key: appDbKeyFromPhrase, services: [createNetworks()] } });
   unlock();
   await Bun.sleep(10);
   expect(session.getState()).toEqual({ status: 'error', error: 'The app database did not open: bad key …' });
