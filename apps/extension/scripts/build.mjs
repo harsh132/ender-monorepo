@@ -43,7 +43,14 @@ const tokens = [
 ];
 writeFileSync(join(dist, 'ui.css'), `${tokens.join('\n')}\n${readFileSync(join(app, 'src', 'ui', 'ui.css'), 'utf8')}`);
 
-// The toolbar and store icons, from the eye's grids: each size is a whole multiple of a grid.
+// The icons, from the eye's two drawings. Every size from 32 up is the 32-pixel drawing at a whole
+// multiple, so each file is sharp. The 16-pixel drawing is only for the toolbar and the tab icon on
+// a display at 100% scale: half of the large drawing would be a blur.
+//
+// Chrome's extensions page takes the first file of 48 pixels or more, at every display scale, and
+// draws it at 36 points (Chrome 151): 72 pixels at 200%. That file is the 96-pixel one, which is
+// scaled down at every scale up to 200%. A 64-pixel file would be taken in its place, and scaled up
+// at 200%, so there is none.
 const png = (eye, scale) => {
   const size = eye.size * scale;
   const raw = Buffer.alloc(size * (size * 4 + 1)); // Each line: a filter byte, then RGBA.
@@ -68,8 +75,8 @@ const png = (eye, scale) => {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 };
 mkdirSync(join(dist, 'icons'));
-for (const [size, eye, scale] of [[16, EYE_16, 1], [32, EYE_32, 1], [48, EYE_16, 3], [128, EYE_32, 4]]) {
-  writeFileSync(join(dist, 'icons', `${size}.png`), png(eye, scale));
+for (const [eye, scale] of [[EYE_16, 1], [EYE_32, 1], [EYE_32, 3], [EYE_32, 4]]) {
+  writeFileSync(join(dist, 'icons', `${eye.size * scale}.png`), png(eye, scale));
 }
 
 const web = { bundle: true, platform: 'browser', target: 'es2022', format: 'esm', outdir: dist, minify: true, logLevel: 'warning' };
