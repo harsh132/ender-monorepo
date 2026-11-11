@@ -28,7 +28,7 @@ export const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => 
 
 /**
  * The eye. `size` must be a multiple of 16: a multiple of 32 uses the large drawing, and the other
- * sizes the small one. `fluid` in place of a size: 60% of the width that it is in, for the large eye
+ * sizes the small one. `fluid` in place of a size: half of the width that it is in, for the large eye
  * of a page. It blinks unless `still` is set or the system asks for less motion.
  */
 export const Eye = ({ size = 64, fluid = false, still = false, label }: { size?: number; fluid?: boolean; still?: boolean; label?: string }) => {
