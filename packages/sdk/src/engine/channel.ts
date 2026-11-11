@@ -20,9 +20,9 @@ const deferred = <T>(): Deferred<T> => {
  * Commands wait for the host's `ready` event. They have no timeout: a scan runs for minutes.
  * When the host dies (the WebView renderer can be killed for memory), `close` fails every
  * command in flight and every command still waiting for `ready`. A later `ready` starts a new
- * generation of the channel.
+ * generation of the channel. `reload` gives the host a new engine document (`Engine.restart`).
  */
-export const createEngineChannel = (post: (json: string) => void) => {
+export const createEngineChannel = (post: (json: string) => void, reload: () => void) => {
   const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   const listeners = new Set<(event: EngineEvent) => void>();
   let nextId = 0;
@@ -73,6 +73,10 @@ export const createEngineChannel = (post: (json: string) => void) => {
     onEvent: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    restart: () => {
+      close('The engine restarts.');
+      reload();
     },
   };
 

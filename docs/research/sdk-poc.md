@@ -164,4 +164,16 @@ The network list on both hosts. The phone opens the app database at start, with 
 
 Before this change, a wallet from another phrase could not open the old wallet database, and the engine refused a second store key until the app restarted.
 
-The phone reset is not tested yet: it deletes the phone's test wallet and turns quick unlock off.
+
+## Engine restart at each lock (2026-11-12)
+
+At each lock the engine stops (it unloads the wallet, and commits and closes its store), and a new engine document replaces it: the phone reloads the WebView; the extension reloads the engine's frame. `bun test` in `packages/sdk` covers the stop and restart, a lock before any engine command, a stop that does not answer (5 s), a fatal error that holds until the restart, and the channel's restart.
+
+| Check | Phone (release build) | Extension (headless Chromium) |
+|---|---|---|
+| New engine document after a lock | `engine ready` 1.7 s after the lock | `engine ready` after each lock |
+| Unlock after a lock: cached balances | 32 ms after the unlock | The same order: cache first |
+| Unlock after a lock: ready | 6.5 s after the unlock (password) | 4.2 s after the click (passkey) |
+| First unlock after the app starts | 25 ms to the cache, 8.1 s to ready | Unchanged (restart 5.1 s to ready) |
+
+The phone also passed the reset on 2026-11-12: from the lock screen, `reset done` and `Vault: none`; a wallet from a new random phrase reached `ready` in 56 s (a full scan: the engine's store was gone) with a new 0zk address; the test wallet was then restored from its phrase with the same 0zk address and balances. The reset turned quick unlock off.

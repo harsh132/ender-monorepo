@@ -18,7 +18,8 @@ export type SqlParam = string | number | null | Uint8Array;
 
 /** `open` answers a connection handle; the other requests name it. */
 export type SqlRequest = { id: number } & (
-  | { op: 'init'; wasm: string | ArrayBuffer }
+  /** `pool`: the OPFS folder. Each worker needs its own: the pool VFS holds every file in its folder. */
+  | { op: 'init'; wasm: string | ArrayBuffer; pool: string }
   | { op: 'open'; name: string; key: string }
   | { op: 'exec'; db: number; sql: string }
   | { op: 'all'; db: number; sql: string; params?: SqlParam[] }
@@ -30,7 +31,7 @@ export type SqlResponse = { id: number; ok: true; result: unknown } | { id: numb
 
 type Module = { cwrap(name: string, ret: string, args: string[]): (...a: unknown[]) => number };
 
-const start = async (wasm: string | ArrayBuffer) => {
+const start = async (wasm: string | ArrayBuffer, pool: string) => {
   // With bytes, `locateFile` is still needed: without it the loader builds the file's URL against
   // `import.meta.url`, and in a worker made from a blob URL that throws "Invalid URL". With
   // `wasmBinary` set, the name it returns is never fetched.
@@ -38,12 +39,12 @@ const start = async (wasm: string | ArrayBuffer) => {
     typeof wasm === 'string' ? { locateFile: () => wasm } : { wasmBinary: wasm, locateFile: (file: string) => file },
   )) as Module;
   const sqlite3 = SQLite.Factory(module);
-  const vfs = await AccessHandlePoolVFS.create('ender', module);
+  const vfs = await AccessHandlePoolVFS.create(pool, module);
   sqlite3.vfs_register(vfs, false);
   // SQLite3 Multiple Ciphers encrypts in a VFS layer of its own. A JS VFS registered by
   // wa-sqlite has no such layer ("Encryption is not supported by the VFS"), so wrap it: this
-  // makes `multipleciphers-ender` and makes it the default.
-  const rc = module.cwrap('sqlite3mc_vfs_create', 'number', ['string', 'number'])('ender', 1);
+  // makes `multipleciphers-<pool>` and makes it the default.
+  const rc = module.cwrap('sqlite3mc_vfs_create', 'number', ['string', 'number'])(pool, 1);
   if (rc !== SQLite.SQLITE_OK) throw new Error(`sqlite3mc_vfs_create failed: ${rc}`);
   // A stock SQLite accepts `PRAGMA hexkey` and ignores it: it would write plaintext and report
   // success. Only the cipher build has sqlite3mc_version(). Asked on a memory database, because
@@ -123,7 +124,7 @@ self.onmessage = (event: MessageEvent<SqlRequest>) => {
     try {
       let result: unknown = null;
       if (req.op === 'init') {
-        ready ??= start(req.wasm);
+        ready ??= start(req.wasm, req.pool);
         await ready;
       } else {
         if (!ready) throw new Error('The SQL worker has no init yet.');

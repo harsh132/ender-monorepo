@@ -6,17 +6,15 @@ import { ENGINE_HTML } from './engine-html.generated';
 
 let webview: WebView | null = null;
 
-/** The SDK's engine port on mobile: the engine host in a hidden WebView. Hermes has no WebAssembly. */
-export const channel = createEngineChannel((json) => webview?.postMessage(json));
-
 /**
- * A new engine document, after a reset: RAILGUN cannot start again in the same one. The channel
- * closes first, so nothing waits on the old document; the new one sends `ready` again.
+ * The SDK's engine port on mobile: the engine host in a hidden WebView. Hermes has no WebAssembly.
+ * A restart (at each lock, and after a reset) reloads the WebView: a new document, with nothing of
+ * the old one in memory.
  */
-export const restartEngine = (): void => {
-  channel.close('The engine restarts.');
-  webview?.reload();
-};
+export const channel = createEngineChannel(
+  (json) => webview?.postMessage(json),
+  () => webview?.reload(),
+);
 
 /**
  * The hidden WebView. Its lockdown is Ender's (`engine-webview/host.tsx`): no navigation, no file

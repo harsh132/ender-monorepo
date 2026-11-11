@@ -105,11 +105,12 @@ test('balances: a reset sends the engine its reset, and a fatal error before it 
       return null as T;
     },
     onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
+    restart: () => void sent.push('restart'),
   };
   const balances = createBalances({ engine, network: SEPOLIA, rpcUrl: 'x' });
   listeners.forEach((l) => l({ event: 'fatal', message: 'The engine store failed.' }));
   await balances.reset();
-  expect(sent).toEqual(['reset']);
+  expect(sent).toEqual(['reset', 'restart']);
   const words = phrase();
   const files = new Map<string, Database>();
   const openSql: OpenSql = async (name) => {

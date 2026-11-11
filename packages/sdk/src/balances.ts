@@ -70,9 +70,16 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
   // Counts open attempts and closes. A write from an earlier attempt may finish during a retry; it
   // must not change the state, or count as the retry's failure. An open from before a close stops.
   let attempt = 0;
-  // Set by the engine's `fatal` event: the engine cannot go on in this session. An open that is
-  // still running must not move past it, and a new open fails at once.
+  // Set by the engine's `fatal` event: the engine cannot go on in its document. An open that is
+  // still running must not move past it, and a new open fails at once. The restart at a lock clears it.
   let fatal: string | null = null;
+  // True from an open's first engine command until the engine's restart.
+  let engineUsed = false;
+  // The stop and restart that a lock started. An open waits for it: no command may reach the old
+  // document.
+  let restarting: Promise<void> = Promise.resolve();
+  /** How long a lock waits for the engine's stop. The new document clears the memory either way. */
+  const STOP_MS = 5000;
 
   const read = async (d: SharedSql, id: string): Promise<Balance[]> => {
     const rows = await d.all<{ bucket: string; token_address: string; raw: string }>(
@@ -115,7 +122,7 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
     if (e.event === 'ready') set({ msPerHash: e.report.msPerHash });
     else if (e.event === 'log') log?.(e.level, e.message);
     else if (e.event === 'fatal') {
-      fatal = `${e.message} Restart the app to open the wallet again.`;
+      fatal = `${e.message} Lock the wallet and unlock it to try again.`;
       // While locked, the next open shows it.
       if (state.phase !== 'locked') set({ phase: 'error', error: fatal });
     }
@@ -144,12 +151,32 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
   });
 
   /**
-   * At a reset, after the close: the engine stops and deletes its store. The host restarts the
-   * engine after that, so an earlier fatal error no longer holds.
+   * At a lock: the engine stops (it unloads the wallet and commits and closes its store), and then
+   * a new engine document replaces it, so that its keys and decrypted notes leave memory. RAILGUN
+   * cannot start again in one document.
    */
-  const reset = async (): Promise<void> => {
-    await engine.send({ type: 'reset' });
-    fatal = null;
+  const restartEngine = (): void => {
+    if (!engineUsed) return;
+    engineUsed = false;
+    restarting = restarting.then(async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([engine.send({ type: 'stop' }), new Promise((r) => (timer = setTimeout(r, STOP_MS)))]).catch(() => {});
+      clearTimeout(timer);
+      engine.restart();
+      fatal = null;
+    });
+  };
+
+  /** At a reset, after the close: the engine deletes its store, and a new document replaces it. */
+  const reset = (): Promise<void> => {
+    const done = restarting.then(async () => {
+      await engine.send({ type: 'reset' });
+      engineUsed = false;
+      engine.restart();
+      fatal = null;
+    });
+    restarting = done.catch(() => {});
+    return done;
   };
 
   /** Thrown inside an open that a close or a newer open replaced: it stops with no change. */
@@ -188,6 +215,10 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
         set({ railgunAddress, balances: cached, source: 'database' });
       }
 
+      // The engine of an earlier lock may still restart.
+      await restarting;
+      alive();
+      engineUsed = true;
       await engine.send({ type: 'start', walletSource: 'ender', poiNodeUrls: network.poiNodeUrls, storeKey: engineStoreKey(mnemonic) });
       await engine.send({
         type: 'loadProvider',
@@ -228,14 +259,15 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
   };
 
   /**
-   * At a lock: nothing of this wallet stays in the state. The engine keeps its wallet loaded. The
-   * promise ends when the balance writes that came before the lock are saved.
+   * At a lock: nothing of this wallet stays in the state, and the engine restarts. The promise ends
+   * when the balance writes that came before the lock are saved.
    */
   const close = (): Promise<void> => {
     attempt += 1;
     db = null;
     walletId = null;
     set({ phase: 'locked', railgunAddress: null, balances: [], source: null, scan: null, error: null });
+    restartEngine();
     return writes;
   };
 

@@ -1,0 +1,35 @@
+/**
+ * The engine host in a frame of the offscreen document: the extension's version of the mobile
+ * engine WebView (`packages/engine/src/webview-entry.ts`). The core replaces this document at each
+ * lock and after a reset.
+ */
+import { decode, encode, type EngineMessage, type EngineRequest } from '@ender/sdk/protocol';
+import { createEngineHost, describeError } from '@ender/engine';
+import { createWebSqlite } from '@ender/web-sqlite';
+
+// Its own worker and pool: the core's worker holds the pool `ender`. A new document gives a new
+// worker, which closes the store's file with the old one.
+const sql = createWebSqlite(
+  new Worker(new URL('sql-worker.js', location.href), { type: 'module' }),
+  new URL('mc-wa-sqlite.wasm', location.href).href,
+  'ender-engine',
+);
+
+const send = (msg: EngineMessage): void => window.parent.postMessage(encode(msg), location.origin);
+const host = createEngineHost(send, sql);
+
+window.addEventListener('message', (event) => {
+  // The core only: the parent, from this extension.
+  if (event.source !== window.parent || event.origin !== location.origin) return;
+  let request: EngineRequest;
+  try {
+    request = decode<EngineRequest>(String(event.data));
+  } catch {
+    return;
+  }
+  if (typeof request?.id !== 'number') return;
+  host.handle(request).then(
+    (result) => send({ id: request.id, ok: true, result }),
+    (err: unknown) => send({ id: request.id, ok: false, error: describeError(err) }),
+  );
+});

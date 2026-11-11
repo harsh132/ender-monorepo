@@ -139,11 +139,11 @@ export const createEngineHost = (
   };
 
   /**
-   * Stops the engine, closes its store and deletes the file. Again after a failure, or after a
-   * store failure: a reset must always be able to delete the store.
+   * Stops the engine and closes its store: the wallets are unloaded, and the store commits. Then
+   * the host restarts this document, and nothing of the wallet stays in its memory.
    */
-  const reset = async (): Promise<void> => {
-    spent ??= new Error('The engine was reset. It works again after the app restarts it.');
+  const stop = async (): Promise<void> => {
+    spent ??= new Error('The engine is stopped. It works again after the host restarts it.');
     const running = started;
     started = null;
     if (running) {
@@ -153,6 +153,14 @@ export const createEngineHost = (
     }
     await storeSql?.close().catch(() => {});
     storeSql = null;
+  };
+
+  /**
+   * `stop`, then deletes the store. Again after a failure, or after a store failure: a reset must
+   * always be able to delete the store.
+   */
+  const reset = async (): Promise<void> => {
+    await stop();
     // The worker's delete closes a connection that is left. The old plaintext store goes too: a
     // reset before any unlock never reached the start, which deletes it.
     await deleteSql('railgun');
@@ -162,6 +170,7 @@ export const createEngineHost = (
   const handle = async (command: EngineCommand): Promise<unknown> => {
     await ready;
     if (command.type === 'reset') return reset().then(() => null);
+    if (command.type === 'stop') return stop().then(() => null);
     if (spent) throw spent;
     if (stopped) throw stopped;
     switch (command.type) {

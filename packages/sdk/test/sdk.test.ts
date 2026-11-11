@@ -50,6 +50,7 @@ const fakeEngine = (onRefresh: (emit: (e: EngineEvent) => void, walletId: string
       listeners.add(l);
       return () => listeners.delete(l);
     },
+    restart: () => {},
   };
   return engine;
 };
@@ -66,7 +67,7 @@ const balancesEvent = (walletId: string, amount: bigint): EngineEvent => ({
 
 test('channel: close rejects a command that waits for ready', async () => {
   const posted: string[] = [];
-  const ch = createEngineChannel((j) => posted.push(j));
+  const ch = createEngineChannel((j) => posted.push(j), () => {});
   const pending = ch.engine.send({ type: 'start', walletSource: 'x', poiNodeUrls: [] });
   ch.close('gone');
   ch.receive(JSON.stringify({ event: 'ready', report: { msPerHash: 0.1, origin: '', isSecureContext: true } }));
@@ -76,7 +77,7 @@ test('channel: close rejects a command that waits for ready', async () => {
 
 test('channel: a command that resumes after a close is not posted', async () => {
   const posted: string[] = [];
-  const ch = createEngineChannel((j) => posted.push(j));
+  const ch = createEngineChannel((j) => posted.push(j), () => {});
   ch.receive(JSON.stringify({ event: 'ready', report: { msPerHash: 0.1, origin: '', isSecureContext: true } }));
   const pending = ch.engine.send({ type: 'start', walletSource: 'x', poiNodeUrls: [] });
   ch.close('gone');
@@ -202,7 +203,7 @@ test('balances: after a close, late engine events change nothing, and the close 
   // The next open shows the fatal error.
   await svc.open(db, words);
   expect(svc.getState().phase).toBe('error');
-  expect(svc.getState().error).toContain('Restart the app');
+  expect(svc.getState().error).toContain('Lock the wallet');
 });
 
 /** An SQL port whose balance inserts wait for `release`, and then fail if `fail` is set. */
@@ -286,7 +287,7 @@ test('balances: a fatal engine event puts the service in error', async () => {
   expect(svc.getState().phase).toBe('ready');
   emitFatal();
   expect(svc.getState().phase).toBe('error');
-  expect(svc.getState().error).toContain('Restart the app');
+  expect(svc.getState().error).toContain('Lock the wallet');
 });
 
 test('balances: a fatal event during the refresh is not overwritten, and a new open fails at once', async () => {
@@ -299,9 +300,89 @@ test('balances: a fatal event during the refresh is not overwritten, and a new o
   const svc = balancesOn(memorySql([]), { engine });
   await svc.openWith(phrase());
   expect(svc.getState().phase).toBe('error');
-  expect(svc.getState().error).toContain('Restart the app');
+  expect(svc.getState().error).toContain('Lock the wallet');
   const before = sends;
   await svc.openWith(phrase());
   expect(svc.getState().phase).toBe('error');
   expect(sends).toBe(before);
+});
+
+/** An engine that records each command and restart. `stopHangs`: the stop never answers. */
+const recordingEngine = (opts: { stopHangs?: boolean } = {}) => {
+  const log: string[] = [];
+  const listeners = new Set<(e: EngineEvent) => void>();
+  const emit = (e: EngineEvent) => listeners.forEach((l) => l(e));
+  const engine: Engine = {
+    send: async <T>(c: Parameters<Engine['send']>[0]): Promise<T> => {
+      log.push(c.type);
+      if (c.type === 'stop' && opts.stopHangs) return new Promise<T>(() => {});
+      if (c.type === 'createWallet') return { id: 'w', railgunAddress: '0zk' } as T;
+      if (c.type === 'refreshBalances') emit(balancesEvent('w', 3n));
+      return null as T;
+    },
+    onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
+    restart: () => void log.push('restart'),
+  };
+  return { engine, log, emit };
+};
+
+test('balances: a lock stops the engine and restarts it, and the next open waits for the restart', async () => {
+  const { engine, log } = recordingEngine();
+  const svc = balancesOn(memorySql([]), { engine });
+  const words = phrase();
+  await svc.openWith(words);
+  expect(svc.getState().phase).toBe('ready');
+  log.length = 0;
+  svc.close();
+  await svc.openWith(words);
+  expect(log.slice(0, 3)).toEqual(['stop', 'restart', 'start']);
+  expect(svc.getState().phase).toBe('ready');
+});
+
+test('balances: a lock before any engine command restarts nothing, and a stop that hangs still restarts', async () => {
+  const quiet = recordingEngine();
+  const idle = balancesOn(memorySql([]), { engine: quiet.engine });
+  idle.close();
+  await Bun.sleep(5);
+  expect(quiet.log).toEqual([]);
+
+  const hung = recordingEngine({ stopHangs: true });
+  const svc = balancesOn(memorySql([]), { engine: hung.engine });
+  await svc.openWith(phrase());
+  hung.log.length = 0;
+  svc.close();
+  await Bun.sleep(5300);
+  expect(hung.log).toEqual(['stop', 'restart']);
+}, 10_000);
+
+test('balances: a fatal engine error holds until the restart at a lock', async () => {
+  const { engine, emit } = recordingEngine();
+  const svc = balancesOn(memorySql([]), { engine });
+  const words = phrase();
+  await svc.openWith(words);
+  emit({ event: 'fatal', message: 'The engine store failed.' });
+  expect(svc.getState().error).toContain('Lock the wallet');
+  svc.close();
+  await svc.openWith(words);
+  expect(svc.getState()).toMatchObject({ phase: 'ready', error: null });
+});
+
+test('channel: a restart fails the commands in flight, reloads, and the next ready starts again', async () => {
+  const posted: string[] = [];
+  let reloads = 0;
+  const ch = createEngineChannel((j) => posted.push(j), () => void (reloads += 1));
+  ch.receive(JSON.stringify({ event: 'ready', report: { msPerHash: 0.1, origin: '', isSecureContext: true } }));
+  const inFlight = ch.engine.send({ type: 'stop' });
+  ch.engine.restart();
+  await expect(inFlight).rejects.toThrow(/The engine (restarts|stopped before the command was sent)/);
+  expect(reloads).toBe(1);
+  const next = ch.engine.send({ type: 'reset' });
+  await Bun.sleep(1);
+  // It waits for the new document's ready.
+  expect(posted).toHaveLength(0);
+  ch.receive(JSON.stringify({ event: 'ready', report: { msPerHash: 0.1, origin: '', isSecureContext: true } }));
+  await Bun.sleep(1);
+  expect(posted).toHaveLength(1);
+  ch.receive(JSON.stringify({ id: JSON.parse(posted[0]!).id, ok: true, result: null }));
+  await expect(next).resolves.toBeNull();
 });

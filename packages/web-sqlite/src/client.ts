@@ -6,9 +6,10 @@ type Body = SqlRequest extends infer R ? (R extends SqlRequest ? Omit<R, 'id'> :
 
 /**
  * The SDK's `OpenSql` and `DeleteSql` ports over `./worker.ts`. `wasm` is the cipher build's
- * WebAssembly: a URL, or the bytes when the worker has no URL to load it from.
+ * WebAssembly: a URL, or the bytes when the worker has no URL to load it from. `pool` is the OPFS
+ * folder: two workers in one origin need two pools.
  */
-export const createWebSqlite = (worker: Worker, wasm: string | ArrayBuffer): { openSql: OpenSql; deleteSql: DeleteSql } => {
+export const createWebSqlite = (worker: Worker, wasm: string | ArrayBuffer, pool = 'ender'): { openSql: OpenSql; deleteSql: DeleteSql } => {
   const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   let nextId = 0;
 
@@ -28,7 +29,7 @@ export const createWebSqlite = (worker: Worker, wasm: string | ArrayBuffer): { o
     });
 
   // Queued first: the worker answers requests in order.
-  const init = call({ op: 'init', wasm });
+  const init = call({ op: 'init', wasm, pool });
 
   const openSql: OpenSql = async (name, key) => {
     await init;

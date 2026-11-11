@@ -458,9 +458,13 @@ result.disk = scanDisk('after run A');
 
   check((await passkeys()) === 1, 'turning quick unlock on did not make exactly one passkey');
 
-  // A lock closes the services: nothing of the wallet stays in their state or on the page.
+  // A lock closes the services: nothing of the wallet stays in their state or on the page. The
+  // engine's frame gets a new document, which says that it is ready.
+  const beforeLock = coreLog.length;
   await page.click('#lock');
   await waitVault('Vault: locked');
+  const restarted = await waitLog(beforeLock, /^\[poc\] engine ready$/, 30_000).then(() => true, () => false);
+  check(restarted, 'the lock did not restart the engine');
   const closed = await page
     .waitForFunction(
       () => /Session: locked · Addresses: locked/.test(document.querySelector('#session')?.textContent ?? '') && /Phase: locked/.test(document.querySelector('#phase')?.textContent ?? ''),
@@ -478,6 +482,11 @@ result.disk = scanDisk('after run A');
   await waitVault('Vault: unlocked');
   result.quickUnlock = { msFromClick: Date.now() - clicked, core: opened };
   check(/vault quick-unlock \d+ms/.test(opened), `the passkey did not unlock the vault: ${opened}`);
+  // The new engine document loads the wallet again; the cached balances show first.
+  const reopened = await waitLog(from, /^\[poc\] (ready|error) /, 180_000).catch(() => 'none');
+  result.quickUnlock.readyMsFromClick = Date.now() - clicked;
+  result.quickUnlock.end = reopened;
+  check(reopened.startsWith('[poc] ready'), `after the restart, the balances did not reach ready: ${reopened}`);
 
   // A failed user check (the user closed the prompt): no error, still locked, quick unlock still on.
   // Last: after one failed check, the virtual authenticator refuses every later check too.
