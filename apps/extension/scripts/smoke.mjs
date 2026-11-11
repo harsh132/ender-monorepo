@@ -84,7 +84,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v2'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v3'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
@@ -125,11 +125,12 @@ try {
   if (!(await page.$('.qr path'))) errors.push('receive shows no code');
   await back();
 
-  // A private payment: the form refuses too much, then the review, the proof and the result.
+  // A payment from the private balance to a public address: the form refuses too much, then the
+  // review, the proof, the result, and details that name the balance that paid.
   const privateBefore = await dollars('private');
   await click('Send');
   await screen('send');
-  await page.type('input[placeholder^="0zk"]', `0zk1${'q'.repeat(123)}`);
+  await page.type('input[placeholder^="0zk"]', '0x1111111111111111111111111111111111111111');
   await page.type('input[inputmode="decimal"]', '25');
   await page.waitForSelector('[role="alert"]');
   await shoot('send');
@@ -142,8 +143,12 @@ try {
   await shoot('send-running');
   await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
   await shoot('send-done');
-  await click('Done');
-  await screen('home');
+  await click('See the details');
+  await screen('activity-detail');
+  const details = await text('[data-screen="activity-detail"]');
+  if (!details.includes('BalancePrivate')) errors.push('the details of a payment from the private balance do not name that balance');
+  if (!details.includes('Not who sent it')) errors.push('the details of a payment do not say what the chain shows');
+  await back();
   const privateAfter = await dollars('private');
   if (!(privateAfter < privateBefore)) errors.push(`the private balance did not go down after a payment: ${privateBefore} to ${privateAfter}`);
 

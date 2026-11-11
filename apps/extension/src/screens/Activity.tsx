@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '@ender/react';
 
-import { amount, short, usd } from '../format';
+import { addressKind, amount, short, usd } from '../format';
 import { useNav } from '../nav';
-import { Amount, Button, Card, Eye, KeyValue, Segmented } from '../ui';
+import { chainShowsMove, chainShowsSend, chainShowsSwap } from '../privacy';
+import { Amount, Button, Card, Eye, Fact, KeyValue, Segmented } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity as Item } from '../wallet';
 import { ActivityRow, describe } from './rows';
@@ -20,7 +21,8 @@ export const Activity = () => {
   const nav = useNav();
   const all = useStore(wallet.activity);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['value']>('all');
-  const shown = all.filter((a) => filter === 'all' || a.private === (filter === 'private'));
+  // A move between the two balances belongs to both.
+  const shown = all.filter((a) => filter === 'all' || a.kind === 'shield' || a.kind === 'unshield' || a.side === filter);
 
   return (
     <Screen name="activity" title="Activity">
@@ -72,6 +74,10 @@ export const ActivityDetail = ({ id }: { id: string }) => {
     );
   }
   const d = describe(item);
+  // What the review said before the transaction. A payment whose receiver the wallet no longer knows has no such line.
+  const to = item.counterparty ? addressKind(item.counterparty) : null;
+  const shows =
+    item.kind === 'swap' ? chainShowsSwap(item.side) : item.kind === 'shield' ? chainShowsMove('private') : item.kind === 'unshield' ? chainShowsMove('public') : item.kind === 'send' && to ? chainShowsSend(item.side, to) : null;
   return (
     <Screen
       name="activity-detail"
@@ -91,7 +97,7 @@ export const ActivityDetail = ({ id }: { id: string }) => {
         </div>
         <Card>
           <KeyValue label="Status">Confirmed</KeyValue>
-          <KeyValue label="Balance">{item.kind === 'shield' ? 'Public to private' : item.kind === 'unshield' ? 'Private to public' : item.private ? 'Private' : 'Public'}</KeyValue>
+          <KeyValue label="Balance">{item.kind === 'shield' ? 'Public to private' : item.kind === 'unshield' ? 'Private to public' : item.side === 'private' ? 'Private' : 'Public'}</KeyValue>
           {item.counterparty && (
             <KeyValue label={item.kind === 'receive' ? 'From' : 'To'}>
               <span className="mono">{short(item.counterparty)}</span>
@@ -110,6 +116,11 @@ export const ActivityDetail = ({ id }: { id: string }) => {
             <span className="mono">{short(item.hash)}</span>
           </KeyValue>
         </Card>
+        {shows && (
+          <Card>
+            <Fact label="The chain shows">{shows}</Fact>
+          </Card>
+        )}
       </div>
     </Screen>
   );

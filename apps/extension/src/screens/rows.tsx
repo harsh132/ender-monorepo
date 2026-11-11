@@ -21,7 +21,7 @@ export const TokenRow = ({ token, share, onClick }: { token: Token; share: numbe
 
 /** What one activity says in a list: its title, its sub line and its amount. */
 export const describe = (a: Activity): { title: string; what: string; value: string; incoming: boolean } => {
-  const mark = a.private ? 'Private · ' : '';
+  const mark = a.side === 'private' ? 'Private · ' : '';
   switch (a.kind) {
     // The mock does not keep the receiver that the user typed: after a reload, a payment has none.
     case 'send':
@@ -29,7 +29,7 @@ export const describe = (a: Activity): { title: string; what: string; value: str
     case 'receive':
       return { title: a.counterparty ? short(a.counterparty) : `${a.token} payment`, what: `${mark}Received`, value: `+${usd(a.usd)}`, incoming: true };
     case 'swap':
-      return { title: `${a.token} to ${a.toToken}`, what: a.private ? 'Private swap' : 'Swap', value: `${amount(a.amount)} ${a.token}`, incoming: false };
+      return { title: `${a.token} to ${a.toToken}`, what: a.side === 'private' ? 'Private swap' : 'Swap', value: `${amount(a.amount)} ${a.token}`, incoming: false };
     case 'shield':
       return { title: 'Made private', what: 'From public', value: usd(a.usd), incoming: false };
     case 'unshield':

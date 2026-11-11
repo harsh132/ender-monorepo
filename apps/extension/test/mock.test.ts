@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 
 import { parseAmount, plainAmount } from '../src/format';
 
-const KEY = 'ender.mock.v2';
+const KEY = 'ender.mock.v3';
 const stored = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
@@ -84,7 +84,7 @@ test('a payment leaves the paying balance and makes one activity', async () => {
   wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'ETH', amount: 0.5 });
   expect(wallet.transfers.getState().phase).toBe('proving');
   const end = await settled();
-  expect(end).toMatchObject({ phase: 'done', error: null, activity: { kind: 'send', private: true, token: 'ETH', amount: 0.5 } });
+  expect(end).toMatchObject({ phase: 'done', error: null, activity: { kind: 'send', side: 'private', token: 'ETH', amount: 0.5 } });
   expect(held('ETH').private).toBeCloseTo(before.private - 0.5, 9);
   expect(held('ETH').public).toBe(before.public);
   expect(wallet.activity.getState()[0]).toBe(end.activity!);
@@ -171,6 +171,17 @@ test('every balance that a transaction leaves can be typed, and none is below ze
   }
 });
 
+test('an activity names the balance that paid, whoever the receiver is', async () => {
+  const { wallet, settled } = await openWallet();
+  for (const [from, to] of [['private', '0x1111111111111111111111111111111111111111'], ['public', PRIVATE_RECEIVER], ['private', PRIVATE_RECEIVER]] as const) {
+    wallet.transfers.send({ from, to, token: 'DAI', amount: 1 });
+    expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'send', side: from } });
+    wallet.transfers.clear();
+  }
+  wallet.transfers.move({ to: 'public', token: 'DAI', amount: 1 });
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'unshield', side: 'private' } });
+});
+
 test('a refused payment and a payment of too much change nothing', async () => {
   const { wallet, settled, held } = await openWallet();
   const before = JSON.stringify(wallet.portfolio.getState());
@@ -188,7 +199,7 @@ test('a move takes from one balance and gives to the other', async () => {
   const { wallet, settled, held } = await openWallet();
   const before = held('DAI');
   wallet.transfers.move({ to: 'private', token: 'DAI', amount: before.public });
-  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'shield', amount: before.public } });
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'shield', side: 'public', amount: before.public } });
   expect(held('DAI').public).toBe(0);
   expect(held('DAI').private).toBeCloseTo(before.private + before.public, 9);
 });
@@ -202,7 +213,7 @@ test('a swap pays one token and gives what the quote said, in the same balance',
   const eth = held('ETH');
   const usdc = held('USDC');
   wallet.transfers.swap(draft);
-  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'swap', private: true, toToken: 'USDC' } });
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'swap', side: 'private', toToken: 'USDC' } });
   expect(held('ETH').private).toBeCloseTo(eth.private - 0.5, 9);
   expect(held('USDC').private).toBeCloseTo(usdc.private + quote.toAmount, 6);
   expect(held('USDC').public).toBe(usdc.public);

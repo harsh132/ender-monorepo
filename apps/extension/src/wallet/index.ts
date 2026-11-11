@@ -39,8 +39,8 @@ export type PortfolioState = { tokens: Token[] };
 export type Activity = {
   id: string;
   kind: 'send' | 'receive' | 'swap' | 'shield' | 'unshield';
-  /** It moved inside the private balance: the chain does not show who or how much. */
-  private: boolean;
+  /** The balance that paid. For a `receive`: the balance that got it. A `shield` pays from the public one, an `unshield` from the private one. */
+  side: Side;
   /** An address or a name. Not for a swap or a move between the two balances. */
   counterparty?: string;
   token: string;
