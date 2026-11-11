@@ -4,7 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SEPOLIA, appDbKeyFrom, createAccounts, createBalances, createNetworks, createSession, createVault, openAppDb, type NetworkDraft } from '@ender/sdk';
 import { useBalances, useStore } from '@ender/react';
 
-import { EngineHost, channel, restartEngine } from './src/engine';
+import { EngineHost, channel } from './src/engine';
 import { canQuickUnlock, gate } from './src/gate';
 import { secrets } from './src/secrets';
 import { deleteSql, openSql } from './src/sql';
@@ -73,6 +73,11 @@ balances.subscribe(() => {
   if (line !== last) console.log('[poc]', (last = line));
 });
 
+// Each engine document says when it is ready: at start, and after each restart (each lock).
+channel.engine.onEvent((e) => {
+  if (e.event === 'ready') console.log('[poc]', 'engine ready');
+});
+
 const isHermes = (globalThis as { HermesInternal?: unknown }).HermesInternal != null;
 
 export default function App() {
@@ -111,10 +116,7 @@ export default function App() {
             style={styles.button}
             onPress={() =>
               session.reset().then(
-                () => {
-                  console.log('[poc]', 'reset done');
-                  restartEngine();
-                },
+                () => console.log('[poc]', 'reset done'),
                 (e) => console.log('[poc]', `reset failed: ${e instanceof Error ? e.message : String(e)}`),
               )
             }

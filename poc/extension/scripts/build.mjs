@@ -29,10 +29,10 @@ cpSync(join(app, 'public'), dist, { recursive: true });
 cpSync(wasmPath(), join(dist, 'mc-wa-sqlite.wasm'));
 
 await Promise.all([
-  // The core: the SDK and the engine host.
+  // The core (the SDK), and the engine host in its frame.
   build({
     ...engine,
-    entryPoints: { offscreen: join(app, 'src', 'offscreen.ts') },
+    entryPoints: { offscreen: join(app, 'src', 'offscreen.ts'), 'engine-frame': join(app, 'src', 'engine-frame.ts') },
     outdir: dist,
     define: { ...engine.define, 'process.env.SEPOLIA_RPC': JSON.stringify(rpc) },
   }),

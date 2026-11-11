@@ -83,6 +83,11 @@ export interface PasswordGate {
 export interface Engine {
   send<T = unknown>(command: EngineCommand): Promise<T>;
   onEvent(listener: (event: EngineEvent) => void): () => void;
+  /**
+   * Gives a new engine document: the old one, and all that it held in memory, is gone. Commands
+   * after this wait for the new document's `ready`; commands still waiting on the old one fail.
+   */
+  restart(): void;
 }
 
 /** A value that changes, for `useSyncExternalStore` and for a proxy over a port. */

@@ -1,27 +1,25 @@
 /**
- * The core: the SDK and the engine host, in the offscreen document. It stays open when the side
- * panel closes, so the scan and the state continue.
+ * The core: the SDK, in the offscreen document, with the engine host in a frame of it. It stays open
+ * when the side panel closes, so the scan and the state continue.
  */
 import {
   SEPOLIA,
   appDbKeyFromPhrase,
   createAccounts,
   createBalances,
+  createEngineChannel,
   createNetworks,
   createSession,
   createVault,
   type AccountsState,
   type BalancesState,
-  type Engine,
   type NetworkDraft,
   type NetworksState,
-  type EngineEvent,
   type PasswordGate,
   type SecretStore,
   type SessionState,
   type VaultState,
 } from '@ender/sdk';
-import { createEngineHost } from '@ender/engine';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
@@ -38,28 +36,46 @@ scrypt.register(async (passwd, salt, N, r, p, dkLen, progress) => {
   return key;
 });
 
-// One encrypted SQLite worker for the SDK's database and the engine's store: the OPFS pool VFS
-// has no locks, so one worker owns the files.
+// The SDK's encrypted SQLite worker, with the pool `ender`. The engine frame has its own worker and
+// pool: a pool VFS holds every file of its folder.
 const { openSql, deleteSql } = createWebSqlite(
   new Worker(chrome.runtime.getURL('sql-worker.js'), { type: 'module' }),
   chrome.runtime.getURL('mc-wa-sqlite.wasm'),
 );
+// Builds before 2026-11-12 kept the engine's store in this pool. The engine now has its own. A
+// reset deletes it again, with the wallet database: a failure here must not leave it for good.
+const deleteOldEngineStore = () => deleteSql('railgun');
+void deleteOldEngineStore().catch(() => {});
 
-// The engine host runs in this document, so the SDK calls it directly: no JSON, no WebView.
-const listeners = new Set<(e: EngineEvent) => void>();
-const host = createEngineHost(
-  (e) => {
-    for (const l of listeners) l(e);
-  },
-  { openSql, deleteSql },
-);
-const engine: Engine = {
-  send: <T>(command: Parameters<Engine['send']>[0]) => host.handle(command) as Promise<T>,
-  onEvent: (l) => {
-    listeners.add(l);
-    return () => listeners.delete(l);
-  },
+/**
+ * The engine host runs in a frame, as in the mobile WebView, so that a lock can replace its whole
+ * document: the RAILGUN wallet's keys and decrypted notes leave memory with it. RAILGUN cannot start
+ * again in one document. Each document gets a new frame element and its own listener: a reload of
+ * one element keeps its window, and the old document's late messages would pass the checks.
+ */
+let frame: HTMLIFrameElement | null = null;
+let unlisten = (): void => {};
+const loadEngine = (doc: number): void => {
+  unlisten();
+  frame?.remove();
+  const own = document.createElement('iframe');
+  own.src = chrome.runtime.getURL('engine.html');
+  // The offscreen page has no body element.
+  document.documentElement.append(own);
+  const listener = (e: MessageEvent): void => {
+    if (e.source === own.contentWindow && e.origin === location.origin && typeof e.data === 'string') channel.receive(e.data, doc);
+  };
+  window.addEventListener('message', listener);
+  unlisten = () => window.removeEventListener('message', listener);
+  frame = own;
 };
+const channel = createEngineChannel((json) => frame?.contentWindow?.postMessage(json, location.origin), loadEngine);
+loadEngine(0);
+const engine = channel.engine;
+// For the e2e: each engine document says when it is ready.
+engine.onEvent((e) => {
+  if (e.event === 'ready') console.log('[poc]', 'engine ready');
+});
 
 const balances = createBalances({
   engine,
@@ -153,7 +169,16 @@ vault.load().catch(() => {});
 // unlock, so the session opens the app database (the network list) at the unlock too.
 const accounts = createAccounts();
 const networks = createNetworks({ rpcOverrides: process.env.SEPOLIA_RPC ? { sepolia: [process.env.SEPOLIA_RPC] } : {} });
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances], app: { key: appDbKeyFromPhrase, services: [networks] } });
+const session = createSession({
+  vault,
+  openSql,
+  deleteSql: async (name) => {
+    if (name === 'wallet') await deleteOldEngineStore();
+    await deleteSql(name);
+  },
+  services: [accounts, balances],
+  app: { key: appDbKeyFromPhrase, services: [networks] },
+});
 
 /** The e2e's added network. */
 const BASE_SEPOLIA: NetworkDraft = {
@@ -212,7 +237,7 @@ export type Action =
   /** Adds Base Sepolia and makes it active. */
   | { type: 'network-add' }
   | { type: 'network-remove'; key: string }
-  /** Deletes the wallet from this device, then reloads this document: the engine needs a new one. */
+  /** Deletes the wallet from this device. */
   | { type: 'reset' };
 
 /** Each UI page gets the whole state on connect and after each change, and sends actions. */
@@ -248,10 +273,7 @@ chrome.runtime.onConnect.addListener((port) => {
     else if (msg?.type === 'lock') vault.lock();
     else if (msg?.type === 'reset') {
       session.reset().then(
-        () => {
-          console.log('[poc]', 'reset done');
-          location.reload();
-        },
+        () => console.log('[poc]', 'reset done'),
         (e) => console.log('[poc]', `reset failed: ${e instanceof Error ? e.message : String(e)}`),
       );
     } else if (msg?.type === 'network-add') logged('add', networks.add(BASE_SEPOLIA).then((n) => networks.select(n.key)));

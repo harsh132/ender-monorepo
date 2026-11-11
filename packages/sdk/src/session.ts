@@ -39,8 +39,8 @@ export type SessionService = Store<SessionState> & {
    * Deletes the wallet from this device: locks, closes the services and the databases, deletes
    * what each service keeps (the engine's store), the wallet database and an app database that the
    * session opens, and then the vault. It works while locked too, for a lost password. The files go
-   * first: a failure leaves the vault, and the reset can run again. The host must then restart the
-   * engine host (a new document), which RAILGUN needs for another wallet.
+   * first: a failure leaves the vault, and the reset can run again. The balances' reset gives the
+   * engine a new document, which RAILGUN needs for another wallet.
    *
    * A host that opens the app database itself keeps it: it holds preferences, under a key that no
    * phrase gives.

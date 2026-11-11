@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import WebView from 'react-native-webview';
 import { createEngineChannel } from '@ender/sdk';
@@ -6,17 +7,21 @@ import { ENGINE_HTML } from './engine-html.generated';
 
 let webview: WebView | null = null;
 
-/** The SDK's engine port on mobile: the engine host in a hidden WebView. Hermes has no WebAssembly. */
-export const channel = createEngineChannel((json) => webview?.postMessage(json));
-
 /**
- * A new engine document, after a reset: RAILGUN cannot start again in the same one. The channel
- * closes first, so nothing waits on the old document; the new one sends `ready` again.
+ * The SDK's engine port on mobile: the engine host in a hidden WebView. Hermes has no WebAssembly.
+ * A restart (at each lock, and after a reset) mounts a new WebView: a new document, with nothing of
+ * the old one in memory. The number of the current document lives here, outside React, so that a
+ * restart while `EngineHost` is not mounted is not lost.
  */
-export const restartEngine = (): void => {
-  channel.close('The engine restarts.');
-  webview?.reload();
-};
+let currentDoc = 0;
+let showDoc: ((doc: number) => void) | null = null;
+export const channel = createEngineChannel(
+  (json) => webview?.postMessage(json),
+  (doc) => {
+    currentDoc = doc;
+    showDoc?.(doc);
+  },
+);
 
 /**
  * The hidden WebView. Its lockdown is Ender's (`engine-webview/host.tsx`): no navigation, no file
@@ -24,14 +29,27 @@ export const restartEngine = (): void => {
  * (`baseUrl`, for `crypto.subtle` and a durable IndexedDB), network (the document's CSP allows
  * `connect-src https:`) and persistence.
  */
-export const EngineHost = () => (
+export const EngineHost = () => {
+  // A new WebView for each engine document (a new key): its messages carry its number, and the old
+  // one's are dropped. A reload of the same view would keep its listener.
+  const [doc, setDoc] = useState(currentDoc);
+  useEffect(() => {
+    showDoc = setDoc;
+    // A restart between the render and this effect.
+    setDoc(currentDoc);
+    return () => {
+      showDoc = null;
+    };
+  }, []);
+  return (
   <View style={styles.offscreen} pointerEvents="none">
     <WebView
+      key={doc}
       ref={(w) => {
         webview = w;
       }}
       source={{ html: ENGINE_HTML, baseUrl: 'http://localhost/' }}
-      onMessage={(e) => channel.receive(e.nativeEvent.data)}
+      onMessage={(e) => channel.receive(e.nativeEvent.data, doc)}
       originWhitelist={[]}
       onShouldStartLoadWithRequest={() => false}
       javaScriptEnabled
@@ -46,11 +64,13 @@ export const EngineHost = () => (
       javaScriptCanOpenWindowsAutomatically={false}
       webviewDebuggingEnabled={__DEV__}
       // The renderer is a separate process and can be killed for memory.
-      onRenderProcessGone={() => channel.close('engine renderer process gone')}
+      // An old view's death after a restart must not close the channel for the new one.
+      onRenderProcessGone={() => channel.close('engine renderer process gone', doc)}
       style={styles.webview}
     />
   </View>
-);
+  );
+};
 
 const styles = StyleSheet.create({
   offscreen: { position: 'absolute', width: 0, height: 0, opacity: 0, overflow: 'hidden' },
