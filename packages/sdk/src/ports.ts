@@ -36,6 +36,28 @@ export interface SecretStore {
   delete(key: string): Promise<void>;
 }
 
+/**
+ * Quick unlock: the vault password, kept a second time behind a device check (biometrics on
+ * mobile, a passkey in the extension). The vault decides when to write and delete it, and keeps
+ * the "on" flag in its `SecretStore`, so that a lock screen can show the button without a prompt.
+ *
+ * It holds the password, not the phrase: every quick unlock still decrypts and checks the keystore.
+ */
+export interface PasswordGate {
+  /**
+   * Keeps the password. The user must pass the check first: on iOS a Keychain write does not ask
+   * by itself, and without the check anyone holding an unlocked phone could turn this on.
+   */
+  set(password: string): Promise<void>;
+  /**
+   * Asks for the check, then gives the password. Null when the user cancels. Throws when the copy
+   * is gone or cannot be read (deleted, or voided by a new fingerprint or face): the vault then
+   * turns quick unlock off.
+   */
+  get(): Promise<string | null>;
+  delete(): Promise<void>;
+}
+
 /** The RAILGUN engine host, `@ender/engine`: in a WebView on mobile, in the same document in the extension. */
 export interface Engine {
   send<T = unknown>(command: EngineCommand): Promise<T>;

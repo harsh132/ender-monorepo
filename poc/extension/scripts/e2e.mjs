@@ -5,7 +5,9 @@
 // and reopen the UI page, read what IndexedDB holds, then scan the profile on disk for plaintext
 // (the phrase and the password too).
 // Run B, same profile: the vault starts locked; a wrong password and a wrong database key must
-// fail; the right password must show the cached balances before the engine scans.
+// fail; the right password must show the cached balances before the engine scans. Then quick
+// unlock: a virtual passkey with PRF turns it on (not with a wrong password), and opens the vault
+// after a lock. The disk is scanned again, with the password sealed in local storage.
 import { readFileSync, readdirSync, rmSync, statSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -229,8 +231,8 @@ mkdirSync(profile, { recursive: true });
   await browser.close();
 }
 
-// The profile on disk: is any plaintext there?
-{
+/** The profile on disk: is any plaintext there? After run A, and again after run B's quick unlock. */
+const scanDisk = (label) => {
   const files = [];
   const walk = (dir) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -251,9 +253,13 @@ mkdirSync(profile, { recursive: true });
   };
   const found = Object.fromEntries(Object.keys(needles).map((k) => [k, []]));
   const opfsFiles = [];
+  // Chrome's code cache holds the extension's own compiled scripts, and they hold the SQL text: a
+  // table name there is code, not data. Every other needle is checked in every file.
+  const codeOnly = new Set(['tableName', 'engineTable']);
   for (const f of files) {
     const buf = readFileSync(f);
-    for (const [k, n] of Object.entries(needles)) if (buf.includes(n)) found[k].push(f.slice(profile.length));
+    const code = /[\\/]Code Cache[\\/]/.test(f);
+    for (const [k, n] of Object.entries(needles)) if (!(code && codeOnly.has(k)) && buf.includes(n)) found[k].push(f.slice(profile.length));
     // AccessHandlePoolVFS keeps the SQLite path in a 4096-byte header; the data follows it.
     const header = buf.subarray(0, 512);
     const path = header.subarray(0, Math.max(0, header.indexOf(0))).toString();
@@ -267,20 +273,20 @@ mkdirSync(profile, { recursive: true });
       });
     }
   }
-  result.disk = { files: files.length, opfsFiles, plaintextFound: found };
   // The database (and a journal, if one is left) must hold data, and none of it in the clear.
-  check(opfsFiles.some((w) => w.path === '/wallet.db' && w.dataBytes > 0), 'no wallet database with data in the OPFS pool');
-  check(opfsFiles.some((w) => w.path === '/railgun.db' && w.dataBytes > 0), 'no engine store with data in the OPFS pool');
-  for (const w of opfsFiles) check(w.plaintext.length === 0, `${w.path} holds plaintext: ${w.plaintext.join(', ')}`);
-  check(found.phrase.length === 0, `the phrase is on disk: ${found.phrase.join(', ')}`);
-  check(found.password.length === 0, `the password is on disk: ${found.password.join(', ')}`);
-  check(found.tableName.length === 0 && found.engineTable.length === 0, `a table name is on disk: ${[...found.tableName, ...found.engineTable].join(', ')}`);
-  check(found.address.length === 0, `the 0zk address is on disk: ${found.address.join(', ')}`);
+  check(opfsFiles.some((w) => w.path === '/wallet.db' && w.dataBytes > 0), `${label}: no wallet database with data in the OPFS pool`);
+  check(opfsFiles.some((w) => w.path === '/railgun.db' && w.dataBytes > 0), `${label}: no engine store with data in the OPFS pool`);
+  for (const w of opfsFiles) check(w.plaintext.length === 0, `${label}: ${w.path} holds plaintext: ${w.plaintext.join(', ')}`);
+  check(found.phrase.length === 0, `${label}: the phrase is on disk: ${found.phrase.join(', ')}`);
+  check(found.password.length === 0, `${label}: the password is on disk: ${found.password.join(', ')}`);
+  check(found.tableName.length === 0 && found.engineTable.length === 0, `${label}: a table name is on disk: ${[...found.tableName, ...found.engineTable].join(', ')}`);
+  check(found.address.length === 0, `${label}: the 0zk address is on disk: ${found.address.join(', ')}`);
   // Not asserted: deleteDatabase removes the planted store (asserted above), but Chrome keeps
   // the deleted bytes in its IndexedDB LevelDB files until it compacts them, and a page cannot
   // force that. Reported so that docs/research/sdk-poc.md can say how long they stay.
-  result.disk.plantedBytesStillOnDisk = found.planted;
-}
+  return { files: files.length, opfsFiles, plaintextFound: found, plantedBytesStillOnDisk: found.planted };
+};
+result.disk = scanDisk('after run A');
 
 // --- Run B ---------------------------------------------------------------------------------
 {
@@ -363,8 +369,66 @@ mkdirSync(profile, { recursive: true });
   check(!!pageCache, 'the page never rendered the cached balances');
   check(!!pageCache && !!pageEngine && pageCache.at < pageEngine.at, 'the page did not render the cache before the engine balances');
   check(!!pageCache && pageCache.at < engineReported, 'the page rendered the cache only after the engine had reported');
+
+  // Quick unlock with a passkey. A virtual authenticator with PRF stands in for Windows Hello, a
+  // phone or a security key, and passes the user check by itself.
+  const cdp = await page.createCDPSession();
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      ctap2Version: 'ctap2_1',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      hasPrf: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  const waitLog = async (from, re, timeout = 60_000) => {
+    for (let waited = 0; ; waited += 100) {
+      const hit = coreLog.slice(from).find((l) => re.test(l.text));
+      if (hit) return hit.text;
+      if (waited > timeout) throw new Error(`no core log line matches ${re}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  const waitVault = (re) =>
+    page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#vault')?.textContent ?? ''), { timeout: 60_000, polling: 100 }, re);
+  const sealedNow = () => core.evaluate(() => localStorage.getItem('wallet.passkey.v1'));
+
+  // A wrong password: the vault keeps nothing.
+  let from = coreLog.length;
+  await fill(page, '#quick-password', 'Wrong e2e Pass 99');
+  await page.click('#quick-on');
+  const refused = await waitLog(from, /quick unlock on/);
+  check(/failed: Incorrect password/.test(refused), `quick unlock was turned on with a wrong password: ${refused}`);
+  check((await sealedNow()) === null, 'a wrong password was sealed');
+
+  from = coreLog.length;
+  await fill(page, '#quick-password', PASSWORD);
+  await page.click('#quick-on');
+  const on = await waitLog(from, /quick unlock on/);
+  check(on === '[poc] quick unlock on', `quick unlock did not turn on: ${on}`);
+  await waitVault('quick unlock on');
+  const sealed = await sealedNow();
+  check(!!sealed && !sealed.includes(PASSWORD), 'the sealed password is missing, or it is in the clear');
+
+  await page.click('#lock');
+  await waitVault('Vault: locked');
+  from = coreLog.length;
+  const clicked = Date.now();
+  await page.click('#quick-unlock');
+  const opened = await waitLog(from, /vault quick-unlock/);
+  await waitVault('Vault: unlocked');
+  result.quickUnlock = { msFromClick: Date.now() - clicked, core: opened };
+  check(/vault quick-unlock \d+ms/.test(opened), `the passkey did not unlock the vault: ${opened}`);
+  check((await text(page, '#passkey-error')) === null, `the passkey prompt failed: ${await text(page, '#passkey-error')}`);
   await browser.close();
 }
+// Quick unlock is on now: the password is sealed in the offscreen document's local storage.
+result.diskAfterQuickUnlock = scanDisk('after run B');
 
 console.log(JSON.stringify(result, null, 2));
 if (failures.length) {

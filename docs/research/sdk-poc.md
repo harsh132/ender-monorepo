@@ -104,3 +104,20 @@ Two findings:
 
 - **Timers in the offscreen document.** ethers' async scrypt pauses on a timer to report progress. Chrome slows timers in hidden documents, and an unlock took about 30 s. The extension now registers ethers' sync scrypt for the async one.
 - **A temporary file in plaintext.** One run found a pool file that held a table name, unencrypted, with no SQLite header. SQLite3 Multiple Ciphers encrypts the database and its journal, not temporary files, and it cannot encrypt a savepoint journal ([its VFS notes](https://utelle.github.io/SQLite3MultipleCiphers/docs/architecture/arch_vfs)). The engine store's batch savepoints copied page 1, which holds the schema, into one, and the browser closed before the file was cleared. Every database now has `PRAGMA temp_store = MEMORY`, which keeps statement and savepoint journals in memory ([SQLite check-in](https://www.sqlite.org/src/info/38f8c5a14cd221af)). The finding came after many passing runs: it needs the browser to close during a write. Two runs after the fix passed.
+
+## Quick unlock (2026-11-11)
+
+Quick unlock on both hosts: the vault password behind biometrics on the phone, and behind a passkey's PRF output in the extension. `bun test` in `packages/sdk` covers the vault's side: the password check before a copy is kept, cancel, a voided or out-of-date copy, a password change, a destroy, and a lock during the check.
+
+| Check | Phone (release build, power-button fingerprint sensor) | Extension (headless Chromium, virtual authenticator with PRF) |
+|---|---|---|
+| Turn on with a wrong password | Not tested on the phone | `Incorrect password.`; nothing is sealed |
+| Turn on | The fingerprint prompt shows after the password check; on after the touch | On; the sealed record holds no password text |
+| Unlock after a lock | Not measured yet: it needs a person to touch the sensor | 399 to 519 ms in the core; 515 to 617 ms from the click |
+| Cancel at the prompt | `cancelled`: the vault stays `locked`, quick unlock stays on, no error | Not tested: the virtual authenticator always passes |
+| Password on disk | Not readable (the app is not debuggable) | Not anywhere in the profile, with quick unlock on |
+
+Findings:
+
+- **WebAuthn works in an extension page.** The RP ID is the extension's ID. Chromium 148 reports `extension:prf` in `getClientCapabilities()`, and the virtual authenticator gives the PRF output already at create, and the same 32 bytes at each sign-in.
+- **Chrome's code cache holds the extension's scripts.** After a second run, `Default/Code Cache` held the table names, because the scripts contain the SQL text. The disk scan now skips the table-name check in the code cache only.

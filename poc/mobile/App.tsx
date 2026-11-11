@@ -5,6 +5,7 @@ import { SEPOLIA, createBalances, createVault } from '@ender/sdk';
 import { useBalances, useStore } from '@ender/react';
 
 import { EngineHost, channel } from './src/engine';
+import { canQuickUnlock, gate } from './src/gate';
 import { secrets } from './src/secrets';
 import { openSql } from './src/sql';
 
@@ -20,15 +21,16 @@ const balances = createBalances({
   log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
 
-// The vault holds the phrase; the password opens it. The balances open with its phrase.
-const vault = createVault({ secrets });
+// The vault holds the phrase; the password opens it, or the fingerprint (quick unlock). The
+// balances open with its phrase.
+const vault = createVault({ secrets, gate });
 vault.load().catch(() => {});
 
 /** Times a vault action for logcat: native scrypt at N = 2^17 should take about a second. */
-const timed = async (label: string, action: () => Promise<void>): Promise<void> => {
+const timed = async (label: string, action: () => Promise<boolean | void>): Promise<void> => {
   const t = Date.now();
   try {
-    await action();
+    if ((await action()) === false) return console.log('[poc]', `vault ${label} cancelled`);
     console.log('[poc]', `vault ${label} ${Date.now() - t}ms`);
     void balances.open(vault.phrase());
   } catch {
@@ -52,6 +54,7 @@ export default function App() {
   const v = useStore(vault);
   const [phrase, setPhrase] = useState('');
   const [password, setPassword] = useState('');
+  const [quickPassword, setQuickPassword] = useState('');
   const busy = s.phase === 'opening' || s.phase === 'syncing';
 
   return (
@@ -67,9 +70,56 @@ export default function App() {
 
         <Text style={styles.line} testID="vault">
           Vault: {v.status}
+          {v.quickUnlock ? ' · quick unlock on' : ''}
           {v.busy ? ` · ${v.busy}` : ''}
         </Text>
         {v.error && <Text style={styles.error}>{v.error}</Text>}
+
+        {v.status === 'locked' && v.quickUnlock && !v.busy && (
+          <Pressable testID="quick-unlock" style={styles.button} onPress={() => timed('quick-unlock', () => vault.quickUnlock())}>
+            <Text style={styles.buttonText}>Unlock with fingerprint</Text>
+          </Pressable>
+        )}
+        {v.status === 'unlocked' && !v.busy && (
+          <>
+            {/* Locks the vault only. Closing the services at a lock comes with the accounts work. */}
+            <Pressable testID="lock" style={styles.button} onPress={() => vault.lock()}>
+              <Text style={styles.buttonText}>Lock</Text>
+            </Pressable>
+            {canQuickUnlock && v.quickUnlock && (
+              <Pressable testID="quick-off" style={styles.button} onPress={() => vault.disableQuickUnlock().catch(() => {})}>
+                <Text style={styles.buttonText}>Turn off fingerprint unlock</Text>
+              </Pressable>
+            )}
+            {canQuickUnlock && !v.quickUnlock && (
+              <>
+                <TextInput
+                  testID="quick-password"
+                  style={styles.input}
+                  value={quickPassword}
+                  onChangeText={setQuickPassword}
+                  placeholder="Password"
+                  placeholderTextColor="#5b6b66"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry
+                />
+                <Pressable
+                  testID="quick-on"
+                  style={styles.button}
+                  onPress={() =>
+                    vault.enableQuickUnlock(quickPassword).then(
+                      () => console.log('[poc]', 'quick unlock on'),
+                      () => console.log('[poc]', `quick unlock on failed: ${vault.getState().error}`),
+                    )
+                  }
+                >
+                  <Text style={styles.buttonText}>Turn on fingerprint unlock</Text>
+                </Pressable>
+              </>
+            )}
+          </>
+        )}
 
         {v.status === 'none' && (
           <TextInput
