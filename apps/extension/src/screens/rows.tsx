@@ -23,10 +23,11 @@ export const TokenRow = ({ token, share, onClick }: { token: Token; share: numbe
 export const describe = (a: Activity): { title: string; what: string; value: string; incoming: boolean } => {
   const mark = a.private ? 'Private · ' : '';
   switch (a.kind) {
+    // The mock does not keep the receiver that the user typed: after a reload, a payment has none.
     case 'send':
-      return { title: short(a.counterparty ?? ''), what: `${mark}Sent`, value: `−${usd(a.usd)}`, incoming: false };
+      return { title: a.counterparty ? short(a.counterparty) : `${a.token} payment`, what: `${mark}Sent`, value: `−${usd(a.usd)}`, incoming: false };
     case 'receive':
-      return { title: short(a.counterparty ?? ''), what: `${mark}Received`, value: `+${usd(a.usd)}`, incoming: true };
+      return { title: a.counterparty ? short(a.counterparty) : `${a.token} payment`, what: `${mark}Received`, value: `+${usd(a.usd)}`, incoming: true };
     case 'swap':
       return { title: `${a.token} to ${a.toToken}`, what: a.private ? 'Private swap' : 'Swap', value: `${amount(a.amount)} ${a.token}`, incoming: false };
     case 'shield':
@@ -38,7 +39,7 @@ export const describe = (a: Activity): { title: string; what: string; value: str
 
 export const ActivityRow = ({ activity, onClick }: { activity: Activity; onClick?: () => void }) => {
   const d = describe(activity);
-  const icon = activity.kind === 'swap' ? 'swap' : 'shield';
+  const icon = activity.kind === 'swap' ? 'swap' : activity.kind === 'send' ? 'send' : activity.kind === 'receive' ? 'receive' : 'shield';
   return (
     <Row
       leading={activity.counterparty ? <Sigil seed={activity.counterparty} /> : <Disc icon={icon} />}

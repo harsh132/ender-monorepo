@@ -91,6 +91,37 @@ test('a payment leaves the paying balance and makes one activity', async () => {
   expect(wallet.transfers.getState().phase).toBe('idle');
 });
 
+test('a typed receiver stays in the page that sent to it, and does not reach the storage', async () => {
+  const { wallet, settled } = await openWallet();
+  for (const to of ['alice.eth', PRIVATE_RECEIVER]) {
+    wallet.transfers.send({ from: 'public', to, token: 'DAI', amount: 1 });
+    expect(await settled()).toMatchObject({ phase: 'done', activity: { counterparty: to } });
+    wallet.transfers.clear();
+  }
+  expect(wallet.activity.getState().slice(0, 2).map((a) => a.counterparty)).toEqual([PRIVATE_RECEIVER, 'alice.eth']);
+  const disk = stored.get(KEY)!;
+  expect(disk).not.toContain('alice.eth');
+  expect(disk).not.toContain(PRIVATE_RECEIVER);
+  // Another page writes the wallet: this page still knows its receivers.
+  stored.set(KEY, JSON.stringify({ ...JSON.parse(disk), quickUnlock: true }));
+  hear();
+  expect(wallet.vault.getState().quickUnlock).toBe(true);
+  expect(wallet.activity.getState()[1]!.counterparty).toBe('alice.eth');
+  // The page opens again: the payments are there, without their receivers. The samples keep theirs.
+  const again = createMockWallet(0).activity.getState();
+  expect(again.length).toBe(7);
+  expect(again.slice(0, 2)).toMatchObject([{ kind: 'send', amount: 1 }, { kind: 'send', amount: 1 }]);
+  expect(again.slice(0, 2).map((a) => a.counterparty)).toEqual([undefined, undefined]);
+  expect(again[2]!.counterparty).toBeDefined();
+});
+
+test('a payment of almost all leaves nothing, not dust', async () => {
+  const { wallet, settled, held } = await openWallet();
+  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'ETH', amount: held('ETH').private - 5e-10 });
+  expect((await settled()).phase).toBe('done');
+  expect(held('ETH').private).toBe(0);
+});
+
 test('a refused payment and a payment of too much change nothing', async () => {
   const { wallet, settled, held } = await openWallet();
   const before = JSON.stringify(wallet.portfolio.getState());

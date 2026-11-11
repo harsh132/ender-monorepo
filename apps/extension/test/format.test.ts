@@ -1,7 +1,7 @@
 // `bun test` in apps/extension: how the screens write amounts, addresses and times.
 import { expect, test } from 'bun:test';
 
-import { addressKind, amount, parseAmount, short, usd, when } from '../src/format';
+import { addressKind, amount, parseAmount, plainAmount, short, usd, when } from '../src/format';
 import { chainShowsMove, chainShowsSend, chainShowsSwap } from '../src/privacy';
 
 test('money and token amounts', () => {
@@ -35,6 +35,19 @@ test('a typed amount', () => {
   expect(parseAmount('.5')).toBe(0.5);
   expect(parseAmount('3.')).toBe(3);
   for (const bad of ['', '0', '0.0', '-1', '1e5', '1.2.3', 'abc', '.', 'Infinity']) expect(parseAmount(bad)).toBeNull();
+});
+
+test('"use all" of a balance is text that the amount field reads, and not more than the balance', () => {
+  expect(plainAmount(1540)).toBe('1540');
+  expect(plainAmount(0.215)).toBe('0.215');
+  expect(plainAmount(1.0000000161269895e-8)).toBe('0.00000001');
+  expect(plainAmount(0.1 + 0.2)).toBe('0.3');
+  for (const held of [1.842, 0.12, 177.27, 1.0000000161269895e-8, 123456.789012345, 5e-10, 0.30000000000000004]) {
+    const typed = parseAmount(plainAmount(held));
+    expect(typed).not.toBeNull();
+    expect(typed!).toBeLessThanOrEqual(held);
+    expect(held - typed!).toBeLessThan(1e-11);
+  }
 });
 
 test('the form of a receiver', () => {

@@ -2,9 +2,11 @@
  * The mock wallet: sample data behind the shapes of `index.ts`, so that every screen can be tried
  * before the SDK is connected.
  *
- * It makes no keys and sends nothing. It keeps no phrase and no password: every password opens it,
- * except the word `wrong`, which shows the error path. Its data is one JSON value in this
- * extension's local storage, so every page of the extension sees the same wallet.
+ * It makes no keys and sends nothing. It keeps no secret and no address that the user types: no
+ * phrase, no password (every password opens it, except the word `wrong`, which shows the error
+ * path), and no receiver of a payment. It does keep what each transaction did to the sample
+ * balances. Its data is one JSON value in this extension's local storage, so every page of the
+ * extension sees the same wallet.
  */
 import type { Account, NetworkInfo, VaultState } from '@ender/sdk';
 
@@ -124,16 +126,24 @@ export const createMockWallet = (pace = 1): Wallet => {
     portfolio.set({ tokens: saved.tokens });
     activity.set(saved.activity);
   };
+  // The payments that this page made. Their receivers were typed: they stay in this page's memory,
+  // and the stored copy has the payment without its receiver.
+  const typed = new Set<string>();
   const save = (patch: Partial<Saved>): void => {
     saved = { ...saved, ...patch };
-    localStorage.setItem(KEY, JSON.stringify(saved));
+    localStorage.setItem(KEY, JSON.stringify({ ...saved, activity: saved.activity.map((a) => (typed.has(a.id) ? { ...a, counterparty: undefined } : a)) }));
+    publish();
+  };
+  /** The storage's wallet, with the receivers that this page still knows. */
+  const reread = (): void => {
+    const receivers = new Map(saved.activity.filter((a) => typed.has(a.id)).map((a) => [a.id, a.counterparty]));
+    const stored = read();
+    saved = { ...stored, activity: stored.activity.map((a) => (receivers.has(a.id) ? { ...a, counterparty: receivers.get(a.id) } : a)) };
     publish();
   };
   // Another page of the extension changed the wallet.
   addEventListener('storage', (e) => {
-    if (e.key !== KEY) return;
-    saved = read();
-    publish();
+    if (e.key === KEY) reread();
   });
 
   /** One vault operation at a time, with the time and the progress of a real one. */
@@ -150,8 +160,7 @@ export const createMockWallet = (pace = 1): Wallet => {
       // there now. The read, the check and the write are one synchronous step.
       // ponytail: this holds for pages in one process, which an extension's pages are. The real
       // vault has no such race: it lives in one offscreen document.
-      saved = read();
-      publish();
+      reread();
       const result = body();
       setVault({ busy: null, progress: null });
       return result;
@@ -177,9 +186,9 @@ export const createMockWallet = (pace = 1): Wallet => {
   const moved = (changes: { symbol: string; side: Side; by: number }[]): Token[] =>
     changes.reduce((tokens, { symbol, side, by }) => {
       const next = tokenOf(symbol)[side] + by;
-      // A float can be a hair under zero after a "Max".
+      // Floats: a balance can end a hair under zero, or with dust that no field can show or take.
       if (next < -1e-9) throw new Error(`Not enough ${symbol} in the ${side} balance.`);
-      return tokens.map((t) => (t.symbol === symbol ? { ...t, [side]: Math.max(0, next) } : t));
+      return tokens.map((t) => (t.symbol === symbol ? { ...t, [side]: next < 1e-9 ? 0 : next } : t));
     }, saved.tokens);
   const quote = ({ from, to, amount }: SwapDraft): Quote => {
     const rate = (tokenOf(from).price / tokenOf(to).price) * (1 - POOL_FEE);
@@ -204,11 +213,11 @@ export const createMockWallet = (pace = 1): Wallet => {
     await sleep(1100);
     try {
       // As in `run`: on what the storage holds now.
-      saved = read();
-      publish();
+      reread();
       if (saved.status !== 'unlocked') throw new Error('The wallet is locked.');
       const result = apply();
-      const done: Activity = { ...result.activity, id: `a${Date.now()}`, at: Date.now(), hash: randomHash() };
+      const done: Activity = { ...result.activity, id: `a${Date.now()}-${randomHash().slice(2, 8)}`, at: Date.now(), hash: randomHash() };
+      if (done.counterparty) typed.add(done.id);
       save({ tokens: result.tokens, activity: [done, ...saved.activity] });
       transfers.set({ phase: 'done', progress: null, error: null, activity: done });
     } catch (e) {

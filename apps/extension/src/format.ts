@@ -31,6 +31,12 @@ export const parseAmount = (text: string): number | null => {
   return value > 0 && Number.isFinite(value) ? value : null;
 };
 
+/**
+ * A number as text that `parseAmount` reads back: no exponent, at most 12 decimals, and never above
+ * the number, so that "use all" of a balance is not more than the balance.
+ */
+export const plainAmount = (value: number): string => (Math.floor(value * 1e12) / 1e12).toFixed(12).replace(/\.?0+$/, '');
+
 export type AddressKind = 'private' | 'public' | 'name';
 
 /**

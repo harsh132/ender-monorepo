@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '@ender/react';
 
-import { amount, parseAmount, usd } from '../format';
+import { amount, parseAmount, plainAmount, usd } from '../format';
 import { chainShowsSwap } from '../privacy';
 import { Button, Card, Fact, IconButton, KeyValue, Segmented } from '../ui';
 import { useWallet } from '../wallet';
@@ -51,7 +51,7 @@ export const Swap = ({ from: first }: { from?: string }) => {
   const flip = (): void => {
     setFromSymbol(toSymbol);
     setToSymbol(fromSymbol);
-    setText(quote ? String(Number(quote.toAmount.toFixed(6))) : '');
+    setText(quote ? plainAmount(quote.toAmount) : '');
   };
 
   const held = from[side];
@@ -105,7 +105,7 @@ export const Swap = ({ from: first }: { from?: string }) => {
             <span>
               {amount(held)} {from.symbol}{' '}
               {held > 0 && (
-                <button type="button" className="link" onClick={() => setText(String(held))}>
+                <button type="button" className="link" onClick={() => setText(plainAmount(held))}>
                   Use all
                 </button>
               )}

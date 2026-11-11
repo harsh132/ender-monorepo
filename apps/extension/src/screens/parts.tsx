@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useStore } from '@ender/react';
 
-import { amount, parseAmount, usd } from '../format';
+import { amount, parseAmount, plainAmount, usd } from '../format';
 import { useNav } from '../nav';
 import { Button, Card, Eye, Field, Icon, IconButton, Meter, Notice, Row, Sheet, TokenMark } from '../ui';
 import { useWallet } from '../wallet';
@@ -88,7 +88,7 @@ export const AmountField = ({ tokens, token, side, text, onText, onToken }: { to
           {value !== null ? `${usd(value * token.price)} · ` : ''}
           {amount(held)} {token.symbol} in the {side} balance{' '}
           {held > 0 && (
-            <button type="button" className="link" onClick={() => onText(String(held))}>
+            <button type="button" className="link" onClick={() => onText(plainAmount(held))}>
               Use all
             </button>
           )}
@@ -110,10 +110,18 @@ export const TransferProgress = ({ name, doneTitle, summary, onAgain }: { name: 
     wallet.transfers.clear();
     then ? then() : nav.home();
   };
+  const proving = transfer.phase === 'proving';
+  // The same element in every phase: a screen reader says each change, the result too.
+  const status = (
+    <p className="sr" role="status">
+      {transfer.phase === 'failed' ? `It did not go through. ${transfer.error ?? ''}` : transfer.phase === 'done' ? doneTitle : proving ? 'Making the proof' : 'Sending'}
+    </p>
+  );
 
   if (transfer.phase === 'failed') {
     return (
       <>
+        {status}
         <main className="result" data-screen={`${name}-failed`}>
           <Eye size={64} still />
           <h1>It did not go through</h1>
@@ -138,6 +146,7 @@ export const TransferProgress = ({ name, doneTitle, summary, onAgain }: { name: 
     const done = transfer.activity;
     return (
       <>
+        {status}
         <main className="result" data-screen={`${name}-done`}>
           <span className="badge-ok">
             <Icon name="check" size={28} />
@@ -159,10 +168,11 @@ export const TransferProgress = ({ name, doneTitle, summary, onAgain }: { name: 
     );
   }
 
-  const proving = transfer.phase === 'proving';
   return (
-    <main className="result" data-screen={`${name}-running`} aria-live="polite">
-      <Eye size={64} />
+    <>
+      {status}
+      <main className="result" data-screen={`${name}-running`}>
+        <Eye size={64} />
       <h1>{proving ? 'Making the proof' : 'Sending'}</h1>
       <p className="lead">{proving ? 'The proof hides the details of this transaction. This computer makes it, so it takes some seconds.' : 'On its way to the network.'}</p>
       {proving ? (
@@ -172,6 +182,7 @@ export const TransferProgress = ({ name, doneTitle, summary, onAgain }: { name: 
           <i />
         </div>
       )}
-    </main>
+      </main>
+    </>
   );
 };
