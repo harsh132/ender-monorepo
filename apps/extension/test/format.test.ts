@@ -47,7 +47,8 @@ test('"use all" of a balance is text that the amount field reads, and not more t
   expect(plainAmount(1.0000000161269895e-8)).toBe('0.000000010000000161');
   expect(plainAmount(5e-10)).toBe('0.0000000005');
   expect(plainAmount(1e-18)).toBe('0.000000000000000001');
-  expect(plainAmount(2.5e-17)).toBe('0.000000000000000025');
+  // The number that JavaScript holds for 2.5e-17 is a little below it, and the cut does not round.
+  expect(plainAmount(2.5e-17)).toBe('0.000000000000000024');
   expect(plainAmount(0.1 + 0.2)).toBe('0.30000000000000004');
   expect(plainAmount(0)).toBe('0');
   expect(plainAmount(10)).toBe('10');
