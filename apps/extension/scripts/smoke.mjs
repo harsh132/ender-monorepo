@@ -242,7 +242,16 @@ try {
   await page.waitForSelector(`${sheet} [role="alert"]`);
   await page.locator(`${sheet} input[type="password"]`).fill(password);
   await click('Turn on the passkey', 'button', sheet);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  // The answer comes after its sheet was closed and another one was opened: that one stays.
+  await click('Delete the wallet from this browser');
+  await click('I have my recovery phrase', 'label', sheet);
   await page.waitForSelector('button[role="switch"][aria-checked="true"]');
+  await new Promise((done) => setTimeout(done, 300));
+  if (!(await page.$(`${sheet} input[type="checkbox"]:checked`))) errors.push('a late answer of the passkey closed the sheet that was opened after it');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
   // A sheet that closes while the phrase is looked up shows no phrase when it opens again.
   await click('Show the recovery phrase');
   await page.type(`${sheet} input[type="password"]`, password);

@@ -109,6 +109,14 @@ export const Security = () => {
     setSheet(null);
     setKept(false);
   };
+  /**
+   * An operation ended. The user can have closed its sheet and opened another one in that time:
+   * only the operation's own sheet closes.
+   */
+  const finish = (which: NonNullable<typeof sheet>, said: string): void => {
+    setSheet((current) => (current === which ? null : current));
+    setNote(said);
+  };
   const open = (which: NonNullable<typeof sheet>): void => {
     setNote(null);
     setError(null);
@@ -148,9 +156,7 @@ export const Security = () => {
           action={(password) =>
             wallet.vault.enableQuickUnlock(password).then((on) => {
               // False: the user closed the passkey prompt. The sheet stays.
-              if (!on) return;
-              close();
-              setNote('The passkey is on.');
+              if (on) finish('passkey', 'The passkey is on.');
             })
           }
         />
@@ -158,10 +164,7 @@ export const Security = () => {
 
       <Sheet title="Change the password" open={sheet === 'password'} onClose={close}>
         <ChangePassword
-          onDone={() => {
-            close();
-            setNote('The password is changed. The passkey is off: turn it on again with the new password.');
-          }}
+          onDone={() => finish('password', 'The password is changed. The passkey is off: turn it on again with the new password.')}
         />
       </Sheet>
 
