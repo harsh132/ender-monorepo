@@ -16,7 +16,24 @@ bun install
 | `bun run check:sdk` | Fails if `packages/sdk` imports React, React Native, Expo or `chrome` |
 | `bun test` in `packages/sdk` | The service, session, address book, network list, channel and database tests, with `bun:sqlite` as the SQL port and a scripted engine |
 | `bun test` in `packages/engine` | The engine store tests, through RAILGUN's own `Database` class, with `bun:sqlite` as the SQL port |
-| `bun test` in `packages/design` | The eye's grids and blink, and the text contrast of each theme |
+| `bun test` in `packages/design` | The eye's grids and blink, the sigils, and the text contrast of each theme |
+| `bun test` in `apps/extension` | How the screens write amounts, addresses and times |
+
+## Extension (`apps/extension`)
+
+The real extension's UI, on a mock wallet for now: it shows sample data, makes no keys and sends nothing.
+
+1. In `apps/extension`, run `bun run build`.
+2. Load `apps/extension/dist` as an unpacked extension (`chrome://extensions`, with Developer mode on). Click the toolbar icon to open the side panel.
+
+The mock wallet (`src/wallet/mock.ts`):
+
+- It keeps no recovery phrase and no password. Every password opens it, except the word `wrong`, which shows the error.
+- Its data is in the extension's local storage. To start again, remove the extension and load it again.
+
+`gallery.html` (open `chrome-extension://<id>/gallery.html`) shows every component in both themes.
+
+`bun run smoke` walks the screens in headless Chromium, fails on a page error or a missing screen, and saves a picture of each screen in both themes to `.cache/shots`. It needs `CHROME`: a Chromium or Chrome for Testing binary, because branded Chrome does not load an unpacked extension from the command line. Run `bun run build` first.
 
 ## Mobile proof of concept (`poc/mobile`)
 

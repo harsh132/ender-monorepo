@@ -1,0 +1,148 @@
+/** The component gallery: every component in both themes. A page for the developer, at `gallery.html`. */
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { icons, text, themes } from '@ender/design';
+import type { IconName, ThemeName } from '@ender/design';
+
+import { Amount, Button, Card, Checkbox, Chip, Disc, Eye, Field, Icon, IconButton, KeyValue, Meter, Notice, Row, SectionHeader, Segmented, Sigil, TokenMark } from './ui';
+
+const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
+
+const Section = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section>
+    <h2>{title}</h2>
+    {children}
+  </section>
+);
+
+const Components = ({ theme }: { theme: ThemeName }) => {
+  const [balance, setBalance] = useState<'all' | 'private' | 'public'>('all');
+  const [checked, setChecked] = useState(true);
+  const [name, setName] = useState('');
+  return (
+    <div className="gallery-theme" data-theme={theme}>
+      <Section title={`Theme: ${theme}`}>
+        <div className="swatch">
+          {Object.keys(themes[theme]).map((key) => (
+            <span key={key}>
+              <i style={{ background: `var(--${kebab(key)})` }} />
+              {kebab(key)}
+            </span>
+          ))}
+        </div>
+      </Section>
+      <Section title="The eye">
+        <div className="gallery-row">
+          <Eye size={128} />
+          <Eye size={64} />
+          <Eye size={48} />
+          <Eye size={32} />
+          <Eye size={16} />
+        </div>
+      </Section>
+      <Section title="Type">
+        <div className="stack" style={{ gap: 6 }}>
+          {Object.keys(text).map((style) => (
+            <span key={style} className={`t-${style}`}>
+              {style === 'hero' || style === 'headline' ? '$9,648' : style === 'address' ? '0x4f2a…c81e' : `The ${style} style`}
+            </span>
+          ))}
+          <Amount className="balance">$9,648.79</Amount>
+        </div>
+      </Section>
+      <Section title="Icons">
+        <div className="gallery-row">
+          {(Object.keys(icons) as IconName[]).map((icon) => (
+            <span key={icon} title={icon}>
+              <Icon name={icon} size={20} />
+            </span>
+          ))}
+        </div>
+      </Section>
+      <Section title="Buttons">
+        <div className="gallery-row">
+          <Button>Primary</Button>
+          <Button variant="secondary" icon="send">
+            Secondary
+          </Button>
+          <Button variant="danger">Danger</Button>
+          <Button busy>Busy</Button>
+          <Button disabled variant="secondary">
+            Off
+          </Button>
+          <IconButton icon="settings" label="Settings" />
+        </div>
+        <div className="stack" style={{ marginTop: 8, gap: 8 }}>
+          <Button size="lg" block>
+            Large, full width
+          </Button>
+          <Button size="lg" variant="secondary" block>
+            Large, secondary
+          </Button>
+        </div>
+      </Section>
+      <Section title="Chips">
+        <div className="gallery-row">
+          <Chip>Neutral</Chip>
+          <Chip tone="warning" dot>
+            Sepolia
+          </Chip>
+          <Chip tone="accent" icon="shield">
+            Private
+          </Chip>
+        </div>
+      </Section>
+      <Section title="Fields">
+        <div className="stack">
+          <Field label="Account name" placeholder="Account 1" value={name} onText={setName} hint="A name for you only." />
+          <Field label="Password" type="password" icon="lock" defaultValue="wrong" error="Incorrect password." trailing={<IconButton icon="show" label="Show the password" />} />
+          <Field label="Recovery phrase" rows={2} placeholder="word word word…" value="" />
+          <Segmented
+            label="Balance"
+            value={balance}
+            onChange={setBalance}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'private', label: 'Private' },
+              { value: 'public', label: 'Public' },
+            ]}
+          />
+          <Checkbox checked={checked} onChange={setChecked}>
+            I wrote the words down, in this order.
+          </Checkbox>
+        </div>
+      </Section>
+      <Section title="Card and lines">
+        <Card>
+          <KeyValue label="Rate">1 ETH = 3,412.50 USDC</KeyValue>
+          <KeyValue label="Seen on-chain as">A swap by RAILGUN</KeyValue>
+          <KeyValue label="Gas">Sponsored</KeyValue>
+        </Card>
+      </Section>
+      <Section title="Rows">
+        <div style={{ margin: '0 -14px' }}>
+          <SectionHeader title="Tokens" action={<button className="link">See all</button>} />
+          <Row leading={<TokenMark symbol="ETH" />} title="Ether" meta="2.057 ETH · 90% private" trailing="$7,019.51" trailingMeta="72.8%" onClick={() => {}} />
+          <Row leading={<Sigil seed="0x71c7656ec7ab88b098defb751b7401b5f6d89a3f" />} title="0x71c7…9a3f" meta="Received · 11:47" trailing={<span className="accent">+$1,200.00</span>} />
+          <Row leading={<Disc icon="swap" />} title="ETH to USDC" meta="Private swap · Yesterday" trailing="0.3 ETH" />
+        </div>
+      </Section>
+      <Section title="Meter and notices">
+        <div className="stack">
+          <Meter value={0.62} label="Progress" />
+          <Meter value={0.5} label="Strength" tone="warning" />
+          <Notice>This build uses sample data.</Notice>
+          <Notice tone="negative">The two passwords are different.</Notice>
+        </div>
+      </Section>
+    </div>
+  );
+};
+
+createRoot(document.getElementById('root')!).render(
+  <div className="gallery">
+    <Components theme="light" />
+    <Components theme="dark" />
+  </div>,
+);

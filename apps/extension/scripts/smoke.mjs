@@ -1,0 +1,125 @@
+// A check of the built extension in Chromium: it walks the screens as a user does, and fails on a
+// page error or a missing screen. It also saves a picture of each screen, in both themes.
+//   CHROME=<a Chromium or Chrome for Testing binary> bun scripts/smoke.mjs
+// Branded Chrome does not load an unpacked extension from the command line.
+import { mkdirSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+
+const app = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dist = join(app, 'dist');
+const shots = join(app, '.cache', 'shots');
+if (!process.env.CHROME) throw new Error('Set CHROME to a Chromium binary.');
+rmSync(join(app, '.cache'), { recursive: true, force: true });
+mkdirSync(shots, { recursive: true });
+
+const browser = await puppeteer.launch({
+  executablePath: process.env.CHROME,
+  headless: true,
+  userDataDir: join(app, '.cache', 'profile'),
+  args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--no-first-run'],
+});
+const errors = [];
+try {
+  const worker = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20_000 });
+  const origin = `chrome-extension://${new URL(worker.url()).host}`;
+
+  const page = await browser.newPage();
+  await page.setViewport({ width: 360, height: 720 });
+  page.on('pageerror', (e) => errors.push(`page error: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && errors.push(`console error: ${m.text()}`));
+
+  const screen = (name) => page.waitForSelector(`[data-screen="${name}"]`, { timeout: 10_000 });
+  /** A real mouse click on the control that shows `text`, inside `within`. It waits until the control is on. */
+  const click = async (text, tag = 'button', within = 'body') => {
+    const found = await page.waitForFunction(
+      (text, tag, within) => [...document.querySelectorAll(`${within} ${tag}`)].find((el) => el.textContent.trim().includes(text) && !el.disabled) ?? false,
+      { timeout: 10_000 },
+      text,
+      tag,
+      within,
+    );
+    await found.asElement().click();
+  };
+  /** A picture of the page in each theme. The blink can be in any frame: these are for people, not for a comparison. */
+  const shoot = async (name, target = page) => {
+    for (const theme of ['light', 'dark']) {
+      await target.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
+      // The colours change over 150 ms.
+      await new Promise((done) => setTimeout(done, 250));
+      await target.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+    }
+  };
+
+  // A new wallet: the phrase, the check, the password, the passkey offer.
+  await page.goto(`${origin}/sidepanel.html`);
+  await screen('welcome');
+  await shoot('welcome');
+  await click('Create a new wallet');
+  await screen('phrase');
+  const words = await page.$$eval('.words li', (items) => items.map((li) => li.textContent));
+  if (words.length !== 12) errors.push(`the phrase has ${words.length} words`);
+  await shoot('phrase');
+  await click('I wrote the words down', 'label');
+  await click('Continue');
+  await screen('confirm');
+  const asked = await page.$$eval('.choices legend', (items) => items.map((l) => Number(l.textContent.replace('Word ', ''))));
+  for (const [i, position] of asked.entries()) await click(words[position - 1], 'label', `.choices:nth-of-type(${i + 1})`);
+  await shoot('confirm');
+  await click('Continue');
+  await screen('password');
+  await page.type('input[autocomplete="new-password"]', 'a long test password');
+  await page.type('.field-wrap:nth-of-type(2) input', 'a long test password');
+  await shoot('password');
+  await click('Create the wallet');
+  await screen('quick');
+  await shoot('quick');
+  await click('Not now');
+  await screen('home');
+  const balance = await page.$eval('.balance', (el) => el.textContent);
+  if (!/^\$[\d,]+\.\d\d$/.test(balance)) errors.push(`the balance reads "${balance}"`);
+  if ((await page.$$('.row')).length < 5) errors.push('home shows fewer than five rows');
+  await shoot('home');
+
+  // Lock, a refused password, then the right one.
+  await page.locator('button[aria-label="Lock the wallet"]').click();
+  await screen('unlock');
+  await page.type('input[type="password"]', 'wrong');
+  await click('Unlock');
+  await page.waitForSelector('[role="alert"]', { timeout: 10_000 });
+  await shoot('unlock-refused');
+  await page.locator('input[type="password"]').fill('a long test password');
+  await click('Unlock');
+  await screen('home');
+
+  // The wallet is the same after the page opens again.
+  await page.reload();
+  await screen('home');
+
+  // The gallery draws every component.
+  const gallery = await browser.newPage();
+  await gallery.setViewport({ width: 820, height: 900 });
+  gallery.on('pageerror', (e) => errors.push(`gallery page error: ${e.message}`));
+  await gallery.goto(`${origin}/gallery.html`);
+  await gallery.waitForSelector('.gallery-theme');
+  for (const theme of ['light', 'dark']) {
+    await gallery.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
+    await gallery.screenshot({ path: join(shots, `gallery-${theme}.png`), fullPage: true });
+  }
+} catch (e) {
+  errors.push(e?.message ?? String(e));
+  // Where it stopped: the screen's name, and a picture.
+  for (const p of await browser.pages()) {
+    const at = await p.$eval('[data-screen]', (el) => el.getAttribute('data-screen')).catch(() => null);
+    if (at) errors.push(`stopped at the "${at}" screen: see failure.png`), await p.screenshot({ path: join(shots, 'failure.png') });
+  }
+} finally {
+  await browser.close();
+}
+
+if (errors.length) {
+  console.error(errors.join('\n'));
+  process.exit(1);
+}
+console.log(`smoke: every screen opened. Pictures: ${shots}`);
