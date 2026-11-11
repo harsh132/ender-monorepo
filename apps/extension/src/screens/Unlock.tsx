@@ -29,7 +29,7 @@ export const Unlock = () => {
     <main className="page page-hero" data-screen="unlock">
       <div className="hero">
         <div className="dots" />
-        <Eye size={128} label="Ender" />
+        <Eye fluid label="Ender" />
       </div>
       <h1 className="center">Welcome back</h1>
       {vault.address && <p className="lead center mono">{short(vault.address)}</p>}

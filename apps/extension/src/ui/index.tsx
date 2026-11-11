@@ -28,10 +28,11 @@ export const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => 
 
 /**
  * The eye. `size` must be a multiple of 16: a multiple of 32 uses the large drawing, and the other
- * sizes the small one. It blinks unless `still` is set or the system asks for less motion.
+ * sizes the small one. `fluid` in place of a size: 60% of the width that it is in, for the large eye
+ * of a page. It blinks unless `still` is set or the system asks for less motion.
  */
-export const Eye = ({ size = 64, still = false, label }: { size?: number; still?: boolean; label?: string }) => {
-  const eye = size % 32 === 0 ? EYE_32 : EYE_16;
+export const Eye = ({ size = 64, fluid = false, still = false, label }: { size?: number; fluid?: boolean; still?: boolean; label?: string }) => {
+  const eye = fluid || size % 32 === 0 ? EYE_32 : EYE_16;
   const half = eye.size / 2;
   // The lid in whole rows, so that a frame that moves no row draws nothing.
   const [lid, setLid] = useState(0);
@@ -55,7 +56,7 @@ export const Eye = ({ size = 64, still = false, label }: { size?: number; still?
   }, [still, half]);
   const runs = useMemo(() => eyeRuns(eye, lid / half), [eye, lid, half]);
   return (
-    <svg className="eye" width={size} height={size} viewBox={`0 0 ${eye.size} ${eye.size}`} shapeRendering="crispEdges" role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+    <svg className={fluid ? 'eye eye-fluid' : 'eye'} width={fluid ? undefined : size} height={fluid ? undefined : size} viewBox={`0 0 ${eye.size} ${eye.size}`} shapeRendering="crispEdges" role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       {runs.map((r) => (
         <rect key={`${r.x}-${r.y}`} x={r.x} y={r.y} width={r.width} height={1} fill={r.color} />
       ))}

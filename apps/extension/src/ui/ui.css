@@ -20,6 +20,9 @@ button { cursor: pointer; }
 /* ---------- components ---------- */
 .icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
 .eye { display: block; flex: none; }
+/* 60% of the width, at the nearest whole multiple of the 32-pixel grid, so that every pixel of the
+   drawing is a square of whole pixels. A browser without `round()` takes the plain 60%. */
+.eye-fluid { width: 60%; width: round(nearest, 60%, 32px); height: auto; aspect-ratio: 1; }
 .disc { border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line); display: inline-grid; place-items: center; color: var(--accent); flex: none; }
 .token-mark { font-weight: 600; line-height: 1; color: var(--fg); }
 .amount { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.4px; }
@@ -102,24 +105,25 @@ button { cursor: pointer; }
 .link:hover { text-decoration: underline; }
 
 /* ---------- the app's frame ---------- */
-.app { height: 100%; max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; }
+/* Every page is one group in the middle of the panel: its bar, its content and its actions
+   together. No part grows, so a tall panel has its spare height above and below the group, in
+   equal parts. `safe`: a group taller than the panel starts at the top. */
+.app { height: 100%; max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; justify-content: safe center; }
 .bar { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); flex: none; }
 .bar h1 { flex: 1; min-width: 0; font: 600 15px/20px var(--font-ui); }
 /* As tall as its content, and no taller than the panel leaves: what comes after it (a screen's
-   actions, home's status line) follows the content, and stays in view when the content scrolls. */
+   actions, home's status line) stays in view when the content scrolls. */
 .scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .foot { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px; border-top: 1px solid var(--line); font: 400 11.5px/16px var(--font-ui); color: var(--fg-2); flex: none; }
 .foot .dot { color: var(--warning); }
 
-/* A page of a flow: its content, then its actions directly below. The spare height of a tall
-   panel is all below them. When the content is longer than the panel, the actions stay in view. */
-.page { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 6px 18px 0; }
-.page-actions { position: sticky; bottom: 0; margin-top: 16px; padding: 12px 0 18px; display: grid; gap: 8px; background: var(--bg); }
-/* A page with one short message (welcome, the lock screen): the whole group in the middle of the
-   panel. Auto margins, not `justify-content`: they give way when the group is taller than the panel. */
-.page-hero > :first-child { margin-top: auto; }
-.page-hero > :last-child { margin-bottom: auto; }
-.page-hero .hero { padding-top: 30px; }
+/* A page of a flow: its content, then some room, then its actions. When the content is longer
+   than the panel, the actions stay in view. */
+.page { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 12px 18px 0; }
+.page-actions { position: sticky; bottom: 0; margin-top: 32px; padding: 12px 0 20px; display: grid; gap: 10px; background: var(--bg); }
+/* A page with one short message and the eye: welcome, the lock screen. */
+.page-hero .hero { padding: 16px 0 32px; }
+.page-hero .page-actions { margin-top: 44px; }
 .form { display: flex; flex-direction: column; gap: 12px; }
 .page h1 { font: 500 26px/32px var(--font-display); letter-spacing: -0.3px; }
 .page .lead { margin-top: 8px; font: 400 13.5px/20px var(--font-ui); color: var(--fg-2); }
@@ -188,10 +192,8 @@ button { cursor: pointer; }
 .flip .icon-btn:hover { background: var(--surface-2); }
 
 /* A transaction's progress and its result. */
-/* One short message, as `.page-hero`: the result and its actions are one group in the middle. */
-.result { flex: 0 1 auto; min-height: 0; margin-top: auto; overflow-y: auto; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 24px 22px 18px; }
-.result:last-child { margin-bottom: auto; }
-.result + .actions { margin-bottom: auto; border-top: 0; padding-top: 4px; }
+.result { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 24px 22px 20px; }
+.result + .actions { border-top: 0; padding-top: 12px; }
 .result h1 { margin-top: 18px; font: 500 24px/30px var(--font-display); }
 .result .lead { margin-top: 8px; font: 400 13.5px/20px var(--font-ui); color: var(--fg-2); max-width: 300px; }
 .result .meter { width: 200px; margin-top: 22px; }
