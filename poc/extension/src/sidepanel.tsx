@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { formatEther, formatUnits } from 'ethers';
 import type { Store } from '@ender/sdk';
 import { useStore } from '@ender/react';
 
@@ -117,8 +118,21 @@ const App = () => {
   const [password, setPassword] = useState('');
   const [quickPassword, setQuickPassword] = useState('');
   const [label, setLabel] = useState('');
+  const [to, setTo] = useState('');
+  const [amount, setAmount] = useState('');
+  const [token, setToken] = useState('');
+  // A lock clears what the user typed for a send.
+  const status = state?.vault.status;
+  useEffect(() => {
+    if (status === 'unlocked') return;
+    setTo('');
+    setAmount('');
+  }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, networks, balances: s } = state;
+  const { vault: v, session, accounts, networks, balances: s, publicBalances: pb, send, draft } = state;
+  // The assets of the active network, as the public balances list them.
+  const assets = Object.values(pb.addresses)[0] ?? [];
+  const p = draft.preview;
   const custom = networks.networks.find((n) => !n.builtIn);
   const busy = s.phase === 'opening' || s.phase === 'syncing';
   const asking = (v.status === 'none' || v.status === 'locked') && !v.busy;
@@ -191,9 +205,14 @@ const App = () => {
             Remove {custom.name}
           </button>
         ) : (
-          <button id="network-add" onClick={() => core.send({ type: 'network-add' })}>
-            Add Base Sepolia
-          </button>
+          <>
+            <button id="network-add" onClick={() => core.send({ type: 'network-add' })}>
+              Add Base Sepolia
+            </button>
+            <button id="network-add-local" onClick={() => core.send({ type: 'network-add-local' })}>
+              Add the local anvil chain
+            </button>
+          </>
         ))}
       {accounts.error && <div className="error" id="accounts-error">{accounts.error}</div>}
       {accounts.accounts.map((a) => (
@@ -209,6 +228,53 @@ const App = () => {
           </button>
         </>
       )}
+      <div className="dim" id="public">
+        Public: {pb.phase} · {pb.network ?? '—'}
+      </div>
+      {Object.entries(pb.addresses).map(([address, list]) =>
+        list.map((a) => (
+          <div key={`${address}:${a.token}`} className="mono public">
+            {address} {a.symbol} {a.raw == null ? '—' : formatUnits(a.raw, a.decimals)}
+            {a.error ? ` · ${a.error}` : ''}
+          </div>
+        )),
+      )}
+      {pb.phase !== 'locked' && (
+        <>
+          <button id="public-refresh" onClick={() => core.send({ type: 'public-refresh' })}>
+            Refresh public balances
+          </button>
+          <input id="send-to" placeholder="To address" value={to} onChange={(e) => setTo(e.target.value)} />
+          <input id="send-amount" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <select id="send-token" value={token} onChange={(e) => setToken(e.target.value)}>
+            {assets.map((a) => (
+              <option key={a.token ?? ''} value={a.token ?? ''}>
+                {a.symbol}
+              </option>
+            ))}
+          </select>
+          <button id="send-preview" onClick={() => core.send({ type: 'send-preview', draft: { from: 0, to, token: token || null, amount } })}>
+            Preview the send from index 0
+          </button>
+        </>
+      )}
+      {draft.error && <div className="error" id="send-error">{draft.error}</div>}
+      {p && (
+        <>
+          <div className="mono" id="send-review">
+            {formatUnits(p.amount, p.decimals)} {p.symbol} to {p.to} · fee at most {formatEther(p.maxFee)}
+          </div>
+          <button id="send-confirm" onClick={() => core.send({ type: 'send-confirm', id: draft.id })}>
+            Confirm the send
+          </button>
+        </>
+      )}
+      {draft.hash && <div className="mono" id="send-hash">{draft.hash}</div>}
+      {send.transactions.map((t) => (
+        <div key={t.id} className="mono tx">
+          {t.status} {formatUnits(t.amount, t.decimals)} {t.symbol} {t.hash}
+        </div>
+      ))}
       <div className="dim" id="phase">
         Phase: {s.phase}
         {busy && s.scan ? ` · ${s.scan.status} ${Math.round(s.scan.progress * 100)}%` : ''}
