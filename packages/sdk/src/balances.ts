@@ -184,15 +184,18 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
 
   const open = async (d: SharedSql, phrase: string): Promise<void> => {
     if (state.phase !== 'locked' && state.phase !== 'error') return;
-    if (fatal) {
-      set({ phase: 'error', error: fatal });
-      return;
-    }
     // A new attempt number stops the earlier attempt's pending writes from touching the state.
     const mine = ++attempt;
-    /** Stops this open after a close or a newer open, and when the fatal error came while it waited. */
-    const alive = (): void => {
+    /** Stops this open after a close or a newer open. */
+    const current = (): void => {
       if (mine !== attempt) throw STALE;
+    };
+    /**
+     * `current`, and stops at a fatal error. Only after the wait for a restart: the restart that a
+     * lock started clears the error, and an unlock that comes during it must not fail on it.
+     */
+    const alive = (): void => {
+      current();
       if (fatal) throw new Error(fatal);
     };
     db = null;
@@ -200,7 +203,7 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
     set({ phase: 'opening', error: null, railgunAddress: null, balances: [], source: null, scan: null });
     await writes;
     try {
-      alive();
+      current();
       writeFailure = null;
       const mnemonic = normaliseMnemonic(phrase);
       db = d;
@@ -210,7 +213,7 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
       if (known) {
         const railgunAddress = await getMeta(d, 'railgun_address');
         const cached = await read(d, known);
-        alive();
+        current();
         walletId = known;
         set({ railgunAddress, balances: cached, source: 'database' });
       }
@@ -219,7 +222,10 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
       await restarting;
       alive();
       engineUsed = true;
+      // After each engine command, `alive`: a lock restarts the engine and fails the commands in
+      // flight, and nothing may go on to the new document, least of all the phrase.
       await engine.send({ type: 'start', walletSource: 'ender', poiNodeUrls: network.poiNodeUrls, storeKey: engineStoreKey(mnemonic) });
+      alive();
       await engine.send({
         type: 'loadProvider',
         networkName: network.name,
@@ -230,13 +236,17 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
         },
         pollingInterval: 5 * 60_000,
       });
+      alive();
 
       const key = engineKey(mnemonic);
       let info = known
         ? await engine.send<WalletInfo>({ type: 'loadWallet', encryptionKey: key, railgunWalletID: known }).catch(() => null)
         : null;
+      // A load that failed because of a lock is no missing wallet.
+      alive();
       if (!info) {
         info = await engine.send<WalletInfo>({ type: 'createWallet', encryptionKey: key, mnemonic });
+        alive();
         await setMeta(d, 'railgun_wallet_id', info.id);
         await setMeta(d, 'railgun_address', info.railgunAddress);
       }

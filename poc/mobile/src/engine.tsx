@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import WebView from 'react-native-webview';
 import { createEngineChannel } from '@ender/sdk';
@@ -11,9 +12,10 @@ let webview: WebView | null = null;
  * A restart (at each lock, and after a reset) reloads the WebView: a new document, with nothing of
  * the old one in memory.
  */
+let showDoc: ((doc: number) => void) | null = null;
 export const channel = createEngineChannel(
   (json) => webview?.postMessage(json),
-  () => webview?.reload(),
+  (doc) => showDoc?.(doc),
 );
 
 /**
@@ -22,14 +24,25 @@ export const channel = createEngineChannel(
  * (`baseUrl`, for `crypto.subtle` and a durable IndexedDB), network (the document's CSP allows
  * `connect-src https:`) and persistence.
  */
-export const EngineHost = () => (
+export const EngineHost = () => {
+  // A new WebView for each engine document (a new key): its messages carry its number, and the old
+  // one's are dropped. A reload of the same view would keep its listener.
+  const [doc, setDoc] = useState(0);
+  useEffect(() => {
+    showDoc = setDoc;
+    return () => {
+      showDoc = null;
+    };
+  }, []);
+  return (
   <View style={styles.offscreen} pointerEvents="none">
     <WebView
+      key={doc}
       ref={(w) => {
         webview = w;
       }}
       source={{ html: ENGINE_HTML, baseUrl: 'http://localhost/' }}
-      onMessage={(e) => channel.receive(e.nativeEvent.data)}
+      onMessage={(e) => channel.receive(e.nativeEvent.data, doc)}
       originWhitelist={[]}
       onShouldStartLoadWithRequest={() => false}
       javaScriptEnabled
@@ -48,7 +61,8 @@ export const EngineHost = () => (
       style={styles.webview}
     />
   </View>
-);
+  );
+};
 
 const styles = StyleSheet.create({
   offscreen: { position: 'absolute', width: 0, height: 0, opacity: 0, overflow: 'hidden' },

@@ -167,7 +167,7 @@ Before this change, a wallet from another phrase could not open the old wallet d
 
 ## Engine restart at each lock (2026-11-12)
 
-At each lock the engine stops (it unloads the wallet, and commits and closes its store), and a new engine document replaces it: the phone reloads the WebView; the extension reloads the engine's frame. `bun test` in `packages/sdk` covers the stop and restart, a lock before any engine command, a stop that does not answer (5 s), a fatal error that holds until the restart, and the channel's restart.
+At each lock the engine stops (it unloads the wallet, and commits and closes its store), and a new engine document replaces it: the phone mounts a new WebView; the extension makes a new engine frame. Messages from an earlier document are dropped. `bun test` in `packages/sdk` covers the stop and restart, a lock before any engine command, a stop that does not answer (5 s), a fatal error that holds until the restart, and the channel's restart.
 
 | Check | Phone (release build) | Extension (headless Chromium) |
 |---|---|---|

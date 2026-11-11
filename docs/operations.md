@@ -66,7 +66,7 @@ For the measurements, use a release build: in `poc/mobile/android`, run `./gradl
 
 ## Extension proof of concept (`poc/extension`)
 
-The offscreen document runs the same services; the engine host runs in a frame of it (`engine.html`), with its own SQL worker, and a lock replaces that frame's document. The side panel gets the state over a Chrome port. The wallet database is SQLite3 Multiple Ciphers over OPFS, in a worker.
+The offscreen document runs the same services; the engine host runs in a frame of it (`engine.html`), with its own SQL worker, and a lock replaces that frame with a new one. The side panel gets the state over a Chrome port. The wallet database is SQLite3 Multiple Ciphers over OPFS, in a worker.
 
 1. Copy `poc/extension/.env.example` to `poc/extension/.env` and set `SEPOLIA_RPC`.
 2. In `poc/extension`, run `bun run build`.

@@ -20,16 +20,23 @@ const deferred = <T>(): Deferred<T> => {
  * Commands wait for the host's `ready` event. They have no timeout: a scan runs for minutes.
  * When the host dies (the WebView renderer can be killed for memory), `close` fails every
  * command in flight and every command still waiting for `ready`. A later `ready` starts a new
- * generation of the channel. `reload` gives the host a new engine document (`Engine.restart`).
+ * generation of the channel. `reload(doc)` asks the host for a new engine document
+ * (`Engine.restart`): a new frame or WebView, whose listener passes `doc` to `receive`. A reload of
+ * the same element would let the old document's messages through.
  */
-export const createEngineChannel = (post: (json: string) => void, reload: () => void) => {
+export const createEngineChannel = (post: (json: string) => void, reload: (doc: number) => void) => {
   const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   const listeners = new Set<(event: EngineEvent) => void>();
   let nextId = 0;
   let generation = 0;
   let ready = deferred<EngineReport>();
+  // The engine document that the channel speaks to. Each restart asks the host for a new one with
+  // the next number; a message from an earlier one (a late `ready`, an answer, an event) is dropped.
+  let doc = 0;
 
-  const receive = (data: string): void => {
+  /** `from`: the document that the host's listener belongs to. */
+  const receive = (data: string, from = doc): void => {
+    if (from !== doc) return;
     let msg: EngineMessage;
     try {
       msg = decode<EngineMessage>(data);
@@ -76,7 +83,8 @@ export const createEngineChannel = (post: (json: string) => void, reload: () => 
     },
     restart: () => {
       close('The engine restarts.');
-      reload();
+      doc += 1;
+      reload(doc);
     },
   };
 
