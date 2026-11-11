@@ -116,8 +116,9 @@ const App = () => {
   const [phrase, setPhrase] = useState('');
   const [password, setPassword] = useState('');
   const [quickPassword, setQuickPassword] = useState('');
+  const [label, setLabel] = useState('');
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, balances: s } = state;
+  const { vault: v, session, accounts, balances: s } = state;
   const busy = s.phase === 'opening' || s.phase === 'syncing';
   const asking = (v.status === 'none' || v.status === 'locked') && !v.busy;
   return (
@@ -167,6 +168,24 @@ const App = () => {
             onClick={() => core.send(v.status === 'none' ? { type: 'create', phrase, password } : { type: 'unlock', password })}
           >
             {v.status === 'none' ? 'Create' : 'Unlock'}
+          </button>
+        </>
+      )}
+      <div className="dim" id="session">
+        Session: {session.status} · Addresses: {accounts.phase}
+      </div>
+      {session.error && <div className="error" id="session-error">{session.error}</div>}
+      {accounts.error && <div className="error" id="accounts-error">{accounts.error}</div>}
+      {accounts.accounts.map((a) => (
+        <div key={a.index} className="mono account">
+          {a.index} {a.label} {a.address}
+        </div>
+      ))}
+      {accounts.phase === 'ready' && (
+        <>
+          <input id="account-label" placeholder="Label" value={label} onChange={(e) => setLabel(e.target.value)} />
+          <button id="new-account" onClick={() => core.send({ type: 'new-account', label })}>
+            New address {accounts.next?.address.slice(0, 8)}…
           </button>
         </>
       )}

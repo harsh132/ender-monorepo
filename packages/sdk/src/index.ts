@@ -1,6 +1,10 @@
+export { createAccounts } from './accounts';
+export type { Account, AccountsService, AccountsState } from './accounts';
 export { createBalances } from './balances';
 export type { Balance, BalancesOptions, BalancesService, BalancesState } from './balances';
 export { createEngineChannel } from './engine/channel';
+export { createSession } from './session';
+export type { SessionState, WalletService } from './session';
 export { createVault, IncorrectPasswordError, QUICK_UNLOCK_KEY, VAULT_KEY } from './vault';
 export type { VaultService, VaultState } from './vault';
 export { MIN_PASSWORD_LENGTH, isAcceptablePassword, scorePassword, type PasswordStrength } from './password';

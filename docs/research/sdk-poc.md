@@ -122,3 +122,17 @@ Findings:
 - **WebAuthn works in an extension page.** The RP ID is the extension's ID. Chromium 148 reports `extension:prf` in `getClientCapabilities()`, and the virtual authenticator gives the PRF output already at create, and the same 32 bytes at each sign-in.
 - **The virtual authenticator blocks its user check after one failure**, as a CTAP 2.1 authenticator does after failed attempts, so the cancel step runs last.
 - **Chrome's code cache holds the extension's scripts.** After a second run, `Default/Code Cache` held the table names, because the scripts contain the SQL text. The disk scan now skips the table-name check in the code cache only.
+
+## Address book and session (2026-11-12)
+
+The session opens the wallet database at each unlock and gives it to the address book and the balances. A lock closes them. `bun test` in `packages/sdk` covers the address book (indexes, archive, two creates at once, a failed write, a close during the open), the session (one connection for the services, a lock during the open, a failed open), and the balances' close.
+
+| Check | Phone (release build) | Extension (headless Chromium) |
+|---|---|---|
+| New address | Index 0, `0x8ec2…a4d4`: the address that MetaMask's path gives for the test phrase | The same address |
+| Lock | `Session: locked · Addresses: locked`; no address and no balances on the screen | The same; the page shows no wallet data |
+| Unlock after the lock | The same address and label | The same, after a browser restart |
+| Cached balances after the unlock | 104 ms; ready 8.6 s later | 65 ms; ready 4.8 s later |
+| Address label on disk | Not readable (the app is not debuggable) | Not anywhere in the profile |
+
+The cached balances show about 90 ms later on the phone than before the session (17 ms, see the vault table). The probable cause, not measured: the address book derives its HD node (BIP-39's PBKDF2) at each unlock, on the JavaScript thread.
