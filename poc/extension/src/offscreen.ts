@@ -9,6 +9,8 @@ import {
   createBalances,
   createEngineChannel,
   createNetworks,
+  createPublicBalances,
+  createSend,
   createSession,
   createVault,
   type AccountsState,
@@ -16,7 +18,11 @@ import {
   type NetworkDraft,
   type NetworksState,
   type PasswordGate,
+  type PublicBalancesState,
   type SecretStore,
+  type SendDraft,
+  type SendPreview,
+  type SendState,
   type SessionState,
   type VaultState,
 } from '@ender/sdk';
@@ -169,6 +175,8 @@ vault.load().catch(() => {});
 // unlock, so the session opens the app database (the network list) at the unlock too.
 const accounts = createAccounts();
 const networks = createNetworks({ rpcOverrides: process.env.SEPOLIA_RPC ? { sepolia: [process.env.SEPOLIA_RPC] } : {} });
+const publicBalances = createPublicBalances({ networks, accounts });
+const send = createSend({ networks, accounts });
 const session = createSession({
   vault,
   openSql,
@@ -176,7 +184,7 @@ const session = createSession({
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, balances],
+  services: [accounts, balances, publicBalances, send],
   app: { key: appDbKeyFromPhrase, services: [networks] },
 });
 
@@ -189,6 +197,25 @@ const BASE_SEPOLIA: NetworkDraft = {
   blockExplorer: 'https://sepolia.basescan.org',
   isTestnet: true,
 };
+/** The e2e's local chain: anvil on this port. No real funds, and no real transaction. */
+const LOCAL_ANVIL: NetworkDraft = {
+  chainId: 31337,
+  name: 'Anvil',
+  nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 },
+  rpcUrls: ['http://127.0.0.1:18545'],
+  isTestnet: true,
+};
+
+/** The send form's preview, its error, and the hash of the last send. */
+export type DraftState = { preview: SendPreview | null; error: string | null; hash: string | null };
+let draft: DraftState = { preview: null, error: null, hash: null };
+const drafts = new Set<() => void>();
+const setDraft = (next: DraftState): void => {
+  draft = next;
+  for (const l of drafts) l();
+};
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 /** Logs a network action for the e2e. */
 const logged = (label: string, action: Promise<unknown>): void =>
   void action.then(
@@ -222,7 +249,26 @@ balances.subscribe(() => {
   if (line !== last) console.log('[poc]', (last = line), `at=${Date.now()}`);
 });
 
-export type CoreState = { vault: VaultState; session: SessionState; accounts: AccountsState; networks: NetworksState; balances: BalancesState };
+// For the e2e: each transaction's status.
+const statuses = new Map<string, string>();
+send.subscribe(() => {
+  for (const t of send.getState().transactions) {
+    if (statuses.get(t.hash) === t.status) continue;
+    statuses.set(t.hash, t.status);
+    console.log('[poc]', `tx ${t.hash} ${t.status}`);
+  }
+});
+
+export type CoreState = {
+  vault: VaultState;
+  session: SessionState;
+  accounts: AccountsState;
+  networks: NetworksState;
+  balances: BalancesState;
+  publicBalances: PublicBalancesState;
+  send: SendState;
+  draft: DraftState;
+};
 export type Action =
   | { type: 'create'; phrase: string; password: string }
   | { type: 'unlock'; password: string }
@@ -237,6 +283,12 @@ export type Action =
   /** Adds Base Sepolia and makes it active. */
   | { type: 'network-add' }
   | { type: 'network-remove'; key: string }
+  /** Adds the local anvil chain and makes it active. */
+  | { type: 'network-add-local' }
+  | { type: 'public-refresh' }
+  | { type: 'send-preview'; draft: SendDraft }
+  /** Sends the preview that the page shows. */
+  | { type: 'send-confirm' }
   /** Deletes the wallet from this device. */
   | { type: 'reset' };
 
@@ -251,8 +303,13 @@ chrome.runtime.onConnect.addListener((port) => {
       accounts: accounts.getState(),
       networks: networks.getState(),
       balances: balances.getState(),
+      publicBalances: publicBalances.getState(),
+      send: send.getState(),
+      draft,
     } satisfies CoreState);
-  const offs = [balances, vault, session, accounts, networks].map((s) => s.subscribe(push));
+  const offs = [balances, vault, session, accounts, networks, publicBalances, send].map((s) => s.subscribe(push));
+  drafts.add(push);
+  offs.push(() => drafts.delete(push));
   port.onDisconnect.addListener(() => {
     offs.forEach((off) => off());
     // A page that closes during its prompt: the same as a cancel.
@@ -278,6 +335,34 @@ chrome.runtime.onConnect.addListener((port) => {
       );
     } else if (msg?.type === 'network-add') logged('add', networks.add(BASE_SEPOLIA).then((n) => networks.select(n.key)));
     else if (msg?.type === 'network-remove') logged('remove', networks.remove(msg.key));
+    else if (msg?.type === 'network-add-local') logged('add', networks.add(LOCAL_ANVIL).then((n) => networks.select(n.key)));
+    else if (msg?.type === 'public-refresh') publicBalances.refresh().catch(() => {});
+    else if (msg?.type === 'send-preview') {
+      setDraft({ preview: null, error: null, hash: null });
+      send.preview(msg.draft).then(
+        (preview) => {
+          console.log('[poc]', `preview ${preview.amount} ${preview.symbol} fee<=${preview.maxFee}`);
+          setDraft({ ...draft, preview });
+        },
+        (e) => {
+          console.log('[poc]', `preview failed: ${message(e)}`);
+          setDraft({ ...draft, error: message(e) });
+        },
+      );
+    } else if (msg?.type === 'send-confirm' && draft.preview) {
+      const preview = draft.preview;
+      setDraft({ preview: null, error: null, hash: null });
+      send.send(preview).then(
+        (hash) => {
+          console.log('[poc]', `sent ${hash}`);
+          setDraft({ ...draft, hash });
+        },
+        (e) => {
+          console.log('[poc]', `send failed: ${message(e)}`);
+          setDraft({ ...draft, error: message(e) });
+        },
+      );
+    }
     else if (msg?.type === 'new-account') {
       accounts.create({ label: msg.label }).then(
         (a) => console.log('[poc]', `account ${a.index} ${a.address}`),

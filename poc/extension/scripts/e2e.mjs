@@ -3,8 +3,9 @@
 //
 // Run A, new profile: create the vault from the phrase and a password, wait for the scan, close
 // and reopen the UI page, read what IndexedDB holds, then scan the profile on disk for plaintext
-// (the phrase and the password too). It also adds a public address to the address book, and adds
-// a network and makes it active.
+// (the phrase and the password too). It also adds a public address to the address book, reads the
+// public balances on Sepolia, sends 0.5 ETH on a local anvil chain (no real funds; anvil must be on
+// the PATH), and adds a network and makes it active.
 // Run B, same profile: the vault starts locked; a wrong password and a wrong database key must
 // fail; the right password must show the cached balances before the engine scans. Then quick
 // unlock: a virtual passkey with PRF turns it on (not with a wrong password), and opens the vault
@@ -13,11 +14,12 @@
 // again, with the password sealed in local storage.
 // Run C, same profile: a reset from the lock screen deletes the wallet, engine and app databases.
 // Run D, same profile: a wallet from another phrase opens, and nothing of the first is on disk.
+import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync, rmSync, statSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { HDNodeWallet, Wallet } from 'ethers';
+import { HDNodeWallet, JsonRpcProvider, Wallet, parseEther } from 'ethers';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, 'dist');
@@ -196,6 +198,62 @@ mkdirSync(profile, { recursive: true });
 
   // The network list is in the app database, which the session opens at the unlock.
   check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `the network list did not open: ${await text(page, '#network')}`);
+
+  // The public balances of index 0 on Sepolia: ETH, WETH and USDC, read live, with no error.
+  const index0 = HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0").address.toLowerCase();
+  const publicRows = () => page.$$eval('.public', (els) => els.map((e) => e.textContent));
+  const publicRow = (row) =>
+    page.waitForFunction((want) => [...document.querySelectorAll('.public')].some((e) => new RegExp(want).test(e.textContent ?? '')), { timeout: 30_000, polling: 100 }, row).then(
+      () => true,
+      () => false,
+    );
+  await page.waitForFunction(() => /^Public: ready · sepolia$/.test(document.querySelector('#public')?.textContent ?? ''), { timeout: 60_000, polling: 200 }).catch(() => {});
+  result.sepoliaPublic = await publicRows();
+  check(
+    result.sepoliaPublic.length === 3 && result.sepoliaPublic.every((r) => /^0x[0-9a-f]{40} (ETH|WETH|USDC) [\d.]+$/.test(r) && r.startsWith(index0)),
+    `the Sepolia public balances did not read: ${result.sepoliaPublic}`,
+  );
+
+  // A public send on a local anvil chain: a real signature and broadcast, with no real funds.
+  const anvil = spawn(process.env.ANVIL ?? 'anvil', ['--port', '18545', '--silent'], { stdio: 'ignore' });
+  process.on('exit', () => anvil.kill());
+  const local = new JsonRpcProvider('http://127.0.0.1:18545', 31337, { staticNetwork: true, cacheTimeout: -1 });
+  for (let i = 0; ; i++) {
+    try {
+      await local.getBlockNumber();
+      break;
+    } catch (e) {
+      if (i > 100) throw new Error(`anvil did not start: ${e?.message ?? e}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  await page.click('#network-add-local');
+  check(await networkIs(page, 'Network: custom-31337 · ready · 5 networks'), `the anvil network is not active: ${await text(page, '#network')}`);
+  await local.send('anvil_setBalance', [index0, `0x${parseEther('3').toString(16)}`]);
+  await page.click('#public-refresh');
+  check(await publicRow(`^${index0} ETH 3\\.0$`), `the anvil balance did not show: ${await publicRows()}`);
+  const recipient = Wallet.createRandom().address;
+  await fill(page, '#send-to', recipient);
+  await fill(page, '#send-amount', '0.5');
+  await page.click('#send-preview');
+  await page.waitForSelector('#send-review', { timeout: 15_000 });
+  result.sendReview = await text(page, '#send-review');
+  check(result.sendReview?.startsWith(`0.5 ETH to ${recipient} · fee at most 0.0000`), `the preview is not the draft: ${result.sendReview}`);
+  await page.click('#send-confirm');
+  const confirmed = await page
+    .waitForFunction(() => /^confirmed 0\.5 ETH 0x[0-9a-f]{64}$/.test(document.querySelector('.tx')?.textContent ?? ''), { timeout: 30_000, polling: 100 })
+    .then(() => true, () => false);
+  result.sentHash = (await text(page, '#send-hash')) ?? '';
+  check(confirmed && /^0x[0-9a-f]{64}$/.test(result.sentHash), `the send was not confirmed: ${await text(page, '.tx')} ${await text(page, '#send-error')}`);
+  check((await local.getBalance(recipient)) === parseEther('0.5'), 'the recipient did not get 0.5 ETH');
+  // 3 ETH, less 0.5 and the fee.
+  await page.click('#public-refresh');
+  check(await publicRow(`^${index0} ETH 2\\.49\\d+$`), `the balance after the send is not 3 ETH less 0.5 and the fee: ${await publicRows()}`);
+  await page.click('#network-remove');
+  check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `the anvil network was not removed: ${await text(page, '#network')}`);
+  local.destroy();
+  anvil.kill();
+
   await page.click('#network-add');
   check(await networkIs(page, 'Network: custom-84532 · ready · 5 networks'), `the added network is not active: ${await text(page, '#network')}`);
 
@@ -281,6 +339,8 @@ const scanDisk = (label) => {
     password: Buffer.from(PASSWORD),
     accountLabel: Buffer.from(ACCOUNT_LABEL),
     customNetwork: Buffer.from('custom-84532'),
+    // The record of the send is in the wallet database only.
+    sentHash: Buffer.from(result.sentHash || 'none'),
   };
   const found = Object.fromEntries(Object.keys(needles).map((k) => [k, []]));
   const opfsFiles = [];
@@ -314,6 +374,7 @@ const scanDisk = (label) => {
   check(found.tableName.length === 0 && found.engineTable.length === 0, `${label}: a table name is on disk: ${[...found.tableName, ...found.engineTable].join(', ')}`);
   check(found.address.length === 0, `${label}: the 0zk address is on disk: ${found.address.join(', ')}`);
   check(found.accountLabel.length === 0, `${label}: an address label is on disk: ${found.accountLabel.join(', ')}`);
+  check(found.sentHash.length === 0, `${label}: the sent transaction's hash is on disk: ${found.sentHash.join(', ')}`);
   // Not asserted: deleteDatabase removes the planted store (asserted above), but Chrome keeps
   // the deleted bytes in its IndexedDB LevelDB files until it compacts them, and a page cannot
   // force that. Reported so that docs/research/sdk-poc.md can say how long they stay.
@@ -401,6 +462,8 @@ result.disk = scanDisk('after run A');
   await matchesCore(page, core, 'restart');
   const book = await accountRows(page);
   check(JSON.stringify(book) === JSON.stringify([ACCOUNT_ROW]), `the address book is not the same after the restart: ${book}`);
+  const txs = await page.$$eval('.tx', (els) => els.map((e) => e.textContent));
+  check(JSON.stringify(txs) === JSON.stringify([`confirmed 0.5 ETH ${result.sentHash}`]), `the record of the send is not the same after the restart: ${txs}`);
   check(await networkIs(page, 'Network: custom-84532 · ready · 5 networks'), `the active network is not the same after the restart: ${await text(page, '#network')}`);
   await page.click('#network-remove');
   check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `removing the active network did not give Sepolia: ${await text(page, '#network')}`);
@@ -472,9 +535,18 @@ result.disk = scanDisk('after run A');
     )
     .then(() => true, () => false);
   check(await networkIs(page, 'Network: sepolia · closed · 4 networks'), `the lock did not close the network list: ${await text(page, '#network')}`);
-  const left = { accounts: (await accountRows(page)).length, balances: (await snapshot(page)).balances.length, address: await text(page, '#address') };
+  const left = {
+    accounts: (await accountRows(page)).length,
+    balances: (await snapshot(page)).balances.length,
+    address: await text(page, '#address'),
+    publicRows: (await page.$$('.public')).length,
+    txs: (await page.$$('.tx')).length,
+  };
   result.afterLock = left;
-  check(closed && left.accounts === 0 && left.balances === 0 && left.address === null, `the lock left the wallet's state: ${JSON.stringify(left)}`);
+  check(
+    closed && left.accounts === 0 && left.balances === 0 && left.address === null && left.publicRows === 0 && left.txs === 0,
+    `the lock left the wallet's state: ${JSON.stringify(left)}`,
+  );
   from = coreLog.length;
   const clicked = Date.now();
   await page.click('#quick-unlock');

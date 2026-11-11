@@ -1,0 +1,261 @@
+// `bun test` in packages/sdk: the public balances and the public send, on a local anvil chain.
+// Without anvil (Foundry) on the PATH, these tests are skipped.
+import { Database } from 'bun:sqlite';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { JsonRpcProvider, Wallet, parseEther } from 'ethers';
+
+import {
+  BUILT_IN_TOKENS,
+  SendError,
+  createAccounts,
+  createPublicBalances,
+  createSend,
+  openWalletDb,
+  type NetworkInfo,
+  type NetworksState,
+  type OpenSql,
+  type SharedSql,
+  type Sql,
+  type Store,
+  type TokenInfo,
+} from '../src';
+
+const ANVIL = Bun.which('anvil');
+const PORT = 18_545 + Math.floor(Math.random() * 1000);
+const RPC = `http://127.0.0.1:${PORT}`;
+/** Anvil's first funded account. */
+const FUNDER = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
+
+/** A token with 6 decimals: `balanceOf`, `transfer`, and a million TST to its deployer. From a 13-line Solidity file. */
+const TOKEN_CODE =
+  '0x608060405234801561001057600080fd5b5033600090815260208190526040902064e8d4a5100090556102fa806100376000396000f3fe608060405234801561001057600080fd5b50600436106100575760003560e01c806306fdde031461005c578063313ce5671461009b57806370a08231146100b557806395d89b41146100e3578063a9059cbb14610105575b600080fd5b6100856040518060400160405280600a8152602001692a32b9ba102a37b5b2b760b11b81525081565b60405161009291906101d1565b60405180910390f35b6100a3600681565b60405160ff9091168152602001610092565b6100d56100c336600461023c565b60006020819052908152604090205481565b604051908152602001610092565b610085604051806040016040528060038152602001621514d560ea1b81525081565b61011861011336600461025e565b610128565b6040519015158152602001610092565b336000908152602081905260408120548211156101755760405162461bcd60e51b815260206004820152600760248201526662616c616e636560c81b604482015260640160405180910390fd5b336000908152602081905260408120805484929061019490849061029e565b90915550506001600160a01b038316600090815260208190526040812080548492906101c19084906102b1565b9091555060019150505b92915050565b60006020808352835180602085015260005b818110156101ff578581018301518582016040015282016101e3565b506000604082860101526040601f19601f8301168501019250505092915050565b80356001600160a01b038116811461023757600080fd5b919050565b60006020828403121561024e57600080fd5b61025782610220565b9392505050565b6000806040838503121561027157600080fd5b61027a83610220565b946020939093013593505050565b634e487b7160e01b600052601160045260246000fd5b818103818111156101cb576101cb610288565b808201808211156101cb576101cb61028856fea26469706673582212207ef226a73b666960603920c8a46149055879083c8a21bb10609bd3b9bdcd507564736f6c63430008180033';
+
+const network = (rpcUrls: string[], key = 'custom-31337'): NetworkInfo => ({
+  key,
+  chainId: 31337,
+  name: 'Anvil',
+  shortName: 'Anvil',
+  nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 },
+  rpcUrls,
+  blockExplorer: '',
+  color: '#000',
+  isTestnet: true,
+  builtIn: false,
+});
+const ANVIL_NET = network([RPC]);
+/** Nothing answers on port 1. */
+const DEAD_NET = network(['http://127.0.0.1:1']);
+
+/** The network list as the services read it: the active network can change. */
+const networksStore = (active: NetworkInfo) => {
+  let state: NetworksState = { phase: 'ready', networks: [active], active, error: null };
+  const listeners = new Set<() => void>();
+  const store: Store<NetworksState> & { select(n: NetworkInfo): void } = {
+    getState: () => state,
+    subscribe: (l) => (listeners.add(l), () => listeners.delete(l)),
+    select: (n) => {
+      state = { ...state, networks: [n], active: n };
+      for (const l of listeners) l();
+    },
+  };
+  return store;
+};
+
+/** bun:sqlite as the SQL port: the same database for each name and key. */
+const memorySql = (): OpenSql => {
+  const files = new Map<string, Database>();
+  return async (name, key) => {
+    if (!files.has(`${name}:${key}`)) files.set(`${name}:${key}`, new Database(':memory:'));
+    const db = files.get(`${name}:${key}`)!;
+    const sql: Sql = {
+      exec: async (s) => void db.exec(s),
+      run: async (s, p = []) => void db.query(s).run(...(p as never[])),
+      all: async (s, p = []) => db.query(s).all(...(p as never[])) as never,
+      close: async () => {},
+    };
+    return sql;
+  };
+};
+
+let anvil: ReturnType<typeof Bun.spawn> | null = null;
+let chain: JsonRpcProvider;
+let funder: Wallet;
+let token: TokenInfo;
+
+beforeAll(async () => {
+  if (!ANVIL) return;
+  anvil = Bun.spawn([ANVIL, '--port', String(PORT), '--silent'], { stdout: 'ignore', stderr: 'ignore' });
+  // No 250 ms cache of requests: the funder's nonce changes between its sends.
+  chain = new JsonRpcProvider(RPC, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  for (let i = 0; ; i++) {
+    try {
+      await chain.getBlockNumber();
+      break;
+    } catch (e) {
+      if (i > 100) throw e;
+      await Bun.sleep(100);
+    }
+  }
+  funder = new Wallet(FUNDER, chain);
+  const deployed = await (await funder.sendTransaction({ data: TOKEN_CODE })).wait();
+  token = { address: deployed!.contractAddress!.toLowerCase(), symbol: 'TST', name: 'Test Token', decimals: 6 };
+  (BUILT_IN_TOKENS as Record<number, TokenInfo[]>)[31337] = [token];
+});
+
+afterAll(() => {
+  chain?.destroy();
+  anvil?.kill();
+});
+
+/** A new wallet: a phrase, its address book, and the wallet database. */
+const wallet = async () => {
+  const words = Wallet.createRandom().mnemonic!.phrase;
+  const openSql = memorySql();
+  const db = await openWalletDb(openSql, words);
+  const accounts = createAccounts();
+  await accounts.open(db, words);
+  return { words, db, accounts, address: accounts.signer(0).address.toLowerCase() };
+};
+
+const fund = async (to: string, eth: string, tst = 0n) => {
+  await chain.send('anvil_setBalance', [to, `0x${parseEther(eth).toString(16)}`]);
+  if (tst) {
+    const data = `0xa9059cbb${to.slice(2).padStart(64, '0')}${tst.toString(16).padStart(64, '0')}`;
+    await (await funder.sendTransaction({ to: token.address, data })).wait();
+  }
+};
+
+const tokenBalance = async (of: string): Promise<bigint> =>
+  BigInt(await chain.call({ to: token.address, data: `0x70a08231${of.slice(2).padStart(64, '0')}` }));
+
+const until = async (check: () => boolean, ms = 5_000) => {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await Bun.sleep(20);
+  }
+};
+
+const it = ANVIL ? test : test.skip;
+
+it('public balances: the live read, then the cache with an error when the RPC fails, never a 0', async () => {
+  const w = await wallet();
+  await fund(w.address, '1.5', 250_000_000n);
+  const networks = networksStore(ANVIL_NET);
+  const balances = createPublicBalances({ networks, accounts: w.accounts });
+
+  // The book is empty: index 0 is read all the same.
+  await balances.open(w.db, w.words);
+  expect(balances.getState()).toMatchObject({ phase: 'ready', network: 'custom-31337' });
+  expect(balances.getState().addresses[w.address]).toMatchObject([
+    { token: null, symbol: 'ETH', raw: '1500000000000000000', error: null },
+    { token: token.address, symbol: 'TST', decimals: 6, raw: '250000000', error: null },
+  ]);
+  const readAt = balances.getState().addresses[w.address]![0]!.readAt!;
+  await balances.close();
+  expect(balances.getState()).toEqual({ phase: 'locked', network: null, addresses: {} });
+
+  // The RPC is down: the cached amounts stay, with their time and an error.
+  networks.select(DEAD_NET);
+  await balances.open(w.db, w.words);
+  const failed = balances.getState().addresses[w.address]!;
+  expect(failed.map((a) => [a.raw, a.readAt])).toEqual([
+    ['1500000000000000000', readAt],
+    ['250000000', readAt],
+  ]);
+  expect(failed.every((a) => typeof a.error === 'string')).toBe(true);
+  await balances.close();
+
+  // A wallet that was never read: null, not 0.
+  const fresh = await wallet();
+  const other = createPublicBalances({ networks: networksStore(DEAD_NET), accounts: fresh.accounts });
+  await other.open(fresh.db, fresh.words);
+  expect(other.getState().addresses[fresh.address]!.map((a) => a.raw)).toEqual([null, null]);
+});
+
+it('public balances: a new address and a new active network read again', async () => {
+  const w = await wallet();
+  const networks = networksStore(DEAD_NET);
+  const balances = createPublicBalances({ networks, accounts: w.accounts });
+  await balances.open(w.db, w.words);
+  expect(Object.keys(balances.getState().addresses)).toEqual([w.address]);
+
+  const first = await w.accounts.create({ label: '' });
+  const second = await w.accounts.create({ label: 'Two' });
+  await fund(second.address, '2');
+  // Index 0 is in the book now: once, not twice.
+  await until(() => Object.keys(balances.getState().addresses).length === 2);
+  expect(Object.keys(balances.getState().addresses).sort()).toEqual([first.address, second.address].sort());
+
+  networks.select(ANVIL_NET);
+  await until(() => balances.getState().phase === 'ready' && balances.getState().addresses[second.address]?.[0]?.raw === '2000000000000000000');
+  // A rename reads nothing again.
+  const reads = balances.getState();
+  await w.accounts.rename(1, 'Savings');
+  expect(balances.getState()).toBe(reads);
+});
+
+it('send: native and token, recorded at once, then confirmed; the record stays after a lock', async () => {
+  const w = await wallet();
+  await fund(w.address, '1', 100_000_000n);
+  const networks = networksStore(ANVIL_NET);
+  const send = createSend({ networks, accounts: w.accounts, pollMs: 20 });
+  await send.open(w.db, w.words);
+  expect(send.getState()).toEqual({ phase: 'ready', transactions: [], error: null });
+
+  const to = Wallet.createRandom().address;
+  const preview = await send.preview({ from: 0, to: to.toLowerCase(), token: null, amount: '0.25' });
+  expect(preview).toMatchObject({ network: 'custom-31337', chainId: 31337, from: 0, fromAddress: w.address, to, token: null, symbol: 'ETH', amount: '250000000000000000' });
+  expect(BigInt(preview.maxFee)).toBe(BigInt(preview.gasLimit) * BigInt(preview.maxFeePerGas));
+  // 20% above the estimate of a plain transfer.
+  expect(preview.gasLimit).toBe('25200');
+
+  const hash = await send.send(preview);
+  expect(send.getState().transactions[0]).toMatchObject({ id: `31337:${hash}`, hash, status: 'pending', kind: 'send', to, amount: '250000000000000000' });
+  await until(() => send.getState().transactions[0]?.status === 'confirmed');
+  expect(await chain.getBalance(to)).toBe(parseEther('0.25'));
+
+  const tokenPreview = await send.preview({ from: 0, to, token: token.address.toUpperCase().replace('0X', '0x'), amount: '12.5' });
+  expect(tokenPreview).toMatchObject({ token: token.address, symbol: 'TST', decimals: 6, amount: '12500000' });
+  const tokenHash = await send.send(tokenPreview);
+  // A lock right after the send: the record is written before the close ends.
+  await send.close();
+  expect(send.getState().transactions).toEqual([]);
+  expect(await tokenBalance(to)).toBe(12_500_000n);
+
+  await send.open(w.db, w.words);
+  const [last, firstTx] = send.getState().transactions;
+  expect(last).toMatchObject({ hash: tokenHash, token: token.address, symbol: 'TST', decimals: 6, amount: '12500000' });
+  expect(firstTx).toMatchObject({ hash, status: 'confirmed', token: null, symbol: 'ETH' });
+  expect(firstTx!.blockNumber).toBeGreaterThan(0);
+  // The pending one is watched again at the unlock.
+  await until(() => send.getState().transactions[0]?.status === 'confirmed');
+  const stored = await (w.db as SharedSql).all<{ status: string }>('SELECT status FROM transactions ORDER BY submitted_at');
+  expect(stored.map((r) => r.status)).toEqual(['confirmed', 'confirmed']);
+});
+
+it('send: the preview refuses a bad draft before any fee', async () => {
+  const w = await wallet();
+  await fund(w.address, '1', 5_000_000n);
+  const send = createSend({ networks: networksStore(ANVIL_NET), accounts: w.accounts });
+  await send.open(w.db, w.words);
+  const to = Wallet.createRandom().address;
+  const refused = (draft: Partial<Parameters<typeof send.preview>[0]>) =>
+    send.preview({ from: 0, to, token: null, amount: '0.1', ...draft }).then(
+      () => null,
+      (e: SendError) => [e.kind, e.message],
+    );
+
+  expect(await refused({ to: '0x1234' })).toEqual(['invalid', 'That is not a valid address.']);
+  expect(await refused({ to: w.address })).toEqual(['invalid', 'That is the address that pays. Give another address.']);
+  expect(await refused({ amount: '0' })).toEqual(['invalid', 'The amount must be more than zero.']);
+  expect(await refused({ amount: '1e5' })).toEqual(['invalid', 'Enter a valid amount.']);
+  expect(await refused({ token: token.address, amount: '1.0000001' })).toEqual(['invalid', 'The amount has more than 6 decimal places.']);
+  expect(await refused({ token: '0x0000000000000000000000000000000000000001' })).toEqual(['invalid', 'That token is not in the list of this network.']);
+  // More tokens than the balance: the estimate reverts.
+  expect(await refused({ token: token.address, amount: '6' })).toEqual(['invalid', 'This transfer fails. Check the amount and the balance.']);
+  // The whole balance: no room for the fee, and the most that can go.
+  const [kind, message] = (await refused({ amount: '1' }))!;
+  expect(kind).toBe('insufficient-funds');
+  expect(message).toMatch(/^There is not enough ETH for the amount and the network fee\. You can send 0\.99\d+ ETH at most\.$/);
+});

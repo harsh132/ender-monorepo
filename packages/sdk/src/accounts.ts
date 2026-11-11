@@ -45,6 +45,11 @@ export type AccountsService = Store<AccountsState> & {
   /** An archived address stays in the book and keeps its index. */
   setArchived(index: number, archived: boolean): Promise<void>;
   setAutoShield(index: number, autoShield: boolean): Promise<void>;
+  /**
+   * The key of the address at `index`, for a flow that signs. Only while the book is open. It is a
+   * private key: a proxy for a page must not give this method.
+   */
+  signer(index: number): HDNodeWallet;
 };
 
 /** The node above every address. Derived once for each unlock: each address is then one step. */
@@ -173,5 +178,11 @@ export const createAccounts = (): AccountsService => {
     // A time, not a flag: the row stays, and its index stays taken.
     setArchived: (index, archived) => update(index, 'archived_at', archived ? Date.now() : null, { archived }),
     setAutoShield: (index, autoShield) => update(index, 'auto_shield', autoShield ? 1 : 0, { autoShield }),
+    signer: (index) => {
+      if (!session) throw new Error('Unlock the wallet first.');
+      // A hardened index (2^31 and above) is not on MetaMask's path.
+      if (!Number.isSafeInteger(index) || index < 0 || index >= 0x80000000) throw new Error('That is not an address index.');
+      return session.node.deriveChild(index);
+    },
   };
 };

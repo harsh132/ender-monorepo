@@ -177,3 +177,15 @@ At each lock the engine stops (it unloads the wallet, and commits and closes its
 | First unlock after the app starts | 25 ms to the cache, 8.1 s to ready | Unchanged (restart 5.1 s to ready) |
 
 The phone also passed the reset on 2026-11-12: from the lock screen, `reset done` and `Vault: none`; a wallet from a new random phrase reached `ready` in 56 s (a full scan: the engine's store was gone) with a new 0zk address; the test wallet was then restored from its phrase with the same 0zk address and balances. The reset turned quick unlock off.
+
+## Public balances and send (2026-11-12)
+
+`bun test` in `packages/sdk` runs these on `anvil` with a test token: the live read, then the cached amounts with an error when the RPC is down (never a 0), null for a wallet that was never read, a new read for a new address and a new active network, a native and a token send (recorded at once, confirmed by the receipt watch, still recorded after a lock that came right after the send), and the preview's refusals (a bad address, the paying address, a bad amount, too many decimals, an unknown token, a transfer above the token balance, no room for the fee).
+
+| Check | Extension (headless Chromium) |
+|---|---|
+| Public balances of index 0 on Sepolia | ETH, WETH and USDC, read live through the public RPC, with no error |
+| Send 0.5 ETH on a local anvil chain | Preview (fee at most 0.0000756 ETH), then `pending` at once and `confirmed` 4 s later (the first receipt poll). The recipient has 0.5 ETH; the refreshed balance is 3 ETH less 0.5 and the fee. |
+| The record after a restart | The same transaction, `confirmed`, from the wallet database |
+| The transaction's hash on disk | Nowhere in the profile |
+| A lock | No public balance and no transaction stays on the page |

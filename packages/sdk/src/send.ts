@@ -1,0 +1,400 @@
+import { Interface, formatUnits, getAddress, isError, parseUnits, type AbstractProvider } from 'ethers';
+
+import type { AccountsService } from './accounts';
+import type { SharedSql } from './db';
+import { BUILT_IN_TOKENS, type NetworksState } from './networks';
+import type { Store } from './ports';
+import { providerFor } from './rpc';
+import type { WalletService } from './session';
+
+/** A payment from one of the wallet's public addresses, on the active network. */
+export type SendDraft = {
+  /** The HD index of the address that pays. */
+  from: number;
+  to: string;
+  /** Lower case; null for the native currency. */
+  token: string | null;
+  /** In whole tokens, as the user types it: "0.5". */
+  amount: string;
+};
+
+/**
+ * What the user confirms, and what `send` signs: the same gas limit and fees. Plain JSON, so that it
+ * can cross a Chrome port. Amounts are base units.
+ */
+export type SendPreview = {
+  network: string;
+  chainId: number;
+  from: number;
+  fromAddress: string;
+  /** Checksummed. */
+  to: string;
+  token: string | null;
+  symbol: string;
+  decimals: number;
+  amount: string;
+  gasLimit: string;
+  maxFeePerGas: string;
+  maxPriorityFeePerGas: string;
+  /** `gasLimit` × `maxFeePerGas`: the most that the fee can be, in wei. */
+  maxFee: string;
+};
+
+/** A transaction that this wallet sent. The wallet database keeps it: no indexer knows of it. */
+export type TxRecord = {
+  /** `chainId:hash`. */
+  id: string;
+  chainId: number;
+  hash: string;
+  /** The address that signed, lower case. */
+  account: string;
+  kind: string;
+  status: 'pending' | 'confirmed' | 'failed';
+  to: string | null;
+  token: string | null;
+  symbol: string;
+  decimals: number;
+  amount: string;
+  submittedAt: number;
+  confirmedAt: number | null;
+  blockNumber: number | null;
+};
+
+export type SendState = {
+  phase: 'locked' | 'opening' | 'ready' | 'error';
+  /** Newest first. */
+  transactions: TxRecord[];
+  error: string | null;
+};
+
+export type SendService = Store<SendState> &
+  WalletService & {
+    /** Checks the draft, and gets the gas and the fees. Throws a `SendError`. */
+    preview(draft: SendDraft): Promise<SendPreview>;
+    /** Signs and sends a preview. Gives the hash. The transaction is recorded before this returns. */
+    send(preview: SendPreview): Promise<string>;
+  };
+
+export class SendError extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'invalid' | 'insufficient-funds' | 'network' | 'unknown' = 'unknown',
+  ) {
+    super(message);
+    this.name = 'SendError';
+  }
+}
+
+const ERC20 = new Interface(['function transfer(address to, uint256 amount) returns (bool)']);
+
+/** `transaction_assets.token_address` for the native currency, as in `tokens`. */
+const NATIVE = 'native';
+
+/** Parsed with the asset's own decimals: never float arithmetic on an amount. */
+const parseAmount = (input: string, decimals: number): bigint => {
+  const t = input.trim();
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) throw new SendError('Enter a valid amount.', 'invalid');
+  let raw: bigint;
+  try {
+    raw = parseUnits(t, decimals);
+  } catch {
+    throw new SendError(`The amount has more than ${decimals} decimal places.`, 'invalid');
+  }
+  if (raw <= 0n) throw new SendError('The amount must be more than zero.', 'invalid');
+  return raw;
+};
+
+const mapError = (e: unknown): SendError => {
+  if (e instanceof SendError) return e;
+  if (isError(e, 'INSUFFICIENT_FUNDS')) return new SendError('The balance cannot pay the amount and the fee.', 'insufficient-funds');
+  // A transfer that reverts in the estimate almost always moves more than the balance.
+  if (isError(e, 'CALL_EXCEPTION')) return new SendError('This transfer fails. Check the amount and the balance.', 'invalid');
+  if (isError(e, 'NETWORK_ERROR') || isError(e, 'TIMEOUT') || isError(e, 'SERVER_ERROR')) {
+    return new SendError('The network did not answer. Try again.', 'network');
+  }
+  return new SendError((e instanceof Error ? e.message : String(e)).slice(0, 120));
+};
+
+/** The receipt is asked for this long, then the row stays pending until the next unlock. */
+const WATCH_MS = 10 * 60 * 1000;
+
+/**
+ * Public sends and their record: Ender's `src/lib/tx/` (ender-wallet). A preview first, with the
+ * gas estimated on the exact call (a revert shows there, before any fee), then a send of that
+ * preview. Each send is recorded before `send` returns, and its receipt is watched by its hash
+ * only: the RPC saw the broadcast already, so the watch tells it nothing new.
+ */
+export const createSend = ({
+  networks,
+  accounts,
+  pollMs = 4_000,
+}: {
+  networks: Store<NetworksState>;
+  accounts: AccountsService;
+  /** How often a pending transaction's receipt is asked for. */
+  pollMs?: number;
+}): SendService => {
+  let state: SendState = { phase: 'locked', transactions: [], error: null };
+  const listeners = new Set<() => void>();
+  const set = (patch: Partial<SendState>): void => {
+    state = { ...state, ...patch };
+    for (const l of listeners) l();
+  };
+
+  type Session = { db: SharedSql };
+  let session: Session | null = null;
+  /** The sends and the writes that run: a lock waits for them, or a sent transaction goes unrecorded. */
+  let writes: Promise<unknown> = Promise.resolve();
+  const track = <T>(p: Promise<T>): Promise<T> => {
+    writes = Promise.all([writes, p.catch(() => {})]);
+    return p;
+  };
+
+  const show = (s: Session, r: TxRecord): void => {
+    if (session !== s) return;
+    set({ transactions: [r, ...state.transactions.filter((t) => t.id !== r.id)].sort((a, b) => b.submittedAt - a.submittedAt) });
+  };
+
+  const watch = (s: Session, r: TxRecord): void => {
+    // A row of a network that the user removed stays pending: the wallet cannot ask any more.
+    const n = networks.getState().networks.find((m) => m.chainId === r.chainId);
+    if (!n) return;
+    const provider = providerFor(n);
+    const until = Date.now() + WATCH_MS;
+    void (async () => {
+      try {
+        while (session === s && Date.now() < until) {
+          await new Promise((ok) => setTimeout(ok, pollMs));
+          // A dropped connection is not a failed transaction: ask again.
+          const receipt = await provider.getTransactionReceipt(r.hash).catch(() => null);
+          if (!receipt || session !== s) continue;
+          const done: TxRecord = { ...r, status: receipt.status === 1 ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() };
+          await track(
+            s.db.run('UPDATE transactions SET status = ?, block_number = ?, confirmed_at = ? WHERE id = ?', [
+              done.status,
+              done.blockNumber,
+              done.confirmedAt,
+              done.id,
+            ]),
+          );
+          show(s, done);
+          return;
+        }
+      } catch {
+        // The write failed: the row stays pending, and the next unlock asks again.
+      } finally {
+        provider.destroy();
+      }
+    })();
+  };
+
+  const record = async (s: Session, r: TxRecord): Promise<void> => {
+    // One transaction: a row without its asset would show as a send of nothing.
+    await s.db.transaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO transactions (id, chain_id, hash, wallet_address, kind, status, to_address, submitted_at, source, metadata)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, 'local', '{}') ON CONFLICT (id) DO NOTHING`,
+        [r.id, r.chainId, r.hash, r.account, r.kind, r.to, r.submittedAt],
+      );
+      await tx.run(
+        `INSERT INTO transaction_assets (tx_id, leg, direction, chain_id, token_address, symbol, decimals, amount)
+         VALUES (?, 0, 'out', ?, ?, ?, ?, ?) ON CONFLICT (tx_id, leg) DO NOTHING`,
+        [r.id, r.chainId, r.token ?? NATIVE, r.symbol, r.decimals, r.amount],
+      );
+    });
+  };
+
+  const call = (p: Pick<SendPreview, 'to' | 'token' | 'amount'>) =>
+    p.token
+      ? { to: p.token, data: ERC20.encodeFunctionData('transfer', [p.to, BigInt(p.amount)]) }
+      : { to: p.to, value: BigInt(p.amount) };
+
+  const fees = async (provider: AbstractProvider) => {
+    const f = await provider.getFeeData();
+    // A chain with no EIP-1559 fields gives a gas price only.
+    const maxFeePerGas = f.maxFeePerGas ?? f.gasPrice;
+    if (maxFeePerGas == null) throw new SendError('The network did not give a gas price.', 'network');
+    return { maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas ?? f.gasPrice ?? 0n };
+  };
+
+  return {
+    getState: () => state,
+    subscribe: (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    open: async (db) => {
+      const s: Session = { db };
+      session = s;
+      set({ phase: 'opening', transactions: [], error: null });
+      try {
+        const rows = await db.all<{
+          id: string;
+          chain_id: number;
+          hash: string;
+          wallet_address: string;
+          kind: string;
+          status: TxRecord['status'];
+          to_address: string | null;
+          submitted_at: number;
+          confirmed_at: number | null;
+          block_number: number | null;
+          token_address: string | null;
+          symbol: string | null;
+          decimals: number | null;
+          amount: string | null;
+        }>(
+          `SELECT t.id, t.chain_id, t.hash, t.wallet_address, t.kind, t.status, t.to_address, t.submitted_at,
+                  t.confirmed_at, t.block_number, a.token_address, a.symbol, a.decimals, a.amount
+             FROM transactions t LEFT JOIN transaction_assets a ON a.tx_id = t.id AND a.leg = 0
+            ORDER BY t.submitted_at DESC`,
+        );
+        if (session !== s) return;
+        const transactions = rows.map(
+          (r): TxRecord => ({
+            id: r.id,
+            chainId: r.chain_id,
+            hash: r.hash,
+            account: r.wallet_address,
+            kind: r.kind,
+            status: r.status,
+            to: r.to_address,
+            token: r.token_address === NATIVE ? null : r.token_address,
+            symbol: r.symbol ?? '',
+            decimals: r.decimals ?? 18,
+            amount: r.amount ?? '0',
+            submittedAt: r.submitted_at,
+            confirmedAt: r.confirmed_at,
+            blockNumber: r.block_number,
+          }),
+        );
+        set({ phase: 'ready', transactions });
+        for (const r of transactions) if (r.status === 'pending') watch(s, r);
+      } catch (e) {
+        if (session === s) set({ phase: 'error', error: `The transactions did not open: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    },
+    close: () => {
+      session = null;
+      set({ phase: 'locked', transactions: [], error: null });
+      return writes.then(() => {});
+    },
+
+    preview: async (draft) => {
+      const n = networks.getState().active;
+      let to: string;
+      try {
+        to = getAddress(draft.to.trim());
+      } catch {
+        throw new SendError('That is not a valid address.', 'invalid');
+      }
+      const fromAddress = accounts.signer(draft.from).address;
+      // It succeeds on the chain, and pays a fee to move nothing.
+      if (to === fromAddress) throw new SendError('That is the address that pays. Give another address.', 'invalid');
+      const token = draft.token?.toLowerCase() ?? null;
+      const asset = token ? BUILT_IN_TOKENS[n.chainId]?.find((t) => t.address === token) : n.nativeCurrency;
+      if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
+      const amount = parseAmount(draft.amount, asset.decimals);
+
+      const provider = providerFor(n);
+      try {
+        const [{ maxFeePerGas, maxPriorityFeePerGas }, estimate, balance] = await Promise.all([
+          fees(provider),
+          provider.estimateGas({ from: fromAddress, ...call({ to, token, amount: amount.toString() }) }),
+          provider.getBalance(fromAddress),
+        ]);
+        // 20% more: the estimate can be low for a token whose gas changes with the recipient's state,
+        // and too low a limit fails and still costs the fee.
+        const gasLimit = (estimate * 120n) / 100n;
+        const maxFee = gasLimit * maxFeePerGas;
+        const needed = token ? maxFee : amount + maxFee;
+        if (balance < needed) {
+          const sym = n.nativeCurrency.symbol;
+          if (token) throw new SendError(`There is not enough ${sym} to pay the network fee.`, 'insufficient-funds');
+          const max = balance > maxFee ? formatUnits(balance - maxFee, n.nativeCurrency.decimals) : '0';
+          throw new SendError(`There is not enough ${sym} for the amount and the network fee. You can send ${max} ${sym} at most.`, 'insufficient-funds');
+        }
+        return {
+          network: n.key,
+          chainId: n.chainId,
+          from: draft.from,
+          fromAddress: fromAddress.toLowerCase(),
+          to,
+          token,
+          symbol: asset.symbol,
+          decimals: asset.decimals,
+          amount: amount.toString(),
+          gasLimit: gasLimit.toString(),
+          maxFeePerGas: maxFeePerGas.toString(),
+          maxPriorityFeePerGas: maxPriorityFeePerGas.toString(),
+          maxFee: maxFee.toString(),
+        };
+      } catch (e) {
+        throw mapError(e);
+      } finally {
+        provider.destroy();
+      }
+    },
+
+    send: (p) => {
+      const s = session;
+      if (!s) return Promise.reject(new Error('Unlock the wallet first.'));
+      // The network of the preview, as the list has it now: its RPCs, and its chain ID for the signature.
+      const n = networks.getState().networks.find((m) => m.key === p.network && m.chainId === p.chainId);
+      if (!n) return Promise.reject(new SendError('The network of this preview is not in the list any more.', 'invalid'));
+      const provider = providerFor(n);
+      return track(
+        (async () => {
+          try {
+            const signer = accounts.signer(p.from).connect(provider);
+            if (signer.address.toLowerCase() !== p.fromAddress) throw new SendError('The preview is not for this wallet.', 'invalid');
+            let hash: string;
+            try {
+              // The fees of the preview: what the user confirmed, not a new price.
+              const tx = await signer.sendTransaction({
+                ...call(p),
+                chainId: p.chainId,
+                gasLimit: BigInt(p.gasLimit),
+                maxFeePerGas: BigInt(p.maxFeePerGas),
+                maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas),
+              });
+              hash = tx.hash;
+            } catch (e) {
+              throw mapError(e);
+            }
+            const r: TxRecord = {
+              id: `${p.chainId}:${hash}`,
+              chainId: p.chainId,
+              hash,
+              account: p.fromAddress,
+              kind: 'send',
+              status: 'pending',
+              to: p.to,
+              token: p.token,
+              symbol: p.symbol,
+              decimals: p.decimals,
+              amount: p.amount,
+              submittedAt: Date.now(),
+              confirmedAt: null,
+              blockNumber: null,
+            };
+            // The transaction is on the network now: a failed write must not read as a failed send. It
+            // does not show either: a row that is not stored claims a history that the next unlock
+            // cannot give.
+            const stored = await record(s, r).then(
+              () => true,
+              () => false,
+            );
+            if (stored) {
+              show(s, r);
+              watch(s, r);
+            }
+            return hash;
+          } finally {
+            provider.destroy();
+          }
+        })(),
+      );
+    },
+  };
+};
