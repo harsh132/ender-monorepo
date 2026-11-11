@@ -32,10 +32,19 @@ export const parseAmount = (text: string): number | null => {
 };
 
 /**
- * A number as text that `parseAmount` reads back: no exponent, at most 12 decimals, and never above
- * the number, so that "use all" of a balance is not more than the balance.
+ * A number as text that `parseAmount` reads back, and never above the number, so that "use all" of
+ * a balance is not more than the balance.
+ *
+ * JavaScript's own text of a number reads back as the same number. It has an exponent below one
+ * millionth: then `toFixed` writes the number's own digits, and cutting them, with no arithmetic
+ * and no rounding, cannot go above the number.
  */
-export const plainAmount = (value: number): string => (Math.floor(value * 1e12) / 1e12).toFixed(12).replace(/\.?0+$/, '');
+export const plainAmount = (value: number): string => {
+  const text = String(value);
+  if (/^\d+(\.\d+)?$/.test(text)) return text;
+  const [whole, digits = ''] = value.toFixed(40).split('.');
+  return `${whole}.${digits.slice(0, 20)}`.replace(/\.?0+$/, '');
+};
 
 export type AddressKind = 'private' | 'public' | 'name';
 

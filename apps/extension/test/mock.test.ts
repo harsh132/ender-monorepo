@@ -1,6 +1,8 @@
 // `bun test` in apps/extension: what the mock wallet must never do.
 import { expect, test } from 'bun:test';
 
+import { plainAmount } from '../src/format';
+
 const KEY = 'ender.mock.v2';
 const stored = new Map<string, string>();
 Object.assign(globalThis, {
@@ -120,6 +122,18 @@ test('a payment of almost all leaves nothing, not dust', async () => {
   wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'ETH', amount: held('ETH').private - 5e-10 });
   expect((await settled()).phase).toBe('done');
   expect(held('ETH').private).toBe(0);
+});
+
+test('a small amount that comes in stays, and "use all" can move it again', async () => {
+  const { wallet, settled, held } = await openWallet();
+  expect(held('WETH').public).toBe(0);
+  wallet.transfers.move({ to: 'public', token: 'WETH', amount: 5e-10 });
+  expect((await settled()).phase).toBe('done');
+  expect(held('WETH').public).toBe(5e-10);
+  wallet.transfers.clear();
+  wallet.transfers.move({ to: 'private', token: 'WETH', amount: Number(plainAmount(held('WETH').public)) });
+  expect((await settled()).phase).toBe('done');
+  expect(held('WETH')).toMatchObject({ public: 0, private: 0.12 });
 });
 
 test('a refused payment and a payment of too much change nothing', async () => {

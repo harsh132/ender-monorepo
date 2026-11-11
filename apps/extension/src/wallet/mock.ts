@@ -186,9 +186,10 @@ export const createMockWallet = (pace = 1): Wallet => {
   const moved = (changes: { symbol: string; side: Side; by: number }[]): Token[] =>
     changes.reduce((tokens, { symbol, side, by }) => {
       const next = tokenOf(symbol)[side] + by;
-      // Floats: a balance can end a hair under zero, or with dust that no field can show or take.
+      // Floats: what a payment leaves can be a hair under zero, or dust that is not a real balance.
+      // What comes in stays as it is, however small.
       if (next < -1e-9) throw new Error(`Not enough ${symbol} in the ${side} balance.`);
-      return tokens.map((t) => (t.symbol === symbol ? { ...t, [side]: next < 1e-9 ? 0 : next } : t));
+      return tokens.map((t) => (t.symbol === symbol ? { ...t, [side]: by < 0 && next < 1e-9 ? 0 : next } : t));
     }, saved.tokens);
   const quote = ({ from, to, amount }: SwapDraft): Quote => {
     const rate = (tokenOf(from).price / tokenOf(to).price) * (1 - POOL_FEE);
