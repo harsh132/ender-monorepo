@@ -22,3 +22,25 @@ export const when = (at: number, now = Date.now()): string => {
   if (days < 7) return new Date(at).toLocaleDateString('en-US', { weekday: 'long' });
   return new Date(at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 };
+
+/** A typed amount as a number: digits with at most one point, and more than zero. Null for anything else. */
+export const parseAmount = (text: string): number | null => {
+  const typed = text.trim().replace(/,/g, '');
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(typed)) return null;
+  const value = Number(typed);
+  return value > 0 && Number.isFinite(value) ? value : null;
+};
+
+export type AddressKind = 'private' | 'public' | 'name';
+
+/**
+ * What a typed receiver looks like: a private address (`0zk…`), a public address, or a name. A
+ * check of the form only: the wallet's core checks the address itself before it sends.
+ */
+export const addressKind = (text: string): AddressKind | null => {
+  const typed = text.trim();
+  if (/^0zk1[0-9a-z]{100,}$/.test(typed)) return 'private';
+  if (/^0x[0-9a-fA-F]{40}$/.test(typed)) return 'public';
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(typed)) return 'name';
+  return null;
+};

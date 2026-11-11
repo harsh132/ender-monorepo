@@ -1,7 +1,7 @@
 // `bun test` in apps/extension: what the mock wallet must never do.
 import { expect, test } from 'bun:test';
 
-const KEY = 'ender.mock.v1';
+const KEY = 'ender.mock.v2';
 const stored = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
@@ -14,11 +14,11 @@ Object.assign(globalThis, {
 const hear = (): boolean => dispatchEvent(Object.assign(new Event('storage'), { key: KEY }));
 const THEIRS = { status: 'locked', quickUnlock: true, accounts: [{ index: 0, address: '0xabc', label: 'Theirs', autoShield: false, createdAt: 0, archived: false }], active: 0, tokens: [], activity: [] };
 
-const { createMockWallet, WRONG_PASSWORD } = await import('../src/wallet/mock');
+const { createMockWallet, FAILING_ADDRESS, WRONG_PASSWORD } = await import('../src/wallet/mock');
 
 test('nothing that the user types is kept', async () => {
   stored.clear();
-  const wallet = createMockWallet();
+  const wallet = createMockWallet(0);
   await wallet.vault.create('seed words that are a secret', 'a-secret-password');
   wallet.vault.lock();
   await wallet.vault.unlock('a-secret-password');
@@ -30,7 +30,7 @@ test('nothing that the user types is kept', async () => {
 
 test('the refused password shows the error path and leaves the wallet locked', async () => {
   stored.clear();
-  const wallet = createMockWallet();
+  const wallet = createMockWallet(0);
   await wallet.vault.create('phrase', 'password');
   wallet.vault.lock();
   await expect(wallet.vault.unlock(WRONG_PASSWORD)).rejects.toThrow('Incorrect password.');
@@ -41,7 +41,7 @@ test('the refused password shows the error path and leaves the wallet locked', a
 
 test.each([true, false])('a create does not write over a wallet that another page made during it (its event came: %p)', async (heard) => {
   stored.clear();
-  const wallet = createMockWallet();
+  const wallet = createMockWallet(0);
   const pending = wallet.vault.create('phrase', 'password');
   stored.set(KEY, JSON.stringify(THEIRS));
   if (heard) hear();
@@ -52,7 +52,7 @@ test.each([true, false])('a create does not write over a wallet that another pag
 
 test.each([true, false])('an operation on a wallet that another page deleted fails (its event came: %p)', async (heard) => {
   stored.clear();
-  const wallet = createMockWallet();
+  const wallet = createMockWallet(0);
   await wallet.vault.create('phrase', 'password');
   const pending = wallet.vault.enableQuickUnlock('password');
   stored.delete(KEY);
@@ -60,4 +60,84 @@ test.each([true, false])('an operation on a wallet that another page deleted fai
   await expect(pending).rejects.toThrow('There is no wallet.');
   expect(wallet.vault.getState()).toMatchObject({ status: 'none', quickUnlock: false, busy: null });
   expect(stored.has(KEY)).toBe(false);
+});
+
+/** An open wallet with the sample balances, and a wait for its one transaction to end. */
+const openWallet = async () => {
+  stored.clear();
+  const wallet = createMockWallet(0);
+  await wallet.vault.create('phrase', 'password');
+  const settled = async () => {
+    while (!['done', 'failed'].includes(wallet.transfers.getState().phase)) await new Promise((next) => setTimeout(next, 1));
+    return wallet.transfers.getState();
+  };
+  const held = (symbol: string) => wallet.portfolio.getState().tokens.find((t) => t.symbol === symbol)!;
+  return { wallet, settled, held };
+};
+const PRIVATE_RECEIVER = '0zk1' + 'q'.repeat(123);
+
+test('a payment leaves the paying balance and makes one activity', async () => {
+  const { wallet, settled, held } = await openWallet();
+  const before = held('ETH');
+  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'ETH', amount: 0.5 });
+  expect(wallet.transfers.getState().phase).toBe('proving');
+  const end = await settled();
+  expect(end).toMatchObject({ phase: 'done', error: null, activity: { kind: 'send', private: true, token: 'ETH', amount: 0.5 } });
+  expect(held('ETH').private).toBeCloseTo(before.private - 0.5, 9);
+  expect(held('ETH').public).toBe(before.public);
+  expect(wallet.activity.getState()[0]).toBe(end.activity!);
+  expect(wallet.activity.getState().length).toBe(6);
+  wallet.transfers.clear();
+  expect(wallet.transfers.getState().phase).toBe('idle');
+});
+
+test('a refused payment and a payment of too much change nothing', async () => {
+  const { wallet, settled, held } = await openWallet();
+  const before = JSON.stringify(wallet.portfolio.getState());
+  wallet.transfers.send({ from: 'public', to: FAILING_ADDRESS, token: 'ETH', amount: 0.01 });
+  expect(wallet.transfers.getState().phase).toBe('sending');
+  expect(await settled()).toMatchObject({ phase: 'failed', error: 'The network refused the transaction.', activity: null });
+  wallet.transfers.clear();
+  wallet.transfers.send({ from: 'public', to: PRIVATE_RECEIVER, token: 'ETH', amount: held('ETH').public + 1 });
+  expect(await settled()).toMatchObject({ phase: 'failed', error: 'Not enough ETH in the public balance.' });
+  expect(JSON.stringify(wallet.portfolio.getState())).toBe(before);
+  expect(wallet.activity.getState().length).toBe(5);
+});
+
+test('a move takes from one balance and gives to the other', async () => {
+  const { wallet, settled, held } = await openWallet();
+  const before = held('DAI');
+  wallet.transfers.move({ to: 'private', token: 'DAI', amount: before.public });
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'shield', amount: before.public } });
+  expect(held('DAI').public).toBe(0);
+  expect(held('DAI').private).toBeCloseTo(before.private + before.public, 9);
+});
+
+test('a swap pays one token and gives what the quote said, in the same balance', async () => {
+  const { wallet, settled, held } = await openWallet();
+  const draft = { side: 'private', from: 'ETH', to: 'USDC', amount: 0.5 } as const;
+  const quote = await wallet.transfers.quote(draft);
+  expect(quote.minimum).toBeLessThan(quote.toAmount);
+  expect(quote.toAmount).toBeCloseTo(0.5 * quote.rate, 9);
+  const eth = held('ETH');
+  const usdc = held('USDC');
+  wallet.transfers.swap(draft);
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'swap', private: true, toToken: 'USDC' } });
+  expect(held('ETH').private).toBeCloseTo(eth.private - 0.5, 9);
+  expect(held('USDC').private).toBeCloseTo(usdc.private + quote.toAmount, 6);
+  expect(held('USDC').public).toBe(usdc.public);
+});
+
+test('a second transaction does not start while one runs, and a locked wallet sends nothing', async () => {
+  const { wallet, settled, held } = await openWallet();
+  const before = held('ETH').private;
+  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'ETH', amount: 0.1 });
+  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'ETH', amount: 0.1 });
+  await settled();
+  expect(held('ETH').private).toBeCloseTo(before - 0.1, 9);
+  wallet.transfers.clear();
+  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'ETH', amount: 0.1 });
+  wallet.vault.lock();
+  expect(await settled()).toMatchObject({ phase: 'failed', error: 'The wallet is locked.' });
+  expect(held('ETH').private).toBeCloseTo(before - 0.1, 9);
 });

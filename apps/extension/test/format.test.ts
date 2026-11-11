@@ -1,7 +1,8 @@
 // `bun test` in apps/extension: how the screens write amounts, addresses and times.
 import { expect, test } from 'bun:test';
 
-import { amount, short, usd, when } from '../src/format';
+import { addressKind, amount, parseAmount, short, usd, when } from '../src/format';
+import { chainShowsMove, chainShowsSend, chainShowsSwap } from '../src/privacy';
 
 test('money and token amounts', () => {
   expect(usd(9648.79)).toBe('$9,648.79');
@@ -26,4 +27,33 @@ test('a time is the hour today, then the day, then the date', () => {
   expect(when(at(9, 9), now)).toBe('Monday');
   expect(when(at(6, 9), now)).toBe('Friday');
   expect(when(at(5, 9), now)).toBe('Nov 5, 2026');
+});
+
+test('a typed amount', () => {
+  expect(parseAmount('0.5')).toBe(0.5);
+  expect(parseAmount(' 1,540.25 ')).toBe(1540.25);
+  expect(parseAmount('.5')).toBe(0.5);
+  expect(parseAmount('3.')).toBe(3);
+  for (const bad of ['', '0', '0.0', '-1', '1e5', '1.2.3', 'abc', '.', 'Infinity']) expect(parseAmount(bad)).toBeNull();
+});
+
+test('the form of a receiver', () => {
+  expect(addressKind(`0zk1${'q'.repeat(123)}`)).toBe('private');
+  expect(addressKind(' 0x4F2A9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7C81E ')).toBe('public');
+  expect(addressKind('mira.eth')).toBe('name');
+  expect(addressKind('pay.mira.eth')).toBe('name');
+  for (const bad of ['', '0x4f2a', '0zk1short', 'mira', 'mira.com', '0x' + 'g'.repeat(40)]) expect(addressKind(bad)).toBeNull();
+});
+
+test('each transaction says what the chain shows', () => {
+  // A private payment to a private address is the only one that shows no party and no amount.
+  expect(chainShowsSend('private', 'private')).toContain('Not the sender, the receiver or the amount');
+  expect(chainShowsSend('private', 'public')).toContain('Not who sent it');
+  expect(chainShowsSend('private', 'name')).toBe(chainShowsSend('private', 'public'));
+  expect(chainShowsSend('public', 'private')).toContain('Your address');
+  expect(chainShowsSend('public', 'public')).toBe('Your address, the receiver and the amount.');
+  expect(chainShowsMove('private')).toContain('Your address');
+  expect(chainShowsMove('public')).toContain('Not the private balance');
+  expect(chainShowsSwap('private')).toContain('RAILGUN');
+  expect(chainShowsSwap('public')).toBe('A swap by your address.');
 });

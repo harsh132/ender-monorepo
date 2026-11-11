@@ -35,7 +35,7 @@ Steps:
 | `packages/web-sqlite` | Encrypted SQLite (SQLite3 Multiple Ciphers over OPFS) in a worker, and its client for the `Sql` port. Used by the extension's offscreen document and by the mobile engine WebView. |
 | `packages/react` | `useStore` and `useBalances` |
 | `packages/design` | The dark and the light theme, the type scale, the icons, and the eye (32 and 16 pixels) with its blink, and the sigils (the avatars of addresses) |
-| `apps/extension` | Works in Chromium, on a mock wallet: sample data, no keys, no SDK. It has the components, the setup flow (a new wallet or a recovery phrase, a password, the passkey offer), the lock screen and the home screen, in the side panel and in both themes. |
+| `apps/extension` | Works in Chromium, on a mock wallet: sample data, no keys, no SDK. It has the components, the setup flow (a new wallet or a recovery phrase, a password, the passkey offer), the lock screen, home, receive, send, make private and make public, swap, the token screen and the activity, in the side panel and in both themes. Not yet: the settings and the requests from sites. |
 | `poc/mobile` | Works on an Android 14 phone: every check in [research/sdk-poc.md](research/sdk-poc.md) passes |
 | `poc/extension` | Works in Chromium: every check in [research/sdk-poc.md](research/sdk-poc.md) passes |
 

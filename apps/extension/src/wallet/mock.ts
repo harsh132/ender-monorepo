@@ -8,14 +8,16 @@
  */
 import type { Account, NetworkInfo, VaultState } from '@ender/sdk';
 
-import type { AccountsState, Activity, NetworksState, PortfolioState, Token, Wallet } from './index';
+import type { AccountsState, Activity, NetworksState, PortfolioState, Quote, Side, SwapDraft, Token, TransferState, Wallet } from './index';
 
-const KEY = 'ender.mock.v1';
+const KEY = 'ender.mock.v2';
 
 /** Shown as the new wallet's phrase, and by "show the recovery phrase". Sample words: not a wallet. */
 export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sketch tunnel maple dawn';
 /** The password that the mock refuses. */
 export const WRONG_PASSWORD = 'wrong';
+/** A payment to this address fails, to show the error path. */
+export const FAILING_ADDRESS = '0x000000000000000000000000000000000000dead';
 
 const SEPOLIA: NetworkInfo = {
   key: 'sepolia',
@@ -56,11 +58,11 @@ const sample = (): Saved => {
       { symbol: 'DAI', name: 'Dai', price: 1, private: 177.27, public: 182 },
     ],
     activity: [
-      { id: 'a5', kind: 'send', private: true, counterparty: '0zk1qy8d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lk4x9', token: 'USDC', amount: 250, usd: 250, at: now - 2 * HOUR },
-      { id: 'a4', kind: 'receive', private: false, counterparty: '0x71c7656ec7ab88b098defb751b7401b5f6d89a3f', token: 'USDC', amount: 1200, usd: 1200, at: now - 5 * HOUR },
-      { id: 'a3', kind: 'swap', private: true, token: 'ETH', amount: 0.3, toToken: 'USDC', toAmount: 1021.4, usd: 1023.75, at: now - 26 * HOUR },
-      { id: 'a2', kind: 'shield', private: false, token: 'ETH', amount: 0.2148, usd: 733, at: now - 30 * HOUR },
-      { id: 'a1', kind: 'send', private: false, counterparty: 'mira.eth', token: 'DAI', amount: 40, usd: 40, at: now - 74 * HOUR },
+      { id: 'a5', kind: 'send', private: true, counterparty: '0zk1qy8d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lk4x9', token: 'USDC', amount: 250, usd: 250, at: now - 2 * HOUR, hash: '0x9c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f69' },
+      { id: 'a4', kind: 'receive', private: false, counterparty: '0x71c7656ec7ab88b098defb751b7401b5f6d89a3f', token: 'USDC', amount: 1200, usd: 1200, at: now - 5 * HOUR, hash: '0x3be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d2' },
+      { id: 'a3', kind: 'swap', private: true, token: 'ETH', amount: 0.3, toToken: 'USDC', toAmount: 1021.4, usd: 1023.75, at: now - 26 * HOUR, hash: '0x71f0a3c6e9b2d5f8a1c4e7b0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1be4' },
+      { id: 'a2', kind: 'shield', private: false, token: 'ETH', amount: 0.2148, usd: 733, at: now - 30 * HOUR, hash: '0xe5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2' },
+      { id: 'a1', kind: 'send', private: false, counterparty: 'mira.eth', token: 'DAI', amount: 40, usd: 40, at: now - 74 * HOUR, hash: '0x0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b8' },
     ],
   };
 };
@@ -94,9 +96,16 @@ const cell = <S>(initial: S) => {
   };
 };
 
-const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+const randomHash = (): string => `0x${[...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+/** Half a percent of a swap can go to a price that moves. */
+const SLIPPAGE = 0.005;
+/** The pool keeps 0.3% of a swap. */
+const POOL_FEE = 0.003;
 
-export const createMockWallet = (): Wallet => {
+/** `pace` scales every wait: 1 for a person, 0 for a test. */
+export const createMockWallet = (pace = 1): Wallet => {
+  const sleep = (ms: number): Promise<void> => wait(ms * pace);
   let saved = read();
 
   const address = (): string | null => (saved.status === 'none' ? null : (saved.accounts[0]?.address ?? null));
@@ -105,6 +114,7 @@ export const createMockWallet = (): Wallet => {
   const networks = cell<NetworksState>({ networks: [SEPOLIA], active: SEPOLIA });
   const portfolio = cell<PortfolioState>({ tokens: saved.tokens });
   const activity = cell<Activity[]>(saved.activity);
+  const transfers = cell<TransferState>({ phase: 'idle', progress: null, error: null, activity: null });
 
   const setVault = (patch: Partial<VaultState>): void => vault.set({ ...vault.getState(), ...patch });
   /** Shows `saved` in every store. */
@@ -156,6 +166,54 @@ export const createMockWallet = (): Wallet => {
   // An operation must not write over what another page did during its wait.
   const mustExist = (): void => {
     if (saved.status === 'none') throw new Error('There is no wallet.');
+  };
+
+  const tokenOf = (symbol: string): Token => {
+    const token = saved.tokens.find((t) => t.symbol === symbol);
+    if (!token) throw new Error(`The wallet has no ${symbol}.`);
+    return token;
+  };
+  /** The tokens after `changes` to one balance of each. It refuses a balance below zero. */
+  const moved = (changes: { symbol: string; side: Side; by: number }[]): Token[] =>
+    changes.reduce((tokens, { symbol, side, by }) => {
+      const next = tokenOf(symbol)[side] + by;
+      // A float can be a hair under zero after a "Max".
+      if (next < -1e-9) throw new Error(`Not enough ${symbol} in the ${side} balance.`);
+      return tokens.map((t) => (t.symbol === symbol ? { ...t, [side]: Math.max(0, next) } : t));
+    }, saved.tokens);
+  const quote = ({ from, to, amount }: SwapDraft): Quote => {
+    const rate = (tokenOf(from).price / tokenOf(to).price) * (1 - POOL_FEE);
+    return { toAmount: amount * rate, rate, minimum: amount * rate * (1 - SLIPPAGE) };
+  };
+
+  /**
+   * One transaction: the proof for a private one, then the way to the chain, then `apply` changes
+   * the balances and gives the activity. A real one takes longer: these times only show the steps.
+   */
+  const perform = async (proof: boolean, apply: () => { tokens: Token[]; activity: Omit<Activity, 'id' | 'at' | 'hash'> }): Promise<void> => {
+    const { phase } = transfers.getState();
+    if (phase === 'proving' || phase === 'sending') return;
+    transfers.set({ phase: proof ? 'proving' : 'sending', progress: proof ? 0 : null, error: null, activity: null });
+    if (proof) {
+      for (let step = 1; step <= 10; step++) {
+        await sleep(260);
+        transfers.set({ ...transfers.getState(), progress: step / 10 });
+      }
+      transfers.set({ ...transfers.getState(), phase: 'sending', progress: null });
+    }
+    await sleep(1100);
+    try {
+      // As in `run`: on what the storage holds now.
+      saved = read();
+      publish();
+      if (saved.status !== 'unlocked') throw new Error('The wallet is locked.');
+      const result = apply();
+      const done: Activity = { ...result.activity, id: `a${Date.now()}`, at: Date.now(), hash: randomHash() };
+      save({ tokens: result.tokens, activity: [done, ...saved.activity] });
+      transfers.set({ phase: 'done', progress: null, error: null, activity: done });
+    } catch (e) {
+      transfers.set({ phase: 'failed', progress: null, error: e instanceof Error ? e.message : String(e), activity: null });
+    }
   };
 
   return {
@@ -213,5 +271,46 @@ export const createMockWallet = (): Wallet => {
     networks,
     portfolio,
     activity,
+    transfers: {
+      getState: transfers.getState,
+      subscribe: transfers.subscribe,
+      send: ({ from, to, token, amount }) =>
+        void perform(from === 'private', () => {
+          if (to.toLowerCase() === FAILING_ADDRESS) throw new Error('The network refused the transaction.');
+          return {
+            tokens: moved([{ symbol: token, side: from, by: -amount }]),
+            activity: { kind: 'send', private: from === 'private' && to.startsWith('0zk'), counterparty: to, token, amount, usd: amount * tokenOf(token).price },
+          };
+        }),
+      // Only the way out of the private balance needs a proof.
+      move: ({ to, token, amount }) =>
+        void perform(to === 'public', () => ({
+          tokens: moved([
+            { symbol: token, side: to === 'private' ? 'public' : 'private', by: -amount },
+            { symbol: token, side: to, by: amount },
+          ]),
+          activity: { kind: to === 'private' ? 'shield' : 'unshield', private: false, token, amount, usd: amount * tokenOf(token).price },
+        })),
+      swap: (draft) =>
+        void perform(draft.side === 'private', () => {
+          const { toAmount } = quote(draft);
+          return {
+            tokens: moved([
+              { symbol: draft.from, side: draft.side, by: -draft.amount },
+              { symbol: draft.to, side: draft.side, by: toAmount },
+            ]),
+            activity: { kind: 'swap', private: draft.side === 'private', token: draft.from, amount: draft.amount, toToken: draft.to, toAmount, usd: draft.amount * tokenOf(draft.from).price },
+          };
+        }),
+      quote: async (draft) => {
+        await sleep(150);
+        return quote(draft);
+      },
+      fee: (side) => (side === 'private' ? 'Sponsored' : 'About $0.42'),
+      clear: () => {
+        const { phase } = transfers.getState();
+        if (phase === 'done' || phase === 'failed') transfers.set({ phase: 'idle', progress: null, error: null, activity: null });
+      },
+    },
   };
 };
