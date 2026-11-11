@@ -52,29 +52,41 @@ try {
     }
   };
 
-  // A new wallet: the phrase, the check, the password, the passkey offer.
+  /** From the welcome page to the passkey offer: the phrase, the check of it, the password. */
+  const toPasskeyOffer = async (pictures) => {
+    const shot = (name) => (pictures ? shoot(name) : null);
+    await screen('welcome');
+    await shot('welcome');
+    await click('Create a new wallet');
+    await screen('phrase');
+    const words = await page.$$eval('.words li', (items) => items.map((li) => li.textContent));
+    if (words.length !== 12) errors.push(`the phrase has ${words.length} words`);
+    await shot('phrase');
+    await click('I wrote the words down', 'label');
+    await click('Continue');
+    await screen('confirm');
+    const asked = await page.$$eval('.choices legend', (items) => items.map((l) => Number(l.textContent.replace('Word ', ''))));
+    for (const [i, position] of asked.entries()) await click(words[position - 1], 'label', `.choices:nth-of-type(${i + 1})`);
+    await shot('confirm');
+    await click('Continue');
+    await screen('password');
+    await page.type('input[autocomplete="new-password"]', 'a long test password');
+    await page.type('.field-wrap:nth-of-type(2) input', 'a long test password');
+    await shot('password');
+    await click('Create the wallet');
+    await screen('quick');
+    await shot('quick');
+  };
+
   await page.goto(`${origin}/sidepanel.html`);
-  await screen('welcome');
-  await shoot('welcome');
-  await click('Create a new wallet');
-  await screen('phrase');
-  const words = await page.$$eval('.words li', (items) => items.map((li) => li.textContent));
-  if (words.length !== 12) errors.push(`the phrase has ${words.length} words`);
-  await shoot('phrase');
-  await click('I wrote the words down', 'label');
-  await click('Continue');
-  await screen('confirm');
-  const asked = await page.$$eval('.choices legend', (items) => items.map((l) => Number(l.textContent.replace('Word ', ''))));
-  for (const [i, position] of asked.entries()) await click(words[position - 1], 'label', `.choices:nth-of-type(${i + 1})`);
-  await shoot('confirm');
-  await click('Continue');
-  await screen('password');
-  await page.type('input[autocomplete="new-password"]', 'a long test password');
-  await page.type('.field-wrap:nth-of-type(2) input', 'a long test password');
-  await shoot('password');
-  await click('Create the wallet');
-  await screen('quick');
-  await shoot('quick');
+  await toPasskeyOffer(true);
+
+  // Another page deletes the wallet during the offer: the setup starts again from its first page.
+  const other = await browser.newPage();
+  await other.goto(`${origin}/gallery.html`);
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v1'));
+  await other.close();
+  await toPasskeyOffer(false);
   await click('Not now');
   await screen('home');
   const balance = await page.$eval('.balance', (el) => el.textContent);

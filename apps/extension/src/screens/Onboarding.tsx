@@ -59,7 +59,11 @@ const WordChoice = ({ words, position, value, onChange }: { words: string[]; pos
   );
 };
 
-export const Onboarding = ({ onDone }: { onDone: () => void }) => {
+/**
+ * `onOffer(true)` comes before this flow makes the vault: the flow must stay on the page when the
+ * vault exists, for the passkey offer. `onOffer(false)` ends that: the flow is done, or it failed.
+ */
+export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) => {
   const wallet = useWallet();
   const vault = useStore(wallet.vault);
   const [mode, setMode] = useState<'create' | 'import'>('create');
@@ -107,9 +111,13 @@ export const Onboarding = ({ onDone }: { onDone: () => void }) => {
     e.preventDefault();
     if (!passwordOk || creating) return;
     setError(null);
+    onOffer(true);
     wallet.vault.create(words.join(' '), password).then(
       () => go('quick'),
-      (err) => setError(message(err)),
+      (err) => {
+        onOffer(false);
+        setError(message(err));
+      },
     );
   };
 
@@ -117,7 +125,7 @@ export const Onboarding = ({ onDone }: { onDone: () => void }) => {
     setPhrase('');
     setPassword('');
     setAgain('');
-    onDone();
+    onOffer(false);
   };
   const turnOnPasskey = (): void =>
     void wallet.vault.enableQuickUnlock(password).then(
