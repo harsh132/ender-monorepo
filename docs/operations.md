@@ -17,7 +17,7 @@ bun install
 | `bun test` in `packages/sdk` | The service, session, address book, network list, channel and database tests, with `bun:sqlite` as the SQL port and a scripted engine |
 | `bun test` in `packages/engine` | The engine store tests, through RAILGUN's own `Database` class, with `bun:sqlite` as the SQL port |
 | `bun test` in `packages/design` | The eye's grids and blink, the sigils, and the text contrast of each theme |
-| `bun test` in `apps/extension` | How the screens write amounts, addresses and times |
+| `bun test` in `apps/extension` | How the screens write amounts, addresses and times, and what the mock wallet must never do (keep what the user types, write over another page's wallet) |
 
 ## Extension (`apps/extension`)
 

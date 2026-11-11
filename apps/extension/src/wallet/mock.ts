@@ -146,39 +146,57 @@ export const createMockWallet = (): Wallet => {
   const check = (password: string): void => {
     if (password === WRONG_PASSWORD) throw new Error('Incorrect password.');
   };
+  // Each body runs after its wait, on what `saved` is then: another page can make or delete the
+  // wallet during the wait, and the operation must not write over that.
+  const mustExist = (): void => {
+    if (saved.status === 'none') throw new Error('There is no wallet.');
+  };
 
   return {
     vault: {
       getState: vault.getState,
       subscribe: vault.subscribe,
-      create: (_phrase, _password) => run('create', 900, () => save({ ...sample(), status: 'unlocked' })),
+      create: (_phrase, _password) =>
+        run('create', 900, () => {
+          if (saved.status !== 'none') throw new Error('A wallet already exists.');
+          save({ ...sample(), status: 'unlocked' });
+        }),
       unlock: (password) =>
         run('unlock', 600, () => {
+          mustExist();
           check(password);
           save({ status: 'unlocked' });
         }),
       quickUnlock: () =>
         run('unlock', 400, () => {
+          mustExist();
           save({ status: 'unlocked' });
           return true;
         }),
       enableQuickUnlock: (password) =>
         run('quick-unlock-on', 400, () => {
+          mustExist();
           check(password);
           save({ quickUnlock: true });
           return true;
         }),
-      disableQuickUnlock: () => run('quick-unlock-off', 200, () => save({ quickUnlock: false })),
+      disableQuickUnlock: () =>
+        run('quick-unlock-off', 200, () => {
+          mustExist();
+          save({ quickUnlock: false });
+        }),
       lock: () => {
         if (saved.status === 'unlocked') save({ status: 'locked' });
       },
       changePassword: (current, _next) =>
         run('change-password', 900, () => {
+          mustExist();
           check(current);
           save({ quickUnlock: false });
         }),
       revealPhrase: (password) =>
         run('reveal', 600, () => {
+          mustExist();
           check(password);
           return SAMPLE_PHRASE;
         }),
