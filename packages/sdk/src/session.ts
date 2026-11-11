@@ -9,7 +9,7 @@ export type WalletService = {
   /**
    * Forgets what it read at each lock, at once. A call to `open` that still runs must not show
    * anything after it. The promise ends when the writes that the service accepted before the lock
-   * are done: the session closes the database after that.
+   * are done: the session closes the database after that. It must end, or no later unlock opens.
    */
   close(): void | Promise<void>;
 };
@@ -38,7 +38,16 @@ export const createSession = ({ vault, openSql, services }: { vault: VaultServic
 
   const close = (): void => {
     generation += 1;
-    const drained = Promise.all(services.map((s) => s.close())).catch(() => {});
+    // Each service closes, and its writes end, whatever another one does.
+    const drained = Promise.allSettled(
+      services.map((s) => {
+        try {
+          return s.close();
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      }),
+    );
     const open = db;
     db = null;
     if (open) queue = queue.then(() => drained).then(() => open.close().catch(() => {}));

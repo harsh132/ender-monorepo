@@ -222,3 +222,29 @@ test('session: the database closes after the writes that a service accepted befo
   expect(ctl.closes).toBe(1);
   expect(ctl.opens).toBe(2);
 });
+
+test('session: a service whose close fails does not cut short the writes of another', async () => {
+  const ctl = { opens: 0, closes: 0 };
+  const { vault, unlock, lock } = fakeVault(phrase());
+  const drain = Promise.withResolvers<void>();
+  const broken: WalletService = {
+    open: async () => {},
+    close: () => {
+      throw new Error('broken');
+    },
+  };
+  const rejecting: WalletService = { open: async () => {}, close: () => Promise.reject(new Error('rejected')) };
+  const writer: WalletService = { open: async () => {}, close: () => drain.promise };
+  const a = spy();
+  createSession({ vault, openSql: memorySql(ctl), services: [broken, rejecting, writer, a.service] });
+  unlock();
+  await Bun.sleep(5);
+  lock();
+  // The last service closed too.
+  expect(a.calls).toEqual(['open 12', 'close']);
+  await Bun.sleep(5);
+  expect(ctl.closes).toBe(0);
+  drain.resolve();
+  await Bun.sleep(5);
+  expect(ctl.closes).toBe(1);
+});
