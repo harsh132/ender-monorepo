@@ -117,7 +117,7 @@ export type NetworkDraft = {
 
 export type NetworksState = {
   /** `closed`: the built-ins only, until `open` reads the app database. */
-  phase: 'closed' | 'ready' | 'error';
+  phase: 'closed' | 'opening' | 'ready' | 'error';
   /** The built-ins, then the user's networks in the order they were added. */
   networks: NetworkInfo[];
   active: NetworkInfo;
@@ -142,17 +142,23 @@ const customKey = (chainId: number): string => `custom-${chainId}`;
 export const colorForChainId = (chainId: number): string => `hsl(${((chainId * 137.508) % 360).toFixed(0)}, 62%, 52%)`;
 
 /**
- * HTTPS only, except a node on this machine. An RPC learns every address that the wallet reads,
- * and over plain HTTP anyone on the way can read and change its answers. No `URL`: Hermes has no
- * full one.
+ * HTTPS only, except a node on this machine (`localHttp`). An RPC learns every address that the
+ * wallet reads, and over plain HTTP anyone on the way can read and change its answers. The host is
+ * a DNS name or an IPv4 address with an optional port: no user, no password, no IPv6, no escapes.
+ * No `URL`: Hermes has no full one.
  */
-const RPC_URL = /^(https:\/\/[^\s/?#@]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)([/?#]\S*)?$/i;
-const EXPLORER_URL = /^https:\/\/[^\s/?#@]+([/?#]\S*)?$/i;
+const webUrl = (u: string, localHttp: boolean): boolean => {
+  const m = /^(https?):\/\/([^/?#]*)([/?#]\S*)?$/i.exec(u);
+  const hostPort = m && /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)(?::(\d{1,5}))?$/i.exec(m[2]!);
+  if (!m || !hostPort || hostPort[1]!.length > 253) return false;
+  const port = hostPort[2] === undefined ? 443 : Number(hostPort[2]);
+  if (port < 1 || port > 65535) return false;
+  return m[1]!.toLowerCase() === 'https' || (localHttp && /^(localhost|127\.0\.0\.1)$/i.test(hostPort[1]!));
+};
 
-const checked = (d: NetworkDraft, networks: readonly NetworkInfo[]): NetworkInfo => {
+/** The checks for a new network, and for a network read from the database. */
+const checked = (d: NetworkDraft): NetworkInfo => {
   if (!Number.isSafeInteger(d.chainId) || d.chainId <= 0) throw new Error('The chain ID must be a whole number above 0.');
-  const taken = networks.find((n) => n.chainId === d.chainId);
-  if (taken) throw new Error(`Chain ID ${d.chainId} is already in the list: ${taken.name}.`);
   const name = d.name.trim();
   const symbol = d.nativeCurrency.symbol.trim();
   if (!name || name.length > 64) throw new Error('The name must have 1 to 64 characters.');
@@ -161,9 +167,9 @@ const checked = (d: NetworkDraft, networks: readonly NetworkInfo[]): NetworkInfo
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error('The currency decimals must be a whole number from 0 to 36.');
   const rpcUrls = d.rpcUrls.map((u) => u.trim()).filter(Boolean);
   if (rpcUrls.length === 0) throw new Error('Give at least one RPC URL.');
-  for (const u of rpcUrls) if (!RPC_URL.test(u)) throw new Error(`Not an HTTPS URL: ${u}`);
+  for (const u of rpcUrls) if (!webUrl(u, true)) throw new Error(`Not an HTTPS URL: ${u}`);
   const blockExplorer = (d.blockExplorer ?? '').trim().replace(/\/+$/, '');
-  if (blockExplorer && !EXPLORER_URL.test(blockExplorer)) throw new Error(`Not an HTTPS URL: ${blockExplorer}`);
+  if (blockExplorer && !webUrl(blockExplorer, false)) throw new Error(`Not an HTTPS URL: ${blockExplorer}`);
   return {
     key: customKey(d.chainId),
     chainId: d.chainId,
@@ -192,27 +198,28 @@ type Row = {
   is_testnet: number;
 };
 
-/** A row whose RPC list does not read is left out: a network with no RPC would fail later, further from the cause. */
+/**
+ * A row gets the checks of a new network, and its colour again; a row that fails them is left out.
+ * The file is encrypted, but an older build or a damaged row must not put a bad RPC in the list. Its
+ * key must be the one `add` gives, or a remove would miss the row.
+ */
 const toNetwork = (r: Row): NetworkInfo | null => {
-  let rpcUrls: unknown;
   try {
-    rpcUrls = JSON.parse(r.rpc_urls);
+    const rpcUrls: unknown = JSON.parse(r.rpc_urls);
+    if (!Array.isArray(rpcUrls) || !rpcUrls.every((u) => typeof u === 'string')) return null;
+    const n = checked({
+      chainId: r.chain_id,
+      name: r.name,
+      shortName: r.short_name ?? undefined,
+      nativeCurrency: { symbol: r.native_symbol, name: r.native_name, decimals: r.native_decimals },
+      rpcUrls,
+      blockExplorer: r.block_explorer,
+      isTestnet: r.is_testnet === 1,
+    });
+    return n.key === r.key && n.rpcUrls.length === rpcUrls.length ? n : null;
   } catch {
     return null;
   }
-  if (!Array.isArray(rpcUrls) || rpcUrls.length === 0 || !rpcUrls.every((u) => typeof u === 'string')) return null;
-  return {
-    key: r.key,
-    chainId: r.chain_id,
-    name: r.name,
-    shortName: r.short_name ?? r.name,
-    nativeCurrency: { symbol: r.native_symbol, name: r.native_name, decimals: r.native_decimals },
-    rpcUrls,
-    blockExplorer: r.block_explorer,
-    color: r.color,
-    isTestnet: r.is_testnet === 1,
-    builtIn: false,
-  };
 };
 
 /**
@@ -263,25 +270,33 @@ export const createNetworks = ({ rpcOverrides = {} }: { rpcOverrides?: Record<st
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    open: async (db) => {
+    open: (db) => {
       const s: Session = { db };
       session = s;
-      try {
-        const rows = await db.all<Row>(
-          `SELECT key, chain_id, name, short_name, native_symbol, native_name, native_decimals,
-                  rpc_urls, block_explorer, color, is_testnet
-             FROM networks ORDER BY created_at ASC`,
-        );
-        const stored = await readSetting(db, SETTING.activeNetwork);
+      // No change runs on the earlier state: the read waits for the changes before it, and the
+      // changes after it wait for the read.
+      set({ phase: 'opening', error: null });
+      const done = queue.then(async () => {
         if (session !== s) return;
-        // One network for each chain, built-ins first.
-        const networks = [...builtIns];
-        for (const n of rows.map(toNetwork)) if (n && !networks.some((m) => m.chainId === n.chainId || m.key === n.key)) networks.push(n);
-        // A key from an older build that is no longer in the list: the default.
-        set({ phase: 'ready', error: null, networks, active: networks.find((n) => n.key === stored) ?? fallback });
-      } catch (e) {
-        if (session === s) set({ phase: 'error', error: `The network list did not open: ${e instanceof Error ? e.message : String(e)}` });
-      }
+        try {
+          const rows = await db.all<Row>(
+            `SELECT key, chain_id, name, short_name, native_symbol, native_name, native_decimals,
+                    rpc_urls, block_explorer, color, is_testnet
+               FROM networks ORDER BY created_at ASC`,
+          );
+          const stored = await readSetting(db, SETTING.activeNetwork);
+          if (session !== s) return;
+          // One network for each chain, built-ins first.
+          const networks = [...builtIns];
+          for (const n of rows.map(toNetwork)) if (n && !networks.some((m) => m.chainId === n.chainId || m.key === n.key)) networks.push(n);
+          // A key from an older build that is no longer in the list: the default.
+          set({ phase: 'ready', error: null, networks, active: networks.find((n) => n.key === stored) ?? fallback });
+        } catch (e) {
+          if (session === s) set({ phase: 'error', error: `The network list did not open: ${e instanceof Error ? e.message : String(e)}` });
+        }
+      });
+      queue = done;
+      return done;
     },
     close: () => {
       session = null;
@@ -297,7 +312,9 @@ export const createNetworks = ({ rpcOverrides = {} }: { rpcOverrides?: Record<st
       }),
     add: (draft) =>
       change(async (s) => {
-        const n = checked(draft, state.networks);
+        const n = checked(draft);
+        const taken = state.networks.find((m) => m.chainId === n.chainId);
+        if (taken) throw new Error(`Chain ID ${n.chainId} is already in the list: ${taken.name}.`);
         await s.db.run(
           `INSERT INTO networks (key, chain_id, name, short_name, native_symbol, native_name, native_decimals,
                                  rpc_urls, block_explorer, color, is_testnet, created_at)

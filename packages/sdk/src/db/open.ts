@@ -92,6 +92,8 @@ export const appDbKeyFrom = (secrets: SecretStore): Promise<string> => {
       // 32 bytes, hex: SQLCipher's raw key, which skips its PBKDF2.
       const made = hexlify(randomBytes(32)).slice(2);
       await secrets.set(APP_DB_KEY, made);
+      // A key that the store did not keep would lock the database at the next start.
+      if ((await secrets.get(APP_DB_KEY)) !== made) throw new Error('The secure store did not keep the app database key.');
       return made;
     })();
     keys.set(secrets, key);

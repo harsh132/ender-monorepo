@@ -8,6 +8,7 @@ import {
   SETTING,
   appDbKeyFrom,
   appDbKeyFromPhrase,
+  colorForChainId,
   createNetworks,
   createSession,
   openAppDb,
@@ -206,4 +207,58 @@ test('session: an app database that does not open closes the wallet database and
   await Bun.sleep(10);
   expect(session.getState()).toEqual({ status: 'error', error: 'The app database did not open: bad key …' });
   expect(ctl.closes).toBe(1);
+});
+
+test('networks: a second open waits for the changes, and the changes after it wait for the read', async () => {
+  const openSql = memorySql();
+  const networks = createNetworks();
+  await networks.open(await openAppDb(openSql, KEY));
+  const again = await openAppDb(openSql, KEY);
+  const [, added] = await Promise.all([networks.open(again), networks.add(draft())]);
+  expect(added.key).toBe('custom-84532');
+  expect(networks.getState().phase).toBe('ready');
+  expect(networks.getState().networks.map((n) => n.key)).toContain('custom-84532');
+  await networks.select('custom-84532');
+  expect(networks.getState().active.key).toBe('custom-84532');
+});
+
+test('networks: a URL with a bad host or port is refused, a good one with a port and a path is not', async () => {
+  const networks = createNetworks();
+  await networks.open(await openAppDb(memorySql(), KEY));
+  for (const url of ['https://%', 'https://[bad', 'https://[::1]:8545', 'https://rpc.example:99999', 'https://rpc.example:0', 'https://-bad.example', 'https:///path', 'https://a b.example'])
+    await expect(networks.add(draft({ rpcUrls: [url] }))).rejects.toThrow('Not an HTTPS URL');
+  await expect(networks.add(draft({ blockExplorer: 'https://scan.example:70000' }))).rejects.toThrow('Not an HTTPS URL');
+  await expect(networks.add(draft({ blockExplorer: 'https://localhost.evil' }))).resolves.toBeDefined();
+  await expect(networks.add(draft({ chainId: 5, rpcUrls: ['http://localhost.evil.com'] }))).rejects.toThrow('Not an HTTPS URL');
+  expect((await networks.add(draft({ chainId: 6, rpcUrls: ['https://RPC.example.com:8545/v1/key?x=1#y'] }))).rpcUrls).toEqual([
+    'https://RPC.example.com:8545/v1/key?x=1#y',
+  ]);
+});
+
+test('networks: a stored row gets the checks of a new network', async () => {
+  const db = await openAppDb(memorySql(), KEY);
+  const row = (key: string, chain: number, rpc: string, explorer = '', decimals = 18) =>
+    db.run(
+      `INSERT INTO networks (key, chain_id, name, native_symbol, native_name, native_decimals, rpc_urls, block_explorer, color, created_at)
+       VALUES (?, ?, 'Row', 'ETH', 'Ether', ?, ?, ?, 'red; background: url(x)', 1)`,
+      [key, chain, decimals, JSON.stringify([rpc]), explorer],
+    );
+  await row('custom--2', -2, 'https://ok.example');
+  await row('custom-7', 7, 'http://attacker.example');
+  await row('custom-8', 8, 'https://ok.example', 'javascript:alert(1)');
+  await row('custom-9', 9, 'https://ok.example', '', -1);
+  await row('ethereum-2', 10, 'https://ok.example');
+  await row('custom-11', 11, 'https://ok.example');
+  await writeSetting(db, SETTING.activeNetwork, 'custom-7');
+  const networks = createNetworks();
+  await networks.open(db);
+  const added = networks.getState().networks.filter((n) => !n.builtIn);
+  expect(added.map((n) => n.key)).toEqual(['custom-11']);
+  expect(added[0]!.color).toBe(colorForChainId(11));
+  expect(networks.getState().active.key).toBe('sepolia');
+});
+
+test('app database key: a store that does not keep the key is refused', async () => {
+  const forgetful: SecretStore = { get: async () => null, set: async () => {}, delete: async () => {} };
+  await expect(appDbKeyFrom(forgetful)).rejects.toThrow('did not keep');
 });
