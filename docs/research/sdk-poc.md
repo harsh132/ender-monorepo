@@ -185,8 +185,11 @@ The phone also passed the reset on 2026-11-12: from the lock screen, `reset done
 | Check | Extension (headless Chromium) | Phone (release build) |
 |---|---|---|
 | Public balances of index 0 on Sepolia | ETH, WETH and USDC, read live through the public RPC, with no error | The same amounts, live 0.5 s after the unlock |
-| Send preview on Sepolia | Shows; the lock clears it | 0.0001 ETH to address 1: fee at most 0.000000000023891424 ETH. Not confirmed: no transaction. |
+| Send preview on Sepolia | Shows; the lock clears it | 0.0001 ETH to address 1: fee at most 0.000000000023393686 ETH |
+| A real send on Sepolia (approved by the user) | Not run | 0.0001 ETH from address 0 to address 1, [`0xbb0114ec…2c8c`](https://sepolia.etherscan.io/tx/0xbb0114ecb4e3b0706504f305a2dcd42d7e1c68c8bf767ee01598371e17b12c8c): `pending` before the broadcast ended (0.3 s), `confirmed` 25.6 s later. On the chain: type 2, nonce 11, the preview's gas limit (248,869) and maximum fee (94 wei). The refreshed balance is lower by 0.0001 ETH and the fee paid (0.000000000014322 ETH). |
 | Send 0.5 ETH on a local anvil chain | Preview (fee at most 0.0000756 ETH), then `pending` at once and `confirmed` 4 s later (the first receipt poll). The recipient has 0.5 ETH; the refreshed balance is 3 ETH less 0.5 and the fee. | Not run: a release build refuses plain HTTP, so the phone cannot reach anvil |
-| The record after a restart | The same transaction, `confirmed`, from the wallet database | — |
-| The transaction's hash on disk | Nowhere in the profile | — |
-| A lock | No public balance, no transaction and no preview stays on the page | — |
+| The record after a restart | The same transaction, `confirmed`, from the wallet database | After a lock and an unlock: the same transaction, `confirmed` |
+| The transaction's hash on disk | Nowhere in the profile | Not readable (the app is not debuggable) |
+| A lock | No public balance, no transaction and no preview stays on the page | The same, and the send form is empty after the unlock |
+
+A plain ETH transfer costs 21,000 gas, but the Sepolia send used 204,600. Address 1 was an empty account (no balance, no nonce): on Sepolia today a transfer that creates an account costs about 186,000 gas more (`eth_estimateGas` gives 21,000 to address 1 after the send, and 207,391 to a new random address). The preview's estimate included it. Neither address has code.
