@@ -1,5 +1,5 @@
 import { deleteDatabaseAsync, openDatabaseAsync } from 'expo-sqlite';
-import type { DeleteSql, OpenSql } from '@ender/sdk';
+import { withUnclosed, type DeleteSql, type OpenSql } from '@ender/sdk';
 
 /**
  * SQLCipher through expo-sqlite (`useSQLCipher` in app.json). From Ender's `src/lib/db/driver.ts`.
@@ -21,8 +21,10 @@ export const openSql: OpenSql = async (name, keyHex) => {
     await db.execAsync(`PRAGMA key = "x'${keyHex}'"`);
     await db.getFirstAsync('SELECT count(*) FROM sqlite_master');
   } catch (e) {
-    await db.closeAsync().catch(() => {});
-    throw e;
+    // A connection that stays open blocks its file's delete at a reset: the error carries it.
+    let closed = true;
+    await db.closeAsync().catch(() => (closed = false));
+    throw closed ? e : withUnclosed(e, { close: () => db.closeAsync() });
   }
   return {
     exec: (sql) => db.execAsync(sql),

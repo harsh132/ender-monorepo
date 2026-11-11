@@ -22,8 +22,21 @@ export interface Sql {
  * Each call gives a new connection: a connection that is already keyed ignores a second key.
  *
  * Mobile: SQLCipher through `expo-sqlite`. Extension: SQLite3 Multiple Ciphers over OPFS.
+ *
+ * An open that fails after it opened a connection closes it. If that close fails too, the error
+ * carries the connection (`withUnclosed`): a host can refuse to delete an open file, so a reset
+ * closes it again first.
  */
 export type OpenSql = (name: string, keyHex: string) => Promise<Sql>;
+
+/** A connection that did not close. */
+export type Closable = { close(): Promise<void> };
+
+/** Gives an error the connection that did not close, for `unclosedOf`. */
+export const withUnclosed = (e: unknown, connection: Closable): Error =>
+  Object.assign(e instanceof Error ? e : new Error(String(e)), { unclosed: connection });
+
+export const unclosedOf = (e: unknown): Closable | null => (e as { unclosed?: Closable } | null)?.unclosed ?? null;
 
 /**
  * Deletes a database file and a journal that a crash left beside it. The SDK closes its

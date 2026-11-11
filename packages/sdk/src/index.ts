@@ -13,4 +13,5 @@ export * from './db';
 export type * from './engine/protocol';
 export { BUILT_IN_NETWORKS, DEFAULT_NETWORK_KEY, SEPOLIA, colorForChainId, createNetworks } from './networks';
 export type { Network, NetworkDraft, NetworkInfo, NetworksService, NetworksState } from './networks';
-export type { DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';
+export { unclosedOf, withUnclosed } from './ports';
+export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';

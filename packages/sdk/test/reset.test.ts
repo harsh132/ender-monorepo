@@ -154,3 +154,38 @@ test('reset: a connection whose close failed is closed again before the delete, 
   expect(open).toBe(false);
   expect(h.log.at(-1)).toBe('destroy');
 });
+
+test('reset: a connection from a failed open that did not close is closed again before the delete', async () => {
+  const h = harness();
+  let failClose = 1;
+  let open = false;
+  const openSql: OpenSql = async (name, key) => {
+    const sql = await h.openSql(name, key);
+    if (name === 'wallet') open = true;
+    return {
+      ...sql,
+      // The migration fails, so the open fails part way.
+      exec: async (s) => {
+        if (name === 'wallet' && /^PRAGMA foreign_keys/.test(s)) throw new Error('disk I/O error');
+        return sql.exec(s);
+      },
+      close: async () => {
+        if (name === 'wallet' && failClose-- > 0) throw new Error('close failed');
+        if (name === 'wallet') open = false;
+        return sql.close();
+      },
+    };
+  };
+  const deleteSql: DeleteSql = async (name) => {
+    if (name === 'wallet' && open) throw new Error('the database is open');
+    return h.deleteSql(name);
+  };
+  const session = createSession({ vault: h.vault, openSql, deleteSql, services: [] });
+  h.unlock();
+  await Bun.sleep(10);
+  expect(session.getState()).toMatchObject({ status: 'error', error: 'The wallet database did not open: disk I/O error' });
+  expect(open).toBe(true);
+  await session.reset();
+  expect(open).toBe(false);
+  expect(h.log.at(-1)).toBe('destroy');
+});

@@ -1,5 +1,5 @@
 import { APP_DB, WALLET_DB, openAppDb, openWalletDb, type SharedSql } from './db';
-import type { DeleteSql, OpenSql, Store } from './ports';
+import { unclosedOf, type Closable, type DeleteSql, type OpenSql, type Store } from './ports';
 import type { VaultService } from './vault';
 
 /** A service that needs the unlocked wallet. */
@@ -71,8 +71,8 @@ export const createSession = ({ vault, openSql, deleteSql, services, app }: Sess
 
   // Connections whose close failed. They may still be open, and a host can refuse to delete an open
   // file (expo-sqlite does), so a reset closes them again first.
-  let unclosed: SharedSql[] = [];
-  const shut = (open: SharedSql[]) => Promise.all(open.map((d) => d.close().catch(() => void unclosed.push(d))));
+  let unclosed: Closable[] = [];
+  const shut = (open: Closable[]) => Promise.all(open.map((d) => d.close().catch(() => void unclosed.push(d))));
 
   const close = (): void => {
     generation += 1;
@@ -102,6 +102,9 @@ export const createSession = ({ vault, openSql, deleteSql, services, app }: Sess
         opened.push(await openWalletDb(openSql, phrase));
         if (app) opened.push(await openAppDb(openSql, app.key(phrase)));
       } catch (e) {
+        // An open that failed part way, and whose connection did not close.
+        const left = unclosedOf(e);
+        if (left) unclosed.push(left);
         await shut(opened);
         // A database key is no secret to show, but it is no message either.
         const message = (e instanceof Error ? e.message : String(e)).replace(/[0-9a-f]{64}/gi, '…');
