@@ -136,10 +136,10 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
 
   if (step === 'welcome') {
     return (
-      <main className="page" data-screen="welcome">
+      <main className="page page-hero" data-screen="welcome">
         <div className="hero">
           <div className="dots" />
-          <Eye size={96} label="Ender" />
+          <Eye size={128} label="Ender" />
         </div>
         <h1 className="center">A wallet with a private balance</h1>
         <p className="lead center">Hold, send and swap on Ethereum. You decide what the chain shows.</p>

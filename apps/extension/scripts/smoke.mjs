@@ -26,7 +26,9 @@ try {
   const origin = `chrome-extension://${new URL(worker.url()).host}`;
 
   const page = await browser.newPage();
-  await page.setViewport({ width: 360, height: 720 });
+  // VIEW=420x1500 takes the pictures in a panel of that size. The checks are the same.
+  const [width, height] = (process.env.VIEW ?? '360x720').split('x').map(Number);
+  await page.setViewport({ width, height });
   page.on('pageerror', (e) => errors.push(`page error: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(`console error: ${m.text()}`));
 

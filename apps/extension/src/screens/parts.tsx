@@ -123,7 +123,7 @@ export const TransferProgress = ({ name, doneTitle, summary, onAgain }: { name: 
       <>
         {status}
         <main className="result" data-screen={`${name}-failed`}>
-          <Eye size={64} still />
+          <Eye size={96} still />
           <h1>It did not go through</h1>
           <p className="lead">Nothing left your wallet.</p>
           <div style={{ width: '100%', marginTop: 22, textAlign: 'left' }}>
@@ -172,7 +172,7 @@ export const TransferProgress = ({ name, doneTitle, summary, onAgain }: { name: 
     <>
       {status}
       <main className="result" data-screen={`${name}-running`}>
-        <Eye size={64} />
+        <Eye size={96} />
       <h1>{proving ? 'Making the proof' : 'Sending'}</h1>
       <p className="lead">{proving ? 'The proof hides the details of this transaction. This computer makes it, so it takes some seconds.' : 'On its way to the network.'}</p>
       {proving ? (

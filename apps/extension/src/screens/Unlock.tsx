@@ -26,10 +26,10 @@ export const Unlock = () => {
   const quick = (): void => void wallet.vault.quickUnlock().catch((err) => setError(message(err)));
 
   return (
-    <main className="page" data-screen="unlock">
+    <main className="page page-hero" data-screen="unlock">
       <div className="hero">
         <div className="dots" />
-        <Eye size={96} label="Ender" />
+        <Eye size={128} label="Ender" />
       </div>
       <h1 className="center">Welcome back</h1>
       {vault.address && <p className="lead center mono">{short(vault.address)}</p>}
