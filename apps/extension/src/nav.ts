@@ -11,7 +11,12 @@ export type Route =
   | { name: 'swap'; from?: string }
   | { name: 'token'; symbol: string }
   | { name: 'activity' }
-  | { name: 'activity-detail'; id: string };
+  | { name: 'activity-detail'; id: string }
+  | { name: 'settings' }
+  | { name: 'accounts' }
+  | { name: 'networks' }
+  | { name: 'sites' }
+  | { name: 'security' };
 
 export type Nav = {
   /** Opens a screen on top of the present one. */

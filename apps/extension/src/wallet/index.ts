@@ -19,7 +19,34 @@ export type AccountsState = {
   privateAddress: string;
 };
 
+export type Accounts = Store<AccountsState> & {
+  /** Makes another public address the one that the wallet shows. */
+  select(index: number): void;
+  /** Adds the next public address. An empty label gives "Account n". */
+  create(label: string): Promise<void>;
+  rename(index: number, label: string): Promise<void>;
+};
+
 export type NetworksState = { networks: NetworkInfo[]; active: NetworkInfo };
+export type Networks = Store<NetworksState> & { select(key: string): void };
+
+/** A site that the wallet is connected to. Each site gets its own public address, so that two sites cannot tell that one person uses both. */
+export type Site = { origin: string; address: string; since: number };
+
+/** What a site asks the user for. */
+export type SiteRequest = { id: string; origin: string } & ({ kind: 'connect'; address: string } | { kind: 'sign'; address: string; message: string });
+
+export type SitesState = {
+  connected: Site[];
+  /** The oldest first: the wallet shows one at a time. */
+  requests: SiteRequest[];
+};
+
+export type Sites = Store<SitesState> & {
+  /** The user's answer. A `connect` that is approved adds the site. */
+  answer(id: string, approve: boolean): void;
+  disconnect(origin: string): void;
+};
 
 /** One of the wallet's two balances. */
 export type Side = 'private' | 'public';
@@ -99,12 +126,20 @@ export type Wallet = {
   vault: Vault;
   /** A new recovery phrase for the create flow. The vault keeps it only at `vault.create`. */
   newPhrase(): Promise<string>;
-  accounts: Store<AccountsState>;
-  networks: Store<NetworksState>;
+  accounts: Accounts;
+  networks: Networks;
   portfolio: Store<PortfolioState>;
   /** Newest first. */
   activity: Store<Activity[]>;
   transfers: Transfers;
+  sites: Sites;
+  /** Only the mock has this: what the settings' developer part does. */
+  mock?: {
+    /** A sample site asks to connect or to sign, now. */
+    request(kind: SiteRequest['kind']): void;
+    /** The sample balances, activity and sites again. The wallet stays. */
+    reset(): void;
+  };
 };
 
 const WalletContext = createContext<Wallet | null>(null);

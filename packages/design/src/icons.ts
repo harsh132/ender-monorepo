@@ -14,6 +14,7 @@ export const icons = {
   receive: [['path', 'M17 7 7 17M16 17H7V8']],
   back: [['path', 'M15 5l-7 7 7 7']],
   chevronDown: [['path', 'M6 9l6 6 6-6']],
+  chevronRight: [['path', 'M9 6l6 6-6 6']],
   close: [['path', 'M6 6l12 12M18 6 6 18']],
   check: [['path', 'M5 12.5l4.5 4.5L19 7.5']],
   copy: [

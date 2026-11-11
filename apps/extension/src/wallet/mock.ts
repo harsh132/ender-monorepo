@@ -10,9 +10,9 @@
  */
 import type { Account, NetworkInfo, VaultState } from '@ender/sdk';
 
-import type { AccountsState, Activity, NetworksState, PortfolioState, Quote, Side, SwapDraft, Token, TransferState, Wallet } from './index';
+import type { AccountsState, Activity, NetworksState, PortfolioState, Quote, Side, Site, SiteRequest, SitesState, SwapDraft, Token, TransferState, Wallet } from './index';
 
-const KEY = 'ender.mock.v3';
+const KEY = 'ender.mock.v4';
 
 /** Shown as the new wallet's phrase, and by "show the recovery phrase". Sample words: not a wallet. */
 export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sketch tunnel maple dawn';
@@ -21,18 +21,30 @@ export const WRONG_PASSWORD = 'wrong';
 /** A payment to this address fails, to show the error path. */
 export const FAILING_ADDRESS = '0x000000000000000000000000000000000000dead';
 
-const SEPOLIA: NetworkInfo = {
-  key: 'sepolia',
-  chainId: 11155111,
-  name: 'Sepolia',
-  shortName: 'Sepolia',
-  nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 },
+/** The SDK's four built-in networks, without their RPCs: the mock calls none. */
+const network = (key: string, chainId: number, name: string, shortName: string, symbol: string, color: string, isTestnet = false): NetworkInfo => ({
+  key,
+  chainId,
+  name,
+  shortName,
+  nativeCurrency: { symbol, name: symbol === 'ETH' ? 'Ether' : 'Polygon Ecosystem Token', decimals: 18 },
   rpcUrls: [],
-  blockExplorer: 'https://sepolia.etherscan.io',
-  color: '#e0a33a',
-  isTestnet: true,
+  blockExplorer: '',
+  color,
+  isTestnet,
   builtIn: true,
-};
+});
+const NETWORKS: NetworkInfo[] = [
+  network('ethereum', 1, 'Ethereum Mainnet', 'Ethereum', 'ETH', '#627EEA'),
+  network('arbitrum', 42161, 'Arbitrum One', 'Arbitrum', 'ETH', '#28A0F0'),
+  network('polygon', 137, 'Polygon', 'Polygon', 'POL', '#8247E5'),
+  network('sepolia', 11155111, 'Sepolia Testnet', 'Sepolia', 'ETH', '#F59E0B', true),
+];
+const SEPOLIA = NETWORKS[3]!;
+
+/** The site that the developer part of the settings lets ask. */
+const SAMPLE_SITE = 'https://app.example.org';
+const SAMPLE_MESSAGE = 'app.example.org wants you to sign in.\n\nNonce: 8f3a1c\nIssued at: 2026-11-12T10:00:00Z';
 
 const PRIVATE_ADDRESS = '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9';
 
@@ -41,8 +53,22 @@ type Saved = {
   quickUnlock: boolean;
   accounts: Account[];
   active: number;
+  network: string;
   tokens: Token[];
   activity: Activity[];
+  sites: Site[];
+  requests: SiteRequest[];
+};
+
+/** Forty hex digits from a text: a made-up address that is the same each time. */
+const fakeAddress = (text: string): string => {
+  let hex = '';
+  for (let round = 0; hex.length < 40; round++) {
+    let h = 2166136261 ^ round;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    hex += (h >>> 0).toString(16).padStart(8, '0');
+  }
+  return `0x${hex.slice(0, 40)}`;
 };
 
 const HOUR = 3_600_000;
@@ -53,6 +79,9 @@ const sample = (): Saved => {
     quickUnlock: false,
     accounts: [{ index: 0, address: '0x4f2a9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7c81e', label: 'Account 1', autoShield: false, createdAt: now, archived: false }],
     active: 0,
+    network: SEPOLIA.key,
+    sites: [],
+    requests: [],
     tokens: [
       { symbol: 'ETH', name: 'Ether', price: 3412.5, private: 1.842, public: 0.215 },
       { symbol: 'USDC', name: 'USD Coin', price: 1, private: 1540, public: 320.5 },
@@ -72,7 +101,7 @@ const sample = (): Saved => {
 const read = (): Saved => {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Saved | null;
-    if (saved && Array.isArray(saved.accounts) && Array.isArray(saved.tokens) && Array.isArray(saved.activity)) return saved;
+    if (saved && [saved.accounts, saved.tokens, saved.activity, saved.sites, saved.requests].every(Array.isArray)) return saved;
   } catch {
     // A damaged value: start again from the sample.
   }
@@ -113,7 +142,9 @@ export const createMockWallet = (pace = 1): Wallet => {
   const address = (): string | null => (saved.status === 'none' ? null : (saved.accounts[0]?.address ?? null));
   const vault = cell<VaultState>({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock, busy: null, progress: null, error: null });
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
-  const networks = cell<NetworksState>({ networks: [SEPOLIA], active: SEPOLIA });
+  const networkOf = (): NetworkInfo => NETWORKS.find((n) => n.key === saved.network) ?? SEPOLIA;
+  const networks = cell<NetworksState>({ networks: NETWORKS, active: networkOf() });
+  const sites = cell<SitesState>({ connected: saved.sites, requests: saved.requests });
   const portfolio = cell<PortfolioState>({ tokens: saved.tokens });
   const activity = cell<Activity[]>(saved.activity);
   const transfers = cell<TransferState>({ phase: 'idle', progress: null, error: null, activity: null });
@@ -123,8 +154,10 @@ export const createMockWallet = (pace = 1): Wallet => {
   const publish = (): void => {
     setVault({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock });
     accounts.set({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
+    networks.set({ networks: NETWORKS, active: networkOf() });
     portfolio.set({ tokens: saved.tokens });
     activity.set(saved.activity);
+    sites.set({ connected: saved.sites, requests: saved.requests });
   };
   // The payments that this page made. Their receivers were typed: they stay in this page's memory,
   // and the stored copy has the payment without its receiver.
@@ -278,8 +311,67 @@ export const createMockWallet = (pace = 1): Wallet => {
       destroy: () => run('destroy', 300, () => save(sample())),
     },
     newPhrase: async () => SAMPLE_PHRASE,
-    accounts,
-    networks,
+    // The settings' changes are small and at once. Each reads the storage first, as the vault's do.
+    accounts: {
+      getState: accounts.getState,
+      subscribe: accounts.subscribe,
+      select: (index) => {
+        reread();
+        if (saved.accounts.some((a) => a.index === index)) save({ active: index });
+      },
+      create: async (label) => {
+        await sleep(200);
+        reread();
+        const index = saved.accounts.length;
+        const made: Account = { index, address: fakeAddress(`account ${index}`), label: label.trim() || `Account ${index + 1}`, autoShield: false, createdAt: Date.now(), archived: false };
+        save({ accounts: [...saved.accounts, made], active: index });
+      },
+      rename: async (index, label) => {
+        reread();
+        if (label.trim()) save({ accounts: saved.accounts.map((a) => (a.index === index ? { ...a, label: label.trim() } : a)) });
+      },
+    },
+    networks: {
+      getState: networks.getState,
+      subscribe: networks.subscribe,
+      select: (key) => {
+        reread();
+        if (NETWORKS.some((n) => n.key === key)) save({ network: key });
+      },
+    },
+    sites: {
+      getState: sites.getState,
+      subscribe: sites.subscribe,
+      answer: (id, approve) => {
+        reread();
+        const request = saved.requests.find((r) => r.id === id);
+        if (!request) return;
+        const connects = approve && request.kind === 'connect' && !saved.sites.some((s) => s.origin === request.origin);
+        save({
+          requests: saved.requests.filter((r) => r.id !== id),
+          sites: connects ? [...saved.sites, { origin: request.origin, address: request.address, since: Date.now() }] : saved.sites,
+        });
+      },
+      disconnect: (origin) => {
+        reread();
+        save({ sites: saved.sites.filter((s) => s.origin !== origin) });
+      },
+    },
+    mock: {
+      request: (kind) => {
+        reread();
+        const id = `r${Date.now()}-${randomHash().slice(2, 8)}`;
+        // Each site has its own address: this one's comes from its name.
+        const address = fakeAddress(SAMPLE_SITE);
+        save({ requests: [...saved.requests, kind === 'connect' ? { id, origin: SAMPLE_SITE, kind, address } : { id, origin: SAMPLE_SITE, kind, address, message: SAMPLE_MESSAGE }] });
+      },
+      reset: () => {
+        reread();
+        const { tokens, activity: samples, sites: none, requests } = sample();
+        typed.clear();
+        save({ tokens, activity: samples, sites: none, requests });
+      },
+    },
     portfolio,
     activity,
     transfers: {

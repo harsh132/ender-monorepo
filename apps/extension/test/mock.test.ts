@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 
 import { parseAmount, plainAmount } from '../src/format';
 
-const KEY = 'ender.mock.v3';
+const KEY = 'ender.mock.v4';
 const stored = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
@@ -14,7 +14,7 @@ Object.assign(globalThis, {
 });
 /** This page hears that another page changed the wallet. The event can come late: the races below run without it too. */
 const hear = (): boolean => dispatchEvent(Object.assign(new Event('storage'), { key: KEY }));
-const THEIRS = { status: 'locked', quickUnlock: true, accounts: [{ index: 0, address: '0xabc', label: 'Theirs', autoShield: false, createdAt: 0, archived: false }], active: 0, tokens: [], activity: [] };
+const THEIRS = { status: 'locked', quickUnlock: true, accounts: [{ index: 0, address: '0xabc', label: 'Theirs', autoShield: false, createdAt: 0, archived: false }], active: 0, network: 'sepolia', tokens: [], activity: [], sites: [], requests: [] };
 
 const { createMockWallet, FAILING_ADDRESS, WRONG_PASSWORD } = await import('../src/wallet/mock');
 
@@ -180,6 +180,78 @@ test('an activity names the balance that paid, whoever the receiver is', async (
   }
   wallet.transfers.move({ to: 'public', token: 'DAI', amount: 1 });
   expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'unshield', side: 'private' } });
+});
+
+test('a site connects only when the user says yes, with its own address, and once', async () => {
+  const { wallet } = await openWallet();
+  const ask = (kind: 'connect' | 'sign') => {
+    wallet.mock!.request(kind);
+    return wallet.sites.getState().requests.at(-1)!;
+  };
+  const refused = ask('connect');
+  wallet.sites.answer(refused.id, false);
+  expect(wallet.sites.getState()).toEqual({ connected: [], requests: [] });
+
+  const signature = ask('sign');
+  expect(signature).toMatchObject({ kind: 'sign', origin: 'https://app.example.org' });
+  wallet.sites.answer(signature.id, true);
+  expect(wallet.sites.getState().connected).toEqual([]);
+
+  const first = ask('connect');
+  const second = ask('connect');
+  expect(wallet.sites.getState().requests.map((r) => r.id)).toEqual([first.id, second.id]);
+  wallet.sites.answer(first.id, true);
+  wallet.sites.answer(second.id, true);
+  wallet.sites.answer('no such request', true);
+  const { connected, requests } = wallet.sites.getState();
+  expect(requests).toEqual([]);
+  expect(connected).toMatchObject([{ origin: 'https://app.example.org', address: first.address }]);
+  // Not one of the wallet's own accounts: a site's address is for that site only.
+  expect(wallet.accounts.getState().accounts.map((a) => a.address)).not.toContain(first.address);
+
+  wallet.sites.disconnect('https://app.example.org');
+  expect(wallet.sites.getState().connected).toEqual([]);
+});
+
+test('accounts and networks: add, name, choose', async () => {
+  const { wallet } = await openWallet();
+  await wallet.accounts.create('');
+  await wallet.accounts.create('  Savings ');
+  const { accounts, active } = wallet.accounts.getState();
+  expect(accounts.map((a) => a.label)).toEqual(['Account 1', 'Account 2', 'Savings']);
+  expect(new Set(accounts.map((a) => a.address)).size).toBe(3);
+  expect(active).toBe(2);
+  await wallet.accounts.rename(1, 'Spending');
+  await wallet.accounts.rename(1, '   ');
+  expect(wallet.accounts.getState().accounts[1]!.label).toBe('Spending');
+  wallet.accounts.select(0);
+  wallet.accounts.select(99);
+  expect(wallet.accounts.getState().active).toBe(0);
+
+  expect(wallet.networks.getState().active.key).toBe('sepolia');
+  wallet.networks.select('arbitrum');
+  wallet.networks.select('no such network');
+  expect(wallet.networks.getState().active).toMatchObject({ key: 'arbitrum', chainId: 42161 });
+  // The page opens again: the choices are still there.
+  const again = createMockWallet(0);
+  expect(again.networks.getState().active.key).toBe('arbitrum');
+  expect(again.accounts.getState().accounts.length).toBe(3);
+});
+
+test('the sample data comes back, and the wallet stays', async () => {
+  const { wallet, settled, held } = await openWallet();
+  await wallet.accounts.create('Savings');
+  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'ETH', amount: 1 });
+  await settled();
+  wallet.mock!.request('connect');
+  wallet.sites.answer(wallet.sites.getState().requests[0]!.id, true);
+  wallet.mock!.request('sign');
+  wallet.mock!.reset();
+  expect(held('ETH').private).toBe(1.842);
+  expect(wallet.activity.getState().length).toBe(5);
+  expect(wallet.sites.getState()).toEqual({ connected: [], requests: [] });
+  expect(wallet.vault.getState().status).toBe('unlocked');
+  expect(wallet.accounts.getState().accounts.length).toBe(2);
 });
 
 test('a refused payment and a payment of too much change nothing', async () => {

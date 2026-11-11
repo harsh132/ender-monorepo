@@ -7,12 +7,15 @@ import { Activity, ActivityDetail } from './screens/Activity';
 import { Home } from './screens/Home';
 import { Move } from './screens/Move';
 import { Onboarding } from './screens/Onboarding';
+import { Security } from './screens/Security';
+import { Accounts, Networks, Settings, Sites } from './screens/Settings';
+import { SiteRequestBody, requestTitle } from './screens/SiteRequest';
 import { Receive } from './screens/Receive';
 import { Send } from './screens/Send';
 import { Swap } from './screens/Swap';
 import { TokenScreen } from './screens/TokenScreen';
 import { Unlock } from './screens/Unlock';
-import { Eye } from './ui';
+import { Eye, Sheet } from './ui';
 import { useWallet } from './wallet';
 
 const HOME: Route = { name: 'home' };
@@ -35,6 +38,16 @@ const screenOf = (route: Route) => {
       return <Activity />;
     case 'activity-detail':
       return <ActivityDetail id={route.id} />;
+    case 'settings':
+      return <Settings />;
+    case 'accounts':
+      return <Accounts />;
+    case 'networks':
+      return <Networks />;
+    case 'sites':
+      return <Sites />;
+    case 'security':
+      return <Security />;
   }
 };
 
@@ -49,8 +62,21 @@ const Wallet = () => {
     }),
     [],
   );
-  // The depth is the key: a screen opened again starts new, and the one below keeps nothing.
-  return <NavContext.Provider value={nav}><div key={stack.length} style={{ display: 'contents' }}>{screenOf(stack[stack.length - 1] ?? HOME)}</div></NavContext.Provider>;
+  // A site's request comes over the screen, whatever it is, and the screen keeps its state below.
+  const wallet = useWallet();
+  const request = useStore(wallet.sites).requests[0];
+  return (
+    <NavContext.Provider value={nav}>
+      {/* The depth is the key: a screen opened again starts new, and the one below keeps nothing. */}
+      <div key={stack.length} style={{ display: 'contents' }}>
+        {screenOf(stack[stack.length - 1] ?? HOME)}
+      </div>
+      {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
+      <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => request && wallet.sites.answer(request.id, false)}>
+        {request && <SiteRequestBody request={request} />}
+      </Sheet>
+    </NavContext.Provider>
+  );
 };
 
 /** The vault decides the screen: no wallet, a locked wallet, or the wallet. */
