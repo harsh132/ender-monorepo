@@ -46,19 +46,38 @@ const ANVIL_NET = network([RPC]);
 /** Nothing answers on port 1. */
 const DEAD_NET = network(['http://127.0.0.1:1']);
 
-/** The network list as the services read it: the active network can change. */
-const networksStore = (active: NetworkInfo) => {
-  let state: NetworksState = { phase: 'ready', networks: [active], active, error: null };
+/** Another chain: no network in the list for the anvil chain. Nothing answers on it. */
+const OTHER_NET: NetworkInfo = { ...network(['http://127.0.0.1:1'], 'sepolia'), chainId: 11155111 };
+
+/** The network list as the services read it: the active network can change, and the list can be still opening. */
+const networksStore = (active: NetworkInfo, phase: NetworksState['phase'] = 'ready') => {
+  let state: NetworksState = { phase, networks: [active], active, error: null };
   const listeners = new Set<() => void>();
   const store: Store<NetworksState> & { select(n: NetworkInfo): void } = {
     getState: () => state,
     subscribe: (l) => (listeners.add(l), () => listeners.delete(l)),
     select: (n) => {
-      state = { ...state, networks: [n], active: n };
+      state = { ...state, phase: 'ready', networks: [n], active: n };
       for (const l of listeners) l();
     },
   };
   return store;
+};
+
+/** An anvil node on `port`; resolves when it answers. */
+const startAnvil = async (port: number, chainId: number, args: string[] = []) => {
+  const proc = Bun.spawn([ANVIL!, '--port', String(port), '--chain-id', String(chainId), '--silent', ...args], { stdout: 'ignore', stderr: 'ignore' });
+  // No 250 ms cache of requests: a nonce changes between two sends.
+  const provider = new JsonRpcProvider(`http://127.0.0.1:${port}`, chainId, { staticNetwork: true, cacheTimeout: -1 });
+  for (let i = 0; ; i++) {
+    try {
+      await provider.getBlockNumber();
+      return { proc, provider };
+    } catch (e) {
+      if (i > 100) throw e;
+      await Bun.sleep(100);
+    }
+  }
 };
 
 /** bun:sqlite as the SQL port: the same database for each name and key. */
@@ -84,18 +103,7 @@ let token: TokenInfo;
 
 beforeAll(async () => {
   if (!ANVIL) return;
-  anvil = Bun.spawn([ANVIL, '--port', String(PORT), '--silent'], { stdout: 'ignore', stderr: 'ignore' });
-  // No 250 ms cache of requests: the funder's nonce changes between its sends.
-  chain = new JsonRpcProvider(RPC, 31337, { staticNetwork: true, cacheTimeout: -1 });
-  for (let i = 0; ; i++) {
-    try {
-      await chain.getBlockNumber();
-      break;
-    } catch (e) {
-      if (i > 100) throw e;
-      await Bun.sleep(100);
-    }
-  }
+  ({ proc: anvil, provider: chain } = await startAnvil(PORT, 31337));
   funder = new Wallet(FUNDER, chain);
   const deployed = await (await funder.sendTransaction({ data: TOKEN_CODE })).wait();
   token = { address: deployed!.contractAddress!.toLowerCase(), symbol: 'TST', name: 'Test Token', decimals: 6 };
@@ -206,7 +214,8 @@ it('send: native and token, recorded at once, then confirmed; the record stays a
   const to = Wallet.createRandom().address;
   const preview = await send.preview({ from: 0, to: to.toLowerCase(), token: null, amount: '0.25' });
   expect(preview).toMatchObject({ network: 'custom-31337', chainId: 31337, from: 0, fromAddress: w.address, to, token: null, symbol: 'ETH', amount: '250000000000000000' });
-  expect(BigInt(preview.maxFee)).toBe(BigInt(preview.gasLimit) * BigInt(preview.maxFeePerGas));
+  expect(preview).toMatchObject({ gasPrice: null });
+  expect(BigInt(preview.maxFee)).toBe(BigInt(preview.gasLimit) * BigInt(preview.maxFeePerGas!));
   // 20% above the estimate of a plain transfer.
   expect(preview.gasLimit).toBe('25200');
 
@@ -214,24 +223,103 @@ it('send: native and token, recorded at once, then confirmed; the record stays a
   expect(send.getState().transactions[0]).toMatchObject({ id: `31337:${hash}`, hash, status: 'pending', kind: 'send', to, amount: '250000000000000000' });
   await until(() => send.getState().transactions[0]?.status === 'confirmed');
   expect(await chain.getBalance(to)).toBe(parseEther('0.25'));
+  // The fees of the preview, in an EIP-1559 transaction.
+  const mined = (await chain.getTransaction(hash))!;
+  expect([mined.type, mined.gasLimit, mined.maxFeePerGas]).toEqual([2, 25_200n, BigInt(preview.maxFeePerGas!)]);
 
   const tokenPreview = await send.preview({ from: 0, to, token: token.address.toUpperCase().replace('0X', '0x'), amount: '12.5' });
   expect(tokenPreview).toMatchObject({ token: token.address, symbol: 'TST', decimals: 6, amount: '12500000' });
-  const tokenHash = await send.send(tokenPreview);
-  // A lock right after the send: the record is written before the close ends.
+  // A lock while the send runs: the close ends only after the record and the broadcast.
+  const sending = send.send(tokenPreview);
   await send.close();
+  const rows = await (w.db as SharedSql).all<{ hash: string; status: string }>("SELECT hash, status FROM transactions WHERE kind = 'send' ORDER BY submitted_at");
+  const tokenHash = await sending;
+  expect(rows).toEqual([
+    { hash, status: 'confirmed' },
+    { hash: tokenHash, status: 'pending' },
+  ]);
   expect(send.getState().transactions).toEqual([]);
   expect(await tokenBalance(to)).toBe(12_500_000n);
 
+  // The next unlock, before the network list has the anvil chain: the pending one waits for it.
+  networks.select(OTHER_NET);
   await send.open(w.db, w.words);
   const [last, firstTx] = send.getState().transactions;
-  expect(last).toMatchObject({ hash: tokenHash, token: token.address, symbol: 'TST', decimals: 6, amount: '12500000' });
+  expect(last).toMatchObject({ hash: tokenHash, status: 'pending', token: token.address, symbol: 'TST', decimals: 6, amount: '12500000' });
   expect(firstTx).toMatchObject({ hash, status: 'confirmed', token: null, symbol: 'ETH' });
   expect(firstTx!.blockNumber).toBeGreaterThan(0);
-  // The pending one is watched again at the unlock.
+  await Bun.sleep(100);
+  expect(send.getState().transactions[0]!.status).toBe('pending');
+  networks.select(ANVIL_NET);
   await until(() => send.getState().transactions[0]?.status === 'confirmed');
   const stored = await (w.db as SharedSql).all<{ status: string }>('SELECT status FROM transactions ORDER BY submitted_at');
   expect(stored.map((r) => r.status)).toEqual(['confirmed', 'confirmed']);
+});
+
+it('send: nothing is sent when the record fails; a send that the RPC refuses leaves no record', async () => {
+  const w = await wallet();
+  await fund(w.address, '1');
+  const networks = networksStore(ANVIL_NET);
+  const to = Wallet.createRandom().address;
+
+  // The wallet database refuses the write.
+  const full: SharedSql = { ...w.db, transaction: () => Promise.reject(new Error('disk full')) };
+  const broken = createSend({ networks, accounts: w.accounts, pollMs: 20 });
+  await broken.open(full, w.words);
+  const preview = await broken.preview({ from: 0, to, token: null, amount: '0.1' });
+  await expect(broken.send(preview)).rejects.toThrow('Nothing was sent: the wallet could not record the transaction. disk full');
+  expect(await chain.getTransactionCount(w.address)).toBe(0);
+  expect(broken.getState().transactions).toEqual([]);
+  await broken.close();
+
+  // A gas limit below a transfer's 21,000: the RPC refuses it, and the record goes.
+  const send = createSend({ networks, accounts: w.accounts, pollMs: 20 });
+  await send.open(w.db, w.words);
+  await expect(send.send({ ...preview, gasLimit: '20000' })).rejects.toThrow();
+  expect(send.getState().transactions).toEqual([]);
+  expect(await (w.db as SharedSql).all('SELECT id FROM transactions')).toEqual([]);
+  expect(await (w.db as SharedSql).all('SELECT tx_id FROM transaction_assets')).toEqual([]);
+  expect(await chain.getTransactionCount(w.address)).toBe(0);
+});
+
+it('send: a chain with no base fee gets a legacy transaction at its gas price', async () => {
+  const port = PORT + 1;
+  const old = await startAnvil(port, 31338, ['--hardfork', 'berlin']);
+  try {
+    const w = await wallet();
+    await old.provider.send('anvil_setBalance', [w.address, `0x${parseEther('1').toString(16)}`]);
+    const legacy: NetworkInfo = { ...network([`http://127.0.0.1:${port}`], 'custom-31338'), chainId: 31338 };
+    const send = createSend({ networks: networksStore(legacy), accounts: w.accounts, pollMs: 20 });
+    await send.open(w.db, w.words);
+    const to = Wallet.createRandom().address;
+    const preview = await send.preview({ from: 0, to, token: null, amount: '0.1' });
+    expect(preview).toMatchObject({ maxFeePerGas: null, maxPriorityFeePerGas: null });
+    expect(BigInt(preview.maxFee)).toBe(BigInt(preview.gasLimit) * BigInt(preview.gasPrice!));
+    const hash = await send.send(preview);
+    await until(() => send.getState().transactions[0]?.status === 'confirmed');
+    const mined = (await old.provider.getTransaction(hash))!;
+    expect([mined.type, mined.gasPrice, mined.chainId]).toEqual([0, BigInt(preview.gasPrice!), 31338n]);
+    expect(await old.provider.getBalance(to)).toBe(parseEther('0.1'));
+  } finally {
+    old.provider.destroy();
+    old.proc.kill();
+  }
+});
+
+it('public balances and the preview: nothing before the network list is ready', async () => {
+  const w = await wallet();
+  await fund(w.address, '1');
+  const networks = networksStore(ANVIL_NET, 'opening');
+  const balances = createPublicBalances({ networks, accounts: w.accounts });
+  await balances.open(w.db, w.words);
+  expect(balances.getState()).toEqual({ phase: 'loading', network: null, addresses: {} });
+  const send = createSend({ networks, accounts: w.accounts });
+  await send.open(w.db, w.words);
+  await expect(send.preview({ from: 0, to: Wallet.createRandom().address, token: null, amount: '0.1' })).rejects.toThrow('The network list is not open yet.');
+
+  networks.select(ANVIL_NET);
+  await until(() => balances.getState().phase === 'ready');
+  expect(balances.getState().addresses[w.address]![0]!.raw).toBe('1000000000000000000');
 });
 
 it('send: the preview refuses a bad draft before any fee', async () => {

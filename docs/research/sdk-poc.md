@@ -180,12 +180,13 @@ The phone also passed the reset on 2026-11-12: from the lock screen, `reset done
 
 ## Public balances and send (2026-11-12)
 
-`bun test` in `packages/sdk` runs these on `anvil` with a test token: the live read, then the cached amounts with an error when the RPC is down (never a 0), null for a wallet that was never read, a new read for a new address and a new active network, a native and a token send (recorded at once, confirmed by the receipt watch, still recorded after a lock that came right after the send), and the preview's refusals (a bad address, the paying address, a bad amount, too many decimals, an unknown token, a transfer above the token balance, no room for the fee).
+`bun test` in `packages/sdk` runs these on `anvil` with a test token: the live read, then the cached amounts with an error when the RPC is down (never a 0), null for a wallet that was never read, a new read for a new address and a new active network, no read and no preview before the network list is ready, a native and a token send (recorded at once, confirmed by the receipt watch, an EIP-1559 transaction with the preview's gas limit and fees), a lock while a send runs (the close ends after the record and the broadcast), a pending transaction whose network comes into the list after the unlock (watched then), a record that fails (nothing is broadcast: the nonce stays 0), a broadcast that the RPC refuses (the record goes), a chain with no base fee (`anvil --hardfork berlin`: a legacy transaction at the preview's gas price), and the preview's refusals (a bad address, the paying address, a bad amount, too many decimals, an unknown token, a transfer above the token balance, no room for the fee).
 
-| Check | Extension (headless Chromium) |
-|---|---|
-| Public balances of index 0 on Sepolia | ETH, WETH and USDC, read live through the public RPC, with no error |
-| Send 0.5 ETH on a local anvil chain | Preview (fee at most 0.0000756 ETH), then `pending` at once and `confirmed` 4 s later (the first receipt poll). The recipient has 0.5 ETH; the refreshed balance is 3 ETH less 0.5 and the fee. |
-| The record after a restart | The same transaction, `confirmed`, from the wallet database |
-| The transaction's hash on disk | Nowhere in the profile |
-| A lock | No public balance and no transaction stays on the page |
+| Check | Extension (headless Chromium) | Phone (release build) |
+|---|---|---|
+| Public balances of index 0 on Sepolia | ETH, WETH and USDC, read live through the public RPC, with no error | The same amounts, live 0.5 s after the unlock |
+| Send preview on Sepolia | Shows; the lock clears it | 0.0001 ETH to address 1: fee at most 0.000000000023891424 ETH. Not confirmed: no transaction. |
+| Send 0.5 ETH on a local anvil chain | Preview (fee at most 0.0000756 ETH), then `pending` at once and `confirmed` 4 s later (the first receipt poll). The recipient has 0.5 ETH; the refreshed balance is 3 ETH less 0.5 and the fee. | Not run: a release build refuses plain HTTP, so the phone cannot reach anvil |
+| The record after a restart | The same transaction, `confirmed`, from the wallet database | — |
+| The transaction's hash on disk | Nowhere in the profile | — |
+| A lock | No public balance, no transaction and no preview stays on the page | — |

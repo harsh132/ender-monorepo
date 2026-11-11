@@ -74,8 +74,8 @@ const read = async (provider: AbstractProvider, token: string | null, address: s
  * cache (`src/lib/balances/` in ender-wallet). The cache shows first, then a live read replaces it.
  *
  * The addresses are the book's live ones, and index 0 when the book does not list it: the vault
- * names index 0, and it can hold funds before the book has a row. A new network, a new address or
- * `refresh` reads again.
+ * names index 0, and it can hold funds before the book has a row. Nothing is read before the
+ * network list is ready. A new network, a new address or `refresh` reads again.
  */
 export const createPublicBalances = ({ networks, accounts }: { networks: Store<NetworksState>; accounts: AccountsService }): PublicBalancesService => {
   let state: PublicBalancesState = { phase: 'locked', network: null, addresses: {} };
@@ -142,6 +142,9 @@ export const createPublicBalances = ({ networks, accounts }: { networks: Store<N
     const n = networks.getState().active;
     const addresses = addressesOf();
     s.seen = keyOf(n, addresses);
+    // Not before the list is read: until then the active network is the default, and the reads
+    // would give the addresses to an RPC that the user may not use.
+    if (networks.getState().phase !== 'ready') return set({ phase: 'loading', network: null, addresses: {} });
     const assets = assetsOf(n);
 
     // The writes of an earlier read first, so that the cache has them.
@@ -177,8 +180,9 @@ export const createPublicBalances = ({ networks, accounts }: { networks: Store<N
     }
   };
 
-  /** What a read depends on: the network, its RPCs and the addresses. */
-  const keyOf = (n: NetworkInfo, addresses: string[]): string => `${n.key} ${n.rpcUrls.join(' ')} ${addresses.join(' ')}`;
+  /** What a read depends on: the list's phase, the network, its RPCs and the addresses. */
+  const keyOf = (n: NetworkInfo, addresses: string[]): string =>
+    `${networks.getState().phase} ${n.key} ${n.rpcUrls.join(' ')} ${addresses.join(' ')}`;
 
   const follow = (s: Session) => (): void => {
     if (session === s && keyOf(networks.getState().active, addressesOf()) !== s.seen) void load(s);

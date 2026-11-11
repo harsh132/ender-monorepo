@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { formatEther, formatUnits } from 'ethers';
@@ -132,6 +132,18 @@ export default function App() {
   const [token, setToken] = useState<string | null>(null);
   const [preview, setPreview] = useState<SendPreview | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  // A lock clears the send form, and moves `generation`: a preview or a send that ends after the
+  // lock shows nothing. `requested`: only the newest preview shows.
+  const generation = useRef(0);
+  const requested = useRef(0);
+  useEffect(() => {
+    if (v.status === 'unlocked') return;
+    generation.current += 1;
+    setTo('');
+    setAmount('');
+    setPreview(null);
+    setSendError(null);
+  }, [v.status]);
   // The assets of the active network, as the public balances list them.
   const assets = Object.values(pub.addresses)[0] ?? [];
   const busy = s.phase === 'opening' || s.phase === 'syncing';
@@ -331,14 +343,17 @@ export default function App() {
               onPress={() => {
                 setPreview(null);
                 setSendError(null);
+                const mine = generation.current;
+                const id = ++requested.current;
+                const current = () => mine === generation.current && id === requested.current;
                 send.preview({ from: 0, to, token, amount }).then(
                   (p) => {
                     console.log('[poc]', `preview ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
-                    setPreview(p);
+                    if (current()) setPreview(p);
                   },
                   (e) => {
                     console.log('[poc]', `preview failed: ${message(e)}`);
-                    setSendError(message(e));
+                    if (current()) setSendError(message(e));
                   },
                 );
               }}
@@ -358,11 +373,12 @@ export default function App() {
               style={styles.button}
               onPress={() => {
                 setPreview(null);
+                const mine = generation.current;
                 send.send(preview).then(
                   (hash) => console.log('[poc]', `sent ${hash}`),
                   (e) => {
                     console.log('[poc]', `send failed: ${message(e)}`);
-                    setSendError(message(e));
+                    if (mine === generation.current) setSendError(message(e));
                   },
                 );
               }}

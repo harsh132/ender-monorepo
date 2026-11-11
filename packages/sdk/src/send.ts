@@ -1,4 +1,4 @@
-import { Interface, formatUnits, getAddress, isError, parseUnits, type AbstractProvider } from 'ethers';
+import { Interface, Transaction, formatUnits, getAddress, isError, parseUnits, type AbstractProvider } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { SharedSql } from './db';
@@ -34,9 +34,11 @@ export type SendPreview = {
   decimals: number;
   amount: string;
   gasLimit: string;
-  maxFeePerGas: string;
-  maxPriorityFeePerGas: string;
-  /** `gasLimit` × `maxFeePerGas`: the most that the fee can be, in wei. */
+  /** EIP-1559 fees. Null on a chain with no base fee: then `gasPrice`, and a legacy transaction. */
+  maxFeePerGas: string | null;
+  maxPriorityFeePerGas: string | null;
+  gasPrice: string | null;
+  /** `gasLimit` × (`maxFeePerGas` or `gasPrice`): the most that the fee can be, in wei. */
   maxFee: string;
 };
 
@@ -71,7 +73,11 @@ export type SendService = Store<SendState> &
   WalletService & {
     /** Checks the draft, and gets the gas and the fees. Throws a `SendError`. */
     preview(draft: SendDraft): Promise<SendPreview>;
-    /** Signs and sends a preview. Gives the hash. The transaction is recorded before this returns. */
+    /**
+     * Signs a preview, records it, then broadcasts it. Gives the hash. Nothing is broadcast if the
+     * record fails. A `network` error after the record: the RPC did not answer, the transaction can
+     * still arrive, and it shows as pending.
+     */
     send(preview: SendPreview): Promise<string>;
   };
 
@@ -115,13 +121,25 @@ const mapError = (e: unknown): SendError => {
   return new SendError((e instanceof Error ? e.message : String(e)).slice(0, 120));
 };
 
+/**
+ * The RPC answered, and refused the transaction: it is not on the network. Anything else (no
+ * answer, an HTTP error) may have reached the network.
+ */
+const refused = (e: unknown): boolean => {
+  const x = e as { info?: { error?: { code?: unknown; message?: unknown } }; error?: { code?: unknown; message?: unknown } };
+  const rpc = x?.info?.error ?? x?.error;
+  // "Already known": an endpoint has it, so it is on its way.
+  if (typeof rpc?.message === 'string' && /already known|known transaction/i.test(rpc.message)) return false;
+  return typeof rpc?.code === 'number' || isError(e, 'INSUFFICIENT_FUNDS') || isError(e, 'NONCE_EXPIRED') || isError(e, 'REPLACEMENT_UNDERPRICED');
+};
+
 /** The receipt is asked for this long, then the row stays pending until the next unlock. */
 const WATCH_MS = 10 * 60 * 1000;
 
 /**
  * Public sends and their record: Ender's `src/lib/tx/` (ender-wallet). A preview first, with the
  * gas estimated on the exact call (a revert shows there, before any fee), then a send of that
- * preview. Each send is recorded before `send` returns, and its receipt is watched by its hash
+ * preview. Each send is signed, recorded, then broadcast, and its receipt is watched by its hash
  * only: the RPC saw the broadcast already, so the watch tells it nothing new.
  */
 export const createSend = ({
@@ -141,7 +159,8 @@ export const createSend = ({
     for (const l of listeners) l();
   };
 
-  type Session = { db: SharedSql };
+  /** `watching`: the transactions watched in this session, once each. */
+  type Session = { db: SharedSql; watching: Set<string>; off: () => void };
   let session: Session | null = null;
   /** The sends and the writes that run: a lock waits for them, or a sent transaction goes unrecorded. */
   let writes: Promise<unknown> = Promise.resolve();
@@ -156,9 +175,11 @@ export const createSend = ({
   };
 
   const watch = (s: Session, r: TxRecord): void => {
-    // A row of a network that the user removed stays pending: the wallet cannot ask any more.
+    // A network that the list does not have yet (the extension reads it after the unlock) is
+    // watched when it comes; one that the user removed stays pending: the wallet cannot ask.
     const n = networks.getState().networks.find((m) => m.chainId === r.chainId);
-    if (!n) return;
+    if (!n || s.watching.has(r.id)) return;
+    s.watching.add(r.id);
     const provider = providerFor(n);
     const until = Date.now() + WATCH_MS;
     void (async () => {
@@ -204,17 +225,24 @@ export const createSend = ({
     });
   };
 
+  /** A send that the RPC refused: it is not on the network, so it is not history either. */
+  const forget = async (s: Session, r: TxRecord): Promise<void> => {
+    // The asset row goes with it (ON DELETE CASCADE).
+    await s.db.run('DELETE FROM transactions WHERE id = ?', [r.id]);
+    if (session === s) set({ transactions: state.transactions.filter((t) => t.id !== r.id) });
+  };
+
   const call = (p: Pick<SendPreview, 'to' | 'token' | 'amount'>) =>
     p.token
       ? { to: p.token, data: ERC20.encodeFunctionData('transfer', [p.to, BigInt(p.amount)]) }
       : { to: p.to, value: BigInt(p.amount) };
 
+  /** EIP-1559 fees when the chain has a base fee; a gas price, for a legacy transaction, when not. */
   const fees = async (provider: AbstractProvider) => {
     const f = await provider.getFeeData();
-    // A chain with no EIP-1559 fields gives a gas price only.
-    const maxFeePerGas = f.maxFeePerGas ?? f.gasPrice;
-    if (maxFeePerGas == null) throw new SendError('The network did not give a gas price.', 'network');
-    return { maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas ?? f.gasPrice ?? 0n };
+    if (f.maxFeePerGas != null) return { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas ?? 0n, gasPrice: null };
+    if (f.gasPrice != null) return { maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice: f.gasPrice };
+    throw new SendError('The network did not give a gas price.', 'network');
   };
 
   return {
@@ -224,7 +252,8 @@ export const createSend = ({
       return () => listeners.delete(l);
     },
     open: async (db) => {
-      const s: Session = { db };
+      session?.off();
+      const s: Session = { db, watching: new Set(), off: () => {} };
       session = s;
       set({ phase: 'opening', transactions: [], error: null });
       try {
@@ -269,18 +298,25 @@ export const createSend = ({
           }),
         );
         set({ phase: 'ready', transactions });
-        for (const r of transactions) if (r.status === 'pending') watch(s, r);
+        const watchPending = () => {
+          if (session === s) for (const r of state.transactions) if (r.status === 'pending') watch(s, r);
+        };
+        s.off = networks.subscribe(watchPending);
+        watchPending();
       } catch (e) {
         if (session === s) set({ phase: 'error', error: `The transactions did not open: ${e instanceof Error ? e.message : String(e)}` });
       }
     },
     close: () => {
+      session?.off();
       session = null;
       set({ phase: 'locked', transactions: [], error: null });
       return writes.then(() => {});
     },
 
     preview: async (draft) => {
+      // Not before the list is read: the default network may not be the user's.
+      if (networks.getState().phase !== 'ready') throw new SendError('The network list is not open yet.', 'invalid');
       const n = networks.getState().active;
       let to: string;
       try {
@@ -298,7 +334,7 @@ export const createSend = ({
 
       const provider = providerFor(n);
       try {
-        const [{ maxFeePerGas, maxPriorityFeePerGas }, estimate, balance] = await Promise.all([
+        const [{ maxFeePerGas, maxPriorityFeePerGas, gasPrice }, estimate, balance] = await Promise.all([
           fees(provider),
           provider.estimateGas({ from: fromAddress, ...call({ to, token, amount: amount.toString() }) }),
           provider.getBalance(fromAddress),
@@ -306,7 +342,7 @@ export const createSend = ({
         // 20% more: the estimate can be low for a token whose gas changes with the recipient's state,
         // and too low a limit fails and still costs the fee.
         const gasLimit = (estimate * 120n) / 100n;
-        const maxFee = gasLimit * maxFeePerGas;
+        const maxFee = gasLimit * (maxFeePerGas ?? gasPrice!);
         const needed = token ? maxFee : amount + maxFee;
         if (balance < needed) {
           const sym = n.nativeCurrency.symbol;
@@ -325,8 +361,9 @@ export const createSend = ({
           decimals: asset.decimals,
           amount: amount.toString(),
           gasLimit: gasLimit.toString(),
-          maxFeePerGas: maxFeePerGas.toString(),
-          maxPriorityFeePerGas: maxPriorityFeePerGas.toString(),
+          maxFeePerGas: maxFeePerGas?.toString() ?? null,
+          maxPriorityFeePerGas: maxPriorityFeePerGas?.toString() ?? null,
+          gasPrice: gasPrice?.toString() ?? null,
           maxFee: maxFee.toString(),
         };
       } catch (e) {
@@ -348,20 +385,21 @@ export const createSend = ({
           try {
             const signer = accounts.signer(p.from).connect(provider);
             if (signer.address.toLowerCase() !== p.fromAddress) throw new SendError('The preview is not for this wallet.', 'invalid');
-            let hash: string;
+            let signed: string;
             try {
-              // The fees of the preview: what the user confirmed, not a new price.
-              const tx = await signer.sendTransaction({
-                ...call(p),
-                chainId: p.chainId,
-                gasLimit: BigInt(p.gasLimit),
-                maxFeePerGas: BigInt(p.maxFeePerGas),
-                maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas),
-              });
-              hash = tx.hash;
+              // The gas and fees of the preview: what the user confirmed, not a new price. Only the
+              // nonce comes from the RPC.
+              const fee =
+                p.gasPrice != null
+                  ? { type: 0, gasPrice: BigInt(p.gasPrice) }
+                  : { type: 2, maxFeePerGas: BigInt(p.maxFeePerGas!), maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas!) };
+              signed = await signer.signTransaction(
+                await signer.populateTransaction({ ...call(p), chainId: p.chainId, gasLimit: BigInt(p.gasLimit), ...fee }),
+              );
             } catch (e) {
               throw mapError(e);
             }
+            const hash = Transaction.from(signed).hash!;
             const r: TxRecord = {
               id: `${p.chainId}:${hash}`,
               chainId: p.chainId,
@@ -378,17 +416,27 @@ export const createSend = ({
               confirmedAt: null,
               blockNumber: null,
             };
-            // The transaction is on the network now: a failed write must not read as a failed send. It
-            // does not show either: a row that is not stored claims a history that the next unlock
-            // cannot give.
-            const stored = await record(s, r).then(
-              () => true,
-              () => false,
-            );
-            if (stored) {
-              show(s, r);
-              watch(s, r);
+            // The record before the broadcast: a transaction on the network that the wallet does not
+            // know is the one result that must not happen. If the record fails, nothing is sent.
+            try {
+              await record(s, r);
+            } catch (e) {
+              throw new SendError(`Nothing was sent: the wallet could not record the transaction. ${e instanceof Error ? e.message : String(e)}`);
             }
+            show(s, r);
+            try {
+              await provider.broadcastTransaction(signed);
+            } catch (e) {
+              if (refused(e)) {
+                // ponytail: if this delete fails, the row stays pending for good (no receipt comes);
+                // mark it failed at the next unlock if that is ever seen.
+                await forget(s, r).catch(() => {});
+                throw mapError(e);
+              }
+              watch(s, r);
+              throw new SendError('The network did not answer. The transaction can still arrive: it shows as pending.', 'network');
+            }
+            watch(s, r);
             return hash;
           } finally {
             provider.destroy();

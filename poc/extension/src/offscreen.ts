@@ -206,14 +206,9 @@ const LOCAL_ANVIL: NetworkDraft = {
   isTestnet: true,
 };
 
-/** The send form's preview, its error, and the hash of the last send. */
-export type DraftState = { preview: SendPreview | null; error: string | null; hash: string | null };
-let draft: DraftState = { preview: null, error: null, hash: null };
-const drafts = new Set<() => void>();
-const setDraft = (next: DraftState): void => {
-  draft = next;
-  for (const l of drafts) l();
-};
+/** A page's send form: its preview (with the number that a confirm must give), its error, and the hash of its last send. */
+export type DraftState = { id: number; preview: SendPreview | null; error: string | null; hash: string | null };
+const NO_DRAFT: DraftState = { id: 0, preview: null, error: null, hash: null };
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** Logs a network action for the e2e. */
@@ -287,8 +282,8 @@ export type Action =
   | { type: 'network-add-local' }
   | { type: 'public-refresh' }
   | { type: 'send-preview'; draft: SendDraft }
-  /** Sends the preview that the page shows. */
-  | { type: 'send-confirm' }
+  /** Sends the preview that the page shows: `id` is its number. */
+  | { type: 'send-confirm'; id: number }
   /** Deletes the wallet from this device. */
   | { type: 'reset' };
 
@@ -307,9 +302,23 @@ chrome.runtime.onConnect.addListener((port) => {
       send: send.getState(),
       draft,
     } satisfies CoreState);
+  // This page's send form. A lock clears it, and moves `generation`: a preview or a send that ends
+  // after the lock shows nothing. `requested`: only the newest preview shows.
+  let draft = NO_DRAFT;
+  let generation = 0;
+  let requested = 0;
+  const setDraft = (next: DraftState): void => {
+    draft = next;
+    push();
+  };
   const offs = [balances, vault, session, accounts, networks, publicBalances, send].map((s) => s.subscribe(push));
-  drafts.add(push);
-  offs.push(() => drafts.delete(push));
+  offs.push(
+    vault.subscribe(() => {
+      if (vault.getState().status === 'unlocked') return;
+      generation += 1;
+      if (draft !== NO_DRAFT) setDraft(NO_DRAFT);
+    }),
+  );
   port.onDisconnect.addListener(() => {
     offs.forEach((off) => off());
     // A page that closes during its prompt: the same as a cancel.
@@ -338,28 +347,34 @@ chrome.runtime.onConnect.addListener((port) => {
     else if (msg?.type === 'network-add-local') logged('add', networks.add(LOCAL_ANVIL).then((n) => networks.select(n.key)));
     else if (msg?.type === 'public-refresh') publicBalances.refresh().catch(() => {});
     else if (msg?.type === 'send-preview') {
-      setDraft({ preview: null, error: null, hash: null });
+      const mine = generation;
+      const id = ++requested;
+      setDraft(NO_DRAFT);
+      const current = () => mine === generation && id === requested;
       send.preview(msg.draft).then(
         (preview) => {
           console.log('[poc]', `preview ${preview.amount} ${preview.symbol} fee<=${preview.maxFee}`);
-          setDraft({ ...draft, preview });
+          if (current()) setDraft({ ...NO_DRAFT, id, preview });
         },
         (e) => {
           console.log('[poc]', `preview failed: ${message(e)}`);
-          setDraft({ ...draft, error: message(e) });
+          if (current()) setDraft({ ...NO_DRAFT, error: message(e) });
         },
       );
-    } else if (msg?.type === 'send-confirm' && draft.preview) {
+    } else if (msg?.type === 'send-confirm') {
+      // Only the preview that the page showed when the user confirmed.
+      if (!draft.preview || msg.id !== draft.id) return void setDraft({ ...NO_DRAFT, error: 'That preview is gone. Preview the send again.' });
       const preview = draft.preview;
-      setDraft({ preview: null, error: null, hash: null });
+      const mine = generation;
+      setDraft(NO_DRAFT);
       send.send(preview).then(
         (hash) => {
           console.log('[poc]', `sent ${hash}`);
-          setDraft({ ...draft, hash });
+          if (mine === generation) setDraft({ ...NO_DRAFT, hash });
         },
         (e) => {
           console.log('[poc]', `send failed: ${message(e)}`);
-          setDraft({ ...draft, error: message(e) });
+          if (mine === generation) setDraft({ ...NO_DRAFT, error: message(e) });
         },
       );
     }

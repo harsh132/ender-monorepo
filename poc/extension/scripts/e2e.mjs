@@ -521,6 +521,13 @@ result.disk = scanDisk('after run A');
 
   check((await passkeys()) === 1, 'turning quick unlock on did not make exactly one passkey');
 
+  // A send preview on Sepolia (nothing is sent): the lock must clear it.
+  await fill(page, '#send-to', Wallet.createRandom().address);
+  await fill(page, '#send-amount', '0.0001');
+  await page.click('#send-preview');
+  const previewed = await page.waitForSelector('#send-review', { timeout: 30_000 }).then(() => true, () => false);
+  check(previewed, `the Sepolia preview did not show: ${await text(page, '#send-error')}`);
+
   // A lock closes the services: nothing of the wallet stays in their state or on the page. The
   // engine's frame gets a new document, which says that it is ready.
   const beforeLock = coreLog.length;
@@ -541,10 +548,11 @@ result.disk = scanDisk('after run A');
     address: await text(page, '#address'),
     publicRows: (await page.$$('.public')).length,
     txs: (await page.$$('.tx')).length,
+    review: await text(page, '#send-review'),
   };
   result.afterLock = left;
   check(
-    closed && left.accounts === 0 && left.balances === 0 && left.address === null && left.publicRows === 0 && left.txs === 0,
+    closed && left.accounts === 0 && left.balances === 0 && left.address === null && left.publicRows === 0 && left.txs === 0 && left.review === null,
     `the lock left the wallet's state: ${JSON.stringify(left)}`,
   );
   from = coreLog.length;

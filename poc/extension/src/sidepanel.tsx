@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { formatEther, formatUnits } from 'ethers';
 import type { Store } from '@ender/sdk';
@@ -121,6 +121,13 @@ const App = () => {
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   const [token, setToken] = useState('');
+  // A lock clears what the user typed for a send.
+  const status = state?.vault.status;
+  useEffect(() => {
+    if (status === 'unlocked') return;
+    setTo('');
+    setAmount('');
+  }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
   const { vault: v, session, accounts, networks, balances: s, publicBalances: pb, send, draft } = state;
   // The assets of the active network, as the public balances list them.
@@ -257,7 +264,7 @@ const App = () => {
           <div className="mono" id="send-review">
             {formatUnits(p.amount, p.decimals)} {p.symbol} to {p.to} · fee at most {formatEther(p.maxFee)}
           </div>
-          <button id="send-confirm" onClick={() => core.send({ type: 'send-confirm' })}>
+          <button id="send-confirm" onClick={() => core.send({ type: 'send-confirm', id: draft.id })}>
             Confirm the send
           </button>
         </>
