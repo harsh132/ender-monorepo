@@ -135,6 +135,13 @@ export const createMockWallet = (): Wallet => {
       setVault({ progress: step / 4 });
     }
     try {
+      // Another page can make or delete the wallet during the wait, and its `storage` event can
+      // still be on its way: read the storage again, so that the body checks and writes on what is
+      // there now. The read, the check and the write are one synchronous step.
+      // ponytail: this holds for pages in one process, which an extension's pages are. The real
+      // vault has no such race: it lives in one offscreen document.
+      saved = read();
+      publish();
       const result = body();
       setVault({ busy: null, progress: null });
       return result;
@@ -146,8 +153,7 @@ export const createMockWallet = (): Wallet => {
   const check = (password: string): void => {
     if (password === WRONG_PASSWORD) throw new Error('Incorrect password.');
   };
-  // Each body runs after its wait, on what `saved` is then: another page can make or delete the
-  // wallet during the wait, and the operation must not write over that.
+  // An operation must not write over what another page did during its wait.
   const mustExist = (): void => {
     if (saved.status === 'none') throw new Error('There is no wallet.');
   };

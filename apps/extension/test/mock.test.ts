@@ -10,11 +10,9 @@ Object.assign(globalThis, {
     removeItem: (key: string) => void stored.delete(key),
   },
 });
-/** Another page of the extension writes the wallet: the value changes, then this page hears of it. */
-const otherPageWrites = (value: object): void => {
-  stored.set(KEY, JSON.stringify(value));
-  dispatchEvent(Object.assign(new Event('storage'), { key: KEY }));
-};
+/** This page hears that another page changed the wallet. The event can come late: the races below run without it too. */
+const hear = (): boolean => dispatchEvent(Object.assign(new Event('storage'), { key: KEY }));
+const THEIRS = { status: 'locked', quickUnlock: true, accounts: [{ index: 0, address: '0xabc', label: 'Theirs', autoShield: false, createdAt: 0, archived: false }], active: 0, tokens: [], activity: [] };
 
 const { createMockWallet, WRONG_PASSWORD } = await import('../src/wallet/mock');
 
@@ -41,23 +39,25 @@ test('the refused password shows the error path and leaves the wallet locked', a
   expect(wallet.vault.getState()).toMatchObject({ status: 'unlocked', busy: null, error: null });
 });
 
-test('a create does not write over a wallet that another page made during it', async () => {
+test.each([true, false])('a create does not write over a wallet that another page made during it (its event came: %p)', async (heard) => {
   stored.clear();
   const wallet = createMockWallet();
   const pending = wallet.vault.create('phrase', 'password');
-  otherPageWrites({ status: 'locked', quickUnlock: true, accounts: [{ index: 0, address: '0xabc', label: 'Theirs', autoShield: false, createdAt: 0, archived: false }], active: 0, tokens: [], activity: [] });
+  stored.set(KEY, JSON.stringify(THEIRS));
+  if (heard) hear();
   await expect(pending).rejects.toThrow('A wallet already exists.');
   expect(JSON.parse(stored.get(KEY)!)).toMatchObject({ status: 'locked', quickUnlock: true, accounts: [{ label: 'Theirs' }] });
   expect(wallet.vault.getState()).toMatchObject({ status: 'locked', quickUnlock: true, busy: null });
 });
 
-test('an operation on a wallet that another page deleted fails', async () => {
+test.each([true, false])('an operation on a wallet that another page deleted fails (its event came: %p)', async (heard) => {
   stored.clear();
   const wallet = createMockWallet();
   await wallet.vault.create('phrase', 'password');
   const pending = wallet.vault.enableQuickUnlock('password');
   stored.delete(KEY);
-  dispatchEvent(Object.assign(new Event('storage'), { key: KEY }));
+  if (heard) hear();
   await expect(pending).rejects.toThrow('There is no wallet.');
-  expect(wallet.vault.getState().status).toBe('none');
+  expect(wallet.vault.getState()).toMatchObject({ status: 'none', quickUnlock: false, busy: null });
+  expect(stored.has(KEY)).toBe(false);
 });
