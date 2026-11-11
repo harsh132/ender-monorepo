@@ -10,6 +10,15 @@ let webview: WebView | null = null;
 export const channel = createEngineChannel((json) => webview?.postMessage(json));
 
 /**
+ * A new engine document, after a reset: RAILGUN cannot start again in the same one. The channel
+ * closes first, so nothing waits on the old document; the new one sends `ready` again.
+ */
+export const restartEngine = (): void => {
+  channel.close('The engine restarts.');
+  webview?.reload();
+};
+
+/**
  * The hidden WebView. Its lockdown is Ender's (`engine-webview/host.tsx`): no navigation, no file
  * access, no windows. It gives back three things that the engine needs: a real origin
  * (`baseUrl`, for `crypto.subtle` and a durable IndexedDB), network (the document's CSP allows

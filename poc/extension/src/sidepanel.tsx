@@ -134,6 +134,11 @@ const App = () => {
         {v.busy ? ` · ${v.busy}` : ''}
       </div>
       {v.error && <div className="error" id="vault-error">{v.error}</div>}
+      {(v.status === 'locked' || v.status === 'unlocked') && !v.busy && (
+        <button id="reset" onClick={() => core.send({ type: 'reset' })}>
+          Delete the wallet from this device
+        </button>
+      )}
       {asking && v.status === 'locked' && v.quickUnlock && (
         <button id="quick-unlock" onClick={() => core.send({ type: 'quick-unlock' })}>
           Unlock with passkey

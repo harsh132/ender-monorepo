@@ -23,6 +23,8 @@ export type SqlRequest = { id: number } & (
   | { op: 'exec'; db: number; sql: string }
   | { op: 'all'; db: number; sql: string; params?: SqlParam[] }
   | { op: 'close'; db: number }
+  /** Closes the file's connections, then deletes it and its journal. A missing file is no error. */
+  | { op: 'delete'; name: string }
 );
 export type SqlResponse = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string };
 
@@ -36,7 +38,8 @@ const start = async (wasm: string | ArrayBuffer) => {
     typeof wasm === 'string' ? { locateFile: () => wasm } : { wasmBinary: wasm, locateFile: (file: string) => file },
   )) as Module;
   const sqlite3 = SQLite.Factory(module);
-  sqlite3.vfs_register(await AccessHandlePoolVFS.create('ender', module), false);
+  const vfs = await AccessHandlePoolVFS.create('ender', module);
+  sqlite3.vfs_register(vfs, false);
   // SQLite3 Multiple Ciphers encrypts in a VFS layer of its own. A JS VFS registered by
   // wa-sqlite has no such layer ("Encryption is not supported by the VFS"), so wrap it: this
   // makes `multipleciphers-ender` and makes it the default.
@@ -51,11 +54,11 @@ const start = async (wasm: string | ArrayBuffer) => {
   } finally {
     await sqlite3.close(probe);
   }
-  return sqlite3;
+  return { sqlite3, vfs };
 };
 
-type Api = Awaited<ReturnType<typeof start>>;
-let ready: Promise<Api> | null = null;
+type Api = Awaited<ReturnType<typeof start>>['sqlite3'];
+let ready: ReturnType<typeof start> | null = null;
 
 /** Open connections by our own id. SQLite reuses the pointer of a closed connection, so the pointer is no handle. */
 const handles = new Map<number, { name: string; db: number }>();
@@ -76,15 +79,20 @@ const all = async (sqlite3: Api, db: number, sql: string, params?: SqlParam[]) =
   return out;
 };
 
-const open = async (sqlite3: Api, name: string, key: string): Promise<number> => {
-  // PRAGMA takes no bound parameter, so the key is interpolated. It must be hex.
-  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('A database key must be 32 bytes of hex.');
-  // One connection per file: the pool VFS has no locks. A new open closes the older one.
+/** One connection per file: the pool VFS has no locks. */
+const closeAll = async (sqlite3: Api, name: string): Promise<void> => {
   for (const [h, c] of handles) {
     if (c.name !== name) continue;
     handles.delete(h);
     await sqlite3.close(c.db);
   }
+};
+
+const open = async (sqlite3: Api, name: string, key: string): Promise<number> => {
+  // PRAGMA takes no bound parameter, so the key is interpolated. It must be hex.
+  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('A database key must be 32 bytes of hex.');
+  // A new open closes the older one.
+  await closeAll(sqlite3, name);
   const db = await sqlite3.open_v2(`${name}.db`);
   try {
     // The key comes first: no statement may read the file before it.
@@ -119,9 +127,13 @@ self.onmessage = (event: MessageEvent<SqlRequest>) => {
         await ready;
       } else {
         if (!ready) throw new Error('The SQL worker has no init yet.');
-        const sqlite3 = await ready;
+        const { sqlite3, vfs } = await ready;
         if (req.op === 'open') result = await open(sqlite3, req.name, req.key);
-        else {
+        else if (req.op === 'delete') {
+          await closeAll(sqlite3, req.name);
+          // The pool VFS unlinks the path and truncates the file to its header: no data stays.
+          for (const file of [`${req.name}.db`, `${req.name}.db-journal`]) vfs.jDelete(file, 0);
+        } else {
           const c = handles.get(req.db);
           if (!c) throw new Error('This database connection is closed.');
           if (req.op === 'close') {

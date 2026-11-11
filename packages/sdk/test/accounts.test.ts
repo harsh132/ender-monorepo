@@ -144,7 +144,7 @@ test('session: one database for every service at an unlock, and a close for each
   const { vault, unlock, lock } = fakeVault(phrase());
   const a = spy();
   const b = spy();
-  const session = createSession({ vault, openSql: memorySql(ctl), services: [a.service, b.service] });
+  const session = createSession({ vault, deleteSql: async () => {}, openSql: memorySql(ctl), services: [a.service, b.service] });
   expect(session.getState().status).toBe('locked');
   unlock();
   await Bun.sleep(5);
@@ -164,7 +164,7 @@ test('session: a lock during the open closes what it opened, and only the last u
   const ctl = { opens: 0, closes: 0 };
   const { vault, unlock, lock } = fakeVault(phrase());
   const a = spy();
-  createSession({ vault, openSql: memorySql(ctl), services: [a.service] });
+  createSession({ vault, deleteSql: async () => {}, openSql: memorySql(ctl), services: [a.service] });
   unlock();
   lock();
   unlock();
@@ -181,7 +181,7 @@ test('session: a vault that is unlocked already opens at once, and a failed open
   const failing: OpenSql = async (_, key) => {
     throw new Error(`cannot open with ${key}`);
   };
-  const session = createSession({ vault, openSql: failing, services: [] });
+  const session = createSession({ vault, deleteSql: async () => {}, openSql: failing, services: [] });
   await Bun.sleep(5);
   expect(session.getState().status).toBe('error');
   expect(session.getState().error).toBe('The wallet database did not open: cannot open with …');
@@ -192,7 +192,7 @@ test('session: a lock from a listener when the session opens keeps every service
   const { vault, unlock, lock } = fakeVault(words);
   const accounts = createAccounts();
   const a = spy();
-  const session = createSession({ vault, openSql: memorySql(), services: [accounts, a.service] });
+  const session = createSession({ vault, deleteSql: async () => {}, openSql: memorySql(), services: [accounts, a.service] });
   session.subscribe(() => {
     if (session.getState().status === 'open') lock();
   });
@@ -208,7 +208,7 @@ test('session: the database closes after the writes that a service accepted befo
   const { vault, unlock, lock } = fakeVault(phrase());
   const drain = Promise.withResolvers<void>();
   const service: WalletService = { open: async () => {}, close: () => drain.promise };
-  createSession({ vault, openSql: memorySql(ctl), services: [service] });
+  createSession({ vault, deleteSql: async () => {}, openSql: memorySql(ctl), services: [service] });
   unlock();
   await Bun.sleep(5);
   lock();
@@ -236,7 +236,7 @@ test('session: a service whose close fails does not cut short the writes of anot
   const rejecting: WalletService = { open: async () => {}, close: () => Promise.reject(new Error('rejected')) };
   const writer: WalletService = { open: async () => {}, close: () => drain.promise };
   const a = spy();
-  createSession({ vault, openSql: memorySql(ctl), services: [broken, rejecting, writer, a.service] });
+  createSession({ vault, deleteSql: async () => {}, openSql: memorySql(ctl), services: [broken, rejecting, writer, a.service] });
   unlock();
   await Bun.sleep(5);
   lock();
