@@ -25,6 +25,11 @@ export type AssetBalance = {
   symbol: string;
   name: string;
   decimals: number;
+  /**
+   * False for a token that the user added. Its symbol and name come from its contract, and can copy
+   * another token's ("USDC"): a UI marks it and shows its address.
+   */
+  builtIn: boolean;
   /** Base units, from the last read that worked. Null: no read has worked, which is not 0. */
   raw: string | null;
   /** When `raw` was read, in ms. */
@@ -63,11 +68,13 @@ const describe = (e: unknown): string => {
   return 'The balance did not refresh. It can be old.';
 };
 
-type Asset = Pick<AssetBalance, 'token' | 'symbol' | 'name' | 'decimals'>;
+type Asset = Pick<AssetBalance, 'token' | 'symbol' | 'name' | 'decimals' | 'builtIn'>;
 
 const assetsOf = (n: NetworkInfo, tokens: ListedToken[]): Asset[] => [
-  { token: null, ...n.nativeCurrency },
-  ...tokens.filter((t) => t.chainId === n.chainId).map((t) => ({ token: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals })),
+  { token: null, ...n.nativeCurrency, builtIn: true },
+  ...tokens
+    .filter((t) => t.chainId === n.chainId)
+    .map((t) => ({ token: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals, builtIn: t.builtIn })),
 ];
 
 const read = async (provider: AbstractProvider, token: string | null, address: string): Promise<bigint> => {
@@ -142,23 +149,30 @@ export const createPublicBalances = ({
     return cached;
   };
 
-  /** Only the reads that worked. Tokens first: a balance row refers to its token row. */
+  /**
+   * Only the reads that worked. A balance row refers to its token row: this writes the rows of the
+   * native currency and the built-in tokens; a token that the user added has the row that `tokens`
+   * wrote. A balance is written only while its token row is there, so a read that ends during a
+   * remove does not bring the token back.
+   */
   const writeCache = (db: SharedSql, n: NetworkInfo, reads: AssetBalance[]) =>
     db.transaction(async (tx) => {
       for (const r of reads) {
         const token = r.token ?? NATIVE;
-        // Not `metadata`: it marks a token that the user added.
+        if (r.builtIn) {
+          await tx.run(
+            `INSERT INTO tokens (chain_id, address, symbol, name, decimals, logo_uri, metadata, updated_at)
+             VALUES (?, ?, ?, ?, ?, NULL, '{}', ?)
+             ON CONFLICT (chain_id, address) DO UPDATE SET
+               symbol = excluded.symbol, name = excluded.name, decimals = excluded.decimals, updated_at = excluded.updated_at`,
+            [n.chainId, token, r.symbol, r.name, r.decimals, r.readAt],
+          );
+        }
         await tx.run(
-          `INSERT INTO tokens (chain_id, address, symbol, name, decimals, logo_uri, metadata, updated_at)
-           VALUES (?, ?, ?, ?, ?, NULL, '{}', ?)
-           ON CONFLICT (chain_id, address) DO UPDATE SET
-             symbol = excluded.symbol, name = excluded.name, decimals = excluded.decimals, updated_at = excluded.updated_at`,
-          [n.chainId, token, r.symbol, r.name, r.decimals, r.readAt],
-        );
-        await tx.run(
-          `INSERT INTO balances (wallet_address, chain_id, token_address, raw, fetched_at) VALUES (?, ?, ?, ?, ?)
+          `INSERT INTO balances (wallet_address, chain_id, token_address, raw, fetched_at)
+           SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM tokens WHERE chain_id = ? AND address = ?)
            ON CONFLICT (wallet_address, chain_id, token_address) DO UPDATE SET raw = excluded.raw, fetched_at = excluded.fetched_at`,
-          [r.address, n.chainId, token, r.raw, r.readAt],
+          [r.address, n.chainId, token, r.raw, r.readAt, n.chainId, token],
         );
       }
     });

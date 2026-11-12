@@ -34,6 +34,8 @@ export type SendPreview = {
   to: string;
   token: string | null;
   symbol: string;
+  /** False for a token that the user added: its symbol can copy another token's, so a UI shows `token` with it. */
+  builtIn: boolean;
   decimals: number;
   amount: string;
   gasLimit: string;
@@ -350,8 +352,10 @@ export const createSend = ({
     },
 
     preview: async (draft) => {
-      // Not before the list is read: a network that the user added is not in it yet.
+      // Not before both lists are read: a network or a token that the user added is not in them yet,
+      // and the estimate and the balance read would give the address to an RPC before any balance read.
       if (networks.getState().phase !== 'ready') throw new SendError('The network list is not open yet.', 'invalid');
+      if (tokens.getState().phase !== 'ready') throw new SendError('The token list is not open yet.', 'invalid');
       const n = networks.getState().networks.find((m) => m.key === draft.network);
       if (!n) throw new SendError('That network is not in the list.', 'invalid');
       let to: string;
@@ -364,8 +368,7 @@ export const createSend = ({
       // It succeeds on the chain, and pays a fee to move nothing.
       if (to === fromAddress) throw new SendError('That is the address that pays. Give another address.', 'invalid');
       const token = draft.token?.toLowerCase() ?? null;
-      if (token && tokens.getState().phase !== 'ready') throw new SendError('The token list is not open yet.', 'invalid');
-      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : n.nativeCurrency;
+      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
       const amount = parseAmount(draft.amount, asset.decimals);
 
@@ -395,6 +398,7 @@ export const createSend = ({
           to,
           token,
           symbol: asset.symbol,
+          builtIn: asset.builtIn,
           decimals: asset.decimals,
           amount: amount.toString(),
           gasLimit: gasLimit.toString(),

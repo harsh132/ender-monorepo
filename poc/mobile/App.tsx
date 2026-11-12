@@ -340,6 +340,7 @@ export default function App() {
         {pub.balances.map((a) => (
           <Text key={`${a.network}:${a.address}:${a.token}`} style={styles.mono}>
             {a.network} {a.address.slice(0, 8)}… {a.symbol} {a.raw == null ? '—' : formatUnits(a.raw, a.decimals)}
+            {a.builtIn ? '' : ` · added ${a.token}`}
             {a.error ? ' · !' : ''}
           </Text>
         ))}
@@ -400,6 +401,8 @@ export default function App() {
                 <Pressable key={keyOf(a)} testID={`send-asset-${a.network}-${a.symbol}`} style={[styles.chip, keyOf(a) === chosen && styles.chipOn]} onPress={() => setAsset(keyOf(a))}>
                   <Text style={styles.mono}>
                     {a.symbol} · {a.network}
+                    {/* An added token's symbol can copy a built-in one's. */}
+                    {a.builtIn ? '' : ` · added ${a.token?.slice(0, 10)}…`}
                   </Text>
                 </Pressable>
               ))}
@@ -434,7 +437,8 @@ export default function App() {
         {preview && (
           <>
             <Text style={styles.mono} testID="send-review">
-              {formatUnits(preview.amount, preview.decimals)} {preview.symbol} to {preview.to} · fee at most {formatEther(preview.maxFee)}
+              {formatUnits(preview.amount, preview.decimals)} {preview.symbol} to {preview.to} · fee at most {formatEther(preview.maxFee)} · on {preview.network}
+              {preview.builtIn ? '' : ` · added token ${preview.token}`}
             </Text>
             <Pressable
               testID="send-confirm"

@@ -136,7 +136,10 @@ const App = () => {
   const { vault: v, session, accounts, networks, tokens, balances: s, publicBalances: pb, send, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
-  const assets = pb.balances.filter((r) => r.address === index0).map((r) => ({ value: `${r.network}|${r.token ?? ''}`, label: `${r.symbol} · ${r.network}` }));
+  // An added token's symbol can copy a built-in one's: it shows "added" and its address.
+  const assets = pb.balances
+    .filter((r) => r.address === index0)
+    .map((r) => ({ value: `${r.network}|${r.token ?? ''}`, label: `${r.symbol} · ${r.network}${r.builtIn ? '' : ` · added ${r.token}`}` }));
   const chosen = assets.some((a) => a.value === asset) ? asset : (assets[0]?.value ?? '');
   const shown = networks.networks.filter((n) => networks.showTestnets || !n.isTestnet);
   const chain = tokenChain || String(shown[0]?.chainId ?? '');
@@ -247,6 +250,7 @@ const App = () => {
       {pb.balances.map((a) => (
         <div key={`${a.network}:${a.address}:${a.token}`} className="mono public">
           {a.network} {a.address} {a.symbol} {a.raw == null ? '—' : formatUnits(a.raw, a.decimals)}
+          {a.builtIn ? '' : ` · added ${a.token}`}
           {a.error ? ` · ${a.error}` : ''}
         </div>
       ))}
@@ -304,7 +308,8 @@ const App = () => {
       {p && (
         <>
           <div className="mono" id="send-review">
-            {formatUnits(p.amount, p.decimals)} {p.symbol} to {p.to} · fee at most {formatEther(p.maxFee)}
+            {formatUnits(p.amount, p.decimals)} {p.symbol} to {p.to} · fee at most {formatEther(p.maxFee)} · on {p.network}
+            {p.builtIn ? '' : ` · added token ${p.token}`}
           </div>
           <button id="send-confirm" onClick={() => core.send({ type: 'send-confirm', id: draft.id })}>
             Confirm the send

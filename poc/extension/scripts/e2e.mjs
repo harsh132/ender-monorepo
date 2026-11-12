@@ -239,7 +239,10 @@ mkdirSync(profile, { recursive: true });
   await page.select('#token-chain', '11155111');
   await fill(page, '#token-address', LINK);
   await page.click('#token-add');
-  check(await publicRow(page, `^sepolia ${index0} LINK [\\d.]+$`), `the added token did not show: ${await text(page, '.token')}`);
+  // Its symbol could copy a built-in token's: the row and the send's asset list say "added", with its address.
+  check(await publicRow(page, `^sepolia ${index0} LINK [\\d.]+ · added ${LINK}$`), `the added token did not show: ${await text(page, '.token')}`);
+  const options = await page.$$eval('#send-asset option', (els) => els.map((e) => e.textContent));
+  check(options.includes(`LINK · sepolia · added ${LINK}`) && options.includes('USDC · sepolia'), `the asset list does not mark the added token: ${options}`);
 
   // A public send on a local anvil chain: a real signature and broadcast, with no real funds.
   const anvil = spawn(process.env.ANVIL ?? 'anvil', ['--port', '18545', '--silent'], { stdio: 'ignore' });
@@ -495,7 +498,7 @@ result.disk = scanDisk('after run A');
   check(JSON.stringify(txs) === JSON.stringify([`confirmed 0.5 ETH ${result.sentHash}`]), `the record of the send is not the same after the restart: ${txs}`);
   // The added token is in the wallet database; a remove takes it and its rows away.
   const index0 = ACCOUNT_ROW.split(' ').at(-1);
-  check(await publicRow(page, `^sepolia ${index0} LINK [\\d.]+$`), `the added token is not there after the restart: ${await text(page, '.token')}`);
+  check(await publicRow(page, `^sepolia ${index0} LINK [\\d.]+ · added ${LINK}$`), `the added token is not there after the restart: ${await text(page, '.token')}`);
   await page.click('.token-remove');
   const removed = await page
     .waitForFunction(() => !document.querySelector('.token') && ![...document.querySelectorAll('.public')].some((e) => / LINK /.test(e.textContent ?? '')), { timeout: 30_000, polling: 100 })
