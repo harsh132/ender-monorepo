@@ -82,9 +82,6 @@ export const Settings = () => {
 
       <SectionHeader title="About" />
       <Row title="Ender Wallet" end={<span className="dim">{chrome.runtime.getManifest().version}</span>} />
-      <p className="caption" style={{ padding: '0 14px 16px' }}>
-        Alpha software, on test networks. Do not keep real funds in it.
-      </p>
     </Screen>
   );
 };
