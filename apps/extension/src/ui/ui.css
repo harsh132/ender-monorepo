@@ -126,7 +126,7 @@ button { cursor: pointer; }
 /* A page with one short message and the eye (welcome, the lock screen): the text is directly above
    the actions, and the eye is in the middle of the height above the text. */
 .page-hero .hero { margin: auto 0; padding: 16px 0 32px; }
-.page-hero .page-actions { margin-top: 0; }
+.page-hero .page-actions { margin-top: 0; padding-top: 48px; }
 .form { flex: 1; display: flex; flex-direction: column; gap: 12px; }
 .page h1 { font: 500 26px/32px var(--font-display); letter-spacing: -0.3px; }
 .page .lead { margin-top: 8px; font: 400 13.5px/20px var(--font-ui); color: var(--fg-2); }
