@@ -1,13 +1,34 @@
 /** The parts that the screens of the open wallet share: the frame, the token choice, the amount, a transaction's progress. */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useStore } from '@ender/react';
 
 import { amount, parseAmount, plainAmount, usd } from '../format';
 import { useNav } from '../nav';
-import { Button, Card, Eye, Field, Icon, IconButton, Meter, Notice, Row, Sheet, TokenMark } from '../ui';
+import { Button, Card, Disclosure, Eye, Field, Icon, IconButton, Meter, Notice, Row, Sheet, TokenMark } from '../ui';
 import { useWallet } from '../wallet';
 import type { Side, Token } from '../wallet';
+
+/**
+ * The way to copy the recovery phrase. It is closed until the user opens it, so the warning comes
+ * before the button, and a user who writes the words on paper never sees either.
+ */
+export const CopyPhrase = ({ phrase }: { phrase: string }) => {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Disclosure title="Copy to the clipboard">
+      <Notice>Not recommended. Other programs on this computer can read the clipboard.</Notice>
+      <Button variant="secondary" block icon={copied ? 'check' : 'copy'} onClick={() => void navigator.clipboard.writeText(phrase).then(() => setCopied(true))}>
+        {copied ? 'Copied' : 'Copy the recovery phrase'}
+      </Button>
+    </Disclosure>
+  );
+};
 
 /** A screen above home: a bar with the way back and the title, the content, and the actions at the bottom. */
 export const Screen = ({ name, title, onBack, footer, children }: { name: string; title: string; onBack?: () => void; footer?: ReactNode; children: ReactNode }) => {

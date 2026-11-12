@@ -229,3 +229,10 @@ button { cursor: pointer; }
 .acct:hover { background: var(--surface-2); }
 .acct-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-value { font: 400 13px/18px var(--font-ui); max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more { border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+.more summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 42px; padding: 0 12px; border-radius: 12px; font: 500 13.5px/18px var(--font-ui); cursor: pointer; list-style: none; }
+.more summary::-webkit-details-marker { display: none; }
+.more summary .icon { color: var(--fg-2); transition: transform 0.15s; }
+.more[open] summary .icon { transform: rotate(180deg); }
+.more-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 2px 12px 12px; }
+.more .notice { background: var(--bg); }

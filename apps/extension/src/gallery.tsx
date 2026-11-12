@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { icons, text, themes } from '@ender/design';
 import type { IconName, ThemeName } from '@ender/design';
 
-import { Amount, Button, Card, Checkbox, Chip, Disc, Eye, Fact, Field, Icon, IconButton, KeyValue, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, TokenMark } from './ui';
+import { Amount, Button, Card, Checkbox, Chip, Disc, Disclosure, Eye, Fact, Field, Icon, IconButton, KeyValue, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, TokenMark } from './ui';
 
 const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
 
@@ -137,6 +137,9 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Meter value={0.5} label="Strength" tone="warning" />
           <Notice>This build uses sample data.</Notice>
           <Notice tone="negative">The two passwords are different.</Notice>
+          <Disclosure title="A row that opens">
+            <Notice>What is behind the row shows when it is open.</Notice>
+          </Disclosure>
         </div>
       </Section>
       <Section title="Code and sheet">

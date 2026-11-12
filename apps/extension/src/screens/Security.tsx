@@ -6,7 +6,7 @@ import { isAcceptablePassword, scorePassword } from '@ender/sdk';
 
 import { Button, Checkbox, Field, Meter, Notice, Row, SectionHeader, Sheet, Switch } from '../ui';
 import { useWallet } from '../wallet';
-import { Screen } from './parts';
+import { CopyPhrase, Screen } from './parts';
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -116,6 +116,7 @@ const RevealPhrase = ({ onDone }: { onDone: () => void }) => {
           <li key={i}>{word}</li>
         ))}
       </ol>
+      <CopyPhrase phrase={phrase} />
       <Button size="lg" block onClick={onDone}>
         Done
       </Button>

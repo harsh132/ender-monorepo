@@ -329,6 +329,20 @@ export const Qr = ({ text, size = 200, label }: { text: string; size?: number; l
   );
 };
 
+/**
+ * A row that opens to show more. What is behind it is one click away, not on the page. The browser's
+ * own element: the keyboard opens and closes it.
+ */
+export const Disclosure = ({ title, children }: { title: string; children: ReactNode }) => (
+  <details className="more">
+    <summary>
+      {title}
+      <Icon name="chevronDown" size={16} />
+    </summary>
+    <div className="more-body">{children}</div>
+  </details>
+);
+
 /** A setting that is on or off, and changes at once. */
 export const Switch = ({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) => (
   <button type="button" role="switch" className="switch" aria-label={label} aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)}>

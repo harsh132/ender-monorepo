@@ -11,6 +11,7 @@ import { isAcceptablePassword, scorePassword } from '@ender/sdk';
 
 import { Button, Checkbox, Eye, Field, IconButton, Meter, Notice } from '../ui';
 import { useWallet } from '../wallet';
+import { CopyPhrase } from './parts';
 
 type Step = 'welcome' | 'phrase' | 'import' | 'password' | 'quick';
 const STEPS: Record<'create' | 'import', Step[]> = { create: ['phrase', 'password', 'quick'], import: ['import', 'password', 'quick'] };
@@ -137,6 +138,9 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
             <li key={i}>{word}</li>
           ))}
         </ol>
+        <div style={{ marginTop: 12 }}>
+          <CopyPhrase phrase={words.join(' ')} />
+        </div>
         <div className="page-actions">
           <Checkbox checked={written} onChange={setWritten}>
             I wrote the words down, in this order.

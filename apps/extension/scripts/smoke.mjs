@@ -24,6 +24,8 @@ const errors = [];
 try {
   const worker = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20_000 });
   const origin = `chrome-extension://${new URL(worker.url()).host}`;
+  // The check reads the clipboard after a copy.
+  await browser.defaultBrowserContext().overridePermissions(origin, ['clipboard-read', 'clipboard-write']);
 
   const page = await browser.newPage();
   // VIEW=420x1500 takes the pictures in a panel of that size. The checks are the same.
@@ -63,6 +65,15 @@ try {
     await screen('phrase');
     const words = await page.$$eval('.words li', (items) => items.map((li) => li.textContent));
     if (words.length !== 12) errors.push(`the phrase has ${words.length} words`);
+    // The way to copy the phrase is closed. Open, it shows the warning before the button, and the
+    // button puts the 12 words on the clipboard.
+    if (await page.$('.more[open]')) errors.push('the row that copies the phrase is open at the start');
+    await click('Copy to the clipboard', 'summary');
+    await page.waitForSelector('.more[open] .notice');
+    await click('Copy the recovery phrase');
+    await page.waitForFunction(() => [...document.querySelectorAll('.more button')].some((b) => b.textContent.includes('Copied')), { timeout: 5_000 });
+    const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+    if (clipboard !== words.join(' ')) errors.push(`the clipboard has "${clipboard}", not the recovery phrase`);
     await shot('phrase');
     await click('I wrote the words down', 'label');
     await click('Continue');
@@ -285,6 +296,7 @@ try {
   await page.type(`${sheet} input[type="password"]`, password);
   await click('Show the phrase', 'button', sheet);
   await page.waitForSelector('[data-phrase="shown"]');
+  if (!(await page.$('[data-phrase="shown"] .more:not([open])'))) errors.push('the shown recovery phrase has no closed row to copy it');
   if ((await page.$$('[data-phrase="shown"] li')).length !== 12) errors.push('the shown recovery phrase does not have 12 words');
   await shoot('phrase-shown');
   await click('Done', 'button', sheet);
