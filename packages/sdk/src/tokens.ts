@@ -1,0 +1,176 @@
+import { Interface, decodeBytes32String, getAddress, isError } from 'ethers';
+
+import type { SharedSql } from './db';
+import { BUILT_IN_TOKENS, type NetworksState, type TokenInfo } from './networks';
+import type { Store } from './ports';
+import { providerFor } from './rpc';
+import type { WalletService } from './session';
+
+/** A token of the list: the public balances read it, and a send can move it. */
+export type ListedToken = TokenInfo & { chainId: number; builtIn: boolean };
+
+export type TokensState = {
+  phase: 'locked' | 'opening' | 'ready' | 'error';
+  /** The built-ins, then the user's tokens in the order they were added. */
+  tokens: ListedToken[];
+  error: string | null;
+};
+
+export type TokensService = Store<TokensState> &
+  WalletService & {
+    /** Reads the token's symbol, name and decimals on its chain, then adds it. */
+    add(chainId: number, address: string): Promise<ListedToken>;
+    /** Only a token that the user added. Its cached balances go with it. */
+    remove(chainId: number, address: string): Promise<void>;
+  };
+
+const META = new Interface([
+  'function symbol() view returns (string)',
+  'function name() view returns (string)',
+  'function decimals() view returns (uint8)',
+]);
+
+/** `tokens.metadata` of a token that the user added. The public balances also write rows here, for their cache. */
+const ADDED = '{"added":"user"}';
+
+/** Control, zero-width and direction characters: a name with them can show as another token's. */
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g;
+
+/** A string, or a bytes32 (older tokens such as MKR), as the token gives it. */
+const text = (fn: 'symbol' | 'name', data: string): string => {
+  let t: string;
+  try {
+    t = META.decodeFunctionResult(fn, data)[0] as string;
+  } catch {
+    t = decodeBytes32String(data);
+  }
+  return t.replace(HIDDEN, '').trim();
+};
+
+const builtIns = (): ListedToken[] =>
+  Object.entries(BUILT_IN_TOKENS).flatMap(([chainId, list]) => list.map((t) => ({ ...t, chainId: Number(chainId), builtIn: true })));
+
+/**
+ * The token list: the built-ins, and the tokens that the user added. These are in the wallet
+ * database: the tokens that a wallet holds say much about it. Ender learned its tokens through its
+ * backend (`src/lib/tokens/known-tokens.ts`); the SDK reads a token's metadata on its own chain.
+ */
+export const createTokens = ({ networks }: { networks: Store<NetworksState> }): TokensService => {
+  let state: TokensState = { phase: 'locked', tokens: builtIns(), error: null };
+  const listeners = new Set<() => void>();
+  const set = (patch: Partial<TokensState>): void => {
+    state = { ...state, ...patch };
+    for (const l of listeners) l();
+  };
+
+  type Session = { db: SharedSql };
+  let session: Session | null = null;
+  let queue: Promise<unknown> = Promise.resolve();
+
+  /** Runs a change on the database that is open now, after the changes before it. */
+  const change = <T>(job: (s: Session) => Promise<T>): Promise<T> => {
+    const s = session;
+    if (!s) return Promise.reject(new Error('Unlock the wallet first.'));
+    const done = queue.then(() => {
+      if (session !== s || state.phase !== 'ready') throw new Error('The token list is not open.');
+      return job(s);
+    });
+    queue = done.catch(() => {});
+    return done;
+  };
+
+  const find = (chainId: number, address: string) => state.tokens.find((t) => t.chainId === chainId && t.address === address);
+
+  /** Lower case, or an error for the user. */
+  const addressOf = (input: string): string => {
+    try {
+      return getAddress(input.trim()).toLowerCase();
+    } catch {
+      throw new Error('That is not a valid token address.');
+    }
+  };
+
+  return {
+    getState: () => state,
+    subscribe: (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    open: (db) => {
+      const s: Session = { db };
+      session = s;
+      set({ phase: 'opening', tokens: builtIns(), error: null });
+      const done = queue.then(async () => {
+        if (session !== s) return;
+        try {
+          const rows = await db.all<{ chain_id: number; address: string; symbol: string; name: string; decimals: number; metadata: string }>(
+            `SELECT chain_id, address, symbol, name, decimals, metadata FROM tokens WHERE address != 'native' ORDER BY rowid`,
+          );
+          if (session !== s) return;
+          const tokens = builtIns();
+          for (const r of rows) {
+            if (r.metadata !== ADDED || tokens.some((t) => t.chainId === r.chain_id && t.address === r.address)) continue;
+            tokens.push({ chainId: r.chain_id, address: r.address, symbol: r.symbol, name: r.name, decimals: r.decimals, builtIn: false });
+          }
+          set({ phase: 'ready', tokens });
+        } catch (e) {
+          if (session === s) set({ phase: 'error', error: `The token list did not open: ${e instanceof Error ? e.message : String(e)}` });
+        }
+      });
+      queue = done;
+      return done;
+    },
+    close: () => {
+      session = null;
+      set({ phase: 'locked', tokens: builtIns(), error: null });
+      return queue.then(() => {});
+    },
+
+    add: (chainId, input) =>
+      change(async (s) => {
+        const n = networks.getState().networks.find((m) => m.chainId === chainId);
+        if (!n) throw new Error('That network is not in the list.');
+        const address = addressOf(input);
+        if (find(chainId, address)) throw new Error('That token is already in the list.');
+        const provider = providerFor(n);
+        let token: ListedToken;
+        try {
+          const [symbolData, nameData, decimalsData] = await Promise.all(
+            (['symbol', 'name', 'decimals'] as const).map((fn) => provider.call({ to: address, data: META.encodeFunctionData(fn) })),
+          );
+          const symbol = text('symbol', symbolData!);
+          const decimals = Number(META.decodeFunctionResult('decimals', decimalsData!)[0]);
+          if (!symbol || symbol.length > 32 || decimals > 36) throw new Error('not a token');
+          token = { chainId, address, symbol, name: (text('name', nameData!) || symbol).slice(0, 64), decimals, builtIn: false };
+        } catch (e) {
+          if (isError(e, 'NETWORK_ERROR') || isError(e, 'TIMEOUT') || isError(e, 'SERVER_ERROR')) throw new Error('The network did not answer. Try again.');
+          throw new Error(`That address is not an ERC-20 token on ${n.shortName}.`);
+        } finally {
+          provider.destroy();
+        }
+        await s.db.run(
+          `INSERT INTO tokens (chain_id, address, symbol, name, decimals, logo_uri, metadata, updated_at)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+           ON CONFLICT (chain_id, address) DO UPDATE SET
+             symbol = excluded.symbol, name = excluded.name, decimals = excluded.decimals,
+             metadata = excluded.metadata, updated_at = excluded.updated_at`,
+          [chainId, address, token.symbol, token.name, token.decimals, ADDED, Date.now()],
+        );
+        if (session === s) set({ tokens: [...state.tokens, token] });
+        return token;
+      }),
+
+    remove: (chainId, input) =>
+      change(async (s) => {
+        const address = addressOf(input);
+        const t = find(chainId, address);
+        if (!t || t.builtIn) throw new Error('Only a token that you added can be removed.');
+        // The balances first: they refer to the token's row.
+        await s.db.transaction(async (tx) => {
+          await tx.run('DELETE FROM balances WHERE chain_id = ? AND token_address = ?', [chainId, address]);
+          await tx.run('DELETE FROM tokens WHERE chain_id = ? AND address = ?', [chainId, address]);
+        });
+        if (session === s) set({ tokens: state.tokens.filter((x) => x !== t) });
+      }),
+  };
+};

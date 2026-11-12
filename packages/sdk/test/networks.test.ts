@@ -12,6 +12,7 @@ import {
   createNetworks,
   createSession,
   openAppDb,
+  shownNetworks,
   writeSetting,
   type AppService,
   type NetworkDraft,
@@ -86,6 +87,26 @@ test('networks: the choice and the added networks stay after a close; a removed 
   await networks.open(await openAppDb(openSql, KEY));
   expect(networks.getState().active.key).toBe('sepolia');
   expect(networks.getState().networks).toHaveLength(4);
+});
+
+test('networks: the testnet setting starts at the host default, and the choice of the user stays after a close', async () => {
+  const openSql = memorySql();
+  expect(createNetworks().getState().showTestnets).toBe(false);
+  const networks = createNetworks({ showTestnets: true });
+  await expect(networks.setShowTestnets(false)).rejects.toThrow('not open');
+  await networks.open(await openAppDb(openSql, KEY));
+  expect(networks.getState().showTestnets).toBe(true);
+  expect(shownNetworks(networks.getState()).map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'sepolia']);
+  await networks.add(draft());
+  await networks.setShowTestnets(false);
+  // Sepolia and the added Base Sepolia are testnets.
+  expect(shownNetworks(networks.getState()).map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon']);
+  await networks.close();
+  expect(networks.getState().showTestnets).toBe(true);
+
+  // The stored choice wins over the host default.
+  await networks.open(await openAppDb(openSql, KEY));
+  expect(networks.getState().showTestnets).toBe(false);
 });
 
 test('networks: a new network is checked', async () => {

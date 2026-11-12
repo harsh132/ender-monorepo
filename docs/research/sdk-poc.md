@@ -193,3 +193,16 @@ The phone also passed the reset on 2026-11-12: from the lock screen, `reset done
 | A lock | No public balance, no transaction and no preview stays on the page | The same, and the send form is empty after the unlock |
 
 A plain ETH transfer costs 21,000 gas, but the Sepolia send used 204,600. Address 1 was an empty account (no balance, no nonce): on Sepolia today a transfer that creates an account costs about 186,000 gas more (`eth_estimateGas` gives 21,000 to address 1 after the send, and 207,391 to a new random address). The preview's estimate included it. Neither address has code.
+
+## Public balances on every network (2026-11-13)
+
+`bun test` in `packages/sdk` adds these on `anvil`: every network read at once, in the list's order, where a network whose RPC answers 1.5 s late holds back no other and a dead one keeps its cache with an error; hidden testnets are not read and not listed; a change reads again only the networks that it changes (the slow network's RPC gets no request when the testnets hide and show again), and a refresh reads every network; nothing is read and no preview is made (also of the native currency) before the token list is open; a token added by its address (symbol, name and decimals read on its chain), read by the balances and found by the send's preview, kept after a lock, and removed with its cached balances, also when a balance read ends while the remove waits (this failed before the fix); a row and a preview mark an added token whose symbol copies a built-in one; the add refuses a bad address, an address with no token, a token already in the list and an unknown network, and the remove refuses a built-in token; the send's draft names its network, and a legacy chain next to the anvil chain gets the transaction; the testnet setting starts at the host default, and the user's choice stays in the app database.
+
+| Check | Extension (headless Chromium) | Phone (release build) |
+|---|---|---|
+| Public balances of index 0 on every network | 25 rows: 6 on Ethereum, 8 on Arbitrum, 8 on Polygon, 3 on Sepolia; each read live through the built-in RPCs (Sepolia through its keyed RPC), with no error | The same 25 rows, live 2 s after the unlock, with no error |
+| Hide and show the testnets | The Sepolia rows go, then come back | The same |
+| Add LINK on Sepolia by its address | `LINK`, 18 decimals, from the chain; its row shows. After the restart it is there, and a remove takes it away | The same. With Ethereum selected, the same address is refused: "That address is not an ERC-20 token on Ethereum." |
+| Send preview, with the network from the asset | Anvil: 0.5 ETH sent and confirmed. Sepolia: the preview shows; the lock clears it | Sepolia: 0.0001 ETH to address 1, fee at most 0.0000000000008064 ETH (not sent) |
+
+The first version read every network again at each change. In the e2e, four changes within about 1 s (testnets off, testnets on, a token added, a network added) gave 34 HTTP 429 answers from the free RPCs. With one read for each network, the same run gave 1.
