@@ -330,14 +330,14 @@ export const Qr = ({ text, size = 200, label }: { text: string; size?: number; l
 };
 
 /**
- * A row that opens to show more. What is behind it is one click away, not on the page. The browser's
- * own element: the keyboard opens and closes it.
+ * A line of quiet text that opens to show more. What is behind it is one click away, not on the
+ * page. The browser's own element: the keyboard opens and closes it.
  */
 export const Disclosure = ({ title, children }: { title: string; children: ReactNode }) => (
   <details className="more">
     <summary>
       {title}
-      <Icon name="chevronDown" size={16} />
+      <Icon name="chevronDown" size={14} />
     </summary>
     <div className="more-body">{children}</div>
   </details>
