@@ -45,7 +45,7 @@ export const Unlock = () => {
           value={password}
           onText={setPassword}
           error={error}
-          trailing={<IconButton icon="show" label={show ? 'Hide the password' : 'Show the password'} aria-pressed={show} onClick={() => setShow(!show)} />}
+          trailing={<IconButton icon="show" tabIndex={-1} label={show ? 'Hide the password' : 'Show the password'} aria-pressed={show} onClick={() => setShow(!show)} />}
         />
         <Button type="submit" size="lg" block busy={busy} disabled={!password}>
           {busy ? 'Unlocking…' : 'Unlock'}
