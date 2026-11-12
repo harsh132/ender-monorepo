@@ -79,7 +79,10 @@ try {
     await click('Continue');
     await screen('password');
     await page.type('input[autocomplete="new-password"]', 'a long test password');
-    await page.type('.field-wrap:nth-of-type(2) input', 'a long test password');
+    // Tab goes to "Password again", not to the button that shows the password.
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('a long test password');
+    if ((await page.$eval('.field-wrap:nth-of-type(2) input', (el) => el.value)) !== 'a long test password') errors.push('Tab after the password does not go to "Password again"');
     await shot('password');
     await click('Create the wallet');
     await screen('quick');

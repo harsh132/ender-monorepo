@@ -188,7 +188,8 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
               value={password}
               onText={setPassword}
               hint={password ? [strength.label, strength.hint].filter(Boolean).join('. ') : null}
-              trailing={<IconButton icon="show" label={show ? 'Hide the password' : 'Show the password'} aria-pressed={show} onClick={() => setShow(!show)} />}
+              // Not a stop for the Tab key: Tab goes from this field to "Password again".
+              trailing={<IconButton icon="show" tabIndex={-1} label={show ? 'Hide the password' : 'Show the password'} aria-pressed={show} onClick={() => setShow(!show)} />}
             />
             {password && <Meter value={strength.score / 4} label="Password strength" tone={tone} />}
           </div>
