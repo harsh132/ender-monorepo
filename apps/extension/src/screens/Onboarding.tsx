@@ -1,10 +1,10 @@
 /**
- * The first run: a new wallet (show the phrase, check it, set a password) or an existing one
+ * The first run: a new wallet (show the phrase, set a password) or an existing one
  * (type the phrase, set a password), then the offer of a passkey.
  *
  * The phrase and the password live in this component's state until the flow ends, and nowhere else.
  */
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { useStore } from '@ender/react';
 import { isAcceptablePassword, scorePassword } from '@ender/sdk';
@@ -12,19 +12,11 @@ import { isAcceptablePassword, scorePassword } from '@ender/sdk';
 import { Button, Checkbox, Eye, Field, IconButton, Meter, Notice } from '../ui';
 import { useWallet } from '../wallet';
 
-type Step = 'welcome' | 'phrase' | 'confirm' | 'import' | 'password' | 'quick';
-const STEPS: Record<'create' | 'import', Step[]> = { create: ['phrase', 'confirm', 'password', 'quick'], import: ['import', 'password', 'quick'] };
+type Step = 'welcome' | 'phrase' | 'import' | 'password' | 'quick';
+const STEPS: Record<'create' | 'import', Step[]> = { create: ['phrase', 'password', 'quick'], import: ['import', 'password', 'quick'] };
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const wordsOf = (phrase: string): string[] => phrase.trim().toLowerCase().split(/\s+/).filter(Boolean);
-
-/** Two positions of the phrase to ask for, in order. */
-const pickTwo = (count: number): [number, number] => {
-  const [a, b] = crypto.getRandomValues(new Uint32Array(2));
-  const first = a! % count;
-  const second = (first + 1 + (b! % (count - 1))) % count;
-  return first < second ? [first, second] : [second, first];
-};
 
 const Frame = ({ step, steps, onBack, children }: { step: Step; steps: Step[]; onBack?: () => void; children: ReactNode }) => {
   const at = steps.indexOf(step) + 1;
@@ -42,23 +34,6 @@ const Frame = ({ step, steps, onBack, children }: { step: Step; steps: Step[]; o
   );
 };
 
-/** One word of the phrase, to pick from four. */
-const WordChoice = ({ words, position, value, onChange }: { words: string[]; position: number; value: string; onChange: (word: string) => void }) => {
-  const name = useId();
-  const options = [...new Set([0, 3, 5, 10].map((step) => words[(position + step) % words.length]!))].sort();
-  return (
-    <fieldset className="choices">
-      <legend>Word {position + 1}</legend>
-      {options.map((word) => (
-        <label key={word}>
-          <input type="radio" className="sr" name={name} checked={value === word} onChange={() => onChange(word)} />
-          <span>{word}</span>
-        </label>
-      ))}
-    </fieldset>
-  );
-};
-
 /**
  * `onOffer(true)` comes before this flow makes the vault: the flow must stay on the page when the
  * vault exists, for the passkey offer. `onOffer(false)` ends that: the flow is done, or it failed.
@@ -70,8 +45,6 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   const [step, setStep] = useState<Step>('welcome');
   const [phrase, setPhrase] = useState('');
   const [written, setWritten] = useState(false);
-  const [asked, setAsked] = useState<[number, number]>([0, 1]);
-  const [picked, setPicked] = useState<[string, string]>(['', '']);
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
   const [show, setShow] = useState(false);
@@ -88,11 +61,9 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   const startCreate = (): void => {
     setMode('create');
     setWritten(false);
-    setPicked(['', '']);
     wallet.newPhrase().then(
       (fresh) => {
         setPhrase(fresh);
-        setAsked(pickTwo(wordsOf(fresh).length));
         go('phrase');
       },
       (e) => setError(message(e)),
@@ -172,28 +143,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
           <Checkbox checked={written} onChange={setWritten}>
             I wrote the words down, in this order.
           </Checkbox>
-          <Button size="lg" block disabled={!written} onClick={() => go('confirm')}>
-            Continue
-          </Button>
-        </div>
-      </Frame>
-    );
-  }
-
-  if (step === 'confirm') {
-    const right = picked[0] === words[asked[0]] && picked[1] === words[asked[1]];
-    const wrong = picked.findIndex((word, i) => word && word !== words[asked[i]!]);
-    return (
-      <Frame step={step} steps={steps} onBack={back}>
-        <h1>Check your phrase</h1>
-        <p className="lead">Choose the two words from the list that you wrote down.</p>
-        <div className="stack" style={{ marginTop: 14 }}>
-          <WordChoice words={words} position={asked[0]} value={picked[0]} onChange={(word) => setPicked([word, picked[1]])} />
-          <WordChoice words={words} position={asked[1]} value={picked[1]} onChange={(word) => setPicked([picked[0], word])} />
-        </div>
-        <div className="page-actions">
-          {wrong >= 0 && <Notice tone="negative">That is not word {asked[wrong]! + 1}. Look at your list again.</Notice>}
-          <Button size="lg" block disabled={!right} onClick={() => go('password')}>
+          <Button size="lg" block disabled={!written} onClick={() => go('password')}>
             Continue
           </Button>
         </div>

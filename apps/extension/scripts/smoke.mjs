@@ -54,7 +54,7 @@ try {
     }
   };
 
-  /** From the welcome page to the passkey offer: the phrase, the check of it, the password. */
+  /** From the welcome page to the passkey offer: the phrase, the password. */
   const toPasskeyOffer = async (pictures) => {
     const shot = (name) => (pictures ? shoot(name) : null);
     await screen('welcome');
@@ -65,11 +65,6 @@ try {
     if (words.length !== 12) errors.push(`the phrase has ${words.length} words`);
     await shot('phrase');
     await click('I wrote the words down', 'label');
-    await click('Continue');
-    await screen('confirm');
-    const asked = await page.$$eval('.choices legend', (items) => items.map((l) => Number(l.textContent.replace('Word ', ''))));
-    for (const [i, position] of asked.entries()) await click(words[position - 1], 'label', `.choices:nth-of-type(${i + 1})`);
-    await shot('confirm');
     await click('Continue');
     await screen('password');
     await page.type('input[autocomplete="new-password"]', 'a long test password');

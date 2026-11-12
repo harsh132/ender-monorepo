@@ -145,12 +145,6 @@ button { cursor: pointer; }
 .words { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: word; }
 .words li { counter-increment: word; display: flex; gap: 6px; align-items: baseline; height: 36px; padding: 8px 9px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); font: 500 13px/18px var(--font-mono); overflow: hidden; }
 .words li::before { content: counter(word); min-width: 13px; font-size: 11px; color: var(--fg-3); }
-.choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; border: 0; min-width: 0; }
-.choices legend { padding: 0; font: 500 12.5px/16px var(--font-ui); color: var(--fg-2); }
-.choices label { cursor: pointer; }
-.choices span { display: block; padding: 7px 12px; border-radius: var(--radius-pill); background: var(--surface); border: 1px solid var(--line); font: 500 13px/18px var(--font-mono); }
-.choices input:checked + span { background: var(--surface-2); border-color: var(--accent); }
-.choices input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Home. */
 .acct { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 4px; border-radius: var(--radius-pill); background: var(--surface); border: 1px solid var(--line); font: 600 13.5px/18px var(--font-ui); min-width: 0; }
