@@ -2,13 +2,16 @@ import { Interface, JsonRpcProvider, Transaction, formatUnits, getAddress, isErr
 
 import type { AccountsService } from './accounts';
 import type { SharedSql } from './db';
-import { BUILT_IN_TOKENS, type NetworkInfo, type NetworksState } from './networks';
+import type { NetworkInfo, NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import type { WalletService } from './session';
+import type { TokensState } from './tokens';
 
-/** A payment from one of the wallet's public addresses, on the active network. */
+/** A payment from one of the wallet's public addresses. The asset that the user picks gives its network. */
 export type SendDraft = {
+  /** The network's key. */
+  network: string;
   /** The HD index of the address that pays. */
   from: number;
   to: string;
@@ -31,6 +34,8 @@ export type SendPreview = {
   to: string;
   token: string | null;
   symbol: string;
+  /** False for a token that the user added: its symbol can copy another token's, so a UI shows `token` with it. */
+  builtIn: boolean;
   decimals: number;
   amount: string;
   gasLimit: string;
@@ -175,10 +180,12 @@ const WATCH_MS = 10 * 60 * 1000;
 export const createSend = ({
   networks,
   accounts,
+  tokens,
   pollMs = 4_000,
 }: {
   networks: Store<NetworksState>;
   accounts: AccountsService;
+  tokens: Store<TokensState>;
   /** How often a pending transaction's receipt is asked for. */
   pollMs?: number;
 }): SendService => {
@@ -345,9 +352,12 @@ export const createSend = ({
     },
 
     preview: async (draft) => {
-      // Not before the list is read: the default network may not be the user's.
+      // Not before both lists are read: a network or a token that the user added is not in them yet,
+      // and the estimate and the balance read would give the address to an RPC before any balance read.
       if (networks.getState().phase !== 'ready') throw new SendError('The network list is not open yet.', 'invalid');
-      const n = networks.getState().active;
+      if (tokens.getState().phase !== 'ready') throw new SendError('The token list is not open yet.', 'invalid');
+      const n = networks.getState().networks.find((m) => m.key === draft.network);
+      if (!n) throw new SendError('That network is not in the list.', 'invalid');
       let to: string;
       try {
         to = getAddress(draft.to.trim());
@@ -358,7 +368,7 @@ export const createSend = ({
       // It succeeds on the chain, and pays a fee to move nothing.
       if (to === fromAddress) throw new SendError('That is the address that pays. Give another address.', 'invalid');
       const token = draft.token?.toLowerCase() ?? null;
-      const asset = token ? BUILT_IN_TOKENS[n.chainId]?.find((t) => t.address === token) : n.nativeCurrency;
+      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
       const amount = parseAmount(draft.amount, asset.decimals);
 
@@ -388,6 +398,7 @@ export const createSend = ({
           to,
           token,
           symbol: asset.symbol,
+          builtIn: asset.builtIn,
           decimals: asset.decimals,
           amount: amount.toString(),
           gasLimit: gasLimit.toString(),

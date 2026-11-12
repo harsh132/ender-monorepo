@@ -6,10 +6,12 @@ import { JsonRpcProvider, Wallet, parseEther } from 'ethers';
 
 import {
   BUILT_IN_TOKENS,
+  type AssetBalance,
   SendError,
   createAccounts,
   createPublicBalances,
   createSend,
+  createTokens,
   openWalletDb,
   type NetworkInfo,
   type NetworksState,
@@ -18,6 +20,7 @@ import {
   type Sql,
   type Store,
   type TokenInfo,
+  type TokensState,
 } from '../src';
 
 const ANVIL = Bun.which('anvil');
@@ -49,15 +52,33 @@ const DEAD_NET = network(['http://127.0.0.1:1']);
 /** Another chain: no network in the list for the anvil chain. Nothing answers on it. */
 const OTHER_NET: NetworkInfo = { ...network(['http://127.0.0.1:1'], 'sepolia'), chainId: 11155111 };
 
-/** The network list as the services read it: the active network can change, and the list can be still opening. */
-const networksStore = (active: NetworkInfo, phase: NetworksState['phase'] = 'ready') => {
-  let state: NetworksState = { phase, networks: [active], active, error: null };
+/** The network list as the services read it: the list can change, and it can be still opening. Testnets show. */
+const networksStore = (list: NetworkInfo | NetworkInfo[], phase: NetworksState['phase'] = 'ready') => {
+  const all = [list].flat();
+  let state: NetworksState = { phase, networks: all, active: all[0]!, showTestnets: true, error: null };
   const listeners = new Set<() => void>();
-  const store: Store<NetworksState> & { select(n: NetworkInfo): void } = {
+  const patch = (p: Partial<NetworksState>) => {
+    state = { ...state, ...p };
+    for (const l of listeners) l();
+  };
+  const store: Store<NetworksState> & { select(n: NetworkInfo | NetworkInfo[]): void; patch(p: Partial<NetworksState>): void } = {
     getState: () => state,
     subscribe: (l) => (listeners.add(l), () => listeners.delete(l)),
-    select: (n) => {
-      state = { ...state, phase: 'ready', networks: [n], active: n };
+    select: (n) => patch({ phase: 'ready', networks: [n].flat(), active: [n].flat()[0]! }),
+    patch,
+  };
+  return store;
+};
+
+/** The token list as the services read it: the test token only, built in. */
+const tokensStore = (phase: TokensState['phase'] = 'ready') => {
+  let state: TokensState = { phase, tokens: [{ ...token, chainId: 31337, builtIn: true }], error: null };
+  const listeners = new Set<() => void>();
+  const store: Store<TokensState> & { open(): void } = {
+    getState: () => state,
+    subscribe: (l) => (listeners.add(l), () => listeners.delete(l)),
+    open: () => {
+      state = { ...state, phase: 'ready' };
       for (const l of listeners) l();
     },
   };
@@ -146,27 +167,31 @@ const until = async (check: () => boolean, ms = 5_000) => {
 
 const it = ANVIL ? test : test.skip;
 
+/** One address's rows on one network. */
+const rowsOf = (s: { balances: AssetBalance[] }, address: string, network = 'custom-31337') =>
+  s.balances.filter((r) => r.address === address && r.network === network);
+
 it('public balances: the live read, then the cache with an error when the RPC fails, never a 0', async () => {
   const w = await wallet();
   await fund(w.address, '1.5', 250_000_000n);
   const networks = networksStore(ANVIL_NET);
-  const balances = createPublicBalances({ networks, accounts: w.accounts });
+  const balances = createPublicBalances({ networks, accounts: w.accounts, tokens: tokensStore() });
 
   // The book is empty: index 0 is read all the same.
   await balances.open(w.db, w.words);
-  expect(balances.getState()).toMatchObject({ phase: 'ready', network: 'custom-31337' });
-  expect(balances.getState().addresses[w.address]).toMatchObject([
-    { token: null, symbol: 'ETH', raw: '1500000000000000000', error: null },
-    { token: token.address, symbol: 'TST', decimals: 6, raw: '250000000', error: null },
+  expect(balances.getState().phase).toBe('ready');
+  expect(balances.getState().balances).toMatchObject([
+    { network: 'custom-31337', chainId: 31337, address: w.address, token: null, symbol: 'ETH', raw: '1500000000000000000', error: null },
+    { network: 'custom-31337', chainId: 31337, address: w.address, token: token.address, symbol: 'TST', decimals: 6, raw: '250000000', error: null },
   ]);
-  const readAt = balances.getState().addresses[w.address]![0]!.readAt!;
+  const readAt = balances.getState().balances[0]!.readAt!;
   await balances.close();
-  expect(balances.getState()).toEqual({ phase: 'locked', network: null, addresses: {} });
+  expect(balances.getState()).toEqual({ phase: 'locked', balances: [] });
 
   // The RPC is down: the cached amounts stay, with their time and an error.
   networks.select(DEAD_NET);
   await balances.open(w.db, w.words);
-  const failed = balances.getState().addresses[w.address]!;
+  const failed = balances.getState().balances;
   expect(failed.map((a) => [a.raw, a.readAt])).toEqual([
     ['1500000000000000000', readAt],
     ['250000000', readAt],
@@ -176,44 +201,175 @@ it('public balances: the live read, then the cache with an error when the RPC fa
 
   // A wallet that was never read: null, not 0.
   const fresh = await wallet();
-  const other = createPublicBalances({ networks: networksStore(DEAD_NET), accounts: fresh.accounts });
+  const other = createPublicBalances({ networks: networksStore(DEAD_NET), accounts: fresh.accounts, tokens: tokensStore() });
   await other.open(fresh.db, fresh.words);
-  expect(other.getState().addresses[fresh.address]!.map((a) => a.raw)).toEqual([null, null]);
+  expect(other.getState().balances.map((a) => a.raw)).toEqual([null, null]);
 });
 
-it('public balances: a new address and a new active network read again', async () => {
+it('public balances: a new address and a new network read again', async () => {
   const w = await wallet();
   const networks = networksStore(DEAD_NET);
-  const balances = createPublicBalances({ networks, accounts: w.accounts });
+  const balances = createPublicBalances({ networks, accounts: w.accounts, tokens: tokensStore() });
   await balances.open(w.db, w.words);
-  expect(Object.keys(balances.getState().addresses)).toEqual([w.address]);
+  expect([...new Set(balances.getState().balances.map((r) => r.address))]).toEqual([w.address]);
 
   const first = await w.accounts.create({ label: '' });
   const second = await w.accounts.create({ label: 'Two' });
   await fund(second.address, '2');
   // Index 0 is in the book now: once, not twice.
-  await until(() => Object.keys(balances.getState().addresses).length === 2);
-  expect(Object.keys(balances.getState().addresses).sort()).toEqual([first.address, second.address].sort());
+  await until(() => new Set(balances.getState().balances.map((r) => r.address)).size === 2);
+  expect([...new Set(balances.getState().balances.map((r) => r.address))].sort()).toEqual([first.address, second.address].sort());
 
   networks.select(ANVIL_NET);
-  await until(() => balances.getState().phase === 'ready' && balances.getState().addresses[second.address]?.[0]?.raw === '2000000000000000000');
+  await until(() => balances.getState().phase === 'ready' && rowsOf(balances.getState(), second.address)[0]?.raw === '2000000000000000000');
   // A rename reads nothing again.
   const reads = balances.getState();
   await w.accounts.rename(1, 'Savings');
   expect(balances.getState()).toBe(reads);
 });
 
+it('public balances: every network at once; a slow or dead one holds back no other; testnets only when shown', async () => {
+  // A mainnet-like network whose RPC answers 1.5 s late (anvil behind a proxy), and one that is down.
+  let slowCalls = 0;
+  const slow = rpcProxy(async () => (slowCalls++, await Bun.sleep(1_500), null));
+  try {
+    const w = await wallet();
+    await fund(w.address, '3');
+    const SLOW_NET: NetworkInfo = { ...network([`http://127.0.0.1:${slow.port}`], 'custom-31339'), chainId: 31339, isTestnet: false };
+    const DOWN_NET: NetworkInfo = { ...network(['http://127.0.0.1:1'], 'custom-5'), chainId: 5, isTestnet: false };
+    const networks = networksStore([ANVIL_NET, SLOW_NET, DOWN_NET]);
+    const balances = createPublicBalances({ networks, accounts: w.accounts, tokens: tokensStore() });
+    const opening = balances.open(w.db, w.words);
+
+    // In the list's order, the native currency first; the anvil chain's rows are live while the slow one still reads.
+    await until(() => rowsOf(balances.getState(), w.address)[0]?.raw === '3000000000000000000');
+    expect(balances.getState().phase).toBe('loading');
+    expect(rowsOf(balances.getState(), w.address, 'custom-31339').map((r) => r.raw)).toEqual([null]);
+    expect(balances.getState().balances.map((r) => `${r.network} ${r.symbol}`)).toEqual(['custom-31337 ETH', 'custom-31337 TST', 'custom-31339 ETH', 'custom-5 ETH']);
+    await opening;
+    expect(balances.getState().phase).toBe('ready');
+    expect(rowsOf(balances.getState(), w.address, 'custom-31339')).toMatchObject([{ chainId: 31339, raw: '3000000000000000000', error: null }]);
+    expect(rowsOf(balances.getState(), w.address, 'custom-5')).toMatchObject([{ raw: null, error: expect.any(String) }]);
+
+    // Testnets off: the anvil chain is not read, and not listed. No other network is read again.
+    const calls = slowCalls;
+    networks.patch({ showTestnets: false });
+    await until(() => balances.getState().phase === 'ready' && !balances.getState().balances.some((r) => r.network === 'custom-31337'));
+    expect(balances.getState().balances.map((r) => r.network)).toEqual(['custom-31339', 'custom-5']);
+    // On again: only the anvil chain is read.
+    networks.patch({ showTestnets: true });
+    expect(balances.getState().phase).toBe('loading');
+    await until(() => balances.getState().phase === 'ready');
+    expect(balances.getState().balances.map((r) => r.network)).toEqual(['custom-31337', 'custom-31337', 'custom-31339', 'custom-5']);
+    expect(slowCalls).toBe(calls);
+    // A refresh reads every network.
+    await balances.refresh();
+    expect(slowCalls).toBeGreaterThan(calls);
+  } finally {
+    slow.stop(true);
+  }
+});
+
+it('tokens: added from its address on chain, read by the public balances and the send; removed with its balances', async () => {
+  const w = await wallet();
+  await fund(w.address, '1', 2_000_000n);
+  // A second token: the same code at another address.
+  const deployed = await (await funder.sendTransaction({ data: TOKEN_CODE })).wait();
+  const other = deployed!.contractAddress!.toLowerCase();
+  await (await funder.sendTransaction({ to: other, data: `0xa9059cbb${w.address.slice(2).padStart(64, '0')}${(7_000_000n).toString(16).padStart(64, '0')}` })).wait();
+
+  const networks = networksStore(ANVIL_NET);
+  const tokens = createTokens({ networks });
+  const balances = createPublicBalances({ networks, accounts: w.accounts, tokens });
+  await expect(tokens.add(31337, other)).rejects.toThrow('Unlock the wallet first.');
+  await tokens.open(w.db, w.words);
+  await balances.open(w.db, w.words);
+  expect(tokens.getState().tokens.some((t) => t.chainId === 1 && t.symbol === 'USDC' && t.builtIn)).toBe(true);
+  expect(rowsOf(balances.getState(), w.address).map((r) => r.symbol)).toEqual(['ETH', 'TST']);
+
+  const added = await tokens.add(31337, ` ${other.toUpperCase().replace('0X', '0x')} `);
+  expect(added).toEqual({ chainId: 31337, address: other, symbol: 'TST', name: 'Test Token', decimals: 6, builtIn: false });
+  await until(() => rowsOf(balances.getState(), w.address).some((r) => r.token === other && r.raw === '7000000'));
+  // Its symbol copies the built-in token's: the row says that the user added it.
+  expect(rowsOf(balances.getState(), w.address).map((r) => [r.symbol, r.token, r.builtIn])).toEqual([
+    ['ETH', null, true],
+    ['TST', token.address, true],
+    ['TST', other, false],
+  ]);
+
+  const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.message);
+  expect(await refused(tokens.add(31337, '0x1234'))).toBe('That is not a valid token address.');
+  expect(await refused(tokens.add(31337, w.address))).toBe('That address is not an ERC-20 token on Anvil.');
+  expect(await refused(tokens.add(31337, other))).toBe('That token is already in the list.');
+  expect(await refused(tokens.add(31337, token.address))).toBe('That token is already in the list.');
+  expect(await refused(tokens.add(999, other))).toBe('That network is not in the list.');
+  expect(await refused(tokens.remove(31337, token.address))).toBe('Only a token that you added can be removed.');
+
+  // The send finds it in the list.
+  const send = createSend({ networks, accounts: w.accounts, tokens });
+  await send.open(w.db, w.words);
+  expect(await send.preview({ network: 'custom-31337', from: 0, to: Wallet.createRandom().address, token: other, amount: '1.5' })).toMatchObject({ token: other, symbol: 'TST', builtIn: false, amount: '1500000' });
+  expect(await send.preview({ network: 'custom-31337', from: 0, to: Wallet.createRandom().address, token: token.address, amount: '1' })).toMatchObject({ token: token.address, builtIn: true });
+
+  // It stays after a lock.
+  await balances.close();
+  await tokens.close();
+  expect(tokens.getState().tokens.some((t) => t.address === other)).toBe(false);
+  await tokens.open(w.db, w.words);
+  expect(tokens.getState().tokens.filter((t) => !t.builtIn)).toEqual([added]);
+
+  await balances.open(w.db, w.words);
+  await tokens.remove(31337, other);
+  await until(() => !balances.getState().balances.some((r) => r.token === other));
+  await balances.close();
+  expect(await (w.db as SharedSql).all('SELECT raw FROM balances WHERE token_address = ?', [other])).toEqual([]);
+  expect(await (w.db as SharedSql).all('SELECT symbol FROM tokens WHERE address = ?', [other])).toEqual([]);
+});
+
+it('tokens: a balance read that ends during a remove does not bring the token back', async () => {
+  const w = await wallet();
+  const deployed = await (await funder.sendTransaction({ data: TOKEN_CODE })).wait();
+  const other = deployed!.contractAddress!.toLowerCase();
+  const real = w.db as SharedSql;
+  // The wallet database, with a gate in front of its transactions. They still run one at a time, in order.
+  let gate: Promise<void> | null = null;
+  const db: SharedSql = { ...real, transaction: async (body) => (await gate, real.transaction(body)) };
+  const networks = networksStore(ANVIL_NET);
+  const tokens = createTokens({ networks });
+  const balances = createPublicBalances({ networks, accounts: w.accounts, tokens });
+  await tokens.open(db, w.words);
+  await balances.open(db, w.words);
+  await tokens.add(31337, other);
+  const cachedRows = () => real.all('SELECT raw FROM balances WHERE token_address = ?', [other]);
+  for (let i = 0; !(await cachedRows()).length; i++) {
+    if (i > 250) throw new Error('timed out');
+    await Bun.sleep(20);
+  }
+
+  let release = () => {};
+  gate = new Promise((ok) => (release = ok));
+  // The remove's transaction waits at the gate; the token is still in the list.
+  const removing = tokens.remove(31337, other);
+  // The live read ends now, and its cache write waits behind the remove.
+  await balances.refresh();
+  release();
+  await removing;
+  await balances.close();
+  expect(await cachedRows()).toEqual([]);
+  expect(await real.all('SELECT metadata FROM tokens WHERE address = ?', [other])).toEqual([]);
+});
+
 it('send: native and token, recorded at once, then confirmed; the record stays after a lock', async () => {
   const w = await wallet();
   await fund(w.address, '1', 100_000_000n);
   const networks = networksStore(ANVIL_NET);
-  const send = createSend({ networks, accounts: w.accounts, pollMs: 20 });
+  const send = createSend({ networks, accounts: w.accounts, tokens: tokensStore(), pollMs: 20 });
   await send.open(w.db, w.words);
   expect(send.getState()).toEqual({ phase: 'ready', transactions: [], error: null });
 
   const to = Wallet.createRandom().address;
-  const preview = await send.preview({ from: 0, to: to.toLowerCase(), token: null, amount: '0.25' });
-  expect(preview).toMatchObject({ network: 'custom-31337', chainId: 31337, from: 0, fromAddress: w.address, to, token: null, symbol: 'ETH', amount: '250000000000000000' });
+  const preview = await send.preview({ network: 'custom-31337', from: 0, to: to.toLowerCase(), token: null, amount: '0.25' });
+  expect(preview).toMatchObject({ network: 'custom-31337', chainId: 31337, from: 0, fromAddress: w.address, to, token: null, symbol: 'ETH', builtIn: true, amount: '250000000000000000' });
   expect(preview).toMatchObject({ gasPrice: null });
   expect(BigInt(preview.maxFee)).toBe(BigInt(preview.gasLimit) * BigInt(preview.maxFeePerGas!));
   // 20% above the estimate of a plain transfer.
@@ -227,7 +383,7 @@ it('send: native and token, recorded at once, then confirmed; the record stays a
   const mined = (await chain.getTransaction(hash))!;
   expect([mined.type, mined.gasLimit, mined.maxFeePerGas]).toEqual([2, 25_200n, BigInt(preview.maxFeePerGas!)]);
 
-  const tokenPreview = await send.preview({ from: 0, to, token: token.address.toUpperCase().replace('0X', '0x'), amount: '12.5' });
+  const tokenPreview = await send.preview({ network: 'custom-31337', from: 0, to, token: token.address.toUpperCase().replace('0X', '0x'), amount: '12.5' });
   expect(tokenPreview).toMatchObject({ token: token.address, symbol: 'TST', decimals: 6, amount: '12500000' });
   // A lock while the send runs: the close ends only after the record and the broadcast.
   const sending = send.send(tokenPreview);
@@ -264,16 +420,16 @@ it('send: nothing is sent when the record fails; a send that the RPC refuses lea
 
   // The wallet database refuses the write.
   const full: SharedSql = { ...w.db, transaction: () => Promise.reject(new Error('disk full')) };
-  const broken = createSend({ networks, accounts: w.accounts, pollMs: 20 });
+  const broken = createSend({ networks, accounts: w.accounts, tokens: tokensStore(), pollMs: 20 });
   await broken.open(full, w.words);
-  const preview = await broken.preview({ from: 0, to, token: null, amount: '0.1' });
+  const preview = await broken.preview({ network: 'custom-31337', from: 0, to, token: null, amount: '0.1' });
   await expect(broken.send(preview)).rejects.toThrow('Nothing was sent: the wallet could not record the transaction. disk full');
   expect(await chain.getTransactionCount(w.address)).toBe(0);
   expect(broken.getState().transactions).toEqual([]);
   await broken.close();
 
   // A gas limit below a transfer's 21,000: the RPC refuses it, and the record goes.
-  const send = createSend({ networks, accounts: w.accounts, pollMs: 20 });
+  const send = createSend({ networks, accounts: w.accounts, tokens: tokensStore(), pollMs: 20 });
   await send.open(w.db, w.words);
   await expect(send.send({ ...preview, gasLimit: '20000' })).rejects.toThrow();
   expect(send.getState().transactions).toEqual([]);
@@ -304,18 +460,18 @@ it('send: with two RPCs, one refusal does not delete what the other accepts', as
     const w = await wallet();
     await fund(w.address, '1');
     const two = network([`http://127.0.0.1:${refuses.port}`, `http://127.0.0.1:${slow.port}`]);
-    const send = createSend({ networks: networksStore(two), accounts: w.accounts, pollMs: 20 });
+    const send = createSend({ networks: networksStore(two), accounts: w.accounts, tokens: tokensStore(), pollMs: 20 });
     await send.open(w.db, w.words);
     const to = Wallet.createRandom().address;
-    const hash = await send.send(await send.preview({ from: 0, to, token: null, amount: '0.1' }));
+    const hash = await send.send(await send.preview({ network: 'custom-31337', from: 0, to, token: null, amount: '0.1' }));
     expect(await chain.getBalance(to)).toBe(parseEther('0.1'));
     expect(await (w.db as SharedSql).all('SELECT hash FROM transactions')).toEqual([{ hash }]);
     await until(() => send.getState().transactions[0]?.status === 'confirmed');
 
     // Both refuse: the record goes.
-    const both = createSend({ networks: networksStore(network([`http://127.0.0.1:${refuses.port}`, `http://127.0.0.1:${refuses.port}`])), accounts: w.accounts });
+    const both = createSend({ networks: networksStore(network([`http://127.0.0.1:${refuses.port}`, `http://127.0.0.1:${refuses.port}`])), accounts: w.accounts, tokens: tokensStore() });
     await both.open(w.db, w.words);
-    await expect(both.send(await both.preview({ from: 0, to, token: null, amount: '0.1' }))).rejects.toThrow('The balance cannot pay the amount and the fee.');
+    await expect(both.send(await both.preview({ network: 'custom-31337', from: 0, to, token: null, amount: '0.1' }))).rejects.toThrow('The balance cannot pay the amount and the fee.');
     expect(await (w.db as SharedSql).all('SELECT hash FROM transactions')).toEqual([{ hash }]);
   } finally {
     refuses.stop(true);
@@ -329,10 +485,10 @@ it('send: an accepted broadcast keeps its record when another call to the RPC fa
   try {
     const w = await wallet();
     await fund(w.address, '1');
-    const send = createSend({ networks: networksStore(network([`http://127.0.0.1:${proxy.port}`])), accounts: w.accounts, pollMs: 20 });
+    const send = createSend({ networks: networksStore(network([`http://127.0.0.1:${proxy.port}`])), accounts: w.accounts, tokens: tokensStore(), pollMs: 20 });
     await send.open(w.db, w.words);
     const to = Wallet.createRandom().address;
-    const hash = await send.send(await send.preview({ from: 0, to, token: null, amount: '0.1' }));
+    const hash = await send.send(await send.preview({ network: 'custom-31337', from: 0, to, token: null, amount: '0.1' }));
     expect(await chain.getBalance(to)).toBe(parseEther('0.1'));
     expect(send.getState().transactions.map((t) => t.hash)).toEqual([hash]);
     expect(await (w.db as SharedSql).all('SELECT hash FROM transactions')).toEqual([{ hash }]);
@@ -348,11 +504,12 @@ it('send: a chain with no base fee gets a legacy transaction at its gas price', 
     const w = await wallet();
     await old.provider.send('anvil_setBalance', [w.address, `0x${parseEther('1').toString(16)}`]);
     const legacy: NetworkInfo = { ...network([`http://127.0.0.1:${port}`], 'custom-31338'), chainId: 31338 };
-    const send = createSend({ networks: networksStore(legacy), accounts: w.accounts, pollMs: 20 });
+    // Two networks: the draft names the one that pays.
+    const send = createSend({ networks: networksStore([ANVIL_NET, legacy]), accounts: w.accounts, tokens: tokensStore(), pollMs: 20 });
     await send.open(w.db, w.words);
     const to = Wallet.createRandom().address;
-    const preview = await send.preview({ from: 0, to, token: null, amount: '0.1' });
-    expect(preview).toMatchObject({ maxFeePerGas: null, maxPriorityFeePerGas: null });
+    const preview = await send.preview({ network: 'custom-31338', from: 0, to, token: null, amount: '0.1' });
+    expect(preview).toMatchObject({ network: 'custom-31338', chainId: 31338, maxFeePerGas: null, maxPriorityFeePerGas: null });
     expect(BigInt(preview.maxFee)).toBe(BigInt(preview.gasLimit) * BigInt(preview.gasPrice!));
     const hash = await send.send(preview);
     await until(() => send.getState().transactions[0]?.status === 'confirmed');
@@ -365,34 +522,42 @@ it('send: a chain with no base fee gets a legacy transaction at its gas price', 
   }
 });
 
-it('public balances and the preview: nothing before the network list is ready', async () => {
+it('public balances and the preview: nothing before the network list and the token list are open', async () => {
   const w = await wallet();
   await fund(w.address, '1');
   const networks = networksStore(ANVIL_NET, 'opening');
-  const balances = createPublicBalances({ networks, accounts: w.accounts });
+  const tokens = tokensStore('opening');
+  const balances = createPublicBalances({ networks, accounts: w.accounts, tokens });
   await balances.open(w.db, w.words);
-  expect(balances.getState()).toEqual({ phase: 'loading', network: null, addresses: {} });
-  const send = createSend({ networks, accounts: w.accounts });
+  expect(balances.getState()).toEqual({ phase: 'loading', balances: [] });
+  const send = createSend({ networks, accounts: w.accounts, tokens });
   await send.open(w.db, w.words);
-  await expect(send.preview({ from: 0, to: Wallet.createRandom().address, token: null, amount: '0.1' })).rejects.toThrow('The network list is not open yet.');
+  const draft = { network: 'custom-31337', from: 0, to: Wallet.createRandom().address, token: null, amount: '0.1' };
+  await expect(send.preview(draft)).rejects.toThrow('The network list is not open yet.');
 
   networks.select(ANVIL_NET);
+  await Bun.sleep(50);
+  expect(balances.getState()).toEqual({ phase: 'loading', balances: [] });
+  // The native currency too: the estimate and the balance read would give the address to the RPC.
+  await expect(send.preview(draft)).rejects.toThrow('The token list is not open yet.');
+  tokens.open();
   await until(() => balances.getState().phase === 'ready');
-  expect(balances.getState().addresses[w.address]![0]!.raw).toBe('1000000000000000000');
+  expect(balances.getState().balances[0]!.raw).toBe('1000000000000000000');
 });
 
 it('send: the preview refuses a bad draft before any fee', async () => {
   const w = await wallet();
   await fund(w.address, '1', 5_000_000n);
-  const send = createSend({ networks: networksStore(ANVIL_NET), accounts: w.accounts });
+  const send = createSend({ networks: networksStore(ANVIL_NET), accounts: w.accounts, tokens: tokensStore() });
   await send.open(w.db, w.words);
   const to = Wallet.createRandom().address;
   const refused = (draft: Partial<Parameters<typeof send.preview>[0]>) =>
-    send.preview({ from: 0, to, token: null, amount: '0.1', ...draft }).then(
+    send.preview({ network: 'custom-31337', from: 0, to, token: null, amount: '0.1', ...draft }).then(
       () => null,
       (e: SendError) => [e.kind, e.message],
     );
 
+  expect(await refused({ network: 'arbitrum' })).toEqual(['invalid', 'That network is not in the list.']);
   expect(await refused({ to: '0x1234' })).toEqual(['invalid', 'That is not a valid address.']);
   expect(await refused({ to: w.address })).toEqual(['invalid', 'That is the address that pays. Give another address.']);
   expect(await refused({ amount: '0' })).toEqual(['invalid', 'The amount must be more than zero.']);

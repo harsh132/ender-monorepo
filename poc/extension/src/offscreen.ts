@@ -12,6 +12,7 @@ import {
   createPublicBalances,
   createSend,
   createSession,
+  createTokens,
   createVault,
   type AccountsState,
   type BalancesState,
@@ -24,6 +25,7 @@ import {
   type SendPreview,
   type SendState,
   type SessionState,
+  type TokensState,
   type VaultState,
 } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
@@ -174,9 +176,11 @@ vault.load().catch(() => {});
 // balances; at each lock it closes them. The extension has no secure store that opens before an
 // unlock, so the session opens the app database (the network list) at the unlock too.
 const accounts = createAccounts();
-const networks = createNetworks({ rpcOverrides: process.env.SEPOLIA_RPC ? { sepolia: [process.env.SEPOLIA_RPC] } : {} });
-const publicBalances = createPublicBalances({ networks, accounts });
-const send = createSend({ networks, accounts });
+// A test host: the testnets show until the user hides them.
+const networks = createNetworks({ rpcOverrides: process.env.SEPOLIA_RPC ? { sepolia: [process.env.SEPOLIA_RPC] } : {}, showTestnets: true });
+const tokens = createTokens({ networks });
+const publicBalances = createPublicBalances({ networks, accounts, tokens });
+const send = createSend({ networks, accounts, tokens });
 const session = createSession({
   vault,
   openSql,
@@ -184,7 +188,7 @@ const session = createSession({
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, balances, publicBalances, send],
+  services: [accounts, balances, tokens, publicBalances, send],
   app: { key: appDbKeyFromPhrase, services: [networks] },
 });
 
@@ -259,6 +263,7 @@ export type CoreState = {
   session: SessionState;
   accounts: AccountsState;
   networks: NetworksState;
+  tokens: TokensState;
   balances: BalancesState;
   publicBalances: PublicBalancesState;
   send: SendState;
@@ -281,6 +286,9 @@ export type Action =
   /** Adds the local anvil chain and makes it active. */
   | { type: 'network-add-local' }
   | { type: 'public-refresh' }
+  | { type: 'testnets'; on: boolean }
+  | { type: 'token-add'; chainId: number; address: string }
+  | { type: 'token-remove'; chainId: number; address: string }
   | { type: 'send-preview'; draft: SendDraft }
   /** Sends the preview that the page shows: `id` is its number. */
   | { type: 'send-confirm'; id: number }
@@ -297,6 +305,7 @@ chrome.runtime.onConnect.addListener((port) => {
       session: session.getState(),
       accounts: accounts.getState(),
       networks: networks.getState(),
+      tokens: tokens.getState(),
       balances: balances.getState(),
       publicBalances: publicBalances.getState(),
       send: send.getState(),
@@ -311,7 +320,7 @@ chrome.runtime.onConnect.addListener((port) => {
     draft = next;
     push();
   };
-  const offs = [balances, vault, session, accounts, networks, publicBalances, send].map((s) => s.subscribe(push));
+  const offs = [balances, vault, session, accounts, networks, tokens, publicBalances, send].map((s) => s.subscribe(push));
   offs.push(
     vault.subscribe(() => {
       if (vault.getState().status === 'unlocked') return;
@@ -346,6 +355,18 @@ chrome.runtime.onConnect.addListener((port) => {
     else if (msg?.type === 'network-remove') logged('remove', networks.remove(msg.key));
     else if (msg?.type === 'network-add-local') logged('add', networks.add(LOCAL_ANVIL).then((n) => networks.select(n.key)));
     else if (msg?.type === 'public-refresh') publicBalances.refresh().catch(() => {});
+    else if (msg?.type === 'testnets') logged(msg.on ? 'testnets on' : 'testnets off', networks.setShowTestnets(msg.on));
+    else if (msg?.type === 'token-add') {
+      tokens.add(msg.chainId, msg.address).then(
+        (t) => console.log('[poc]', `token added ${t.chainId} ${t.symbol} ${t.decimals}`),
+        (e) => console.log('[poc]', `token add failed: ${message(e)}`),
+      );
+    } else if (msg?.type === 'token-remove') {
+      tokens.remove(msg.chainId, msg.address).then(
+        () => console.log('[poc]', `token removed ${msg.chainId} ${msg.address}`),
+        (e) => console.log('[poc]', `token remove failed: ${message(e)}`),
+      );
+    }
     else if (msg?.type === 'send-preview') {
       const mine = generation;
       const id = ++requested;

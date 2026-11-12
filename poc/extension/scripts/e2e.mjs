@@ -4,13 +4,14 @@
 // Run A, new profile: create the vault from the phrase and a password, wait for the scan, close
 // and reopen the UI page, read what IndexedDB holds, then scan the profile on disk for plaintext
 // (the phrase and the password too). It also adds a public address to the address book, reads the
-// public balances on Sepolia, sends 0.5 ETH on a local anvil chain (no real funds; anvil must be on
-// the PATH), and adds a network and makes it active.
+// public balances on every network, hides and shows the testnets, adds a token (LINK on Sepolia),
+// sends 0.5 ETH on a local anvil chain (no real funds; anvil must be on the PATH), and adds a
+// network and makes it active.
 // Run B, same profile: the vault starts locked; a wrong password and a wrong database key must
 // fail; the right password must show the cached balances before the engine scans. Then quick
 // unlock: a virtual passkey with PRF turns it on (not with a wrong password), and opens the vault
 // after a lock. The address book and the active network are the same after the restart, a removed
-// active network gives Sepolia, and a lock empties the services' state. The disk is scanned
+// active network gives Sepolia, the added token is there and can be removed, and a lock empties the services' state. The disk is scanned
 // again, with the password sealed in local storage.
 // Run C, same profile: a reset from the lock screen deletes the wallet, engine and app databases.
 // Run D, same profile: a wallet from another phrase opens, and nothing of the first is on disk.
@@ -126,6 +127,17 @@ const networkIs = (page, line) =>
     () => false,
   );
 
+/** The public balance rows: `network address symbol amount[ · error]`. */
+const publicRows = (page) => page.$$eval('.public', (els) => els.map((e) => e.textContent));
+/** Waits for a public row that matches `want`, a regular expression. */
+const publicRow = (page, want) =>
+  page.waitForFunction((w) => [...document.querySelectorAll('.public')].some((e) => new RegExp(w).test(e.textContent ?? '')), { timeout: 30_000, polling: 100 }, want).then(
+    () => true,
+    () => false,
+  );
+/** LINK on Sepolia: the token that the e2e adds. */
+const LINK = '0x779877a7b0d9e8603169ddbd7836e478b4624789';
+
 const fill = async (page, selector, value) => {
   await page.waitForSelector(selector);
   await page.$eval(selector, (el) => (el.value = ''));
@@ -199,20 +211,38 @@ mkdirSync(profile, { recursive: true });
   // The network list is in the app database, which the session opens at the unlock.
   check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `the network list did not open: ${await text(page, '#network')}`);
 
-  // The public balances of index 0 on Sepolia: ETH, WETH and USDC, read live, with no error.
+  // The public balances of index 0 on every network: its native currency and its built-in tokens.
   const index0 = HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0").address.toLowerCase();
-  const publicRows = () => page.$$eval('.public', (els) => els.map((e) => e.textContent));
-  const publicRow = (row) =>
-    page.waitForFunction((want) => [...document.querySelectorAll('.public')].some((e) => new RegExp(want).test(e.textContent ?? '')), { timeout: 30_000, polling: 100 }, row).then(
-      () => true,
-      () => false,
-    );
-  await page.waitForFunction(() => /^Public: ready · sepolia$/.test(document.querySelector('#public')?.textContent ?? ''), { timeout: 60_000, polling: 200 }).catch(() => {});
-  result.sepoliaPublic = await publicRows();
+  await page.waitForFunction(() => /^Public: ready$/.test(document.querySelector('#public')?.textContent ?? ''), { timeout: 90_000, polling: 200 }).catch(() => {});
+  result.publicRows = await publicRows(page);
+  const count = (key) => result.publicRows.filter((r) => r.startsWith(`${key} ${index0} `)).length;
+  result.publicCounts = Object.fromEntries(['ethereum', 'arbitrum', 'polygon', 'sepolia'].map((k) => [k, count(k)]));
+  check(JSON.stringify(result.publicCounts) === '{"ethereum":6,"arbitrum":8,"polygon":8,"sepolia":3}', `not every network was listed: ${JSON.stringify(result.publicCounts)}`);
+  // A free mainnet RPC can refuse: its rows then show an error. Sepolia's keyed RPC must not.
+  result.publicErrors = result.publicRows.filter((r) => r.includes(' · ')).length;
+  const sepoliaRows = result.publicRows.filter((r) => r.startsWith('sepolia '));
   check(
-    result.sepoliaPublic.length === 3 && result.sepoliaPublic.every((r) => /^0x[0-9a-f]{40} (ETH|WETH|USDC) [\d.]+$/.test(r) && r.startsWith(index0)),
-    `the Sepolia public balances did not read: ${result.sepoliaPublic}`,
+    sepoliaRows.every((r) => new RegExp(`^sepolia ${index0} (ETH|WETH|USDC) [\\d.]+$`).test(r)),
+    `the Sepolia public balances did not read: ${sepoliaRows}`,
   );
+
+  // Hidden testnets are not read and not listed; the setting is in the app database.
+  await page.click('#testnets');
+  const hidden = await page
+    .waitForFunction(() => document.querySelector('#testnets')?.textContent === 'Show testnets' && ![...document.querySelectorAll('.public')].some((e) => e.textContent?.startsWith('sepolia ')), { timeout: 30_000, polling: 100 })
+    .then(() => true, () => false);
+  check(hidden, `the testnets did not hide: ${await text(page, '#testnets')}`);
+  await page.click('#testnets');
+  check(await publicRow(page, `^sepolia ${index0} ETH [\\d.]+$`), `the testnets did not show again: ${await text(page, '#testnets')}`);
+
+  // A token that the user adds: its symbol and decimals come from its chain.
+  await page.select('#token-chain', '11155111');
+  await fill(page, '#token-address', LINK);
+  await page.click('#token-add');
+  // Its symbol could copy a built-in token's: the row and the send's asset list say "added", with its address.
+  check(await publicRow(page, `^sepolia ${index0} LINK [\\d.]+ · added ${LINK}$`), `the added token did not show: ${await text(page, '.token')}`);
+  const options = await page.$$eval('#send-asset option', (els) => els.map((e) => e.textContent));
+  check(options.includes(`LINK · sepolia · added ${LINK}`) && options.includes('USDC · sepolia'), `the asset list does not mark the added token: ${options}`);
 
   // A public send on a local anvil chain: a real signature and broadcast, with no real funds.
   const anvil = spawn(process.env.ANVIL ?? 'anvil', ['--port', '18545', '--silent'], { stdio: 'ignore' });
@@ -231,10 +261,12 @@ mkdirSync(profile, { recursive: true });
   check(await networkIs(page, 'Network: custom-31337 · ready · 5 networks'), `the anvil network is not active: ${await text(page, '#network')}`);
   await local.send('anvil_setBalance', [index0, `0x${parseEther('3').toString(16)}`]);
   await page.click('#public-refresh');
-  check(await publicRow(`^${index0} ETH 3\\.0$`), `the anvil balance did not show: ${await publicRows()}`);
+  check(await publicRow(page, `^custom-31337 ${index0} ETH 3\\.0$`), `the anvil balance did not show: ${await publicRows(page)}`);
   const recipient = Wallet.createRandom().address;
   await fill(page, '#send-to', recipient);
   await fill(page, '#send-amount', '0.5');
+  // The asset gives the send its network.
+  await page.select('#send-asset', 'custom-31337|');
   await page.click('#send-preview');
   await page.waitForSelector('#send-review', { timeout: 15_000 });
   result.sendReview = await text(page, '#send-review');
@@ -248,7 +280,7 @@ mkdirSync(profile, { recursive: true });
   check((await local.getBalance(recipient)) === parseEther('0.5'), 'the recipient did not get 0.5 ETH');
   // 3 ETH, less 0.5 and the fee.
   await page.click('#public-refresh');
-  check(await publicRow(`^${index0} ETH 2\\.49\\d+$`), `the balance after the send is not 3 ETH less 0.5 and the fee: ${await publicRows()}`);
+  check(await publicRow(page, `^custom-31337 ${index0} ETH 2\\.49\\d+$`), `the balance after the send is not 3 ETH less 0.5 and the fee: ${await publicRows(page)}`);
   await page.click('#network-remove');
   check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `the anvil network was not removed: ${await text(page, '#network')}`);
   local.destroy();
@@ -464,6 +496,14 @@ result.disk = scanDisk('after run A');
   check(JSON.stringify(book) === JSON.stringify([ACCOUNT_ROW]), `the address book is not the same after the restart: ${book}`);
   const txs = await page.$$eval('.tx', (els) => els.map((e) => e.textContent));
   check(JSON.stringify(txs) === JSON.stringify([`confirmed 0.5 ETH ${result.sentHash}`]), `the record of the send is not the same after the restart: ${txs}`);
+  // The added token is in the wallet database; a remove takes it and its rows away.
+  const index0 = ACCOUNT_ROW.split(' ').at(-1);
+  check(await publicRow(page, `^sepolia ${index0} LINK [\\d.]+ · added ${LINK}$`), `the added token is not there after the restart: ${await text(page, '.token')}`);
+  await page.click('.token-remove');
+  const removed = await page
+    .waitForFunction(() => !document.querySelector('.token') && ![...document.querySelectorAll('.public')].some((e) => / LINK /.test(e.textContent ?? '')), { timeout: 30_000, polling: 100 })
+    .then(() => true, () => false);
+  check(removed, `the removed token still shows: ${await text(page, '.token')}`);
   check(await networkIs(page, 'Network: custom-84532 · ready · 5 networks'), `the active network is not the same after the restart: ${await text(page, '#network')}`);
   await page.click('#network-remove');
   check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `removing the active network did not give Sepolia: ${await text(page, '#network')}`);
@@ -524,6 +564,7 @@ result.disk = scanDisk('after run A');
   // A send preview on Sepolia (nothing is sent): the lock must clear it.
   await fill(page, '#send-to', Wallet.createRandom().address);
   await fill(page, '#send-amount', '0.0001');
+  await page.select('#send-asset', 'sepolia|');
   await page.click('#send-preview');
   const previewed = await page.waitForSelector('#send-review', { timeout: 30_000 }).then(() => true, () => false);
   check(previewed, `the Sepolia preview did not show: ${await text(page, '#send-error')}`);

@@ -3,6 +3,8 @@ import type { Sql } from '../ports';
 /** Named settings keys, so that a typo is a compile error, not a lost value. */
 export const SETTING = {
   activeNetwork: 'settings.activeNetwork',
+  /** '1' or '0'. */
+  showTestnets: 'settings.showTestnets',
   walletName: 'wallet.name',
 } as const;
 

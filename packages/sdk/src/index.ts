@@ -8,6 +8,8 @@ export type { AssetBalance, PublicBalancesService, PublicBalancesState } from '.
 export { providerFor } from './rpc';
 export { SendError, createSend } from './send';
 export type { SendDraft, SendPreview, SendService, SendState, TxRecord } from './send';
+export { createTokens } from './tokens';
+export type { ListedToken, TokensService, TokensState } from './tokens';
 export { createSession } from './session';
 export type { AppService, SessionOptions, SessionService, SessionState, WalletService } from './session';
 export { createVault, IncorrectPasswordError, QUICK_UNLOCK_KEY, VAULT_KEY } from './vault';
@@ -16,7 +18,7 @@ export { MIN_PASSWORD_LENGTH, isAcceptablePassword, scorePassword, type Password
 export { accountPath, appDbKeyFromPhrase, deriveAccount, generateMnemonic, normaliseMnemonic } from './keys';
 export * from './db';
 export type * from './engine/protocol';
-export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, SEPOLIA, colorForChainId, createNetworks } from './networks';
+export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, SEPOLIA, colorForChainId, createNetworks, shownNetworks } from './networks';
 export type { Network, NetworkDraft, NetworkInfo, NetworksService, NetworksState, TokenInfo } from './networks';
 export { unclosedOf, withUnclosed } from './ports';
 export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';

@@ -2,7 +2,7 @@ import { SETTING, readSetting, writeSetting, type SharedSql } from './db';
 import type { Chain } from './engine/protocol';
 import type { Store } from './ports';
 
-/** A RAILGUN network for the balances service. It moves onto `NetworkInfo` with the public balances step. */
+/** A RAILGUN network for the balances service. It moves onto `NetworkInfo` with the private balances on all networks. */
 export type Network = {
   /** RAILGUN's `NetworkName`. */
   name: string;
@@ -111,11 +111,37 @@ export type TokenInfo = {
 };
 
 /**
- * The tokens of each chain, by chain ID. Ender names a chain's tokens through its backend, which
- * the SDK does not have yet; until then, only these. A network that is not here has its native
- * currency only.
+ * The tokens of each chain that every wallet reads, by chain ID; the user adds others (`tokens.ts`).
+ * Ender learned a chain's tokens through its backend, which must then know every address of the
+ * user: the SDK does not. Each address, symbol, name and decimals was read on chain on 2026-11-13.
+ * The bridged USDC also calls itself "USDC" on chain: here it is "USDC.e", so that the two differ.
  */
 export const BUILT_IN_TOKENS: Readonly<Record<number, readonly TokenInfo[]>> = {
+  1: [
+    { address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', symbol: 'USDC', name: 'USD Coin', decimals: 6 },
+    { address: '0xdac17f958d2ee523a2206206994597c13d831ec7', symbol: 'USDT', name: 'Tether USD', decimals: 6 },
+    { address: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', symbol: 'WETH', name: 'Wrapped Ether', decimals: 18 },
+    { address: '0x6b175474e89094c44da98b954eedeac495271d0f', symbol: 'DAI', name: 'Dai Stablecoin', decimals: 18 },
+    { address: '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599', symbol: 'WBTC', name: 'Wrapped BTC', decimals: 8 },
+  ],
+  42161: [
+    { address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', symbol: 'USDC', name: 'USD Coin', decimals: 6 },
+    { address: '0xff970a61a04b1ca14834a43f5de4533ebddb5cc8', symbol: 'USDC.e', name: 'USD Coin (bridged)', decimals: 6 },
+    { address: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9', symbol: 'USDT0', name: 'USDT0', decimals: 6 },
+    { address: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', symbol: 'WETH', name: 'Wrapped Ether', decimals: 18 },
+    { address: '0xda10009cbd5d07dd0cecc66161fc93d7c9000da1', symbol: 'DAI', name: 'Dai Stablecoin', decimals: 18 },
+    { address: '0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f', symbol: 'WBTC', name: 'Wrapped BTC', decimals: 8 },
+    { address: '0x912ce59144191c1204e64559fe8253a0e49e6548', symbol: 'ARB', name: 'Arbitrum', decimals: 18 },
+  ],
+  137: [
+    { address: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', symbol: 'USDC', name: 'USD Coin', decimals: 6 },
+    { address: '0x2791bca1f2de4661ed88a30c99a7a9449aa84174', symbol: 'USDC.e', name: 'USD Coin (bridged)', decimals: 6 },
+    { address: '0xc2132d05d31c914a87c6611c10748aeb04b58e8f', symbol: 'USDT0', name: 'USDT0', decimals: 6 },
+    { address: '0x7ceb23fd6bc0add59e62ac25578270cff1b9f619', symbol: 'WETH', name: 'Wrapped Ether', decimals: 18 },
+    { address: '0x8f3cf7ad23cd3cadbd9735aff958023239c6a063', symbol: 'DAI', name: 'Dai Stablecoin', decimals: 18 },
+    { address: '0x1bfd67037b42cf73acf2047067bd4f2c47d9bfd6', symbol: 'WBTC', name: 'Wrapped BTC', decimals: 8 },
+    { address: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270', symbol: 'WPOL', name: 'Wrapped POL', decimals: 18 },
+  ],
   11155111: [
     { address: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14', symbol: 'WETH', name: 'Wrapped Ether', decimals: 18 },
     { address: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', symbol: 'USDC', name: 'USD Coin', decimals: 6 },
@@ -142,15 +168,25 @@ export type NetworksState = {
   /** The built-ins, then the user's networks in the order they were added. */
   networks: NetworkInfo[];
   active: NetworkInfo;
+  /**
+   * The user's setting. Off: the wallet reads no testnet, and lists none. Sepolia ETH has no value
+   * and looks the same as Ethereum's ETH in one list.
+   */
+  showTestnets: boolean;
   error: string | null;
 };
 
+/** The networks that the wallet reads and lists: the testnets only when the setting is on. */
+export const shownNetworks = (s: Pick<NetworksState, 'networks' | 'showTestnets'>): NetworkInfo[] =>
+  s.networks.filter((n) => s.showTestnets || !n.isTestnet);
+
 export type NetworksService = Store<NetworksState> & {
-  /** Reads the user's networks and the active network from the app database. */
+  /** Reads the user's networks, the active network and the testnet setting from the app database. */
   open(db: SharedSql): Promise<void>;
   /** Back to the built-ins. The promise ends after the change that runs now. */
   close(): Promise<void>;
   select(key: string): Promise<void>;
+  setShowTestnets(on: boolean): Promise<void>;
   add(draft: NetworkDraft): Promise<NetworkInfo>;
   /** Only a network that the user added. The active one: the default network becomes active. */
   remove(key: string): Promise<void>;
@@ -255,10 +291,17 @@ const toNetwork = (r: Row): NetworkInfo | null => {
  * unlock (mobile) or at the unlock (the extension). Built-ins are not stored: a copy on disk would
  * be a second source of truth.
  */
-export const createNetworks = ({ rpcOverrides = {} }: { rpcOverrides?: Record<string, string[]> } = {}): NetworksService => {
+export const createNetworks = ({
+  rpcOverrides = {},
+  showTestnets = false,
+}: {
+  rpcOverrides?: Record<string, string[]>;
+  /** The testnet setting until the user sets it: off for users, on for a test host. */
+  showTestnets?: boolean;
+} = {}): NetworksService => {
   const builtIns = BUILT_IN_NETWORKS.map((n) => (rpcOverrides[n.key]?.length ? { ...n, rpcUrls: [...rpcOverrides[n.key]!] } : n));
   const fallback = builtIns.find((n) => n.key === DEFAULT_NETWORK_KEY)!;
-  const closed = (): NetworksState => ({ phase: 'closed', networks: builtIns, active: fallback, error: null });
+  const closed = (): NetworksState => ({ phase: 'closed', networks: builtIns, active: fallback, showTestnets, error: null });
 
   let state = closed();
   const listeners = new Set<() => void>();
@@ -310,12 +353,19 @@ export const createNetworks = ({ rpcOverrides = {} }: { rpcOverrides?: Record<st
                FROM networks ORDER BY created_at ASC`,
           );
           const stored = await readSetting(db, SETTING.activeNetwork);
+          const testnets = await readSetting(db, SETTING.showTestnets);
           if (session !== s) return;
           // One network for each chain, built-ins first.
           const networks = [...builtIns];
           for (const n of rows.map(toNetwork)) if (n && !networks.some((m) => m.chainId === n.chainId || m.key === n.key)) networks.push(n);
-          // A key from an older build that is no longer in the list: the default.
-          set({ phase: 'ready', error: null, networks, active: networks.find((n) => n.key === stored) ?? fallback });
+          set({
+            phase: 'ready',
+            error: null,
+            networks,
+            // A key from an older build that is no longer in the list: the default.
+            active: networks.find((n) => n.key === stored) ?? fallback,
+            showTestnets: testnets === null ? showTestnets : testnets === '1',
+          });
         } catch (e) {
           if (session === s) set({ phase: 'error', error: `The network list did not open: ${e instanceof Error ? e.message : String(e)}` });
         }
@@ -334,6 +384,11 @@ export const createNetworks = ({ rpcOverrides = {} }: { rpcOverrides?: Record<st
         if (!state.networks.some((n) => n.key === key)) throw new Error('That network is not in the list.');
         await writeSetting(s.db, SETTING.activeNetwork, key);
         show(s, state.networks, key);
+      }),
+    setShowTestnets: (on) =>
+      change(async (s) => {
+        await writeSetting(s.db, SETTING.showTestnets, on ? '1' : '0');
+        if (session === s) set({ showTestnets: on });
       }),
     add: (draft) =>
       change(async (s) => {
