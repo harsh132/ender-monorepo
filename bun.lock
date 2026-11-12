@@ -128,6 +128,7 @@
       "dependencies": {
         "@ender/react": "workspace:*",
         "@ender/sdk": "workspace:*",
+        "ethers": "6.14.3",
         "expo": "~57.0.7",
         "expo-secure-store": "~57.0.1",
         "expo-sqlite": "~57.0.1",

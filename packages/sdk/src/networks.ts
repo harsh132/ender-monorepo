@@ -101,6 +101,27 @@ export const BUILT_IN_NETWORKS: readonly NetworkInfo[] = [
   },
 ];
 
+/** An ERC-20 that the public balances read and that a send can move. */
+export type TokenInfo = {
+  /** Lower case. */
+  address: string;
+  symbol: string;
+  name: string;
+  decimals: number;
+};
+
+/**
+ * The tokens of each chain, by chain ID. Ender names a chain's tokens through its backend, which
+ * the SDK does not have yet; until then, only these. A network that is not here has its native
+ * currency only.
+ */
+export const BUILT_IN_TOKENS: Readonly<Record<number, readonly TokenInfo[]>> = {
+  11155111: [
+    { address: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14', symbol: 'WETH', name: 'Wrapped Ether', decimals: 18 },
+    { address: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', symbol: 'USDC', name: 'USD Coin', decimals: 6 },
+  ],
+};
+
 /** The alpha runs on Sepolia: it must not hold real funds. */
 export const DEFAULT_NETWORK_KEY = 'sepolia';
 

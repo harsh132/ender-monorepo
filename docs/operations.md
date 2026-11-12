@@ -2,7 +2,7 @@
 
 ## Setup
 
-Needs Node 22+, Bun 1.4+, and for Android a JDK 17+ and the Android SDK.
+Needs Node 22+, Bun 1.4+, and for Android a JDK 17+ and the Android SDK. The public balance and send tests, and the extension's e2e, also need `anvil` (Foundry) on the PATH: they send on a local chain, with no real funds.
 
 ```bash
 bun install
@@ -14,7 +14,7 @@ bun install
 |---|---|
 | `bun run typecheck` | Type-checks every workspace |
 | `bun run check:sdk` | Fails if `packages/sdk` imports React, React Native, Expo or `chrome` |
-| `bun test` in `packages/sdk` | The service, session, address book, network list, channel and database tests, with `bun:sqlite` as the SQL port and a scripted engine |
+| `bun test` in `packages/sdk` | The service, session, address book, network list, channel and database tests, with `bun:sqlite` as the SQL port and a scripted engine. The public balance and send tests start `anvil` and deploy a test token; without `anvil` they are skipped. |
 | `bun test` in `packages/engine` | The engine store tests, through RAILGUN's own `Database` class, with `bun:sqlite` as the SQL port |
 | `bun test` in `packages/design` | The eye's grids and blink, the sigils, and the text contrast of each theme |
 | `bun test` in `apps/extension` | How the screens write amounts, addresses and times; what each transaction says the chain shows; the mock wallet's transactions; and what the mock must never do (keep a phrase, a password or a receiver that the user types; write over another page's wallet) |
@@ -72,4 +72,4 @@ The offscreen document runs the same services; the engine host runs in a frame o
 2. In `poc/extension`, run `bun run build`.
 3. Load `poc/extension/dist` as an unpacked extension. Click the toolbar icon to open the side panel.
 
-`bun run e2e` runs every check in headless Chromium. It needs `CHROME` (a Chromium binary) and `PHRASE_FILE` (a JSON file with the test wallet's `phrase`, and optionally its `zk` address). It deletes and rebuilds `.cache/profile`. It creates the vault with a test password, adds an address to the address book, adds a network and makes it active, and checks that neither the password, the phrase nor the address's label reaches the disk. After the restart, the address book and the active network must be the same, removing the active network must make Sepolia active, a lock must empty the services' state and the page and restart the engine (a new `engine ready`), and the passkey unlock must reach `ready` again on the new engine. Then a reset from the lock screen must delete the wallet, engine and app databases from the OPFS pool and an old plaintext engine store from IndexedDB, and a wallet from another phrase must open on the same profile with nothing of the first on disk. Then it turns on quick unlock with a virtual passkey that has PRF (a wrong password must be refused), locks, unlocks with the passkey, and scans the disk again. Set `WRONG_FIRST=0` to skip the wrong-password and wrong-key steps. Results are in [research/sdk-poc.md](research/sdk-poc.md).
+`bun run e2e` runs every check in headless Chromium. It needs `CHROME` (a Chromium binary) and `PHRASE_FILE` (a JSON file with the test wallet's `phrase`, and optionally its `zk` address). It deletes and rebuilds `.cache/profile`. It creates the vault with a test password, adds an address to the address book, reads the public balances on Sepolia, sends 0.5 ETH on a local `anvil` chain (port 18545) and checks the record and the new balance, adds a network and makes it active, and checks that neither the password, the phrase nor the address's label reaches the disk. After the restart, the address book and the active network must be the same, removing the active network must make Sepolia active, a lock must empty the services' state and the page and restart the engine (a new `engine ready`), and the passkey unlock must reach `ready` again on the new engine. Then a reset from the lock screen must delete the wallet, engine and app databases from the OPFS pool and an old plaintext engine store from IndexedDB, and a wallet from another phrase must open on the same profile with nothing of the first on disk. Then it turns on quick unlock with a virtual passkey that has PRF (a wrong password must be refused), locks, unlocks with the passkey, and scans the disk again. Set `WRONG_FIRST=0` to skip the wrong-password and wrong-key steps. Results are in [research/sdk-poc.md](research/sdk-poc.md).

@@ -1,7 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { SEPOLIA, appDbKeyFrom, createAccounts, createBalances, createNetworks, createSession, createVault, openAppDb, type NetworkDraft } from '@ender/sdk';
+import { formatEther, formatUnits } from 'ethers';
+import {
+  SEPOLIA,
+  appDbKeyFrom,
+  createAccounts,
+  createBalances,
+  createNetworks,
+  createPublicBalances,
+  createSend,
+  createSession,
+  createVault,
+  openAppDb,
+  type NetworkDraft,
+  type SendPreview,
+} from '@ender/sdk';
 import { useBalances, useStore } from '@ender/react';
 
 import { EngineHost, channel } from './src/engine';
@@ -27,11 +41,13 @@ vault.load().catch(() => {});
 // At each unlock the session opens the wallet database and gives it to the address book and the
 // balances; at each lock it closes them.
 const accounts = createAccounts();
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances] });
-
 // The network list is in the app database, which opens at start, before any unlock: its random key
 // is in the Keystore, which opens without the password.
 const networks = createNetworks({ rpcOverrides: RPC ? { sepolia: [RPC] } : {} });
+const publicBalances = createPublicBalances({ networks, accounts });
+const send = createSend({ networks, accounts });
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances, publicBalances, send] });
+
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
   .then((db) => networks.open(db))
@@ -73,6 +89,24 @@ balances.subscribe(() => {
   if (line !== last) console.log('[poc]', (last = line));
 });
 
+// For logcat: the public balances, and each transaction's status.
+let lastPublic = '';
+publicBalances.subscribe(() => {
+  const p = publicBalances.getState();
+  const rows = Object.entries(p.addresses).flatMap(([a, list]) => list.map((b) => `${a.slice(0, 8)}:${b.symbol}=${b.raw ?? '-'}${b.error ? '!' : ''}`));
+  const line = `public ${p.phase} ${p.network} ${rows.join(' ')}`;
+  if (line !== lastPublic) console.log('[poc]', (lastPublic = line));
+});
+const statuses = new Map<string, string>();
+send.subscribe(() => {
+  for (const t of send.getState().transactions) {
+    if (statuses.get(t.hash) === t.status) continue;
+    statuses.set(t.hash, t.status);
+    console.log('[poc]', `tx ${t.hash} ${t.status}`);
+  }
+});
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 // Each engine document says when it is ready: at start, and after each restart (each lock).
 channel.engine.onEvent((e) => {
   if (e.event === 'ready') console.log('[poc]', 'engine ready');
@@ -91,6 +125,27 @@ export default function App() {
   const [phrase, setPhrase] = useState('');
   const [password, setPassword] = useState('');
   const [quickPassword, setQuickPassword] = useState('');
+  const pub = useStore(publicBalances);
+  const txs = useStore(send);
+  const [to, setTo] = useState('');
+  const [amount, setAmount] = useState('');
+  const [token, setToken] = useState<string | null>(null);
+  const [preview, setPreview] = useState<SendPreview | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
+  // A lock clears the send form, and moves `generation`: a preview or a send that ends after the
+  // lock shows nothing. `requested`: only the newest preview shows.
+  const generation = useRef(0);
+  const requested = useRef(0);
+  useEffect(() => {
+    if (v.status === 'unlocked') return;
+    generation.current += 1;
+    setTo('');
+    setAmount('');
+    setPreview(null);
+    setSendError(null);
+  }, [v.status]);
+  // The assets of the active network, as the public balances list them.
+  const assets = Object.values(pub.addresses)[0] ?? [];
   const busy = s.phase === 'opening' || s.phase === 'syncing';
 
   return (
@@ -257,6 +312,87 @@ export default function App() {
           </>
         )}
 
+        <Text style={styles.line} testID="public">
+          Public: {pub.phase} · {pub.network ?? '—'}
+        </Text>
+        {Object.entries(pub.addresses).map(([address, list]) =>
+          list.map((a) => (
+            <Text key={`${address}:${a.token}`} style={styles.mono}>
+              {address.slice(0, 8)}… {a.symbol} {a.raw == null ? '—' : formatUnits(a.raw, a.decimals)}
+              {a.error ? ` · ${a.error}` : ''}
+            </Text>
+          )),
+        )}
+        {pub.phase !== 'locked' && (
+          <>
+            <Pressable testID="public-refresh" style={styles.button} onPress={() => void publicBalances.refresh().catch(() => {})}>
+              <Text style={styles.buttonText}>Refresh public balances</Text>
+            </Pressable>
+            <TextInput testID="send-to" style={styles.input} value={to} onChangeText={setTo} placeholder="To address" placeholderTextColor="#5b6b66" autoCapitalize="none" autoCorrect={false} />
+            <TextInput testID="send-amount" style={styles.input} value={amount} onChangeText={setAmount} placeholder="Amount" placeholderTextColor="#5b6b66" keyboardType="decimal-pad" />
+            <View style={styles.row}>
+              {assets.map((a) => (
+                <Pressable key={a.token ?? ''} testID={`send-token-${a.symbol}`} style={[styles.chip, a.token === token && styles.chipOn]} onPress={() => setToken(a.token)}>
+                  <Text style={styles.mono}>{a.symbol}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable
+              testID="send-preview"
+              style={styles.button}
+              onPress={() => {
+                setPreview(null);
+                setSendError(null);
+                const mine = generation.current;
+                const id = ++requested.current;
+                const current = () => mine === generation.current && id === requested.current;
+                send.preview({ from: 0, to, token, amount }).then(
+                  (p) => {
+                    console.log('[poc]', `preview ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
+                    if (current()) setPreview(p);
+                  },
+                  (e) => {
+                    console.log('[poc]', `preview failed: ${message(e)}`);
+                    if (current()) setSendError(message(e));
+                  },
+                );
+              }}
+            >
+              <Text style={styles.buttonText}>Preview the send from index 0</Text>
+            </Pressable>
+          </>
+        )}
+        {sendError && <Text style={styles.error}>{sendError}</Text>}
+        {preview && (
+          <>
+            <Text style={styles.mono} testID="send-review">
+              {formatUnits(preview.amount, preview.decimals)} {preview.symbol} to {preview.to} · fee at most {formatEther(preview.maxFee)}
+            </Text>
+            <Pressable
+              testID="send-confirm"
+              style={styles.button}
+              onPress={() => {
+                setPreview(null);
+                const mine = generation.current;
+                send.send(preview).then(
+                  (hash) => console.log('[poc]', `sent ${hash}`),
+                  (e) => {
+                    console.log('[poc]', `send failed: ${message(e)}`);
+                    if (mine === generation.current) setSendError(message(e));
+                  },
+                );
+              }}
+            >
+              <Text style={styles.buttonText}>Confirm the send</Text>
+            </Pressable>
+          </>
+        )}
+        {txs.transactions.map((t) => (
+          <Text key={t.id} style={styles.mono}>
+            {t.status} {formatUnits(t.amount, t.decimals)} {t.symbol} {t.hash.slice(0, 12)}…
+          </Text>
+        ))}
+
         <Text style={styles.line} testID="phase">
           Phase: {s.phase}
           {busy && s.scan ? ` · ${s.scan.status} ${Math.round(s.scan.progress * 100)}%` : ''}
@@ -286,4 +422,7 @@ const styles = StyleSheet.create({
   input: { borderColor: '#2b3d37', borderWidth: 1, borderRadius: 8, padding: 12, color: '#e8f1ee' },
   button: { backgroundColor: '#3ddc97', borderRadius: 8, padding: 14, alignItems: 'center' },
   buttonText: { color: '#071410', fontWeight: '600', fontSize: 16 },
+  row: { flexDirection: 'row', gap: 8 },
+  chip: { borderColor: '#2b3d37', borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  chipOn: { borderColor: '#3ddc97' },
 });
