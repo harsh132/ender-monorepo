@@ -120,18 +120,26 @@ const App = () => {
   const [label, setLabel] = useState('');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
-  const [token, setToken] = useState('');
+  // `network|token`: the asset gives the send its network.
+  const [asset, setAsset] = useState('');
+  const [tokenAddress, setTokenAddress] = useState('');
+  const [tokenChain, setTokenChain] = useState('');
   // A lock clears what the user typed for a send.
   const status = state?.vault.status;
   useEffect(() => {
     if (status === 'unlocked') return;
     setTo('');
     setAmount('');
+    setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, networks, balances: s, publicBalances: pb, send, draft } = state;
-  // The assets of the active network, as the public balances list them.
-  const assets = Object.values(pb.addresses)[0] ?? [];
+  const { vault: v, session, accounts, networks, tokens, balances: s, publicBalances: pb, send, draft } = state;
+  // The assets of index 0 on every network that shows: a send pays from index 0.
+  const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
+  const assets = pb.balances.filter((r) => r.address === index0).map((r) => ({ value: `${r.network}|${r.token ?? ''}`, label: `${r.symbol} · ${r.network}` }));
+  const chosen = assets.some((a) => a.value === asset) ? asset : (assets[0]?.value ?? '');
+  const shown = networks.networks.filter((n) => networks.showTestnets || !n.isTestnet);
+  const chain = tokenChain || String(shown[0]?.chainId ?? '');
   const p = draft.preview;
   const custom = networks.networks.find((n) => !n.builtIn);
   const busy = s.phase === 'opening' || s.phase === 'syncing';
@@ -228,17 +236,20 @@ const App = () => {
           </button>
         </>
       )}
-      <div className="dim" id="public">
-        Public: {pb.phase} · {pb.network ?? '—'}
-      </div>
-      {Object.entries(pb.addresses).map(([address, list]) =>
-        list.map((a) => (
-          <div key={`${address}:${a.token}`} className="mono public">
-            {address} {a.symbol} {a.raw == null ? '—' : formatUnits(a.raw, a.decimals)}
-            {a.error ? ` · ${a.error}` : ''}
-          </div>
-        )),
+      {networks.phase === 'ready' && (
+        <button id="testnets" onClick={() => core.send({ type: 'testnets', on: !networks.showTestnets })}>
+          {networks.showTestnets ? 'Hide testnets' : 'Show testnets'}
+        </button>
       )}
+      <div className="dim" id="public">
+        Public: {pb.phase}
+      </div>
+      {pb.balances.map((a) => (
+        <div key={`${a.network}:${a.address}:${a.token}`} className="mono public">
+          {a.network} {a.address} {a.symbol} {a.raw == null ? '—' : formatUnits(a.raw, a.decimals)}
+          {a.error ? ` · ${a.error}` : ''}
+        </div>
+      ))}
       {pb.phase !== 'locked' && (
         <>
           <button id="public-refresh" onClick={() => core.send({ type: 'public-refresh' })}>
@@ -246,15 +257,46 @@ const App = () => {
           </button>
           <input id="send-to" placeholder="To address" value={to} onChange={(e) => setTo(e.target.value)} />
           <input id="send-amount" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
-          <select id="send-token" value={token} onChange={(e) => setToken(e.target.value)}>
+          <select id="send-asset" value={chosen} onChange={(e) => setAsset(e.target.value)}>
             {assets.map((a) => (
-              <option key={a.token ?? ''} value={a.token ?? ''}>
-                {a.symbol}
+              <option key={a.value} value={a.value}>
+                {a.label}
               </option>
             ))}
           </select>
-          <button id="send-preview" onClick={() => core.send({ type: 'send-preview', draft: { from: 0, to, token: token || null, amount } })}>
+          <button
+            id="send-preview"
+            onClick={() => {
+              const [network = '', token = ''] = chosen.split('|');
+              core.send({ type: 'send-preview', draft: { network, from: 0, to, token: token || null, amount } });
+            }}
+          >
             Preview the send from index 0
+          </button>
+        </>
+      )}
+      {tokens.phase === 'ready' && (
+        <>
+          {tokens.tokens
+            .filter((t) => !t.builtIn)
+            .map((t) => (
+              <div key={`${t.chainId}:${t.address}`} className="mono token">
+                {t.chainId} {t.symbol} {t.address}{' '}
+                <button className="token-remove" onClick={() => core.send({ type: 'token-remove', chainId: t.chainId, address: t.address })}>
+                  Remove
+                </button>
+              </div>
+            ))}
+          <select id="token-chain" value={chain} onChange={(e) => setTokenChain(e.target.value)}>
+            {shown.map((n) => (
+              <option key={n.key} value={String(n.chainId)}>
+                {n.shortName}
+              </option>
+            ))}
+          </select>
+          <input id="token-address" placeholder="Token address" value={tokenAddress} onChange={(e) => setTokenAddress(e.target.value)} />
+          <button id="token-add" onClick={() => core.send({ type: 'token-add', chainId: Number(chain), address: tokenAddress })}>
+            Add the token
           </button>
         </>
       )}

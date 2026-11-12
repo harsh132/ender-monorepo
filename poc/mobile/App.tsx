@@ -11,6 +11,7 @@ import {
   createPublicBalances,
   createSend,
   createSession,
+  createTokens,
   createVault,
   openAppDb,
   type NetworkDraft,
@@ -43,10 +44,12 @@ vault.load().catch(() => {});
 const accounts = createAccounts();
 // The network list is in the app database, which opens at start, before any unlock: its random key
 // is in the Keystore, which opens without the password.
-const networks = createNetworks({ rpcOverrides: RPC ? { sepolia: [RPC] } : {} });
-const publicBalances = createPublicBalances({ networks, accounts });
-const send = createSend({ networks, accounts });
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances, publicBalances, send] });
+// A test host: the testnets show until the user hides them.
+const networks = createNetworks({ rpcOverrides: RPC ? { sepolia: [RPC] } : {}, showTestnets: true });
+const tokens = createTokens({ networks });
+const publicBalances = createPublicBalances({ networks, accounts, tokens });
+const send = createSend({ networks, accounts, tokens });
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances, tokens, publicBalances, send] });
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
@@ -54,7 +57,7 @@ appDbKeyFrom(secrets)
   .catch((e) => console.log('[poc]', `app database failed: ${e instanceof Error ? e.message : String(e)}`));
 networks.subscribe(() => {
   const n = networks.getState();
-  console.log('[poc]', `network ${n.active.key} ${n.phase} n=${n.networks.length}`);
+  console.log('[poc]', `network ${n.active.key} ${n.phase} n=${n.networks.length} testnets=${n.showTestnets}`);
 });
 
 /** The phone check's added network. */
@@ -93,9 +96,13 @@ balances.subscribe(() => {
 let lastPublic = '';
 publicBalances.subscribe(() => {
   const p = publicBalances.getState();
-  const rows = Object.entries(p.addresses).flatMap(([a, list]) => list.map((b) => `${a.slice(0, 8)}:${b.symbol}=${b.raw ?? '-'}${b.error ? '!' : ''}`));
-  const line = `public ${p.phase} ${p.network} ${rows.join(' ')}`;
+  const rows = p.balances.map((b) => `${b.network}:${b.address.slice(0, 8)}:${b.symbol}=${b.raw ?? '-'}${b.error ? '!' : ''}`);
+  const line = `public ${p.phase} ${rows.join(' ')}`;
   if (line !== lastPublic) console.log('[poc]', (lastPublic = line));
+});
+tokens.subscribe(() => {
+  const t = tokens.getState();
+  console.log('[poc]', `tokens ${t.phase} added=${t.tokens.filter((x) => !x.builtIn).map((x) => `${x.chainId}:${x.symbol}`).join(',')}`);
 });
 const statuses = new Map<string, string>();
 send.subscribe(() => {
@@ -129,7 +136,11 @@ export default function App() {
   const txs = useStore(send);
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
-  const [token, setToken] = useState<string | null>(null);
+  // `network|token`: the asset gives the send its network.
+  const [asset, setAsset] = useState('');
+  const list = useStore(tokens);
+  const [tokenAddress, setTokenAddress] = useState('');
+  const [tokenChain, setTokenChain] = useState<number | null>(null);
   const [preview, setPreview] = useState<SendPreview | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   // A lock clears the send form, and moves `generation`: a preview or a send that ends after the
@@ -141,11 +152,17 @@ export default function App() {
     generation.current += 1;
     setTo('');
     setAmount('');
+    setTokenAddress('');
     setPreview(null);
     setSendError(null);
   }, [v.status]);
-  // The assets of the active network, as the public balances list them.
-  const assets = Object.values(pub.addresses)[0] ?? [];
+  // The assets of index 0 on every network that shows: a send pays from index 0.
+  const index0 = book.accounts.find((a) => a.index === 0)?.address ?? pub.balances[0]?.address;
+  const assets = pub.balances.filter((r) => r.address === index0);
+  const keyOf = (r: { network: string; token: string | null }) => `${r.network}|${r.token ?? ''}`;
+  const chosen = assets.some((r) => keyOf(r) === asset) ? asset : assets[0] ? keyOf(assets[0]) : '';
+  const shown = nets.networks.filter((n) => nets.showTestnets || !n.isTestnet);
+  const chain = tokenChain ?? shown[0]?.chainId ?? 0;
   const busy = s.phase === 'opening' || s.phase === 'syncing';
 
   return (
@@ -275,6 +292,11 @@ export default function App() {
             <Text style={styles.buttonText}>{custom ? `Remove ${custom.name}` : 'Add Base Sepolia'}</Text>
           </Pressable>
         )}
+        {nets.phase === 'ready' && (
+          <Pressable testID="testnets" style={styles.button} onPress={() => networkAction(networks.setShowTestnets(!nets.showTestnets))}>
+            <Text style={styles.buttonText}>{nets.showTestnets ? 'Hide testnets' : 'Show testnets'}</Text>
+          </Pressable>
+        )}
 
         <Text style={styles.line} testID="session">
           Session: {sess.status} · Addresses: {book.phase}
@@ -313,15 +335,58 @@ export default function App() {
         )}
 
         <Text style={styles.line} testID="public">
-          Public: {pub.phase} · {pub.network ?? '—'}
+          Public: {pub.phase}
         </Text>
-        {Object.entries(pub.addresses).map(([address, list]) =>
-          list.map((a) => (
-            <Text key={`${address}:${a.token}`} style={styles.mono}>
-              {address.slice(0, 8)}… {a.symbol} {a.raw == null ? '—' : formatUnits(a.raw, a.decimals)}
-              {a.error ? ` · ${a.error}` : ''}
-            </Text>
-          )),
+        {pub.balances.map((a) => (
+          <Text key={`${a.network}:${a.address}:${a.token}`} style={styles.mono}>
+            {a.network} {a.address.slice(0, 8)}… {a.symbol} {a.raw == null ? '—' : formatUnits(a.raw, a.decimals)}
+            {a.error ? ' · !' : ''}
+          </Text>
+        ))}
+        {list.phase === 'ready' && (
+          <>
+            {list.tokens
+              .filter((t) => !t.builtIn)
+              .map((t) => (
+                <Pressable
+                  key={`${t.chainId}:${t.address}`}
+                  testID={`token-remove-${t.symbol}`}
+                  style={styles.chip}
+                  onPress={() => void tokens.remove(t.chainId, t.address).catch((e) => console.log('[poc]', `token remove failed: ${message(e)}`))}
+                >
+                  <Text style={styles.mono}>Remove {t.symbol} ({t.chainId})</Text>
+                </Pressable>
+              ))}
+            <View style={styles.wrap}>
+              {shown.map((n) => (
+                <Pressable key={n.key} testID={`token-chain-${n.key}`} style={[styles.chip, n.chainId === chain && styles.chipOn]} onPress={() => setTokenChain(n.chainId)}>
+                  <Text style={styles.mono}>{n.shortName}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput
+              testID="token-address"
+              style={styles.input}
+              value={tokenAddress}
+              onChangeText={setTokenAddress}
+              placeholder="Token address"
+              placeholderTextColor="#5b6b66"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Pressable
+              testID="token-add"
+              style={styles.button}
+              onPress={() =>
+                tokens.add(chain, tokenAddress).then(
+                  (t) => console.log('[poc]', `token added ${t.chainId} ${t.symbol} ${t.decimals}`),
+                  (e) => console.log('[poc]', `token add failed: ${message(e)}`),
+                )
+              }
+            >
+              <Text style={styles.buttonText}>Add the token</Text>
+            </Pressable>
+          </>
         )}
         {pub.phase !== 'locked' && (
           <>
@@ -330,10 +395,12 @@ export default function App() {
             </Pressable>
             <TextInput testID="send-to" style={styles.input} value={to} onChangeText={setTo} placeholder="To address" placeholderTextColor="#5b6b66" autoCapitalize="none" autoCorrect={false} />
             <TextInput testID="send-amount" style={styles.input} value={amount} onChangeText={setAmount} placeholder="Amount" placeholderTextColor="#5b6b66" keyboardType="decimal-pad" />
-            <View style={styles.row}>
+            <View style={styles.wrap}>
               {assets.map((a) => (
-                <Pressable key={a.token ?? ''} testID={`send-token-${a.symbol}`} style={[styles.chip, a.token === token && styles.chipOn]} onPress={() => setToken(a.token)}>
-                  <Text style={styles.mono}>{a.symbol}</Text>
+                <Pressable key={keyOf(a)} testID={`send-asset-${a.network}-${a.symbol}`} style={[styles.chip, keyOf(a) === chosen && styles.chipOn]} onPress={() => setAsset(keyOf(a))}>
+                  <Text style={styles.mono}>
+                    {a.symbol} · {a.network}
+                  </Text>
                 </Pressable>
               ))}
             </View>
@@ -346,7 +413,8 @@ export default function App() {
                 const mine = generation.current;
                 const id = ++requested.current;
                 const current = () => mine === generation.current && id === requested.current;
-                send.preview({ from: 0, to, token, amount }).then(
+                const [network = '', token = ''] = chosen.split('|');
+                send.preview({ network, from: 0, to, token: token || null, amount }).then(
                   (p) => {
                     console.log('[poc]', `preview ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
                     if (current()) setPreview(p);
@@ -422,7 +490,7 @@ const styles = StyleSheet.create({
   input: { borderColor: '#2b3d37', borderWidth: 1, borderRadius: 8, padding: 12, color: '#e8f1ee' },
   button: { backgroundColor: '#3ddc97', borderRadius: 8, padding: 14, alignItems: 'center' },
   buttonText: { color: '#071410', fontWeight: '600', fontSize: 16 },
-  row: { flexDirection: 'row', gap: 8 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { borderColor: '#2b3d37', borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
   chipOn: { borderColor: '#3ddc97' },
 });
