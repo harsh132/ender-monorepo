@@ -42,6 +42,18 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Eye size={16} />
         </div>
       </Section>
+      <Section title="Sigils">
+        <div className="gallery-row">
+          {[18, 22, 26, 28, 32, 44].map((size) => (
+            <Sigil key={size} seed="0x4f2a9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7c81e" size={size} />
+          ))}
+        </div>
+        <div className="gallery-row">
+          {Array.from({ length: 12 }, (_, i) => (
+            <Sigil key={i} seed={`0x71c7656ec7ab88b098defb751b7401b5f6d89a${i.toString(16).padStart(2, '0')}`} />
+          ))}
+        </div>
+      </Section>
       <Section title="Type">
         <div className="stack" style={{ gap: 6 }}>
           {Object.keys(text).map((style) => (

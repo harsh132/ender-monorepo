@@ -25,6 +25,7 @@ button { cursor: pointer; }
 /* Half of the width, at the nearest whole multiple of the 32-pixel grid, so that every pixel of the
    drawing is a square of whole pixels. A browser without `round()` takes the plain 50%. */
 .eye-fluid { width: 50%; width: round(nearest, 50%, 32px); height: auto; aspect-ratio: 1; }
+.sigil svg { display: block; }
 .disc { border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line); display: inline-grid; place-items: center; color: var(--accent); flex: none; }
 .token-mark { font-weight: 600; line-height: 1; color: var(--fg); }
 .amount { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.4px; }

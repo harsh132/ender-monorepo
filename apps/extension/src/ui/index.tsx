@@ -5,7 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import qrcode from 'qrcode-generator';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
-import { BLINK, EYE_16, EYE_32, SIGIL_STROKE, blinkClosure, eyeRuns, icons, sigil } from '@ender/design';
+import { BLINK, EYE_16, EYE_32, blinkClosure, eyeRuns, icons, sigilSvg } from '@ender/design';
 import type { IconName, IconShape } from '@ender/design';
 
 const cx = (...names: (string | false | null | undefined)[]): string => names.filter(Boolean).join(' ');
@@ -64,16 +64,15 @@ export const Eye = ({ size = 64, fluid = false, still = false, label }: { size?:
   );
 };
 
-/** The avatar of an address or a name. */
-export const Sigil = ({ seed, size = 28 }: { seed: string; size?: number }) => (
-  <span className="disc" style={{ width: size, height: size }}>
-    <svg width={Math.round(size * 0.54)} height={Math.round(size * 0.54)} viewBox="0 0 24 24" aria-hidden="true">
-      {sigil(seed).map((s, i) =>
-        shape(s.shape, i, s.filled ? { fill: 'currentColor' } : { fill: 'none', stroke: 'currentColor', strokeWidth: SIGIL_STROKE, strokeLinecap: 'round' }),
-      )}
-    </svg>
-  </span>
-);
+/**
+ * The avatar of an address or a name. The picture is a square in a disc: at 0.62 of the disc's
+ * width, its corners stay in the disc.
+ */
+export const Sigil = ({ seed, size = 28 }: { seed: string; size?: number }) => {
+  // The picture's text comes from `@ender/design`: the seed chooses the symbols, and no part of it goes into the text.
+  const svg = useMemo(() => sigilSvg(seed, { size: Math.round(size * 0.62), foreground: 'currentColor', background: 'var(--surface-2)' }), [seed, size]);
+  return <span className="disc sigil" style={{ width: size, height: size }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
+};
 
 /** A round holder for an icon, where a row has no sigil. */
 export const Disc = ({ icon, size = 28 }: { icon: IconName; size?: number }) => (
