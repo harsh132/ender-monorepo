@@ -125,10 +125,10 @@ button { cursor: pointer; }
    the content is longer than the screen, the actions stay in view. */
 .page { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 12px 18px 0; }
 .page-actions { position: sticky; bottom: 0; margin-top: auto; padding: 28px 0 20px; display: grid; gap: 10px; background: var(--bg); }
-/* A page with one short message and the eye (welcome, the lock screen): the eye and the text are in
-   the middle of the height above the actions. Two auto margins share that height. */
-.page-hero > :first-child { margin-top: auto; }
-.page-hero .hero { padding: 16px 0 32px; }
+/* A page with one short message and the eye (welcome, the lock screen): the text is directly above
+   the actions, and the eye is in the middle of the height above the text. */
+.page-hero .hero { margin: auto 0; padding: 16px 0 32px; }
+.page-hero .page-actions { margin-top: 0; }
 .form { flex: 1; display: flex; flex-direction: column; gap: 12px; }
 .page h1 { font: 500 26px/32px var(--font-display); letter-spacing: -0.3px; }
 .page .lead { margin-top: 8px; font: 400 13.5px/20px var(--font-ui); color: var(--fg-2); }
