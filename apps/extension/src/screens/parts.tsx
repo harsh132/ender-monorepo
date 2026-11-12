@@ -1,13 +1,52 @@
 /** The parts that the screens of the open wallet share: the frame, the token choice, the amount, a transaction's progress. */
-import { useState } from 'react';
-import type { ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { useStore } from '@ender/react';
 
 import { amount, parseAmount, plainAmount, usd } from '../format';
 import { useNav } from '../nav';
-import { Button, Card, Eye, Field, Icon, IconButton, Meter, Notice, Row, Sheet, TokenMark } from '../ui';
+import { Button, Card, Disclosure, Eye, Field, Icon, IconButton, Meter, Notice, Row, Sheet, TokenMark } from '../ui';
 import { useWallet } from '../wallet';
 import type { Side, Token } from '../wallet';
+
+/**
+ * A button that copies `text`. It says "Copied" for a short time. The browser can refuse the
+ * clipboard, for example to a page that does not have the focus: the button then says so.
+ */
+export const CopyButton = ({ text, children, ...button }: { text: string; children: string } & Pick<ComponentProps<typeof Button>, 'variant' | 'size' | 'block'>) => {
+  const [state, setState] = useState<'idle' | 'copied' | 'refused'>('idle');
+  useEffect(() => {
+    if (state !== 'copied') return;
+    const timer = setTimeout(() => setState('idle'), 1600);
+    return () => clearTimeout(timer);
+  }, [state]);
+  const copy = (): void =>
+    void navigator.clipboard.writeText(text).then(
+      () => setState('copied'),
+      () => setState('refused'),
+    );
+  return (
+    <>
+      {state === 'refused' && <Notice tone="negative">The browser did not allow the copy.</Notice>}
+      <Button {...button} icon={state === 'copied' ? 'check' : 'copy'} onClick={copy}>
+        {state === 'copied' ? 'Copied' : children}
+      </Button>
+    </>
+  );
+};
+
+/**
+ * The way to copy the recovery phrase. It is closed until the user opens it, so the warning comes
+ * before the button, and a user who writes the words on paper never sees either.
+ */
+export const CopyPhrase = ({ phrase }: { phrase: string }) => (
+  <Disclosure title="Copy to the clipboard">
+    <Notice>Not recommended. Other programs on this computer can read the clipboard.</Notice>
+    <CopyButton text={phrase} variant="secondary" block>
+      Copy the recovery phrase
+    </CopyButton>
+  </Disclosure>
+);
 
 /** A screen above home: a bar with the way back and the title, the content, and the actions at the bottom. */
 export const Screen = ({ name, title, onBack, footer, children }: { name: string; title: string; onBack?: () => void; footer?: ReactNode; children: ReactNode }) => {
@@ -123,7 +162,7 @@ export const TransferProgress = ({ name, doneTitle, summary, onAgain }: { name: 
       <>
         {status}
         <main className="result" data-screen={`${name}-failed`}>
-          <Eye size={64} still />
+          <Eye size={96} still />
           <h1>It did not go through</h1>
           <p className="lead">Nothing left your wallet.</p>
           <div style={{ width: '100%', marginTop: 22, textAlign: 'left' }}>
@@ -172,7 +211,7 @@ export const TransferProgress = ({ name, doneTitle, summary, onAgain }: { name: 
     <>
       {status}
       <main className="result" data-screen={`${name}-running`}>
-        <Eye size={64} />
+        <Eye size={96} />
       <h1>{proving ? 'Making the proof' : 'Sending'}</h1>
       <p className="lead">{proving ? 'The proof hides the details of this transaction. This computer makes it, so it takes some seconds.' : 'On its way to the network.'}</p>
       {proving ? (

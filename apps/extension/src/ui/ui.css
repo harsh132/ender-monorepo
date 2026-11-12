@@ -4,6 +4,8 @@
  */
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+/* The wallet's screen is in the vertical middle of the panel. `safe`: a screen as tall as the panel starts at its top. */
+#root { display: flex; flex-direction: column; justify-content: safe center; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 500 14px/20px var(--font-ui); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
 h1, h2, h3, p { margin: 0; }
 button, input, textarea { font: inherit; color: inherit; }
@@ -20,6 +22,10 @@ button { cursor: pointer; }
 /* ---------- components ---------- */
 .icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
 .eye { display: block; flex: none; }
+/* Half of the width, at the nearest whole multiple of the 32-pixel grid, so that every pixel of the
+   drawing is a square of whole pixels. A browser without `round()` takes the plain 50%. */
+.eye-fluid { width: 50%; width: round(nearest, 50%, 32px); height: auto; aspect-ratio: 1; }
+.sigil svg { display: block; }
 .disc { border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line); display: inline-grid; place-items: center; color: var(--accent); flex: none; }
 .token-mark { font-weight: 600; line-height: 1; color: var(--fg); }
 .amount { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.4px; }
@@ -102,16 +108,26 @@ button { cursor: pointer; }
 .link:hover { text-decoration: underline; }
 
 /* ---------- the app's frame ---------- */
-.app { height: 100%; max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; }
+/* The wallet's screen: the shape of a phone inside the panel. Its height is 2 times its width,
+   or the panel's height where that is less, and it is the same on every page: the title is at the
+   top and the actions are at the bottom, as in a phone app. A page with more content than fits
+   makes the screen taller, up to the panel's height; then the content scrolls inside it.
+   `--screen` is that height, for what must sit on the screen's edge (a sheet). */
+:root { --screen: min(200vw, 960px, 100vh); }
+.app { width: 100%; max-width: 480px; min-height: var(--screen); max-height: 100vh; margin: 0 auto; display: flex; flex-direction: column; anchor-name: --screen; }
 .bar { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); flex: none; }
 .bar h1 { flex: 1; min-width: 0; font: 600 15px/20px var(--font-ui); }
-.scroll { flex: 1; min-height: 0; overflow-y: auto; }
-.foot { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px; border-top: 1px solid var(--line); font: 400 11.5px/16px var(--font-ui); color: var(--fg-2); flex: none; }
-.foot .dot { color: var(--warning); }
+/* The content of a screen fills the height that the bar and the actions leave, and scrolls when it is longer. */
+.scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 
-/* A page of a flow: its content, then its actions at the bottom. */
-.page { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 6px 18px 18px; }
-.page-actions { margin-top: auto; padding-top: 18px; display: grid; gap: 8px; }
+/* A page of a flow: its content from the top, and its actions at the bottom of the screen. When
+   the content is longer than the screen, the actions stay in view. */
+.page { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 12px 18px 0; }
+.page-actions { position: sticky; bottom: 0; margin-top: auto; padding: 28px 0 20px; display: grid; gap: 10px; background: var(--bg); }
+/* A page with one short message and the eye (welcome, the lock screen): the text is directly above
+   the actions, and the eye is in the middle of the height above the text. */
+.page-hero .hero { margin: auto 0; padding: 16px 0 32px; }
+.page-hero .page-actions { margin-top: 0; padding-top: 48px; }
 .form { flex: 1; display: flex; flex-direction: column; gap: 12px; }
 .page h1 { font: 500 26px/32px var(--font-display); letter-spacing: -0.3px; }
 .page .lead { margin-top: 8px; font: 400 13.5px/20px var(--font-ui); color: var(--fg-2); }
@@ -128,12 +144,6 @@ button { cursor: pointer; }
 .words { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: word; }
 .words li { counter-increment: word; display: flex; gap: 6px; align-items: baseline; height: 36px; padding: 8px 9px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); font: 500 13px/18px var(--font-mono); overflow: hidden; }
 .words li::before { content: counter(word); min-width: 13px; font-size: 11px; color: var(--fg-3); }
-.choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; border: 0; min-width: 0; }
-.choices legend { padding: 0; font: 500 12.5px/16px var(--font-ui); color: var(--fg-2); }
-.choices label { cursor: pointer; }
-.choices span { display: block; padding: 7px 12px; border-radius: var(--radius-pill); background: var(--surface); border: 1px solid var(--line); font: 500 13px/18px var(--font-mono); }
-.choices input:checked + span { background: var(--surface-2); border-color: var(--accent); }
-.choices input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Home. */
 .acct { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 4px; border-radius: var(--radius-pill); background: var(--surface); border: 1px solid var(--line); font: 600 13.5px/18px var(--font-ui); min-width: 0; }
@@ -154,7 +164,9 @@ button { cursor: pointer; }
 .swatch i { display: block; height: 28px; border-radius: 8px; border: 1px solid var(--line); margin-bottom: 3px; }
 
 /* ---------- sheets and codes ---------- */
-.sheet { position: fixed; inset: auto 0 0 0; width: 100%; max-width: 480px; max-height: 80%; margin: 0 auto; padding: 0; border: 0; border-radius: 18px 18px 0 0; background: var(--bg); color: var(--fg); overflow: hidden; }
+/* On the bottom edge of the wallet's screen, not of a tall panel: an anchor, because long content
+   makes the screen taller than `--screen`. Chrome has anchors from version 125 (the manifest's minimum). */
+.sheet { position: fixed; inset: auto 0 0 0; position-anchor: --screen; bottom: anchor(bottom); width: 100%; max-width: 480px; max-height: calc(var(--screen) * 0.8); margin: 0 auto; padding: 0; border: 0; border-radius: 18px 18px 0 0; background: var(--bg); color: var(--fg); overflow: hidden; }
 .sheet[open] { display: flex; }
 .sheet::backdrop { background: rgba(0, 0, 0, 0.55); }
 .sheet-body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 10px; border: 1px solid var(--line); border-bottom: 0; border-radius: 18px 18px 0 0; }
@@ -180,7 +192,9 @@ button { cursor: pointer; }
 .flip .icon-btn:hover { background: var(--surface-2); }
 
 /* A transaction's progress and its result. */
-.result { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 56px 22px 18px; }
+/* A transaction's progress and result: the message in the middle of the height above the actions. */
+.result { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; justify-content: safe center; align-items: center; text-align: center; padding: 24px 22px 20px; }
+.result + .actions { border-top: 0; padding-top: 12px; }
 .result h1 { margin-top: 18px; font: 500 24px/30px var(--font-display); }
 .result .lead { margin-top: 8px; font: 400 13.5px/20px var(--font-ui); color: var(--fg-2); max-width: 300px; }
 .result .meter { width: 200px; margin-top: 22px; }
@@ -216,3 +230,10 @@ button { cursor: pointer; }
 .acct:hover { background: var(--surface-2); }
 .acct-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-value { font: 400 13px/18px var(--font-ui); max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A line of quiet text that opens: it does not ask for attention next to the content above it. */
+.more summary { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; border-radius: 6px; font: 400 12.5px/18px var(--font-ui); color: var(--fg-2); cursor: pointer; list-style: none; }
+.more summary:hover { color: var(--fg); }
+.more summary::-webkit-details-marker { display: none; }
+.more summary .icon { transition: transform 0.15s; }
+.more[open] summary .icon { transform: rotate(180deg); }
+.more-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-top: 8px; }

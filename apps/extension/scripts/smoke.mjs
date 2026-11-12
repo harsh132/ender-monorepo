@@ -24,9 +24,13 @@ const errors = [];
 try {
   const worker = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20_000 });
   const origin = `chrome-extension://${new URL(worker.url()).host}`;
+  // The check reads the clipboard after a copy.
+  await browser.defaultBrowserContext().overridePermissions(origin, ['clipboard-read', 'clipboard-write']);
 
   const page = await browser.newPage();
-  await page.setViewport({ width: 360, height: 720 });
+  // VIEW=420x1500 takes the pictures in a panel of that size. The checks are the same.
+  const [width, height] = (process.env.VIEW ?? '360x720').split('x').map(Number);
+  await page.setViewport({ width, height });
   page.on('pageerror', (e) => errors.push(`page error: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(`console error: ${m.text()}`));
 
@@ -52,7 +56,7 @@ try {
     }
   };
 
-  /** From the welcome page to the passkey offer: the phrase, the check of it, the password. */
+  /** From the welcome page to the passkey offer: the phrase, the password. */
   const toPasskeyOffer = async (pictures) => {
     const shot = (name) => (pictures ? shoot(name) : null);
     await screen('welcome');
@@ -61,17 +65,24 @@ try {
     await screen('phrase');
     const words = await page.$$eval('.words li', (items) => items.map((li) => li.textContent));
     if (words.length !== 12) errors.push(`the phrase has ${words.length} words`);
+    // The way to copy the phrase is closed. Open, it shows the warning before the button, and the
+    // button puts the 12 words on the clipboard.
+    if (await page.$('.more[open]')) errors.push('the row that copies the phrase is open at the start');
+    await click('Copy to the clipboard', 'summary');
+    await page.waitForSelector('.more[open] .notice');
+    await click('Copy the recovery phrase');
+    await page.waitForFunction(() => [...document.querySelectorAll('.more button')].some((b) => b.textContent.includes('Copied')), { timeout: 5_000 });
+    const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+    if (clipboard !== words.join(' ')) errors.push(`the clipboard has "${clipboard}", not the recovery phrase`);
     await shot('phrase');
     await click('I wrote the words down', 'label');
     await click('Continue');
-    await screen('confirm');
-    const asked = await page.$$eval('.choices legend', (items) => items.map((l) => Number(l.textContent.replace('Word ', ''))));
-    for (const [i, position] of asked.entries()) await click(words[position - 1], 'label', `.choices:nth-of-type(${i + 1})`);
-    await shot('confirm');
-    await click('Continue');
     await screen('password');
     await page.type('input[autocomplete="new-password"]', 'a long test password');
-    await page.type('.field-wrap:nth-of-type(2) input', 'a long test password');
+    // Tab goes to "Password again", not to the button that shows the password.
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('a long test password');
+    if ((await page.$eval('.field-wrap:nth-of-type(2) input', (el) => el.value)) !== 'a long test password') errors.push('Tab after the password does not go to "Password again"');
     await shot('password');
     await click('Create the wallet');
     await screen('quick');
@@ -123,6 +134,11 @@ try {
   await click('Public', 'label');
   if (!/^0x[0-9a-f]{40}$/.test(await text('[data-address="public"]'))) errors.push('receive does not show the public address');
   if (!(await page.$('.qr path'))) errors.push('receive shows no code');
+  // The browser refuses the clipboard: the page says so, and has no error.
+  await page.evaluate(() => (navigator.clipboard.writeText = () => Promise.reject(new DOMException('refused', 'NotAllowedError'))));
+  await click('Copy the address');
+  await page.waitForSelector('.actions [role="alert"]', { timeout: 5_000 });
+  await page.evaluate(() => delete navigator.clipboard.writeText);
   await back();
 
   // A payment from the private balance to a public address: the form refuses too much, then the
@@ -288,6 +304,7 @@ try {
   await page.type(`${sheet} input[type="password"]`, password);
   await click('Show the phrase', 'button', sheet);
   await page.waitForSelector('[data-phrase="shown"]');
+  if (!(await page.$('[data-phrase="shown"] .more:not([open])'))) errors.push('the shown recovery phrase has no closed row to copy it');
   if ((await page.$$('[data-phrase="shown"] li')).length !== 12) errors.push('the shown recovery phrase does not have 12 words');
   await shoot('phrase-shown');
   await click('Done', 'button', sheet);

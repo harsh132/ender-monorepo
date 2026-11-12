@@ -96,11 +96,6 @@ export const Home = () => {
         ))}
         {activity.length === 0 && <p className="caption" style={{ padding: '6px 14px' }}>No activity yet.</p>}
       </main>
-      <footer className="foot">
-        <i className="dot" />
-        <span className="grow">Sample data: this build makes no wallet</span>
-        <span>Alpha</span>
-      </footer>
     </>
   );
 };

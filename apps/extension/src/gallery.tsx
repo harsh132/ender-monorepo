@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { icons, text, themes } from '@ender/design';
 import type { IconName, ThemeName } from '@ender/design';
 
-import { Amount, Button, Card, Checkbox, Chip, Disc, Eye, Fact, Field, Icon, IconButton, KeyValue, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, TokenMark } from './ui';
+import { Amount, Button, Card, Checkbox, Chip, Disc, Disclosure, Eye, Fact, Field, Icon, IconButton, KeyValue, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, TokenMark } from './ui';
 
 const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
 
@@ -40,6 +40,18 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Eye size={48} />
           <Eye size={32} />
           <Eye size={16} />
+        </div>
+      </Section>
+      <Section title="Sigils">
+        <div className="gallery-row">
+          {[18, 22, 26, 28, 32, 44].map((size) => (
+            <Sigil key={size} seed="0x4f2a9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7c81e" size={size} />
+          ))}
+        </div>
+        <div className="gallery-row">
+          {Array.from({ length: 12 }, (_, i) => (
+            <Sigil key={i} seed={`0x71c7656ec7ab88b098defb751b7401b5f6d89a${i.toString(16).padStart(2, '0')}`} />
+          ))}
         </div>
       </Section>
       <Section title="Type">
@@ -137,6 +149,9 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Meter value={0.5} label="Strength" tone="warning" />
           <Notice>This build uses sample data.</Notice>
           <Notice tone="negative">The two passwords are different.</Notice>
+          <Disclosure title="A row that opens">
+            <Notice>What is behind the row shows when it is open.</Notice>
+          </Disclosure>
         </div>
       </Section>
       <Section title="Code and sheet">

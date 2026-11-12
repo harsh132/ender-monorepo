@@ -5,7 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import qrcode from 'qrcode-generator';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
-import { BLINK, EYE_16, EYE_32, SIGIL_STROKE, blinkClosure, eyeRuns, icons, sigil } from '@ender/design';
+import { BLINK, EYE_16, EYE_32, blinkClosure, eyeRuns, icons, sigilSvg } from '@ender/design';
 import type { IconName, IconShape } from '@ender/design';
 
 const cx = (...names: (string | false | null | undefined)[]): string => names.filter(Boolean).join(' ');
@@ -28,10 +28,11 @@ export const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => 
 
 /**
  * The eye. `size` must be a multiple of 16: a multiple of 32 uses the large drawing, and the other
- * sizes the small one. It blinks unless `still` is set or the system asks for less motion.
+ * sizes the small one. `fluid` in place of a size: half of the width that it is in, for the large eye
+ * of a page. It blinks unless `still` is set or the system asks for less motion.
  */
-export const Eye = ({ size = 64, still = false, label }: { size?: number; still?: boolean; label?: string }) => {
-  const eye = size % 32 === 0 ? EYE_32 : EYE_16;
+export const Eye = ({ size = 64, fluid = false, still = false, label }: { size?: number; fluid?: boolean; still?: boolean; label?: string }) => {
+  const eye = fluid || size % 32 === 0 ? EYE_32 : EYE_16;
   const half = eye.size / 2;
   // The lid in whole rows, so that a frame that moves no row draws nothing.
   const [lid, setLid] = useState(0);
@@ -55,7 +56,7 @@ export const Eye = ({ size = 64, still = false, label }: { size?: number; still?
   }, [still, half]);
   const runs = useMemo(() => eyeRuns(eye, lid / half), [eye, lid, half]);
   return (
-    <svg className="eye" width={size} height={size} viewBox={`0 0 ${eye.size} ${eye.size}`} shapeRendering="crispEdges" role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+    <svg className={fluid ? 'eye eye-fluid' : 'eye'} width={fluid ? undefined : size} height={fluid ? undefined : size} viewBox={`0 0 ${eye.size} ${eye.size}`} shapeRendering="crispEdges" role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       {runs.map((r) => (
         <rect key={`${r.x}-${r.y}`} x={r.x} y={r.y} width={r.width} height={1} fill={r.color} />
       ))}
@@ -63,16 +64,15 @@ export const Eye = ({ size = 64, still = false, label }: { size?: number; still?
   );
 };
 
-/** The avatar of an address or a name. */
-export const Sigil = ({ seed, size = 28 }: { seed: string; size?: number }) => (
-  <span className="disc" style={{ width: size, height: size }}>
-    <svg width={Math.round(size * 0.54)} height={Math.round(size * 0.54)} viewBox="0 0 24 24" aria-hidden="true">
-      {sigil(seed).map((s, i) =>
-        shape(s.shape, i, s.filled ? { fill: 'currentColor' } : { fill: 'none', stroke: 'currentColor', strokeWidth: SIGIL_STROKE, strokeLinecap: 'round' }),
-      )}
-    </svg>
-  </span>
-);
+/**
+ * The avatar of an address or a name. The picture is a square in a disc: at 0.62 of the disc's
+ * width, its corners stay in the disc.
+ */
+export const Sigil = ({ seed, size = 28 }: { seed: string; size?: number }) => {
+  // The picture's text comes from `@ender/design`: the seed chooses the symbols, and no part of it goes into the text.
+  const svg = useMemo(() => sigilSvg(seed, { size: Math.round(size * 0.62), foreground: 'currentColor', background: 'var(--surface-2)' }), [seed, size]);
+  return <span className="disc sigil" style={{ width: size, height: size }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
+};
 
 /** A round holder for an icon, where a row has no sigil. */
 export const Disc = ({ icon, size = 28 }: { icon: IconName; size?: number }) => (
@@ -327,6 +327,20 @@ export const Qr = ({ text, size = 200, label }: { text: string; size?: number; l
     </svg>
   );
 };
+
+/**
+ * A line of quiet text that opens to show more. What is behind it is one click away, not on the
+ * page. The browser's own element: the keyboard opens and closes it.
+ */
+export const Disclosure = ({ title, children }: { title: string; children: ReactNode }) => (
+  <details className="more">
+    <summary>
+      {title}
+      <Icon name="chevronDown" size={14} />
+    </summary>
+    <div className="more-body">{children}</div>
+  </details>
+);
 
 /** A setting that is on or off, and changes at once. */
 export const Switch = ({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) => (

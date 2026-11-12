@@ -29,7 +29,7 @@ The real extension's UI, on a mock wallet for now: it shows sample data, makes n
 The mock wallet (`src/wallet/mock.ts`):
 
 - It keeps no recovery phrase, no password and no receiver's address. Every password opens it, except the word `wrong`, which shows the error. After the panel opens again, a payment that you made shows without its receiver.
-- The settings have a part for this sample build: it makes a sample site ask to connect or to sign 5 seconds later (close the side panel in that time to see the request's own window), and it puts the sample data back.
+- The settings have a Developer part: it makes a sample site ask to connect or to sign 5 seconds later (close the side panel in that time to see the request's own window), and it resets the balances and the activity.
 - A transaction changes the sample balances and adds to the activity. A private one first shows the proof step. A payment to `0x000000000000000000000000000000000000dead` fails, to show the error.
 - Its data is in the extension's local storage. To start again, delete the wallet in the settings (Security).
 

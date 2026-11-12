@@ -26,10 +26,10 @@ export const Unlock = () => {
   const quick = (): void => void wallet.vault.quickUnlock().catch((err) => setError(message(err)));
 
   return (
-    <main className="page" data-screen="unlock">
+    <main className="page page-hero" data-screen="unlock">
       <div className="hero">
         <div className="dots" />
-        <Eye size={96} label="Ender" />
+        <Eye fluid label="Ender" />
       </div>
       <h1 className="center">Welcome back</h1>
       {vault.address && <p className="lead center mono">{short(vault.address)}</p>}
@@ -45,7 +45,7 @@ export const Unlock = () => {
           value={password}
           onText={setPassword}
           error={error}
-          trailing={<IconButton icon="show" label={show ? 'Hide the password' : 'Show the password'} aria-pressed={show} onClick={() => setShow(!show)} />}
+          trailing={<IconButton icon="show" tabIndex={-1} label={show ? 'Hide the password' : 'Show the password'} aria-pressed={show} onClick={() => setShow(!show)} />}
         />
         <Button type="submit" size="lg" block busy={busy} disabled={!password}>
           {busy ? 'Unlocking…' : 'Unlock'}

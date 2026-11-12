@@ -1,7 +1,7 @@
 // `bun test` in packages/design: the eye's grids and blink, and the contrast of each theme.
 import { expect, test } from 'bun:test';
 
-import { BLINK, EYE_16, EYE_32, EYE_COLORS, blinkClosure, eyeRows, eyeRuns, sigil, themes, type PixelArt } from '../src';
+import { BLINK, EYE_16, EYE_32, EYE_COLORS, blinkClosure, eyeRows, eyeRuns, sigilSvg, themes, type PixelArt } from '../src';
 
 const EYES: [string, PixelArt][] = [
   ['EYE_32', EYE_32],
@@ -93,11 +93,30 @@ test.each(Object.entries(themes))('%s: text has a contrast of 4.5 or more', (_na
   for (const [ink, on] of pairs) expect(`${ink} on ${on}: ${contrast(ink, on) >= 4.5}`).toBe(`${ink} on ${on}: true`);
 });
 
-test('a sigil is four shapes, the same for one seed in any case', () => {
-  const a = sigil('0x4F2A9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7C81E');
-  expect(a.length).toBe(4);
-  expect(sigil('0x4f2a9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7c81e')).toEqual(a);
-  // Seeds spread over the glyphs: a hundred seeds must not all share one face.
-  const faces = new Set(Array.from({ length: 100 }, (_, i) => JSON.stringify(sigil(`seed-${i}`))));
-  expect(faces.size).toBeGreaterThan(50);
+/** The four symbols of a sigil, without their places. */
+const symbols = (svg: string): string[] => svg.split("<g transform='").slice(1).map((s) => s.slice(s.indexOf('>')));
+
+test('a sigil is a square picture of four symbols, the same for one seed in any case', () => {
+  const a = sigilSvg('0x4F2A9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7C81E', { size: 20, foreground: 'red', background: 'blue' });
+  expect(a.startsWith('<svg')).toBe(true);
+  expect(a).toContain('viewBox="0 0 20 20"');
+  expect(a).not.toContain('style=');
+  expect(symbols(a).length).toBe(4);
+  expect(a).toContain("fill='red'");
+  expect(a).toContain('<rect fill="blue"');
+  expect(sigilSvg('0x4f2a9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7c81e', { size: 20, foreground: 'red', background: 'blue' })).toBe(a);
+  // Seeds spread over the symbols: a hundred seeds must not share faces.
+  const faces = new Set(Array.from({ length: 100 }, (_, i) => symbols(sigilSvg(`seed-${i}`)).join()));
+  expect(faces.size).toBeGreaterThan(95);
+});
+
+test('each syllable of the two lists draws', () => {
+  // Enough seeds to use each first and each second syllable: the library throws for a syllable that it does not know.
+  for (let i = 0; i < 4000; i++) expect(() => sigilSvg(`seed-${i}`, { size: 64 })).not.toThrow();
+});
+
+test('addresses that differ in the last character only get different symbols in each place', () => {
+  // The full symbols, which are all different: the simple ones have 10 and 13 shapes only.
+  const faces = [...'0123456789abcdef'].map((c) => symbols(sigilSvg(`0x4f2a9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7c81${c}`, { size: 64 })));
+  for (let place = 0; place < 4; place++) expect(new Set(faces.map((f) => f[place])).size).toBeGreaterThan(12);
 });

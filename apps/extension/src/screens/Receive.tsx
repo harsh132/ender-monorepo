@@ -1,35 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useStore } from '@ender/react';
 
-import { Button, Qr, Segmented } from '../ui';
+import { Qr, Segmented } from '../ui';
 import { useWallet } from '../wallet';
 import type { Side } from '../wallet';
-import { SIDE_OPTIONS, Screen } from './parts';
+import { CopyButton, SIDE_OPTIONS, Screen } from './parts';
 
 /** The wallet's two addresses, each as a code to scan and as text to copy. */
 export const Receive = () => {
   const wallet = useWallet();
   const { accounts, active, privateAddress } = useStore(wallet.accounts);
   const [side, setSide] = useState<Side>('private');
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(timer);
-  }, [copied]);
 
   const account = accounts.find((a) => a.index === active) ?? accounts[0];
   const address = side === 'private' ? privateAddress : (account?.address ?? '');
-  const copy = (): void => void navigator.clipboard.writeText(address).then(() => setCopied(true));
 
   return (
     <Screen
       name="receive"
       title="Receive"
       footer={
-        <Button size="lg" block icon={copied ? 'check' : 'copy'} onClick={copy}>
-          {copied ? 'Copied' : 'Copy the address'}
-        </Button>
+        // A new button for the other address: "Copied" is about the address that was copied.
+        <CopyButton key={side} text={address} size="lg" block>
+          Copy the address
+        </CopyButton>
       }
     >
       <div className="body" style={{ justifyItems: 'center' }}>
@@ -38,10 +32,7 @@ export const Receive = () => {
             label="Address"
             options={SIDE_OPTIONS}
             value={side}
-            onChange={(next) => {
-              setSide(next);
-              setCopied(false);
-            }}
+            onChange={setSide}
           />
         </div>
         <Qr text={address} size={208} label={`A code of your ${side} address`} />
