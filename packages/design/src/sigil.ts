@@ -11,6 +11,9 @@ import draw from '@urbit/sigil-js/core';
  * The symbols are those of Urbit (`@urbit/sigil-js`), which draws a name of four syllables. The
  * apps do not see that: they give a seed and get a picture. Another symbol set can go behind
  * `sigilSvg` and change no app.
+ *
+ * The library reads `process.env.NODE_ENV`. The app's bundler must give it a value: esbuild does
+ * for the extension (`build.mjs`), and Metro does for React Native.
  */
 
 /**
@@ -46,7 +49,7 @@ const syllable = (list: string, byte: number): string => list.slice(byte * 3, by
 export type SigilOptions = {
   /** The side of the picture, in pixels. */
   size?: number;
-  /** The colour of the symbols. */
+  /** The colour of the symbols. It goes into the SVG text as it is, and so does `background`: give colours from the code only. */
   foreground?: string;
   /** The colour behind the symbols. The lines that divide a symbol have this colour too. */
   background?: string;

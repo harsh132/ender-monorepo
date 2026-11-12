@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useStore } from '@ender/react';
 
 import { addressKind, amount, short, usd } from '../format';
@@ -8,7 +8,7 @@ import { Amount, Button, Card, Eye, Fact, KeyValue, Segmented } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity as Item } from '../wallet';
 import { ActivityRow, describe } from './rows';
-import { Screen } from './parts';
+import { CopyButton, Screen } from './parts';
 
 const FILTERS = [
   { value: 'all', label: 'All' },
@@ -57,12 +57,6 @@ export const ActivityDetail = ({ id }: { id: string }) => {
   const wallet = useWallet();
   const item = useStore(wallet.activity).find((a) => a.id === id);
   const network = useStore(wallet.networks).active;
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(timer);
-  }, [copied]);
 
   if (!item) {
     return (
@@ -83,9 +77,9 @@ export const ActivityDetail = ({ id }: { id: string }) => {
       name="activity-detail"
       title={KIND[item.kind]}
       footer={
-        <Button variant="secondary" size="lg" block icon={copied ? 'check' : 'copy'} onClick={() => void navigator.clipboard.writeText(item.hash).then(() => setCopied(true))}>
-          {copied ? 'Copied' : 'Copy the transaction hash'}
-        </Button>
+        <CopyButton text={item.hash} variant="secondary" size="lg" block>
+          Copy the transaction hash
+        </CopyButton>
       }
     >
       <div className="body">

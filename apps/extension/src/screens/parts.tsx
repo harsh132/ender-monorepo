@@ -1,6 +1,6 @@
 /** The parts that the screens of the open wallet share: the frame, the token choice, the amount, a transaction's progress. */
 import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { useStore } from '@ender/react';
 
 import { amount, parseAmount, plainAmount, usd } from '../format';
@@ -10,25 +10,43 @@ import { useWallet } from '../wallet';
 import type { Side, Token } from '../wallet';
 
 /**
+ * A button that copies `text`. It says "Copied" for a short time. The browser can refuse the
+ * clipboard, for example to a page that does not have the focus: the button then says so.
+ */
+export const CopyButton = ({ text, children, ...button }: { text: string; children: string } & Pick<ComponentProps<typeof Button>, 'variant' | 'size' | 'block'>) => {
+  const [state, setState] = useState<'idle' | 'copied' | 'refused'>('idle');
+  useEffect(() => {
+    if (state !== 'copied') return;
+    const timer = setTimeout(() => setState('idle'), 1600);
+    return () => clearTimeout(timer);
+  }, [state]);
+  const copy = (): void =>
+    void navigator.clipboard.writeText(text).then(
+      () => setState('copied'),
+      () => setState('refused'),
+    );
+  return (
+    <>
+      {state === 'refused' && <Notice tone="negative">The browser did not allow the copy.</Notice>}
+      <Button {...button} icon={state === 'copied' ? 'check' : 'copy'} onClick={copy}>
+        {state === 'copied' ? 'Copied' : children}
+      </Button>
+    </>
+  );
+};
+
+/**
  * The way to copy the recovery phrase. It is closed until the user opens it, so the warning comes
  * before the button, and a user who writes the words on paper never sees either.
  */
-export const CopyPhrase = ({ phrase }: { phrase: string }) => {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <Disclosure title="Copy to the clipboard">
-      <Notice>Not recommended. Other programs on this computer can read the clipboard.</Notice>
-      <Button variant="secondary" block icon={copied ? 'check' : 'copy'} onClick={() => void navigator.clipboard.writeText(phrase).then(() => setCopied(true))}>
-        {copied ? 'Copied' : 'Copy the recovery phrase'}
-      </Button>
-    </Disclosure>
-  );
-};
+export const CopyPhrase = ({ phrase }: { phrase: string }) => (
+  <Disclosure title="Copy to the clipboard">
+    <Notice>Not recommended. Other programs on this computer can read the clipboard.</Notice>
+    <CopyButton text={phrase} variant="secondary" block>
+      Copy the recovery phrase
+    </CopyButton>
+  </Disclosure>
+);
 
 /** A screen above home: a bar with the way back and the title, the content, and the actions at the bottom. */
 export const Screen = ({ name, title, onBack, footer, children }: { name: string; title: string; onBack?: () => void; footer?: ReactNode; children: ReactNode }) => {

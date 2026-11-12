@@ -134,6 +134,11 @@ try {
   await click('Public', 'label');
   if (!/^0x[0-9a-f]{40}$/.test(await text('[data-address="public"]'))) errors.push('receive does not show the public address');
   if (!(await page.$('.qr path'))) errors.push('receive shows no code');
+  // The browser refuses the clipboard: the page says so, and has no error.
+  await page.evaluate(() => (navigator.clipboard.writeText = () => Promise.reject(new DOMException('refused', 'NotAllowedError'))));
+  await click('Copy the address');
+  await page.waitForSelector('.actions [role="alert"]', { timeout: 5_000 });
+  await page.evaluate(() => delete navigator.clipboard.writeText);
   await back();
 
   // A payment from the private balance to a public address: the form refuses too much, then the

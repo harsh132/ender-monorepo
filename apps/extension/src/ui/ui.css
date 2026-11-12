@@ -164,9 +164,9 @@ button { cursor: pointer; }
 .swatch i { display: block; height: 28px; border-radius: 8px; border: 1px solid var(--line); margin-bottom: 3px; }
 
 /* ---------- sheets and codes ---------- */
-/* On the bottom edge of the wallet's screen, not of a tall panel. The first `bottom` is for the
-   screen at its usual height; the second, where the browser has anchors, is the screen's real edge. */
-.sheet { position: fixed; inset: auto 0 0 0; bottom: calc((100vh - var(--screen)) / 2); position-anchor: --screen; bottom: anchor(bottom); width: 100%; max-width: 480px; max-height: calc(var(--screen) * 0.8); margin: 0 auto; padding: 0; border: 0; border-radius: 18px 18px 0 0; background: var(--bg); color: var(--fg); overflow: hidden; }
+/* On the bottom edge of the wallet's screen, not of a tall panel: an anchor, because long content
+   makes the screen taller than `--screen`. Chrome has anchors from version 125 (the manifest's minimum). */
+.sheet { position: fixed; inset: auto 0 0 0; position-anchor: --screen; bottom: anchor(bottom); width: 100%; max-width: 480px; max-height: calc(var(--screen) * 0.8); margin: 0 auto; padding: 0; border: 0; border-radius: 18px 18px 0 0; background: var(--bg); color: var(--fg); overflow: hidden; }
 .sheet[open] { display: flex; }
 .sheet::backdrop { background: rgba(0, 0, 0, 0.55); }
 .sheet-body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 10px; border: 1px solid var(--line); border-bottom: 0; border-radius: 18px 18px 0 0; }
