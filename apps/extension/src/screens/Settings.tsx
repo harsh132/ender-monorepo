@@ -62,12 +62,12 @@ export const Settings = () => {
 
       {wallet.mock && (
         <>
-          <SectionHeader title="For this sample build" />
+          <SectionHeader title="Developer" />
           <Row title="A site asks to connect" meta="In 5 seconds. Close the side panel to see its own window." onClick={() => ask('connect')} />
           <Row title="A site asks for a signature" meta="In 5 seconds" onClick={() => ask('sign')} />
           <Row
-            title="Put the sample data back"
-            meta="The balances, the activity and the sites"
+            title="Reset the balances and the activity"
+            meta="The connected sites too"
             onClick={() => {
               wallet.mock?.reset();
               setReset(true);
@@ -75,7 +75,7 @@ export const Settings = () => {
           />
           <div style={{ padding: '6px 14px 0' }} aria-live="polite">
             {asked && <Notice>The site's request comes in 5 seconds.</Notice>}
-            {reset && !asked && <Notice>The sample data is back.</Notice>}
+            {reset && !asked && <Notice>The balances and the activity are reset.</Notice>}
           </div>
         </>
       )}
@@ -153,9 +153,6 @@ export const Networks = () => {
   const { networks, active } = useStore(wallet.networks);
   return (
     <Screen name="networks" title="Networks">
-      <div style={{ padding: '12px 14px 4px' }}>
-        <Notice>This alpha is for the Sepolia test network. The sample data is the same on every network.</Notice>
-      </div>
       {networks.map((n) => (
         <Row
           key={n.key}

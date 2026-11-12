@@ -118,8 +118,6 @@ button { cursor: pointer; }
 .bar h1 { flex: 1; min-width: 0; font: 600 15px/20px var(--font-ui); }
 /* The content of a screen fills the height that the bar and the actions leave, and scrolls when it is longer. */
 .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.foot { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px; border-top: 1px solid var(--line); font: 400 11.5px/16px var(--font-ui); color: var(--fg-2); flex: none; }
-.foot .dot { color: var(--warning); }
 
 /* A page of a flow: its content from the top, and its actions at the bottom of the screen. When
    the content is longer than the screen, the actions stay in view. */

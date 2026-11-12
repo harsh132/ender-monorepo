@@ -115,7 +115,6 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
         <h1 className="center">A wallet with a private balance</h1>
         <p className="lead center">Hold, send and swap on Ethereum. You decide what the chain shows.</p>
         <div className="page-actions">
-          <Notice>This build uses sample data. It makes no wallet and sends nothing.</Notice>
           {error && <Notice tone="negative">{error}</Notice>}
           <Button size="lg" block onClick={startCreate}>
             Create a new wallet
@@ -123,7 +122,6 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
           <Button size="lg" variant="secondary" block onClick={startImport}>
             I have a recovery phrase
           </Button>
-          <p className="caption center">Alpha software, on the Sepolia test network.</p>
         </div>
       </main>
     );
@@ -159,7 +157,6 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
         <h1>Type your recovery phrase</h1>
         <p className="lead">The 12 or 24 words of your wallet, with a space between them.</p>
         <div className="stack" style={{ marginTop: 18 }}>
-          <Notice>Do not type a real recovery phrase here. This build keeps nothing and checks nothing.</Notice>
           <Field label="Recovery phrase" hideLabel rows={4} placeholder="word word word…" value={phrase} onText={setPhrase} hint={count ? `${count} ${count === 1 ? 'word' : 'words'}` : null} />
         </div>
         <div className="page-actions">
