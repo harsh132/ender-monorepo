@@ -251,7 +251,9 @@ export const createSpend = ({
     }
     let body: { hash?: unknown; error?: unknown } = {};
     try {
-      body = JSON.parse(await res.text()) as typeof body;
+      const parsed = JSON.parse(await res.text()) as unknown;
+      // Only an object is an answer: `null`, a number or a list is an unclear one.
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as typeof body;
     } catch {
       // An answer that cannot be read: below, an unclear one.
     }
@@ -597,6 +599,8 @@ export const createSpend = ({
           } finally {
             provider.destroy();
           }
+          // A lock during that read: nothing goes to the sponsor.
+          if (mine !== session) throw new SendError('The wallet was locked. Nothing was sent.', 'invalid');
         }
         const hash = await relay(n.chainId, proved, p.gasPrice!);
         // A lock now: the spend is on its way; the next unlock sees it in the balances, not in the history.

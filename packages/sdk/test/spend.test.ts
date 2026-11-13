@@ -523,6 +523,10 @@ it('spend: a sponsored draft is refused with no sponsor for the network, without
     expect(await refused(w.spend.send(all))).toBe(unclear);
     reply = new Response('<html>bad gateway</html>', { status: 502 });
     expect(await refused(w.spend.send(all))).toBe(unclear);
+    reply = Response.json(null);
+    expect(await refused(w.spend.send(all))).toBe(unclear);
+    reply = Response.json(null, { status: 400 });
+    expect(await refused(w.spend.send(all))).toBe(unclear);
     expect(w.send.getState().transactions).toEqual([]);
   } finally {
     sponsor.stop();
@@ -603,5 +607,40 @@ it('send: an unshield whose relay call failed is failed', async () => {
     await until(() => w.send.getState().transactions[0]?.status === 'failed');
   } finally {
     sponsor.stop();
+  }
+});
+
+it('spend: a lock during the receiver check at the send sends nothing to the sponsor', async () => {
+  // An RPC in front of anvil that holds eth_getCode while `held` waits.
+  let held: Promise<void> | null = null;
+  let codeAsked = 0;
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const text = await req.text();
+      const calls = [JSON.parse(text)].flat() as { method: string }[];
+      if (calls.some((c) => c.method === 'eth_getCode')) {
+        codeAsked += 1;
+        if (held) await held;
+      }
+      return new Response(await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text })).text(), { headers: { 'content-type': 'application/json' } });
+    },
+  });
+  const sponsor = sponsorServer();
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, networks: [{ ...SEPOLIA, rpcUrls: [`http://127.0.0.1:${proxy.port}`] }] });
+    const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: Wallet.createRandom().address });
+    let release = () => {};
+    held = new Promise<void>((r) => (release = r));
+    const asked = codeAsked;
+    const sending = refused(w.spend.send(p));
+    await until(() => codeAsked > asked);
+    w.spend.close();
+    release();
+    expect(await sending).toBe('The wallet was locked. Nothing was sent.');
+    expect(sponsor.bodies).toEqual([]);
+  } finally {
+    sponsor.stop();
+    proxy.stop(true);
   }
 });
