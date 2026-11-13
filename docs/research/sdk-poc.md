@@ -319,3 +319,17 @@ A swap on the real Sepolia, from the phone (release build, after the review's `S
 | The private balances | USDC grew by 28.095143, as `ShieldPending`; the 0.00299 WETH of change went to `MissingExternalPOI` |
 
 Not tested: a swap on a mainnet. A swap's output is a shield from RAILGUN's relay contract: the proof-of-innocence node holds such a shield until the swap's unshield has its proof. On Sepolia, that proof needs the TXID data from RAILGUN's Squid, which breaks at index 4188 (Canon's `docs/research/railgun-poi.md`). So the swap's USDC can stay `ShieldPending` there, as the change of the phone's spends stays `MissingExternalPOI`.
+
+## Gas from Ender's sponsor (2026-11-14)
+
+`bun test` in `packages/sdk` adds three tests with a stand-in sponsor that sends the call on `anvil`: a sponsored make public (broadcaster mode in the estimate and the proof, the relay request, the record with `source = 'sponsor'` and the 0zk address, the confirmation, and no transaction from the user's address); the refusals (no sponsor for the network, no wei for the fee note, the sponsor's "Would revert", 429 and a bad hash, with nothing recorded); a sponsored swap whose receipt has the relay contract's `CallError` is failed.
+
+On the real Sepolia, from the phone (release build), with Canon's hosted sponsor `0x254d…3141`; each transaction is from the sponsor, at 32 wei:
+
+| Spend | Transaction | Result | From the confirm to the confirmation |
+|---|---|---|---|
+| Make 0.001 WETH public as ETH, to a new address | Type 4 to RAILGUN's one-time 7702 address, 1 authorization; status 1, 1,665,759 gas | The address got 0.0009975 ETH | 19.9 s (proof and relay 11.7 s) |
+| Send 0.0005 WETH privately to another 0zk address | Type 0 to the RAILGUN proxy; status 1, 1,300,576 gas | Confirmed | 11.8 s (proof and relay 7.5 s) |
+| Swap 0.001 ETH for USDC | Type 0 to the relay contract; status 1, 2,414,697 gas, no `CallError` | The pool gave 28.161777 USDC, the exact quote; 28.091373 came back to the private balance | 16.0 s (proof and relay 7.5 s) |
+
+The review says "gas from Ender's sponsor: no address of yours sends it · fee at most 0.0".
