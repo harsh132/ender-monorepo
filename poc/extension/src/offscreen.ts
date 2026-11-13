@@ -29,6 +29,7 @@ import {
   type ShieldDraft,
   type SpendDraft,
   type SpendState,
+  type SwapDraft,
   type TokensState,
   type VaultState,
 } from '@ender/sdk';
@@ -321,6 +322,8 @@ export type Action =
   | { type: 'shield-preview'; draft: ShieldDraft }
   /** Make public or a private send. The confirm proves it first. */
   | { type: 'spend-preview'; draft: SpendDraft }
+  /** A private swap of the native currency and USDC. The confirm proves it first. */
+  | { type: 'swap-preview'; draft: SwapDraft }
   /** Sends the preview that the page shows: `id` is its number. */
   | { type: 'send-confirm'; id: number }
   /** Deletes the wallet from this device. */
@@ -400,12 +403,19 @@ chrome.runtime.onConnect.addListener((port) => {
         (e) => console.log('[poc]', `token remove failed: ${message(e)}`),
       );
     }
-    else if (msg?.type === 'send-preview' || msg?.type === 'shield-preview' || msg?.type === 'spend-preview') {
+    else if (msg?.type === 'send-preview' || msg?.type === 'shield-preview' || msg?.type === 'spend-preview' || msg?.type === 'swap-preview') {
       const mine = generation;
       const id = ++requested;
       setDraft(NO_DRAFT);
       const current = () => mine === generation && id === requested;
-      (msg.type === 'send-preview' ? send.preview(msg.draft) : msg.type === 'shield-preview' ? shield.preview(msg.draft) : spend.preview(msg.draft)).then(
+      (msg.type === 'send-preview'
+        ? send.preview(msg.draft)
+        : msg.type === 'shield-preview'
+          ? shield.preview(msg.draft)
+          : msg.type === 'swap-preview'
+            ? spend.previewSwap(msg.draft)
+            : spend.preview(msg.draft)
+      ).then(
         (preview) => {
           console.log('[poc]', `preview ${preview.kind} ${preview.amount} ${preview.symbol} fee<=${preview.maxFee}`);
           if (current()) setDraft({ ...NO_DRAFT, id, preview });
@@ -423,7 +433,7 @@ chrome.runtime.onConnect.addListener((port) => {
       setDraft(NO_DRAFT);
       const t = Date.now();
       // A private spend is proved first, then sent as a payment is.
-      (preview.kind === 'unshield' || preview.kind === 'transfer' ? spend.send(preview) : send.send(preview)).then(
+      (preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? spend.send(preview) : send.send(preview)).then(
         (hash) => {
           console.log('[poc]', `sent ${hash} after ${Date.now() - t}ms`);
           if (mine === generation) setDraft({ ...NO_DRAFT, hash });

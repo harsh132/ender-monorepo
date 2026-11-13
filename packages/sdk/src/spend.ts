@@ -1,14 +1,14 @@
-import { getAddress } from 'ethers';
+import { AbiCoder, Contract, Interface, getAddress, solidityPacked } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { BalancesService } from './balances';
 import type { SharedSql } from './db';
-import type { PrivateSpend, SpendCall, SpendEstimate, SpendFees } from './engine/protocol';
+import type { PrivateSpend, PrivateSwap, SpendCall, SpendEstimate, SpendFees } from './engine/protocol';
 import { engineKey, normaliseMnemonic } from './keys';
 import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, type NetworksState } from './networks';
 import type { Engine, Store } from './ports';
 import { providerFor } from './rpc';
-import { SendError, fees, mapError, parseAmount, type SendPreview, type SendService } from './send';
+import { SendError, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails } from './send';
 import type { WalletService } from './session';
 import type { TokensState } from './tokens';
 
@@ -30,6 +30,85 @@ export type SpendDraft = {
   to: string;
 };
 
+/** A private swap between the native currency and USDC of one network. */
+export type SwapDraft = {
+  network: string;
+  /** The HD index of the public address that pays the gas. */
+  from: number;
+  /** What leaves the private balance: null for the native currency (its wrapped token), or the network's USDC. The other one is bought. */
+  sell: string | null;
+  /** In whole tokens of what is sold. */
+  amount: string;
+};
+
+/**
+ * Uniswap v4 on each RAILGUN network, and RAILGUN's relay contract there. The pools trade the
+ * native currency and USDC; a quote asks each pool and takes the best. Each address was read on
+ * chain on 2026-11-14 (code, and a quote of 0.01 of the native currency); the relay contracts are
+ * RAILGUN's `relayAdaptContract`.
+ */
+export const SWAPS: Readonly<Record<string, { router: string; quoter: string; usdc: string; relayAdapt: string }>> = {
+  ethereum: {
+    router: '0x66a9893cc07d91d95644aedd05d03f95e1dba8af',
+    quoter: '0x52f0e24d1c21c8a0cb1e5a5dd6198556bd9e1203',
+    usdc: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+    relayAdapt: '0xac9f360ae85469b27aeddeafc579ef2d052ad405',
+  },
+  arbitrum: {
+    router: '0xa51afafe0263b40edaef0df8781ea9aa03e381a3',
+    quoter: '0x3972c00f7ed4885e145823eb7c655375d275a1c5',
+    usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+    relayAdapt: '0xb4f2d77bd12c6b548ae398244d7fad4abce4d89b',
+  },
+  polygon: {
+    router: '0x1095692a6237d83c6a72f3f5efedb9a670c49223',
+    quoter: '0xb3d5c3dfc3a7aebff71895a7191796bffc2c81b9',
+    usdc: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359',
+    relayAdapt: '0xf82d00fc51f730f42a00f85e74895a2849fff2dd',
+  },
+  sepolia: {
+    router: '0x3a9d48ab9751398bbfa63ad67599bb04e4bdf98b',
+    quoter: '0x61b3f2011a92d183c7dbadbda940a7555ccf9227',
+    usdc: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238',
+    relayAdapt: '0x7e3d929ebd5bdc84d02bd3205c777578f33a214d',
+  },
+};
+/** The fee tiers that a quote asks, with their tick spacing: 0.05% and 0.3%. */
+const POOLS = [
+  [500, 10],
+  [3000, 60],
+] as const;
+const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+const NATIVE = '0x0000000000000000000000000000000000000000';
+/** The least that a swap may give, below its quote. */
+const SLIPPAGE_BPS = 100n;
+/** The router refuses the swap after this: the proof commits to the calls, with this time in them. */
+const DEADLINE_S = 20 * 60;
+/** A preview older than this is not sent: its deadline is too near. */
+const FRESH_S = 15 * 60;
+
+const abi = AbiCoder.defaultAbiCoder();
+const QUOTER = ['function quoteExactInputSingle(((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) poolKey,bool zeroForOne,uint128 exactAmount,bytes hookData)) returns (uint256 amountOut, uint256 gasEstimate)'];
+const RELAY = new Interface(['function unwrapBase(uint256)', 'function wrapBase(uint256)']);
+const ROUTER = new Interface(['function execute(bytes commands, bytes[] inputs, uint256 deadline) payable']);
+const ERC20 = new Interface(['function approve(address spender, uint256 amount) returns (bool)']);
+const PERMIT = new Interface(['function approve(address token, address spender, uint160 amount, uint48 expiration)']);
+
+/**
+ * The router's input: V4_SWAP (0x10) with SWAP_EXACT_IN_SINGLE (0x06), SETTLE_ALL (0x0c) and
+ * TAKE_ALL (0x0f), on the pool of the native currency and USDC (Canon's `src/core/swap.ts`).
+ */
+const v4Swap = (usdc: string, pool: readonly [number, number], zeroForOne: boolean, amountIn: bigint, minOut: bigint): string => {
+  const actions = solidityPacked(['uint8', 'uint8', 'uint8'], [0x06, 0x0c, 0x0f]);
+  const swap = abi.encode(
+    ['tuple(tuple(address,address,uint24,int24,address),bool,uint128,uint128,bytes)'],
+    [[[NATIVE, usdc, pool[0], pool[1], NATIVE], zeroForOne, amountIn, minOut, '0x']],
+  );
+  const settle = abi.encode(['address', 'uint256'], [zeroForOne ? NATIVE : usdc, amountIn]);
+  const take = abi.encode(['address', 'uint256'], [zeroForOne ? usdc : NATIVE, minOut]);
+  return abi.encode(['bytes', 'bytes[]'], [actions, [swap, settle, take]]);
+};
+
 export type SpendState = {
   phase: 'locked' | 'ready';
   /** The proof that runs: its network, and its progress from 0 to 1. One at a time. */
@@ -40,7 +119,12 @@ export type SpendService = Store<SpendState> &
   WalletService & {
     /** Checks the draft and the spendable balance, and gets RAILGUN's gas estimate and the fees. Throws a `SendError`. */
     preview(draft: SpendDraft): Promise<SendPreview>;
-    /** Proves the preview's spend, then signs, records and broadcasts it through `send`. Gives the hash. */
+    /**
+     * A private swap of the native currency and USDC, quoted on Uniswap v4. The relay contract
+     * shields back the bought token and what is left of the sold one. Throws a `SendError`.
+     */
+    previewSwap(draft: SwapDraft): Promise<SendPreview>;
+    /** Proves the preview's spend or swap, then signs, records and broadcasts it through `send`. Gives the hash. */
     send(preview: SendPreview): Promise<string>;
   };
 
@@ -99,7 +183,7 @@ export const createSpend = ({
       .transactions.some(
         (t) =>
           t.chainId === chainId &&
-          (t.kind === 'unshield' || t.kind === 'transfer') &&
+          (t.kind === 'unshield' || t.kind === 'transfer' || t.kind === 'swap') &&
           (t.status === 'pending' || (t.confirmedAt != null && updatedAt <= t.confirmedAt && Date.now() < t.confirmedAt + SETTLE_MS)),
       );
   };
@@ -201,8 +285,130 @@ export const createSpend = ({
       }
     },
 
+    previewSwap: async (draft) => {
+      if (networks.getState().phase !== 'ready') throw new SendError('The network list is not open yet.', 'invalid');
+      if (tokens.getState().phase !== 'ready') throw new SendError('The token list is not open yet.', 'invalid');
+      const n = networks.getState().networks.find((m) => m.key === draft.network);
+      if (!n) throw new SendError('That network is not in the list.', 'invalid');
+      const networkName = n.builtIn ? RAILGUN_NETWORKS[n.key] : undefined;
+      const venue = n.builtIn ? SWAPS[n.key] : undefined;
+      if (!networkName || !venue) throw new SendError('A private swap does not run on that network.', 'invalid');
+      const walletId = balances.walletId();
+      const { phase, railgunAddress } = balances.getState();
+      if (!key || !walletId || !railgunAddress || (phase !== 'syncing' && phase !== 'ready')) throw new SendError('The private balance is not open yet.', 'invalid');
+      if (!settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
+      const sell = draft.sell?.toLowerCase() ?? null;
+      if (sell !== null && sell !== venue.usdc) throw new SendError(`Only ${n.nativeCurrency.symbol} and USDC can be swapped privately on ${n.shortName}.`, 'invalid');
+      const wrapped = RAILGUN_WRAPPED[n.key]!;
+      const usdc = tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === venue.usdc);
+      if (!usdc) throw new SendError('USDC is not in the list of this network.', 'invalid');
+      const native = { ...n.nativeCurrency, builtIn: true };
+      const sold = sell ? usdc : native;
+      const bought = sell ? native : usdc;
+      const amount = parseAmount(draft.amount, sold.decimals);
+      const spent = sell ?? wrapped;
+      const spendable = balances
+        .getState()
+        .balances.filter((b) => b.network === n.key && b.token === spent && b.bucket === 'Spendable')
+        .reduce((sum, b) => sum + BigInt(b.raw), 0n);
+      if (spendable < amount) throw new SendError(`There is not enough spendable ${sell ? usdc.symbol : `W${native.symbol}`} in the private balance.`, 'insufficient-funds');
+
+      const fromAddress = accounts.signer(draft.from).address;
+      const provider = providerFor(n);
+      try {
+        await balances.loadNetwork(n.key);
+        const f = await fees(provider);
+        const spendFees: SpendFees = f.maxFeePerGas != null ? { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas! } : { gasPrice: f.gasPrice! };
+        const quoter = new Contract(venue.quoter, QUOTER, provider);
+        const zeroForOne = sell === null;
+        // RAILGUN's fee comes off before the relay contract has the tokens: 0.25% on every network
+        // now. The engine gives the real one; a quote on another fee is made again once.
+        let feeBps = 25n;
+        for (let round = 0; ; round++) {
+          const swapped = amount - (amount * feeBps) / 10_000n;
+          const quotes = await Promise.all(
+            POOLS.map(async (pool) => {
+              const key = { currency0: NATIVE, currency1: venue.usdc, fee: pool[0], tickSpacing: pool[1], hooks: NATIVE };
+              const [out] = (await quoter.quoteExactInputSingle!.staticCall({ poolKey: key, zeroForOne, exactAmount: swapped, hookData: '0x' }).catch(() => [0n])) as [bigint];
+              return { pool, out };
+            }),
+          );
+          const best = quotes.reduce((a, b) => (b.out > a.out ? b : a));
+          if (best.out === 0n) throw new SendError('No Uniswap pool gave a quote for this swap.', 'invalid');
+          const minOut = (best.out * (10_000n - SLIPPAGE_BPS)) / 10_000n;
+          const deadline = Math.floor(Date.now() / 1000) + DEADLINE_S;
+          const execute = (value: bigint) => ({
+            to: venue.router,
+            data: ROUTER.encodeFunctionData('execute', ['0x10', [v4Swap(venue.usdc, best.pool, zeroForOne, swapped, minOut)], deadline]),
+            value,
+          });
+          // The native currency: unwrap all, swap, wrap what is left. USDC: Permit2 moves it for the
+          // router, for exactly this amount; the native currency that comes out is wrapped.
+          const calls: SpendCall[] = zeroForOne
+            ? [{ to: venue.relayAdapt, data: RELAY.encodeFunctionData('unwrapBase', [0n]), value: 0n }, execute(swapped), { to: venue.relayAdapt, data: RELAY.encodeFunctionData('wrapBase', [0n]), value: 0n }]
+            : [
+                { to: venue.usdc, data: ERC20.encodeFunctionData('approve', [PERMIT2, swapped]), value: 0n },
+                { to: PERMIT2, data: PERMIT.encodeFunctionData('approve', [venue.usdc, venue.router, swapped, deadline]), value: 0n },
+                execute(0n),
+                { to: venue.relayAdapt, data: RELAY.encodeFunctionData('wrapBase', [0n]), value: 0n },
+              ];
+          // Whole balances: the bought token, and the sold one when the swap left some.
+          const shield = zeroForOne ? [venue.usdc, wrapped] : [wrapped, venue.usdc];
+          const swap: PrivateSwap = { networkName, walletId, unshield: { token: spent, amount }, shield, calls, to: railgunAddress };
+          const estimate = await engine.send<SpendEstimate>({ type: 'estimateSwap', swap, encryptionKey: key, fees: spendFees });
+          if (BigInt(estimate.feeBasisPoints) !== feeBps && round === 0) {
+            feeBps = BigInt(estimate.feeBasisPoints);
+            continue;
+          }
+          const gasLimit = (estimate.gasEstimate * 120n) / 100n;
+          const maxFee = gasLimit * (f.maxFeePerGas ?? f.gasPrice!);
+          if ((await provider.getBalance(fromAddress)) < maxFee) {
+            throw new SendError(`There is not enough ${n.nativeCurrency.symbol} at the address that pays the network fee.`, 'insufficient-funds');
+          }
+          const details: SwapDetails = {
+            buy: sell ? null : venue.usdc,
+            buySymbol: bought.symbol,
+            buyDecimals: bought.decimals,
+            quote: best.out.toString(),
+            minOut: minOut.toString(),
+            deadline,
+            calls: calls.map((c) => ({ to: c.to, data: c.data, value: c.value.toString() })),
+            shield,
+          };
+          return {
+            kind: 'swap',
+            network: n.key,
+            chainId: n.chainId,
+            from: draft.from,
+            fromAddress: fromAddress.toLowerCase(),
+            to: getAddress(venue.relayAdapt),
+            token: sell,
+            symbol: sold.symbol,
+            builtIn: true,
+            decimals: sold.decimals,
+            amount: amount.toString(),
+            gasLimit: gasLimit.toString(),
+            maxFeePerGas: f.maxFeePerGas?.toString() ?? null,
+            maxPriorityFeePerGas: f.maxPriorityFeePerGas?.toString() ?? null,
+            gasPrice: f.gasPrice?.toString() ?? null,
+            maxFee: maxFee.toString(),
+            call: null,
+            railgunFee: ((amount * feeBps) / 10_000n).toString(),
+            spend: { token: spent, unwrap: false, gasEstimate: estimate.gasEstimate.toString(), swap: details },
+          };
+        }
+      } catch (e) {
+        throw mapError(e);
+      } finally {
+        provider.destroy();
+      }
+    },
+
     send: async (p) => {
-      if ((p.kind !== 'unshield' && p.kind !== 'transfer') || !p.spend) throw new SendError('That preview is no private spend.', 'invalid');
+      if ((p.kind !== 'unshield' && p.kind !== 'transfer' && p.kind !== 'swap') || !p.spend) throw new SendError('That preview is no private spend.', 'invalid');
+      if (p.kind === 'swap' && (!p.spend.swap || Date.now() / 1000 > p.spend.swap.deadline - (DEADLINE_S - FRESH_S))) {
+        throw new SendError("The swap's quote is too old. Preview it again.", 'invalid');
+      }
       const mine = session;
       const k = key;
       const walletId = balances.walletId();
@@ -212,11 +418,27 @@ export const createSpend = ({
       const networkName = n?.builtIn ? RAILGUN_NETWORKS[n.key] : undefined;
       if (!n || !networkName) throw new SendError('The network of this preview is not in the list any more.', 'invalid');
       if (!settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
+      const railgunAddress = balances.getState().railgunAddress;
+      if (p.kind === 'swap' && !railgunAddress) throw new SendError('Unlock the wallet first.', 'invalid');
       set({ proving: { network: n.key, progress: 0 } });
       let call: SpendCall;
       try {
-        const spend: PrivateSpend = { kind: p.kind, networkName, walletId, token: p.spend.token, amount: BigInt(p.amount), to: p.to, unwrap: p.spend.unwrap };
-        call = await engine.send<SpendCall>({ type: 'proveSpend', spend, encryptionKey: k, fees: feesOf(p), gasEstimate: BigInt(p.spend.gasEstimate) });
+        const gasEstimate = BigInt(p.spend.gasEstimate);
+        if (p.kind === 'swap') {
+          const w = p.spend.swap!;
+          const swap: PrivateSwap = {
+            networkName,
+            walletId,
+            unshield: { token: p.spend.token, amount: BigInt(p.amount) },
+            shield: w.shield,
+            calls: w.calls.map((c) => ({ to: c.to, data: c.data, value: BigInt(c.value) })),
+            to: railgunAddress!,
+          };
+          call = await engine.send<SpendCall>({ type: 'proveSwap', swap, encryptionKey: k, fees: feesOf(p), gasEstimate });
+        } else {
+          const spend: PrivateSpend = { kind: p.kind, networkName, walletId, token: p.spend.token, amount: BigInt(p.amount), to: p.to, unwrap: p.spend.unwrap };
+          call = await engine.send<SpendCall>({ type: 'proveSpend', spend, encryptionKey: k, fees: feesOf(p), gasEstimate });
+        }
       } catch (e) {
         throw mapError(e);
       } finally {

@@ -3,11 +3,12 @@
 // extension's e2e on a fork of Sepolia. Without anvil (Foundry) on the PATH, these tests are skipped.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { JsonRpcProvider, Wallet, getAddress, parseEther } from 'ethers';
+import { AbiCoder, Interface, JsonRpcProvider, Wallet, getAddress, parseEther } from 'ethers';
 
 import {
   BUILT_IN_NETWORKS,
   BUILT_IN_TOKENS,
+  SWAPS,
   createAccounts,
   createSend,
   createSpend,
@@ -86,14 +87,18 @@ const until = async (check: () => boolean, ms = 10_000) => {
   }
 };
 
-const row = (raw: string, bucket = 'Spendable'): Balance => ({ network: 'sepolia', chainId: 11155111, token: WETH, symbol: 'WETH', builtIn: true, bucket, raw, amount: raw });
+const USDC = SWAPS.sepolia!.usdc;
+/** Answers every call with (19 USDC, 100000 gas): a stand-in for Uniswap's V4Quoter, at its address. */
+const QUOTE_CODE = '0x6080604052348015600e575f80fd5b505f366060630121eac0620186a06040516020016035929190918252602082015260400190565b6040516020818303038152906040529050915050805190602001f3';
+
+const row = (raw: string, bucket = 'Spendable', token = WETH): Balance => ({ network: 'sepolia', chainId: 11155111, token, symbol: token === WETH ? 'WETH' : 'USDC', builtIn: true, bucket, raw, amount: raw });
 
 /**
  * A wallet with the services that a spend needs: the address book, the send, and fakes of the
  * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
  * cannot use). `hold`: the proof waits for `release`.
  */
-const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean } = {}) => {
+const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; swapFee?: number } = {}) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   const accounts = createAccounts();
@@ -112,7 +117,8 @@ const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean } = {}) =>
     send: async <T>(c: EngineCommand): Promise<T> => {
       commands.push(c);
       if (c.type === 'estimateSpend') return { gasEstimate: 100_000n, feeBasisPoints: c.spend.kind === 'unshield' ? 25 : 0 } as T;
-      if (c.type === 'proveSpend') {
+      if (c.type === 'estimateSwap') return { gasEstimate: 200_000n, feeBasisPoints: opts.swapFee ?? 25 } as T;
+      if (c.type === 'proveSpend' || c.type === 'proveSwap') {
         for (const progress of [0.5, 1]) listeners.forEach((l) => l({ event: 'proof', progress }));
         if (opts.hold) await held;
         return { to: PROXY, data: '0x7a11', value: 0n } as T;
@@ -128,7 +134,7 @@ const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean } = {}) =>
     getState: (): BalancesState => ({
       phase: 'ready',
       railgunAddress: '0zk-own',
-      balances: [row('2000000000000000000'), row('7000000000000000000', 'ShieldPending')],
+      balances: [row('2000000000000000000'), row('7000000000000000000', 'ShieldPending'), row('50000000', 'Spendable', USDC)],
       scans: [{ network: 'sepolia', status: 'done', progress: 1, checkedAt: 1, updatedAt, error: null }],
       error: null,
       msPerHash: null,
@@ -224,4 +230,87 @@ it('spend: a lock during the proof signs nothing, and one proof runs at a time',
   expect(await first).toBe('The wallet was locked. Nothing was sent.');
   expect(w.send.getState().transactions).toEqual([]);
   expect(w.spend.getState()).toEqual({ phase: 'locked', proving: null });
+});
+
+const ROUTER = new Interface(['function execute(bytes commands, bytes[] inputs, uint256 deadline) payable']);
+const RELAY = new Interface(['function unwrapBase(uint256)', 'function wrapBase(uint256)']);
+const PERMIT = new Interface(['function approve(address token, address spender, uint160 amount, uint48 expiration)']);
+const ERC20_APPROVE = new Interface(['function approve(address spender, uint256 amount) returns (bool)']);
+/** The router call's swap: the pool key, the direction, the amount in and the least out. */
+const decodeSwap = (data: string) => {
+  const [commands, inputs] = ROUTER.decodeFunctionData('execute', data) as unknown as [string, string[]];
+  const [, params] = AbiCoder.defaultAbiCoder().decode(['bytes', 'bytes[]'], inputs[0]!) as unknown as [string, string[]];
+  const [[key, zeroForOne, amountIn, minOut]] = AbiCoder.defaultAbiCoder().decode(['tuple(tuple(address,address,uint24,int24,address),bool,uint128,uint128,bytes)'], params[0]!) as unknown as [
+    [[string, string, bigint, bigint, string], boolean, bigint, bigint],
+  ];
+  return { commands, currencies: [key[0], key[1].toLowerCase()], zeroForOne, amountIn, minOut };
+};
+
+it('swap: the native currency for USDC: the best quote, unwrap, swap, wrap, and the shield back; the send proves the swap', async () => {
+  const w = await setup();
+  await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
+  const p = await w.spend.previewSwap({ network: 'sepolia', from: 0, sell: null, amount: '1' });
+  const venue = SWAPS.sepolia!;
+  // RAILGUN keeps 0.25% before the relay contract has the WETH.
+  const swapped = 1_000_000_000_000_000_000n - 2_500_000_000_000_000n;
+  expect(p).toMatchObject({
+    kind: 'swap',
+    to: getAddress(venue.relayAdapt),
+    token: null,
+    symbol: 'ETH',
+    amount: '1000000000000000000',
+    railgunFee: '2500000000000000',
+    gasLimit: '240000',
+    spend: { token: WETH, unwrap: false, swap: { buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '19000000', minOut: '18810000', shield: [USDC, WETH] } },
+  });
+  const calls = p.spend!.swap!.calls;
+  expect(calls.map((c) => [c.to, c.data.slice(0, 10), c.value])).toEqual([
+    [venue.relayAdapt, RELAY.getFunction('unwrapBase')!.selector, '0'],
+    [venue.router, ROUTER.getFunction('execute')!.selector, swapped.toString()],
+    [venue.relayAdapt, RELAY.getFunction('wrapBase')!.selector, '0'],
+  ]);
+  expect(decodeSwap(calls[1]!.data)).toEqual({ commands: '0x10', currencies: ['0x0000000000000000000000000000000000000000', USDC], zeroForOne: true, amountIn: swapped, minOut: 18_810_000n });
+  expect(w.commands[0]).toMatchObject({
+    type: 'estimateSwap',
+    swap: { networkName: 'Ethereum_Sepolia', walletId: 'w1', unshield: { token: WETH, amount: 1_000_000_000_000_000_000n }, shield: [USDC, WETH], to: '0zk-own' },
+  });
+
+  const hash = await w.spend.send(p);
+  expect(w.commands[1]).toMatchObject({ type: 'proveSwap', gasEstimate: 200_000n, swap: { unshield: { token: WETH }, to: '0zk-own' } });
+  expect((w.commands[1] as { swap: { calls: { value: bigint }[] } }).swap.calls.map((c) => c.value)).toEqual([0n, swapped, 0n]);
+  expect((await chain.getTransaction(hash))!.to).toBe(PROXY);
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+  expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'swap', symbol: 'ETH', amount: '1000000000000000000' });
+});
+
+it('swap: USDC for the native currency goes through Permit2 for exactly the amount; the refusals; an old quote is not sent', async () => {
+  const w = await setup({ networks: [SEPOLIA, ADDED] });
+  await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
+  const venue = SWAPS.sepolia!;
+  const p = await w.spend.previewSwap({ network: 'sepolia', from: 0, sell: USDC.toUpperCase().replace('0X', '0x'), amount: '10' });
+  const swapped = 10_000_000n - 25_000n;
+  expect(p).toMatchObject({ kind: 'swap', token: USDC, symbol: 'USDC', spend: { token: USDC, swap: { buy: null, buySymbol: 'ETH', shield: [WETH, USDC] } } });
+  const calls = p.spend!.swap!.calls;
+  expect(calls.map((c) => c.to)).toEqual([USDC, '0x000000000022d473030f116ddee9f6b43ac78ba3', venue.router, venue.relayAdapt]);
+  expect(ERC20_APPROVE.decodeFunctionData('approve', calls[0]!.data).map(String)).toEqual([getAddress('0x000000000022d473030f116ddee9f6b43ac78ba3'), swapped.toString()]);
+  const permit = PERMIT.decodeFunctionData('approve', calls[1]!.data);
+  expect([permit[0].toLowerCase(), permit[1].toLowerCase(), permit[2], Number(permit[3])]).toEqual([USDC, venue.router, swapped, p.spend!.swap!.deadline]);
+  expect(decodeSwap(calls[2]!.data)).toMatchObject({ zeroForOne: false, amountIn: swapped });
+  expect(calls[2]!.value).toBe('0');
+
+  expect(await refused(w.spend.previewSwap({ network: 'sepolia', from: 0, sell: WETH, amount: '1' }))).toBe('Only ETH and USDC can be swapped privately on Sepolia.');
+  expect(await refused(w.spend.previewSwap({ network: 'sepolia', from: 0, sell: USDC, amount: '51' }))).toBe('There is not enough spendable USDC in the private balance.');
+  expect(await refused(w.spend.previewSwap({ network: 'custom-31337', from: 0, sell: null, amount: '1' }))).toBe('A private swap does not run on that network.');
+  const old = { ...p, spend: { ...p.spend!, swap: { ...p.spend!.swap!, deadline: Math.floor(Date.now() / 1000) + 60 } } };
+  expect(await refused(w.spend.send(old))).toBe("The swap's quote is too old. Preview it again.");
+  expect(w.commands.filter((c) => c.type === 'proveSwap')).toEqual([]);
+});
+
+it('swap: a RAILGUN fee other than 0.25% gives a new quote on that fee, once', async () => {
+  const w = await setup({ swapFee: 30 });
+  await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
+  const p = await w.spend.previewSwap({ network: 'sepolia', from: 0, sell: null, amount: '1' });
+  expect(w.commands.filter((c) => c.type === 'estimateSwap')).toHaveLength(2);
+  expect(p.railgunFee).toBe('3000000000000000');
+  expect(p.spend!.swap!.calls[1]!.value).toBe((1_000_000_000_000_000_000n - 3_000_000_000_000_000n).toString());
 });

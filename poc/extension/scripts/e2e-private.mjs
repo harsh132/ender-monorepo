@@ -8,7 +8,8 @@
 // engine scans the fork's new blocks over its RPC. Then, in the side panel: make 0.01 ETH private
 // (one transaction, wrapped to WETH), and 0.02 WETH (an approve, then the shield); make 0.005 WETH
 // public as ETH, send 0.003 WETH privately to another 0zk address, and make 0.002 WETH public as
-// WETH, each proved in the engine. Each must show in the private balance and on the fork.
+// WETH, each proved in the engine; then swap 0.002 WETH for USDC privately, and 10 USDC back, on
+// Uniswap v4 through RAILGUN's relay contract. Each must show in the private balance and on the fork.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -105,17 +106,22 @@ const fill = async (sel, value) => {
   await page.keyboard.press('Backspace');
   await page.type(sel, value);
 };
-/** The private WETH of Sepolia, in base units, in every bucket. */
-const privateWeth = () =>
-  page.$$eval('.balance', (els) =>
-    els
-      .map((e) => /^sepolia WETH ([\d.]+) · /.exec(e.textContent ?? '')?.[1])
-      .filter(Boolean)
-      .reduce((sum, a) => {
-        const [whole, frac = ''] = a.split('.');
-        return (BigInt(sum) + BigInt(whole) * 10n ** 18n + BigInt(frac.padEnd(18, '0'))).toString();
-      }, '0'),
+/** A private token of Sepolia, in base units, in every bucket. */
+const privateSum = (symbol, decimals) =>
+  page.$$eval(
+    '.balance',
+    (els, symbol, decimals) =>
+      els
+        .map((e) => new RegExp(`^sepolia ${symbol} ([\\d.]+) · `).exec(e.textContent ?? '')?.[1])
+        .filter(Boolean)
+        .reduce((sum, a) => {
+          const [whole, frac = ''] = a.split('.');
+          return (BigInt(sum) + BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0'))).toString();
+        }, '0'),
+    symbol,
+    decimals,
   );
+const privateWeth = () => privateSum('WETH', 18);
 /** Waits until `f` is true, for `ms`. */
 const until = async (f, ms) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 500))) if (await f()) return true;
@@ -232,6 +238,50 @@ result.unshieldWeth.received = formatUnits(await wethOf(r2), 18);
 check(result.unshieldWeth.received === '0.001995', `the receiver did not get 0.001995 WETH: ${result.unshieldWeth.received}`);
 Object.assign(result.unshieldWeth, await grows(-parseUnits('0.002', 18)));
 check(result.unshieldWeth.ok, `the WETH make public did not leave the private balance: ${result.unshieldWeth.now}`);
+
+// Private swaps on Uniswap v4: WETH for USDC, then USDC for WETH. RAILGUN keeps 0.25% going out
+// and 0.25% coming back.
+const USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
+const minOf = (review, symbol) => parseUnits(new RegExp(`at least ([\\d.]+)`).exec(review ?? '')?.[1] ?? '0', symbol === 'USDC' ? 6 : 18);
+const swapStep = async (asset, amount, kind) => {
+  await page.select('#send-asset', asset);
+  await fill('#send-amount', amount);
+  let review = null;
+  for (const end = Date.now() + 3 * 60_000; !review && Date.now() < end; ) {
+    await page.click('#swap-preview');
+    await until(async () => (await text('#send-review')) != null || (await text('#send-error')) != null, 120_000);
+    review = await text('#send-review');
+    const error = await text('#send-error');
+    if (!review && !/not settled/.test(error ?? '')) throw new Error(`the ${kind} preview failed: ${error}`);
+    if (!review) await sleep(10_000);
+  }
+  console.log(at(), 'review:', review);
+  const t = Date.now();
+  await page.click('#send-confirm');
+  const confirmed = await until(async () => /^swap confirmed /.test((await text('.tx')) ?? ''), 15 * 60_000);
+  check(confirmed, `the ${kind} was not confirmed: ${await text('.tx')} ${await text('#send-error')}`);
+  return { review, seconds: (Date.now() - t) / 1000 };
+};
+/** Waits until a private token grows by at least `least`. */
+const growsAtLeast = async (symbol, decimals, start, least) => {
+  const ok = await until(async () => BigInt(await privateSum(symbol, decimals)) >= start + least, 3 * 60_000);
+  return { ok, now: formatUnits(BigInt(await privateSum(symbol, decimals)), decimals) };
+};
+
+let usdcStart = BigInt(await privateSum('USDC', 6));
+result.swapToUsdc = await swapStep('sepolia|', '0.002', 'swap to USDC');
+check(/^Swap 0\.002 ETH privately for USDC: quote [\d.]+, at least [\d.]+ · RAILGUN fee 0\.000005 ETH, and 0\.25% of what comes back · gas from /.test(result.swapToUsdc.review ?? ''), `the swap review is not right: ${result.swapToUsdc.review}`);
+const usdcLeast = minOf(result.swapToUsdc.review, 'USDC');
+Object.assign(result.swapToUsdc, await growsAtLeast('USDC', 6, usdcStart, usdcLeast - (usdcLeast * 25n) / 10_000n));
+check(result.swapToUsdc.ok && usdcLeast > 0n, `the swap's USDC did not come into the private balance: ${result.swapToUsdc.now}`);
+result.swapToUsdc.weth = await grows(-parseUnits('0.002', 18));
+check(result.swapToUsdc.weth.ok, `the swap did not take exactly 0.002 WETH: ${result.swapToUsdc.weth.now}`);
+
+const wethStart = BigInt(await privateWeth());
+result.swapToEth = await swapStep(`sepolia|${USDC}`, '10', 'swap to ETH');
+const wethLeast = minOf(result.swapToEth.review, 'ETH');
+Object.assign(result.swapToEth, await growsAtLeast('WETH', 18, wethStart, wethLeast - (wethLeast * 25n) / 10_000n));
+check(result.swapToEth.ok && wethLeast > 0n, `the swap's WETH did not come into the private balance: ${result.swapToEth.now}`);
 
 result.transactions = await page.$$eval('.tx', (els) => els.map((e) => e.textContent));
 
