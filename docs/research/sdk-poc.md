@@ -279,3 +279,25 @@ On the real Sepolia, from the phone (release build, the user's approval for Sepo
 | Send 0.0003 WETH privately to another 0zk address | Proof 3.5 s, sent after 4.1 s, confirmed 8 s later |
 
 A shield on Sepolia became `Spendable` some time after it was made: the proof-of-innocence service accepts Sepolia shields. A new extension profile showed the same note as `ShieldPending` right after its first scan, because RAILGUN asks the service for the notes' status after the scan; so its preview refused it ("There is not enough spendable WETH").
+
+## Private swap on a fork of Sepolia (2026-11-14)
+
+`bun test` in `packages/sdk` adds these on `anvil` with a stand-in quoter and a fake engine: the native currency for USDC (RAILGUN's 0.25% off before the swap, the best quote, then `unwrapBase`, the router's V4 swap with the exact amount and the minimum, `wrapBase`, and a shield of USDC and WETH back); USDC for the native currency through Permit2, each approval for exactly the amount and the deadline; a quote again when RAILGUN's fee is not 0.25%; the refusals (another token, too little that is spendable, a network with no swap); a quote older than 15 minutes is not sent; a lock during the estimate fails the preview.
+
+Uniswap v4 on each RAILGUN network, read on 2026-11-14 (code at the router, the quoter and Permit2, and a quote of 0.01 of the native currency for USDC):
+
+| Network | 0.05% pool | 0.3% pool |
+|---|---|---|
+| Ethereum | 19.369 USDC | 19.309 USDC |
+| Arbitrum | 19.368 USDC | 19.314 USDC |
+| Polygon (POL) | 0.000864 USDC | 0.000857 USDC |
+| Sepolia | 282.19 USDC | 281.20 USDC |
+
+`bun scripts/e2e-private.mjs`, after the spends:
+
+| Swap | Review | Result | From the confirm to the confirmation |
+|---|---|---|---|
+| 0.002 WETH for USDC | "quote 56.327333, at least 55.764059 · RAILGUN fee 0.000005 ETH, and 0.25% of what comes back" | The private USDC grows by more than the least less 0.25%; the private WETH goes down by exactly 0.002 | 5.0 s (proof 0.7 s) |
+| 10 USDC for ETH | "quote 0.00035298, at least 0.00034945 · RAILGUN fee 0.025 USDC" | The private WETH grows by more than the least less 0.25% | 6.5 s |
+
+Not tested: a swap on a mainnet, and on the real Sepolia. A swap's output is a shield from RAILGUN's relay contract: on Sepolia, the proof-of-innocence node holds such a shield until the swap's unshield has its proof, and Sepolia's TXID data from RAILGUN's Squid breaks at index 4188 (Canon's `docs/research/railgun-poi.md`), so the output would stay pending there. On the real Sepolia, the change of the phone's spends also stayed `MissingExternalPOI` for the same reason.
