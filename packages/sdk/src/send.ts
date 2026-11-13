@@ -29,8 +29,9 @@ export type SendPreview = {
   /**
    * `send`: a payment. `approve`: lets RAILGUN move the token, before a shield. `shield`: make
    * private. `unshield`: make public, to `to`. `transfer`: a private send, to the 0zk address `to`.
+   * `swap`: a private swap through RAILGUN's relay contract `to`.
    */
-  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer';
+  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap';
   network: string;
   chainId: number;
   from: number;
@@ -68,7 +69,23 @@ export type SendPreview = {
    * the unlock that made the preview: a preview from an earlier unlock is not sent. The call comes
    * from the proof, at the send.
    */
-  spend: { token: string; unwrap: boolean; gasEstimate: string; session: string } | null;
+  spend: { token: string; unwrap: boolean; gasEstimate: string; session: string; swap?: SwapDetails } | null;
+};
+
+/** A private swap's quote and calls. Amounts are base units; a call's `value` is in wei. */
+export type SwapDetails = {
+  /** Lower case; null for the native currency, which arrives as its wrapped token. */
+  buy: string | null;
+  buySymbol: string;
+  buyDecimals: number;
+  /** The quote, after RAILGUN's fee on the way out; the least that the swap may give (slippage). Before RAILGUN's fee on the way back in. */
+  quote: string;
+  minOut: string;
+  /** Unix seconds: the router refuses the swap after this. */
+  deadline: number;
+  calls: { to: string; data: string; value: string }[];
+  /** The tokens that the relay contract shields back, whole balances. */
+  shield: string[];
 };
 
 /** A transaction that this wallet sent. The wallet database keeps it: no indexer knows of it. */

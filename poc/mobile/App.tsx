@@ -505,6 +505,30 @@ export default function App() {
                 <Text style={styles.buttonText}>{kind === 'unshield' ? 'Preview make public to the address' : 'Preview private send to the 0zk address'}</Text>
               </Pressable>
             ))}
+            <Pressable
+              testID="swap-preview"
+              style={styles.button}
+              onPress={() => {
+                setPreview(null);
+                setSendError(null);
+                const mine = generation.current;
+                const id = ++requested.current;
+                const current = () => mine === generation.current && id === requested.current;
+                const [network = '', token = ''] = chosen.split('|');
+                spend.previewSwap({ network, from: 0, sell: token || null, amount }).then(
+                  (p) => {
+                    console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
+                    if (current()) setPreview(p);
+                  },
+                  (e) => {
+                    console.log('[poc]', `preview failed: ${message(e)}`);
+                    if (current()) setSendError(message(e));
+                  },
+                );
+              }}
+            >
+              <Text style={styles.buttonText}>Preview private swap of the asset (ETH and USDC)</Text>
+            </Pressable>
           </>
         )}
         {sendError && <Text style={styles.error}>{sendError}</Text>}
@@ -523,7 +547,9 @@ export default function App() {
               {preview.kind === 'unshield' &&
                 `Make ${formatUnits(preview.amount, preview.decimals)} ${preview.token ? preview.symbol : `W${preview.symbol}`} public to ${preview.to}${preview.spend?.unwrap ? ` as ${preview.symbol}` : ''} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)}`}
               {preview.kind === 'transfer' && `Send ${formatUnits(preview.amount, preview.decimals)} ${preview.token ? preview.symbol : `W${preview.symbol}`} privately to ${preview.to}`}
-              {preview.kind === 'unshield' || preview.kind === 'transfer' ? ` · gas from ${preview.fromAddress}, which the chain links to this spend` : ''}
+              {preview.kind === 'swap' && preview.spend?.swap &&
+                `Swap ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} privately for ${preview.spend.swap.buySymbol}: quote ${formatUnits(preview.spend.swap.quote, preview.spend.swap.buyDecimals)}, at least ${formatUnits(preview.spend.swap.minOut, preview.spend.swap.buyDecimals)} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)} ${preview.symbol}, and 0.25% of what comes back`}
+              {preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? ` · gas from ${preview.fromAddress}, which the chain links to this spend` : ''}
               {` · fee at most ${formatEther(preview.maxFee)} · on ${preview.network}`}
               {preview.builtIn ? '' : ` · added token ${preview.token}`}
             </Text>
@@ -535,7 +561,7 @@ export default function App() {
                 const mine = generation.current;
                 const t = Date.now();
                 // A private spend is proved first, then sent as a payment is.
-                (preview.kind === 'unshield' || preview.kind === 'transfer' ? spend.send(preview) : send.send(preview)).then(
+                (preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? spend.send(preview) : send.send(preview)).then(
                   (hash) => console.log('[poc]', `sent ${hash} after ${Date.now() - t}ms`),
                   (e) => {
                     console.log('[poc]', `send failed: ${message(e)}`);

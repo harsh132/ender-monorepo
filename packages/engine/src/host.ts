@@ -9,15 +9,18 @@
  */
 import {
   createRailgunWallet,
+  gasEstimateForUnprovenCrossContractCalls,
   gasEstimateForUnprovenTransfer,
   gasEstimateForUnprovenUnshield,
   gasEstimateForUnprovenUnshieldBaseToken,
+  generateCrossContractCallsProof,
   generateTransferProof,
   generateUnshieldBaseTokenProof,
   generateUnshieldProof,
   getProver,
   loadProvider,
   loadWalletByID,
+  populateProvedCrossContractCalls,
   populateProvedTransfer,
   populateProvedUnshield,
   populateProvedUnshieldBaseToken,
@@ -39,7 +42,7 @@ import { EVMGasType, NETWORK_CONFIG, TXIDVersion, getEVMGasTypeForTransaction, t
 import localforage from 'localforage';
 import { groth16 } from 'snarkjs';
 import type { DeleteSql, OpenSql, Sql } from '@ender/sdk';
-import type { BalancesEvent, EngineCommand, EngineEvent, PrivateSpend, ShieldCall, SpendCall, SpendEstimate, SpendFees } from '@ender/sdk/protocol';
+import type { BalancesEvent, EngineCommand, EngineEvent, PrivateSpend, PrivateSwap, ShieldCall, SpendCall, SpendEstimate, SpendFees } from '@ender/sdk/protocol';
 
 import { Database, POI, RailgunVersionedSmartContracts, WalletBalanceBucket, type SnarkJSGroth16 } from '@railgun-community/engine';
 
@@ -323,6 +326,33 @@ export const createEngineHost = (
             ? { authorizationList: auth.map((a) => ({ address: a.address, nonce: BigInt(a.nonce), chainId: BigInt(a.chainId), r: a.signature.r, s: a.signature.s, yParity: a.signature.yParity })) }
             : {}),
         } satisfies SpendCall;
+      }
+      case 'railgunFees': {
+        const fees = await RailgunVersionedSmartContracts.fees(V2, NETWORK_CONFIG[command.networkName as NetworkName].chain);
+        return { shield: Number(fees.shield), unshield: Number(fees.unshield) };
+      }
+      case 'estimateSwap': {
+        const w: PrivateSwap = command.swap;
+        const network = w.networkName as NetworkName;
+        const shields = w.shield.map((tokenAddress) => ({ tokenAddress, recipientAddress: w.to }));
+        const { gasEstimate } = await gasEstimateForUnprovenCrossContractCalls(
+          V2, network, w.walletId, command.encryptionKey, [{ tokenAddress: w.unshield.token, amount: w.unshield.amount }], [], shields, [], w.calls,
+          gasDetailsFor(network, command.fees, 0n), undefined, true, undefined,
+        );
+        const feeBasisPoints = Number((await RailgunVersionedSmartContracts.fees(V2, NETWORK_CONFIG[network].chain)).unshield);
+        return { gasEstimate, feeBasisPoints } satisfies SpendEstimate;
+      }
+      case 'proveSwap': {
+        const w: PrivateSwap = command.swap;
+        const network = w.networkName as NetworkName;
+        const unshields = [{ tokenAddress: w.unshield.token, amount: w.unshield.amount }];
+        const shields = w.shield.map((tokenAddress) => ({ tokenAddress, recipientAddress: w.to }));
+        const progress = (p: number) => emit({ event: 'proof', progress: Math.min(1, Math.max(0, p / 100)) });
+        await generateCrossContractCallsProof(V2, network, w.walletId, command.encryptionKey, unshields, [], shields, [], w.calls, undefined, true, undefined, undefined, progress);
+        const { transaction } = await populateProvedCrossContractCalls(
+          V2, network, w.walletId, unshields, [], shields, [], w.calls, undefined, true, undefined, gasDetailsFor(network, command.fees, command.gasEstimate),
+        );
+        return { to: String(transaction.to), data: transaction.data, value: BigInt(transaction.value ?? 0) } satisfies SpendCall;
       }
       default: {
         const unreachable: never = command;

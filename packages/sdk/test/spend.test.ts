@@ -3,11 +3,12 @@
 // extension's e2e on a fork of Sepolia. Without anvil (Foundry) on the PATH, these tests are skipped.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { JsonRpcProvider, Wallet, getAddress, parseEther } from 'ethers';
+import { AbiCoder, Interface, JsonRpcProvider, Wallet, getAddress, parseEther } from 'ethers';
 
 import {
   BUILT_IN_NETWORKS,
   BUILT_IN_TOKENS,
+  SWAPS,
   createAccounts,
   createSend,
   createSpend,
@@ -88,14 +89,18 @@ const until = async (check: () => boolean, ms = 10_000) => {
   }
 };
 
-const row = (raw: string, bucket = 'Spendable'): Balance => ({ network: 'sepolia', chainId: 11155111, token: WETH, symbol: 'WETH', builtIn: true, bucket, raw, amount: raw });
+const USDC = SWAPS.sepolia!.usdc;
+/** Answers every call with (19 USDC, 100000 gas): a stand-in for Uniswap's V4Quoter, at its address. */
+const QUOTE_CODE = '0x6080604052348015600e575f80fd5b505f366060630121eac0620186a06040516020016035929190918252602082015260400190565b6040516020818303038152906040529050915050805190602001f3';
+
+const row = (raw: string, bucket = 'Spendable', token = WETH): Balance => ({ network: 'sepolia', chainId: 11155111, token, symbol: token === WETH ? 'WETH' : 'USDC', builtIn: true, bucket, raw, amount: raw });
 
 /**
  * A wallet with the services that a spend needs: the address book, the send, and fakes of the
  * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
  * cannot use). `hold`: the proof waits for `release`.
  */
-const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Pick<ReturnType<typeof createSend>, 'getState' | 'send'> } = {}) => {
+const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Pick<ReturnType<typeof createSend>, 'getState' | 'send'> } = {}) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   const accounts = createAccounts();
@@ -117,7 +122,17 @@ const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; estimate?
         await opts.estimate?.();
         return { gasEstimate: 100_000n, feeBasisPoints: c.spend.kind === 'unshield' ? 25 : 0 } as T;
       }
-      if (c.type === 'proveSpend') {
+      if (c.type === 'railgunFees') return { shield: 25, unshield: opts.swapFee ?? 25 } as T;
+      if (c.type === 'estimateSwap') {
+        await opts.estimate?.();
+        // As RAILGUN's estimate: calls that spend more than the relay contract gets after the fee fail.
+        const fee = BigInt(opts.swapFee ?? 25);
+        const gets = c.swap.unshield.amount - (c.swap.unshield.amount * fee) / 10_000n;
+        const router = c.swap.calls.find((x) => x.to === SWAPS.sepolia!.router)!;
+        if (decodeSwap(router.data).amountIn > gets) throw new Error('RelayAdapt: insufficient balance');
+        return { gasEstimate: 200_000n, feeBasisPoints: Number(fee) } as T;
+      }
+      if (c.type === 'proveSpend' || c.type === 'proveSwap') {
         for (const progress of [0.5, 1]) listeners.forEach((l) => l({ event: 'proof', progress }));
         if (opts.hold) await held;
         return (opts.proved ? await opts.proved() : { to: PROXY, data: '0x7a11', value: 0n }) as T;
@@ -133,7 +148,7 @@ const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; estimate?
     getState: (): BalancesState => ({
       phase: 'ready',
       railgunAddress: '0zk-own',
-      balances: [row('2000000000000000000'), row('7000000000000000000', 'ShieldPending')],
+      balances: [row('2000000000000000000'), row('7000000000000000000', 'ShieldPending'), row('50000000', 'Spendable', USDC)],
       scans: [{ network: 'sepolia', status: 'done', progress: 1, checkedAt: 1, updatedAt, error: null }],
       error: null,
       msPerHash: null,
@@ -308,6 +323,114 @@ it('spend: a lock and an unlock during the estimate fail the preview: it never g
   const draft = { kind: 'transfer' as const, network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK };
   const previewing = refused(w.spend.preview(draft));
   await until(() => w.commands.some((c) => c.type === 'estimateSpend'));
+  w.spend.close();
+  await w.spend.open(w.db, w.words);
+  release();
+  expect(await previewing).toBe('The wallet was locked. Preview it again.');
+});
+
+const ROUTER = new Interface(['function execute(bytes commands, bytes[] inputs, uint256 deadline) payable']);
+const RELAY = new Interface(['function unwrapBase(uint256)', 'function wrapBase(uint256)']);
+const PERMIT = new Interface(['function approve(address token, address spender, uint160 amount, uint48 expiration)']);
+const ERC20_APPROVE = new Interface(['function approve(address spender, uint256 amount) returns (bool)']);
+/** The router call's swap (the pool key, the direction, the amount in and the least out), and its SWEEP if any. */
+function decodeSwap(data: string) {
+  const [commands, inputs] = ROUTER.decodeFunctionData('execute', data) as unknown as [string, string[]];
+  const [, params] = AbiCoder.defaultAbiCoder().decode(['bytes', 'bytes[]'], inputs[0]!) as unknown as [string, string[]];
+  const [[key, zeroForOne, amountIn, minOut]] = AbiCoder.defaultAbiCoder().decode(['tuple(tuple(address,address,uint24,int24,address),bool,uint128,uint128,bytes)'], params[0]!) as unknown as [
+    [[string, string, bigint, bigint, string], boolean, bigint, bigint],
+  ];
+  // An ethers Result throws past its end.
+  const sweep = inputs.length > 1 ? (AbiCoder.defaultAbiCoder().decode(['address', 'address', 'uint256'], inputs[1]!) as unknown as [string, string, bigint]).map((x) => (typeof x === 'string' ? x.toLowerCase() : x)) : null;
+  return { commands, currencies: [key[0], key[1].toLowerCase()], zeroForOne, amountIn, minOut, sweep };
+}
+
+it('swap: the native currency for USDC: the best quote, unwrap, swap, wrap, and the shield back; the send proves the swap', async () => {
+  const w = await setup();
+  await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
+  const p = await w.spend.previewSwap({ network: 'sepolia', from: 0, sell: null, amount: '1' });
+  const venue = SWAPS.sepolia!;
+  // RAILGUN keeps 0.25% before the relay contract has the WETH.
+  const swapped = 1_000_000_000_000_000_000n - 2_500_000_000_000_000n;
+  expect(p).toMatchObject({
+    kind: 'swap',
+    to: getAddress(venue.relayAdapt),
+    token: null,
+    symbol: 'ETH',
+    amount: '1000000000000000000',
+    railgunFee: '2500000000000000',
+    gasLimit: '240000',
+    spend: { token: WETH, unwrap: false, swap: { buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '19000000', minOut: '18810000', shield: [USDC, WETH] } },
+  });
+  const calls = p.spend!.swap!.calls;
+  expect(calls.map((c) => [c.to, c.data.slice(0, 10), c.value])).toEqual([
+    [venue.relayAdapt, RELAY.getFunction('unwrapBase')!.selector, '0'],
+    [venue.router, ROUTER.getFunction('execute')!.selector, swapped.toString()],
+    [venue.relayAdapt, RELAY.getFunction('wrapBase')!.selector, '0'],
+  ]);
+  // The router's native balance after the swap (a partial fill leaves some) goes back to the relay contract, which wraps and shields it.
+  expect(decodeSwap(calls[1]!.data)).toEqual({
+    commands: '0x1004',
+    currencies: ['0x0000000000000000000000000000000000000000', USDC],
+    zeroForOne: true,
+    amountIn: swapped,
+    minOut: 18_810_000n,
+    sweep: ['0x0000000000000000000000000000000000000000', venue.relayAdapt, 0n],
+  });
+  expect(w.commands.find((c) => c.type === 'estimateSwap')).toMatchObject({
+    type: 'estimateSwap',
+    swap: { networkName: 'Ethereum_Sepolia', walletId: 'w1', unshield: { token: WETH, amount: 1_000_000_000_000_000_000n }, shield: [USDC, WETH], to: '0zk-own' },
+  });
+
+  const hash = await w.spend.send(p);
+  expect(w.commands.find((c) => c.type === 'proveSwap')).toMatchObject({ type: 'proveSwap', gasEstimate: 200_000n, swap: { unshield: { token: WETH }, to: '0zk-own' } });
+  expect((w.commands.find((c) => c.type === 'proveSwap') as { swap: { calls: { value: bigint }[] } }).swap.calls.map((c) => c.value)).toEqual([0n, swapped, 0n]);
+  expect((await chain.getTransaction(hash))!.to).toBe(PROXY);
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+  expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'swap', symbol: 'ETH', amount: '1000000000000000000' });
+});
+
+it('swap: USDC for the native currency goes through Permit2 for exactly the amount; the refusals; an old quote is not sent', async () => {
+  const w = await setup({ networks: [SEPOLIA, ADDED] });
+  await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
+  const venue = SWAPS.sepolia!;
+  const p = await w.spend.previewSwap({ network: 'sepolia', from: 0, sell: USDC.toUpperCase().replace('0X', '0x'), amount: '10' });
+  const swapped = 10_000_000n - 25_000n;
+  expect(p).toMatchObject({ kind: 'swap', token: USDC, symbol: 'USDC', spend: { token: USDC, swap: { buy: null, buySymbol: 'ETH', shield: [WETH, USDC] } } });
+  const calls = p.spend!.swap!.calls;
+  expect(calls.map((c) => c.to)).toEqual([USDC, '0x000000000022d473030f116ddee9f6b43ac78ba3', venue.router, venue.relayAdapt]);
+  expect(ERC20_APPROVE.decodeFunctionData('approve', calls[0]!.data).map(String)).toEqual([getAddress('0x000000000022d473030f116ddee9f6b43ac78ba3'), swapped.toString()]);
+  const permit = PERMIT.decodeFunctionData('approve', calls[1]!.data);
+  expect([permit[0].toLowerCase(), permit[1].toLowerCase(), permit[2], Number(permit[3])]).toEqual([USDC, venue.router, swapped, p.spend!.swap!.deadline]);
+  // Permit2 pulls only what the pool takes: the rest stays in the relay contract and is shielded back. No SWEEP.
+  expect(decodeSwap(calls[2]!.data)).toMatchObject({ commands: '0x10', zeroForOne: false, amountIn: swapped, sweep: null });
+  expect(calls[2]!.value).toBe('0');
+
+  expect(await refused(w.spend.previewSwap({ network: 'sepolia', from: 0, sell: WETH, amount: '1' }))).toBe('Only ETH and USDC can be swapped privately on Sepolia.');
+  expect(await refused(w.spend.previewSwap({ network: 'sepolia', from: 0, sell: USDC, amount: '51' }))).toBe('There is not enough spendable USDC in the private balance.');
+  expect(await refused(w.spend.previewSwap({ network: 'custom-31337', from: 0, sell: null, amount: '1' }))).toBe('A private swap does not run on that network.');
+  const old = { ...p, spend: { ...p.spend!, swap: { ...p.spend!.swap!, deadline: Math.floor(Date.now() / 1000) + 60 } } };
+  expect(await refused(w.spend.send(old))).toBe("The swap's quote is too old. Preview it again.");
+  expect(w.commands.filter((c) => c.type === 'proveSwap')).toEqual([]);
+});
+
+it('swap: the calls spend what the relay contract gets after RAILGUN\'s real fee', async () => {
+  // A fee of 0.3%: calls built on 0.25% would spend more than the relay contract gets, and the estimate would fail.
+  const w = await setup({ swapFee: 30 });
+  await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
+  const p = await w.spend.previewSwap({ network: 'sepolia', from: 0, sell: null, amount: '1' });
+  expect(w.commands.map((c) => c.type)).toEqual(['railgunFees', 'estimateSwap']);
+  expect(p.railgunFee).toBe('3000000000000000');
+  expect(p.spend!.swap!.calls[1]!.value).toBe((1_000_000_000_000_000_000n - 3_000_000_000_000_000n).toString());
+});
+
+it('swap: a lock and an unlock during the estimate fail the swap preview', async () => {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const w = await setup({ estimate: () => gate });
+  await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
+  const previewing = refused(w.spend.previewSwap({ network: 'sepolia', from: 0, sell: null, amount: '1' }));
+  await until(() => w.commands.some((c) => c.type === 'estimateSwap'));
   w.spend.close();
   await w.spend.open(w.db, w.words);
   release();

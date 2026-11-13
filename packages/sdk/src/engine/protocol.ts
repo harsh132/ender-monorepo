@@ -69,6 +69,12 @@ export type EngineCommand =
    * (`SpendCall`). The SDK signs it with the gas limit and fees of the preview.
    */
   | { type: 'proveSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees; gasEstimate: bigint }
+  /** RAILGUN's fees on the network, in basis points, from its contract: `{ shield, unshield }`. The network must be loaded. */
+  | { type: 'railgunFees'; networkName: string }
+  /** RAILGUN's gas estimate for a swap, before any proof. Gives a `SpendEstimate` (its fee: the unshield fee). */
+  | { type: 'estimateSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees }
+  /** Proves a swap (`proof` events), then gives its call (`SpendCall`). */
+  | { type: 'proveSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees; gasEstimate: bigint }
   /**
    * At a lock: stops the engine and closes its store. The host then refuses every command until it
    * is restarted (a new document): RAILGUN cannot start again in the same one.
@@ -113,6 +119,21 @@ export type SpendAuthorization = { address: string; nonce: bigint; chainId: bigi
  * the authorization that account has no code, and the transaction would do nothing.
  */
 export type SpendCall = { to: string; data: string; value: bigint; authorizationList?: SpendAuthorization[] };
+
+/**
+ * A private swap: one RAILGUN cross-contract call, with the gas paid by a public address. The proof
+ * unshields `unshield` into RAILGUN's relay contract, which runs `calls` as itself, then shields its
+ * whole balance of each token of `shield` to `to` (the wallet's own 0zk address). RAILGUN requires
+ * every call to succeed: a failed swap reverts the whole transaction.
+ */
+export type PrivateSwap = {
+  networkName: string;
+  walletId: string;
+  unshield: { token: string; amount: bigint };
+  shield: string[];
+  calls: { to: string; data: string; value: bigint }[];
+  to: string;
+};
 
 /** RAILGUN's `RailgunBalancesEvent`, the part that the SDK reads. */
 export type BalancesEvent = {
