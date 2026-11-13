@@ -189,3 +189,21 @@ it('transport: a change of mode reaches the engine before the save; a failed sav
   expect(e.commands.at(-1)).toEqual({ type: 'transport', mode: 'nox' });
   provider.destroy();
 });
+
+it("transport: the SDK's own HTTP requests (the sponsor's) go through Nox too, and straight in direct mode", async () => {
+  const e = fakeEngine();
+  const transport = createTransport({ engine: e.engine });
+  const body = '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}';
+  const res = await transport.fetch(REMOTE, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+  expect(res.status).toBe(200);
+  expect(((await res.json()) as { result: string }).result).toBe('0x7a69');
+  expect(e.commands.filter((c) => c.type === 'rpcFetch')).toEqual([{ type: 'rpcFetch', url: REMOTE, method: 'POST', headers: { 'content-type': 'application/json' }, body }]);
+  expect(transport.getState()).toMatchObject({ mixed: 1, clear: 0 });
+  // A server on this device, and direct mode: straight.
+  const local = await transport.fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+  expect(local.status).toBe(200);
+  await transport.setMode('direct');
+  expect(await transport.fetch(REMOTE, { method: 'POST', headers: {}, body }).then(() => 'answered', () => 'failed')).toBe('failed');
+  expect(e.commands.filter((c) => c.type === 'rpcFetch')).toHaveLength(1);
+  expect(transport.getState()).toMatchObject({ mixed: 1, clear: 2 });
+});

@@ -70,7 +70,8 @@ const send = createSend({ networks, accounts, tokens });
 const shield = createShield({ engine: channel.engine, networks, tokens, accounts, balances });
 /** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
-const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR });
+// The sponsor through Nox too: it sees the calldata, which goes on chain anyway, but not the device's IP.
+const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
 const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, tokens, publicBalances, send, spend] });
 
 appDbKeyFrom(secrets)
