@@ -31,7 +31,15 @@ export type TransportService = Store<TransportState> &
   AppService & {
     /** Saves the mode in the app database and tells the engine document. */
     setMode(mode: RpcMode): Promise<void>;
+    /**
+     * An HTTP request of the SDK's that is not an ethers request (Ender's sponsor), sent as the RPC
+     * requests are: through Nox in `nox` mode. Text bodies.
+     */
+    fetch: HttpFetch;
   };
+
+/** The part of `fetch` that the SDK uses for a service of its own (Ender's sponsor). */
+export type HttpFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<Response>;
 
 /** An RPC on this device. */
 const LOCAL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
@@ -100,6 +108,17 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
       }),
     close: () => {
       db = null;
+    },
+    fetch: async (url, init) => {
+      if (state.mode === 'direct' || LOCAL.test(url)) {
+        set({ clear: state.clear + 1 });
+        return fetch(url, init);
+      }
+      set({ mixed: state.mixed + 1 });
+      const res = await engine.send<RpcResponse>({ type: 'rpcFetch', url, method: init.method, headers: init.headers, body: init.body });
+      // A status that has no body (204, 304, …) takes none: the constructor throws on any, also an empty one.
+      const noBody = [101, 103, 204, 205, 304].includes(res.status);
+      return new Response(noBody ? null : res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
     },
     // The new mode at once, here and in the engine document; then it is saved. A failed save rejects:
     // the mode holds for this session, and the next one starts from the saved one.

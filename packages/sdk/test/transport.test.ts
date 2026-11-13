@@ -78,6 +78,13 @@ const fakeEngine = (opts: { down?: boolean } = {}) => {
 
 const it = ANVIL ? test : test.skip;
 
+/**
+ * The engine commands of these tests' own requests. The ethers hook is global to the test process: the
+ * timers that other test files leave (the send service's watchers on anvil) make requests through it
+ * too, so the counts can only be checked as increases.
+ */
+const remote = (commands: EngineCommand[]) => commands.filter((c) => c.type === 'rpcFetch' && c.url === REMOTE);
+
 it('transport: in nox mode every ethers request goes to the engine; direct mode is saved and goes straight', async () => {
   const e = fakeEngine();
   const transport = createTransport({ engine: e.engine });
@@ -88,17 +95,19 @@ it('transport: in nox mode every ethers request goes to the engine; direct mode 
 
   const provider = new JsonRpcProvider(REMOTE, 31337, { staticNetwork: true, cacheTimeout: -1 });
   expect(await provider.getBlockNumber()).toBe(0);
-  const fetched = e.commands.filter((c) => c.type === 'rpcFetch');
+  const fetched = remote(e.commands);
   expect(fetched).toHaveLength(1);
   expect(fetched[0]).toMatchObject({ url: REMOTE, method: 'POST' });
   expect(JSON.parse((fetched[0] as { body: string }).body)).toMatchObject({ method: 'eth_blockNumber' });
-  expect(transport.getState()).toMatchObject({ mixed: 1, clear: 0 });
+  expect(transport.getState().mixed).toBeGreaterThanOrEqual(1);
 
   // A chain on this device goes direct, also in nox mode.
+  const clearBefore = transport.getState().clear;
   const local = new JsonRpcProvider(RPC, 31337, { staticNetwork: true, cacheTimeout: -1 });
   expect(await local.getBlockNumber()).toBe(0);
-  expect(e.commands.filter((c) => c.type === 'rpcFetch')).toHaveLength(1);
-  expect(transport.getState()).toMatchObject({ mixed: 1, clear: 1 });
+  expect(remote(e.commands)).toHaveLength(1);
+  expect(e.commands.some((c) => c.type === 'rpcFetch' && c.url === RPC)).toBe(false);
+  expect(transport.getState().clear).toBeGreaterThan(clearBefore);
   local.destroy();
 
   // Direct: the request goes straight (to an RPC that does not exist here), not to the engine.
@@ -106,9 +115,9 @@ it('transport: in nox mode every ethers request goes to the engine; direct mode 
   expect(e.commands.at(-1)).toEqual({ type: 'transport', mode: 'direct' });
   const straight = await provider.getBlockNumber().then(() => 'answered', () => 'failed');
   expect(straight).toBe('failed');
-  expect(e.commands.filter((c) => c.type === 'rpcFetch')).toHaveLength(1);
-  expect(transport.getState()).toMatchObject({ mode: 'direct', mixed: 1 });
-  expect(transport.getState().clear).toBeGreaterThan(1);
+  expect(remote(e.commands)).toHaveLength(1);
+  expect(transport.getState().mode).toBe('direct');
+  expect(transport.getState().clear).toBeGreaterThan(clearBefore + 1);
 
   // A new engine document starts in nox mode: it hears the saved choice at its `ready`.
   e.emit({ event: 'ready', report: { msPerHash: 0.1, origin: 'x', isSecureContext: true } });
@@ -133,7 +142,8 @@ it('transport: fails closed when the worker cannot start: no request goes direct
     (err: Error) => err.message,
   );
   expect(failed).toContain('No exit offers TLS tunnels');
-  expect(transport.getState()).toMatchObject({ mode: 'nox', mixed: 1, clear: 0 });
+  expect(transport.getState().mode).toBe('nox');
+  expect(remote(e.commands).length).toBeGreaterThanOrEqual(1);
   provider.destroy();
 });
 
@@ -188,4 +198,32 @@ it('transport: a change of mode reaches the engine before the save; a failed sav
   expect(transport.getState().mode).toBe('nox');
   expect(e.commands.at(-1)).toEqual({ type: 'transport', mode: 'nox' });
   provider.destroy();
+});
+
+it("transport: the SDK's own HTTP requests (the sponsor's) go through Nox too, and straight in direct mode", async () => {
+  const e = fakeEngine();
+  const transport = createTransport({ engine: e.engine });
+  const body = '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}';
+  const res = await transport.fetch(REMOTE, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+  expect(res.status).toBe(200);
+  expect(((await res.json()) as { result: string }).result).toBe('0x7a69');
+  expect(remote(e.commands)).toEqual([{ type: 'rpcFetch', url: REMOTE, method: 'POST', headers: { 'content-type': 'application/json' }, body }]);
+  const clearBefore = transport.getState().clear;
+  // A server on this device, and direct mode: straight.
+  const local = await transport.fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+  expect(local.status).toBe(200);
+  await transport.setMode('direct');
+  expect(await transport.fetch(REMOTE, { method: 'POST', headers: {}, body }).then(() => 'answered', () => 'failed')).toBe('failed');
+  expect(remote(e.commands)).toHaveLength(1);
+  expect(e.commands.some((c) => c.type === 'rpcFetch' && c.url === RPC)).toBe(false);
+  expect(transport.getState().clear).toBeGreaterThanOrEqual(clearBefore + 2);
+});
+
+it('transport: an answer with no body (204) through Nox is a Response, not an error', async () => {
+  const e = fakeEngine();
+  const transport = createTransport({ engine: e.engine });
+  e.engine.send = (async () => ({ status: 204, statusText: 'No Content', headers: {}, body: '' })) as typeof e.engine.send;
+  const res = await transport.fetch(REMOTE, { method: 'POST', headers: {}, body: '{}' });
+  expect(res.status).toBe(204);
+  expect(await res.text()).toBe('');
 });

@@ -10,6 +10,7 @@ import type { Engine, Store } from './ports';
 import { providerFor } from './rpc';
 import { SendError, authorization, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails } from './send';
 import type { WalletService } from './session';
+import type { HttpFetch } from './transport';
 import type { TokensState } from './tokens';
 
 /** A spend of the private balance: make public (`unshield`) or a private send (`transfer`). */
@@ -175,7 +176,7 @@ export const createSpend = ({
   balances,
   send,
   sponsor,
-  fetch: request = (...a) => fetch(...a),
+  fetch: request = (url, init) => fetch(url, init),
 }: {
   engine: Engine;
   networks: Store<NetworksState>;
@@ -185,7 +186,8 @@ export const createSpend = ({
   send: Pick<SendService, 'getState' | 'send' | 'track'>;
   /** Ender's sponsor. Without it, only a public address can pay the gas. */
   sponsor?: SponsorOptions;
-  fetch?: typeof fetch;
+  /** How the sponsor is reached: the transport's `fetch` sends it through Nox, as the RPC requests. */
+  fetch?: HttpFetch;
 }): SpendService => {
   let state: SpendState = { phase: 'locked', proving: null };
   const listeners = new Set<() => void>();
