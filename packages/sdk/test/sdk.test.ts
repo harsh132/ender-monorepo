@@ -1,10 +1,26 @@
 // `bun test` in packages/sdk. The cases from the PR 1 review: the channel close, a failed write,
 // an incomplete scan, and a retry with another phrase.
 import { Database } from 'bun:sqlite';
-import { expect, test } from 'bun:test';
+import { expect, jest, test } from 'bun:test';
 import { Wallet } from 'ethers';
 
-import { SEPOLIA, createBalances, createEngineChannel, openWalletDb, type BalancesOptions, type Engine, type EngineEvent, type OpenSql, type Sql } from '../src';
+import {
+  BUILT_IN_NETWORKS,
+  BUILT_IN_TOKENS,
+  createBalances,
+  createEngineChannel,
+  openWalletDb,
+  type BalancesOptions,
+  type Engine,
+  type EngineEvent,
+  type ListedToken,
+  type NetworkInfo,
+  type NetworksState,
+  type OpenSql,
+  type Sql,
+  type Store,
+  type TokensState,
+} from '../src';
 
 const phrase = () => Wallet.createRandom().mnemonic!.phrase;
 
@@ -43,7 +59,11 @@ const fakeEngine = (onRefresh: (emit: (e: EngineEvent) => void, walletId: string
     send: async <T>(c: Parameters<Engine['send']>[0]): Promise<T> => {
       if (c.type === 'createWallet') return { id: `wallet-${++n}`, railgunAddress: `0zk-${n}` } as T;
       if (c.type === 'loadWallet') return { id: c.railgunWalletID, railgunAddress: 'loaded' } as T;
-      if (c.type === 'refreshBalances') onRefresh(emit, c.walletIds[0]!);
+      if (c.type === 'refreshBalances') {
+        onRefresh(emit, c.walletIds[0]!);
+        // RAILGUN reports `Complete` after the scan's balances.
+        emit({ event: 'merkletreeScan', chain: c.chain, status: 'Complete', progress: 1 });
+      }
       return null as T;
     },
     onEvent: (l) => {
@@ -55,15 +75,51 @@ const fakeEngine = (onRefresh: (emit: (e: EngineEvent) => void, walletId: string
   return engine;
 };
 
-const balancesEvent = (walletId: string, amount: bigint): EngineEvent => ({
+const network = (key: string) => BUILT_IN_NETWORKS.find((n) => n.key === key)!;
+const SEPOLIA_CHAIN = { type: 0, id: 11155111 };
+/** Sepolia's WETH, a built-in token. */
+const WETH = '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14';
+
+const balancesEvent = (walletId: string, amount: bigint, chain = SEPOLIA_CHAIN, tokenAddress = WETH): EngineEvent => ({
   event: 'balances',
-  balances: {
-    chain: SEPOLIA.chain,
-    railgunWalletID: walletId,
-    balanceBucket: 'Spendable',
-    erc20Amounts: [{ tokenAddress: '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14', amount }],
-  },
+  balances: { chain, railgunWalletID: walletId, balanceBucket: 'Spendable', erc20Amounts: [{ tokenAddress, amount }] },
 });
+
+/** The network list as the balances read it: open, with Sepolia active unless the list has no Sepolia. */
+const networksOf = (list: NetworkInfo[] = [network('sepolia')], patch: Partial<NetworksState> = {}) => {
+  let state: NetworksState = { phase: 'ready', networks: list, active: list.find((n) => n.key === 'sepolia') ?? list[0]!, showTestnets: true, error: null, ...patch };
+  const listeners = new Set<() => void>();
+  const store: Store<NetworksState> & { patch(p: Partial<NetworksState>): void } = {
+    getState: () => state,
+    subscribe: (l) => (listeners.add(l), () => listeners.delete(l)),
+    patch: (p) => {
+      state = { ...state, ...p };
+      for (const l of listeners) l();
+    },
+  };
+  return store;
+};
+
+/** The token list: the built-ins, open. `learn` records each call and lists the token as `LRN`. */
+const tokensOf = () => {
+  const builtIns: ListedToken[] = Object.entries(BUILT_IN_TOKENS).flatMap(([chainId, list]) => list.map((t) => ({ ...t, chainId: Number(chainId), builtIn: true })));
+  let state: TokensState = { phase: 'ready', tokens: builtIns, error: null };
+  const listeners = new Set<() => void>();
+  const learned: string[] = [];
+  const store: Pick<BalancesOptions['tokens'], 'getState' | 'subscribe' | 'learn'> & { learned: string[] } = {
+    learned,
+    getState: () => state,
+    subscribe: (l) => (listeners.add(l), () => listeners.delete(l)),
+    learn: async (chainId, address) => {
+      learned.push(`${chainId}:${address}`);
+      const t: ListedToken = { chainId, address, symbol: 'LRN', name: 'Learned', decimals: 2, builtIn: false };
+      state = { ...state, tokens: [...state.tokens, t] };
+      for (const l of listeners) l();
+      return t;
+    },
+  };
+  return store;
+};
 
 test('channel: close rejects a command that waits for ready', async () => {
   const posted: string[] = [];
@@ -86,8 +142,8 @@ test('channel: a command that resumes after a close is not posted', async () => 
 });
 
 /** The balances service with `open(words)`: it opens the wallet database for the phrase, as the session does. */
-const balancesOn = (openSql: OpenSql, options: Omit<BalancesOptions, 'network' | 'rpcUrl'>) => {
-  const svc = createBalances({ network: SEPOLIA, rpcUrl: 'x', ...options });
+const balancesOn = (openSql: OpenSql, options: Pick<BalancesOptions, 'engine'> & Partial<BalancesOptions>) => {
+  const svc = createBalances({ networks: networksOf(), tokens: tokensOf(), ...options });
   return Object.assign(svc, { openWith: async (words: string) => svc.open(await openWalletDb(openSql, words), words) });
 };
 
@@ -107,37 +163,53 @@ test('balances: a failed write fails the open', async () => {
   expect(svc.getState().error).toContain('disk full');
 });
 
-test('balances: an incomplete scan fails the open, and a retry works', async () => {
+test('balances: an incomplete scan is an error of the network, and a refresh retries it', async () => {
   let incomplete = true;
   const svc = balancesOn(memorySql([]), {
     engine: fakeEngine((emit, id) => {
-      if (incomplete) emit({ event: 'merkletreeScan', chain: SEPOLIA.chain, status: 'Incomplete', progress: 0.5 });
+      if (incomplete) emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Incomplete', progress: 0.5 });
       emit(balancesEvent(id, 7n));
     }),
   });
-  const words = phrase();
-  await svc.openWith(words);
-  expect(svc.getState().phase).toBe('error');
+  await svc.openWith(phrase());
+  expect(svc.getState()).toMatchObject({ phase: 'ready', error: null });
+  expect(svc.getState().scans).toMatchObject([{ network: 'sepolia', status: 'error', checkedAt: null }]);
+  expect(svc.getState().scans[0]!.error).toContain('did not finish');
   incomplete = false;
-  await svc.openWith(words);
-  expect(svc.getState().phase).toBe('ready');
-  expect(svc.getState().balances.map((b) => b.raw)).toEqual(['7']);
+  await svc.refresh();
+  expect(svc.getState().scans).toMatchObject([{ network: 'sepolia', status: 'done', progress: 1, error: null }]);
+  expect(svc.getState().scans[0]!.checkedAt).toBeNumber();
+  expect(svc.getState().balances).toMatchObject([{ network: 'sepolia', chainId: 11155111, symbol: 'WETH', builtIn: true, raw: '7' }]);
 });
 
 test('balances: a retry with another phrase shows nothing of the first', async () => {
   let fail = true;
-  const svc = balancesOn(memorySql([]), {
-    engine: fakeEngine((emit, id) => {
-      emit(balancesEvent(id, 9n));
-      if (fail) throw new Error('engine down');
-    }),
-  });
-  await svc.openWith(phrase());
-  expect(svc.getState().phase).toBe('error');
+  const base = fakeEngine((emit, id) => emit(balancesEvent(id, 7n)));
+  const engine: Engine = {
+    ...base,
+    send: async (c) => {
+      if (fail && (c.type === 'loadWallet' || c.type === 'createWallet')) throw new Error('engine down');
+      return base.send(c);
+    },
+  };
+  const openSql = memorySql([]);
+  const svc = balancesOn(openSql, { engine });
+  // The first wallet's cache shows, and then its open fails.
+  const first = phrase();
+  const db = await openWalletDb(openSql, first);
+  await db.run(`INSERT INTO meta (key, value) VALUES ('railgun_wallet_id', 'old')`);
+  await db.run(`INSERT INTO private_balances VALUES ('old', 11155111, 'Spendable', '${WETH.toLowerCase()}', '9', 0)`);
+  await svc.open(db, first);
+  expect(svc.getState()).toMatchObject({ phase: 'error', error: 'engine down' });
+  expect(svc.getState().balances.map((b) => b.raw)).toEqual(['9']);
   fail = false;
+  const seen: string[] = [];
+  svc.subscribe(() => seen.push(...svc.getState().balances.map((b) => b.raw)));
   await svc.openWith(phrase());
   expect(svc.getState().phase).toBe('ready');
-  expect(svc.getState().railgunAddress).toBe('0zk-2');
+  expect(seen).not.toContain('9');
+  expect(svc.getState().balances.map((b) => b.raw)).toEqual(['7']);
+  expect(svc.getState().railgunAddress).toBe('0zk-1');
 });
 
 test('balances: a close during an open shows nothing more of that open', async () => {
@@ -152,7 +224,7 @@ test('balances: a close during an open shows nothing more of that open', async (
   await svc.openWith(words);
   expect(svc.getState().phase).toBe('ready');
   svc.close();
-  expect(svc.getState()).toMatchObject({ phase: 'locked', railgunAddress: null, balances: [], source: null });
+  expect(svc.getState()).toMatchObject({ phase: 'locked', railgunAddress: null, balances: [], scans: [] });
   // A balance event after the close does not reach the state.
   finish();
   await Bun.sleep(5);
@@ -197,9 +269,9 @@ test('balances: after a close, late engine events change nothing, and the close 
   expect(drained).toBe(true);
   expect(await db.all('SELECT raw FROM private_balances')).toEqual([{ raw: '5' }]);
 
-  emit({ event: 'merkletreeScan', chain: SEPOLIA.chain, status: 'Started', progress: 0.3 });
+  emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Started', progress: 0.3 });
   emit({ event: 'fatal', message: 'The engine store failed.' });
-  expect(svc.getState()).toMatchObject({ phase: 'locked', scan: null, error: null });
+  expect(svc.getState()).toMatchObject({ phase: 'locked', scans: [], error: null });
   // The next open shows the fatal error.
   await svc.open(db, words);
   expect(svc.getState().phase).toBe('error');
@@ -229,50 +301,48 @@ const gatedSql = () => {
   return { openSql, ctl };
 };
 
-/** First refresh: emits a balance, then fails. Later refreshes: emit and succeed. */
-const flakyEngine = () => {
+/** First refresh: 9. Later refreshes: 7. */
+const countingEngine = () => {
   const amounts = [9n, 7n];
   let calls = 0;
-  return fakeEngine((emit, id) => {
-    calls += 1;
-    emit(balancesEvent(id, amounts[calls - 1] ?? 1n));
-    if (calls === 1) throw new Error('engine down');
-  });
+  return fakeEngine((emit, id) => emit(balancesEvent(id, amounts[calls++] ?? 1n)));
 };
 
-test('balances: a pending write from an earlier attempt never shows during a retry', async () => {
+test('balances: a write from before a lock never shows after the next unlock', async () => {
   const { openSql, ctl } = gatedSql();
-  const svc = balancesOn(openSql, { engine: flakyEngine() });
-  await svc.openWith(phrase());
-  expect(svc.getState().phase).toBe('error');
+  const svc = balancesOn(openSql, { engine: countingEngine() });
+  // Its write waits at the gate.
+  const first = svc.openWith(phrase());
+  await Bun.sleep(5);
+  svc.close();
   const seen: string[] = [];
   svc.subscribe(() => seen.push(...svc.getState().balances.map((b) => b.raw)));
   ctl.gated = false;
   const words = phrase();
   const db = await openWalletDb(openSql, words);
-  // The retry starts here, before the earlier write ends.
+  // The next open starts here, before the earlier write ends.
   const retry = svc.open(db, words);
   ctl.release();
-  await retry;
+  await Promise.all([first, retry]);
   expect(svc.getState().phase).toBe('ready');
   expect(seen).not.toContain('9');
   expect(svc.getState().balances.map((b) => b.raw)).toEqual(['7']);
 });
 
-test('balances: a late failure of an earlier attempt does not fail the retry', async () => {
+test('balances: a late failure of a write from before a lock does not fail the next unlock', async () => {
   const { openSql, ctl } = gatedSql();
-  const svc = balancesOn(openSql, { engine: flakyEngine() });
-  await svc.openWith(phrase());
+  const svc = balancesOn(openSql, { engine: countingEngine() });
+  const first = svc.openWith(phrase());
+  await Bun.sleep(5);
+  svc.close();
   ctl.gated = false;
   ctl.fail = true;
   const words = phrase();
   const db = await openWalletDb(openSql, words);
-  // The retry starts here, before the earlier write ends.
   const retry = svc.open(db, words);
   ctl.release();
-  await retry;
-  expect(svc.getState().phase).toBe('ready');
-  expect(svc.getState().error).toBeNull();
+  await Promise.all([first, retry]);
+  expect(svc.getState()).toMatchObject({ phase: 'ready', error: null });
 });
 
 test('balances: a fatal engine event puts the service in error', async () => {
@@ -317,7 +387,10 @@ const recordingEngine = (opts: { stopHangs?: boolean } = {}) => {
       log.push(c.type);
       if (c.type === 'stop' && opts.stopHangs) return new Promise<T>(() => {});
       if (c.type === 'createWallet') return { id: 'w', railgunAddress: '0zk' } as T;
-      if (c.type === 'refreshBalances') emit(balancesEvent('w', 3n));
+      if (c.type === 'refreshBalances') {
+        emit(balancesEvent('w', 3n));
+        emit({ event: 'merkletreeScan', chain: c.chain, status: 'Complete', progress: 1 });
+      }
       return null as T;
     },
     onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
@@ -424,7 +497,6 @@ test('balances: a lock during the wallet load sends no wallet, and no phrase, to
   await db.run(`INSERT INTO meta (key, value) VALUES ('railgun_wallet_id', 'w')`);
   const running = svc.open(db, words);
   await h.answer('start');
-  await h.answer('loadProvider');
   for (let i = 0; i < 50 && !h.log.includes('loadWallet'); i++) await Bun.sleep(1);
   svc.close();
   await h.answer('stop');
@@ -451,9 +523,10 @@ test('balances: an unlock during the stop that follows a fatal error opens once 
   await Bun.sleep(5);
   await h.answer('stop');
   await h.answer('start');
-  await h.answer('loadProvider');
   await h.answer('createWallet', { id: 'w', railgunAddress: '0zk' });
+  await h.answer('loadProvider');
   await h.answer('refreshBalances');
+  h.emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Complete', progress: 1 });
   await second;
   expect(svc.getState()).toMatchObject({ phase: 'ready', error: null });
 });
@@ -501,4 +574,364 @@ test('channel: the death of an earlier document does not close the channel for t
   await Bun.sleep(1);
   ch.close('engine renderer process gone', 1);
   await expect(last).rejects.toThrow('engine renderer process gone');
+});
+
+/** Waits for `f`, then checks it. */
+const until = async (f: () => boolean) => {
+  for (let i = 0; i < 2000 && !f(); i++) await Bun.sleep(1);
+  expect(f()).toBe(true);
+};
+
+/**
+ * An engine whose provider loads and scans wait for the test, with a log of each command and its
+ * network. `most`: the most scans that ran at one time.
+ */
+const scanEngine = () => {
+  const log: string[] = [];
+  const waiting = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  const listeners = new Set<(e: EngineEvent) => void>();
+  let scanning = 0;
+  let most = 0;
+  const held = (key: string) => {
+    log.push(key);
+    return new Promise((resolve, reject) => waiting.set(key, { resolve, reject }));
+  };
+  const engine: Engine = {
+    send: async <T>(c: Parameters<Engine['send']>[0]): Promise<T> => {
+      if (c.type === 'loadProvider') return (await held(`load ${c.networkName}`)) as T;
+      if (c.type === 'refreshBalances') {
+        most = Math.max(most, ++scanning);
+        try {
+          return (await held(`scan ${c.chain.id}`)) as T;
+        } finally {
+          scanning -= 1;
+        }
+      }
+      log.push(c.type);
+      if (c.type === 'loadWallet') return { id: c.railgunWalletID, railgunAddress: '0zk' } as T;
+      return (c.type === 'createWallet' ? { id: 'w', railgunAddress: '0zk' } : null) as T;
+    },
+    onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
+    restart: () => {},
+  };
+  const emit = (e: EngineEvent) => listeners.forEach((l) => l(e));
+  /** Waits for the command, then answers it: null, or the error. A scan that ends also reports `Complete`, unless `complete` is false. */
+  const answer = async (key: string, error?: string, complete = true) => {
+    for (let i = 0; i < 2000 && !waiting.has(key); i++) await Bun.sleep(1);
+    const w = waiting.get(key);
+    if (!w) throw new Error(`no ${key} waits; the log: ${log.join(', ')}`);
+    waiting.delete(key);
+    if (error) w.reject(new Error(error));
+    else w.resolve(null);
+    await Bun.sleep(1);
+    if (!error && complete && key.startsWith('scan ')) emit({ event: 'merkletreeScan', chain: { type: 0, id: Number(key.slice(5)) }, status: 'Complete', progress: 1 });
+  };
+  return { engine, log, answer, emit, most: () => most };
+};
+
+const statuses = (svc: { getState(): { scans: { network: string; status: string }[] } }) => svc.getState().scans.map((s) => `${s.network}:${s.status}`);
+
+test('balances: the networks scan one at a time, the active one first, and each shows its own result', async () => {
+  const e = scanEngine();
+  // A network that the user added has no RAILGUN: no scan.
+  const anvil: NetworkInfo = { ...network('sepolia'), key: 'custom-31337', chainId: 31337, builtIn: false };
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('polygon'), network('sepolia'), anvil]) });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  expect(statuses(svc)).toEqual(['ethereum:waiting', 'polygon:waiting', 'sepolia:scanning']);
+  expect(svc.getState().scans[0]!.checkedAt).toBeNull();
+  e.emit(balancesEvent('w', 5n));
+  await e.answer('scan 11155111');
+  await e.answer('load Ethereum', 'RPC down');
+  await e.answer('load Polygon');
+  e.emit(balancesEvent('w', 6n, { type: 0, id: 137 }, '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359'));
+  await e.answer('scan 137');
+  await opening;
+  expect(e.most()).toBe(1);
+  expect(e.log).toEqual(['start', 'createWallet', 'load Ethereum_Sepolia', 'scan 11155111', 'load Ethereum', 'load Polygon', 'scan 137']);
+  expect(svc.getState()).toMatchObject({
+    phase: 'ready',
+    error: null,
+    scans: [
+      { network: 'ethereum', status: 'error', error: 'RPC down', checkedAt: null },
+      { network: 'polygon', status: 'done', error: null },
+      { network: 'sepolia', status: 'done', error: null },
+    ],
+  });
+  // In the order of the list.
+  expect(svc.getState().balances.map((b) => `${b.network} ${b.symbol} ${b.amount}`)).toEqual(['polygon USDC 0.000006', 'sepolia WETH 0.000000000000000005']);
+
+  // A refresh: the networks with balances before the others. A provider loads only where none did.
+  e.log.length = 0;
+  const again = svc.refresh();
+  expect(svc.getState().phase).toBe('syncing');
+  await e.answer('scan 11155111');
+  await e.answer('scan 137');
+  await e.answer('load Ethereum');
+  await e.answer('scan 1');
+  await again;
+  expect(e.log).toEqual(['scan 11155111', 'scan 137', 'load Ethereum', 'scan 1']);
+  expect(statuses(svc)).toEqual(['ethereum:done', 'polygon:done', 'sepolia:done']);
+  expect(svc.getState().phase).toBe('ready');
+});
+
+test('balances: a testnet that shows later joins the queue, and its rows hide with it', async () => {
+  const e = scanEngine();
+  const nets = networksOf([network('ethereum'), network('sepolia')], { showTestnets: false });
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: nets });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum');
+  await e.answer('scan 1');
+  await opening;
+  expect(statuses(svc)).toEqual(['ethereum:done']);
+
+  nets.patch({ showTestnets: true });
+  expect(svc.getState().phase).toBe('syncing');
+  expect(statuses(svc)).toEqual(['ethereum:done', 'sepolia:waiting']);
+  await e.answer('load Ethereum_Sepolia');
+  e.emit(balancesEvent('w', 5n));
+  await e.answer('scan 11155111');
+  await until(() => svc.getState().phase === 'ready');
+  expect(svc.getState().balances.map((b) => b.network)).toEqual(['sepolia']);
+
+  // Hidden: its rows and its scan go, and the engine gets nothing.
+  e.log.length = 0;
+  nets.patch({ showTestnets: false });
+  expect(svc.getState()).toMatchObject({ phase: 'ready', balances: [] });
+  expect(statuses(svc)).toEqual(['ethereum:done']);
+  // Shown again: its rows, and no new scan.
+  nets.patch({ showTestnets: true });
+  await Bun.sleep(5);
+  expect(svc.getState().balances.map((b) => b.network)).toEqual(['sepolia']);
+  expect(statuses(svc)).toEqual(['ethereum:done', 'sepolia:done']);
+  expect(e.log).toEqual([]);
+});
+
+test('balances: the scans start when the network list opens', async () => {
+  const e = scanEngine();
+  const nets = networksOf([network('sepolia')], { phase: 'opening' });
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: nets });
+  await svc.openWith(phrase());
+  expect(svc.getState()).toMatchObject({ phase: 'syncing', scans: [] });
+  expect(e.log).toEqual(['start', 'createWallet']);
+  nets.patch({ phase: 'ready' });
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await until(() => svc.getState().phase === 'ready');
+  expect(statuses(svc)).toEqual(['sepolia:done']);
+});
+
+test('balances: a token that the list does not have shows its address, is learned once, and then shows its symbol', async () => {
+  const unknown = '0x00000000000000000000000000000000000000aa';
+  const tokens = tokensOf();
+  const svc = balancesOn(memorySql([]), {
+    engine: fakeEngine((emit, id) => {
+      emit(balancesEvent(id, 150n, SEPOLIA_CHAIN, unknown));
+      emit(balancesEvent(id, 250n, SEPOLIA_CHAIN, unknown));
+    }),
+    tokens,
+  });
+  const seen: string[] = [];
+  svc.subscribe(() => seen.push(...svc.getState().balances.map((b) => b.symbol)));
+  await svc.openWith(phrase());
+  await svc.refresh();
+  expect(seen).toContain('0x0000…');
+  expect(tokens.learned).toEqual([`11155111:${unknown}`]);
+  expect(svc.getState().balances).toMatchObject([{ symbol: 'LRN', builtIn: false, raw: '250', amount: '2.5' }]);
+});
+
+test('balances: when the active network has no RAILGUN, the networks with cached balances scan first', async () => {
+  const e = scanEngine();
+  const anvil: NetworkInfo = { ...network('sepolia'), key: 'custom-31337', chainId: 31337, builtIn: false };
+  const openSql = memorySql([]);
+  const svc = balancesOn(openSql, { engine: e.engine, networks: networksOf([network('ethereum'), network('polygon'), anvil], { active: anvil }) });
+  const words = phrase();
+  const db = await openWalletDb(openSql, words);
+  await db.run(`INSERT INTO meta (key, value) VALUES ('railgun_wallet_id', 'w')`);
+  await db.run(`INSERT INTO private_balances VALUES ('w', 137, 'Spendable', '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', '4', 0)`);
+  const opening = svc.open(db, words);
+  await e.answer('load Polygon');
+  await e.answer('scan 137');
+  await e.answer('load Ethereum');
+  await e.answer('scan 1');
+  await opening;
+  expect(e.log).toEqual(['start', 'loadWallet', 'load Polygon', 'scan 137', 'load Ethereum', 'scan 1']);
+  expect(statuses(svc)).toEqual(['ethereum:done', 'polygon:done']);
+});
+
+test('balances: a network is done only at the Complete of RAILGUN, with the balances that come after the command', async () => {
+  const e = scanEngine();
+  const svc = balancesOn(memorySql([]), { engine: e.engine });
+  const atDone: string[][] = [];
+  svc.subscribe(() => {
+    const s = svc.getState();
+    if (s.scans[0]?.status === 'done' && !atDone.length) atDone.push(s.balances.map((b) => b.raw));
+  });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  // The command ends first; the balances and `Complete` come after it, as in RAILGUN.
+  await e.answer('scan 11155111', undefined, false);
+  await Bun.sleep(5);
+  expect(statuses(svc)).toEqual(['sepolia:scanning']);
+  e.emit(balancesEvent('w', 5n));
+  e.emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Complete', progress: 1 });
+  await opening;
+  expect(atDone).toEqual([['5']]);
+  expect(svc.getState().phase).toBe('ready');
+});
+
+test('balances: a retry after an error waits for the scan that still runs, so that two never run at once', async () => {
+  const e = scanEngine();
+  let failing = true;
+  const base = memorySql([]);
+  const openSql: OpenSql = async (n, k) => {
+    const s = await base(n, k);
+    return {
+      ...s,
+      run: async (q, p) => {
+        if (failing && /^INSERT INTO private_balances/.test(q)) throw new Error('disk full');
+        return s.run(q, p);
+      },
+    };
+  };
+  const svc = balancesOn(openSql, { engine: e.engine });
+  const words = phrase();
+  const db = await openWalletDb(openSql, words);
+  const first = svc.open(db, words);
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  // A failed write puts the wallet in error while its scan still runs.
+  e.emit(balancesEvent('w', 5n));
+  await until(() => svc.getState().phase === 'error');
+  const retry = svc.open(db, words);
+  await Bun.sleep(20);
+  // A second failed write while the retry waits, and a second retry.
+  e.emit(balancesEvent('w', 6n));
+  await until(() => svc.getState().phase === 'error');
+  failing = false;
+  const again = svc.open(db, words);
+  await Bun.sleep(20);
+  expect(e.log.filter((l) => l === 'start')).toHaveLength(1);
+  await e.answer('scan 11155111');
+  // The second retry goes on only now. The provider is loaded in this engine document already.
+  await e.answer('scan 11155111');
+  await Promise.all([first, retry, again]);
+  expect(e.most()).toBe(1);
+  expect(e.log).toEqual(['start', 'createWallet', 'load Ethereum_Sepolia', 'scan 11155111', 'start', 'loadWallet', 'scan 11155111']);
+  expect(svc.getState()).toMatchObject({ phase: 'ready', error: null });
+});
+
+test('balances: a network list that fails to open puts the private balances in error', async () => {
+  const e = scanEngine();
+  const nets = networksOf([network('sepolia')], { phase: 'opening' });
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: nets });
+  await svc.openWith(phrase());
+  expect(svc.getState().phase).toBe('syncing');
+  nets.patch({ phase: 'error', error: 'The network list did not open: disk I/O error' });
+  expect(svc.getState()).toMatchObject({ phase: 'error', error: 'The network list did not open: disk I/O error' });
+
+  // A list that failed before the unlock: the same.
+  const failed = networksOf([network('sepolia')], { phase: 'error', error: 'The network list did not open: x' });
+  const other = balancesOn(memorySql([]), { engine: scanEngine().engine, networks: failed });
+  await other.openWith(phrase());
+  expect(other.getState()).toMatchObject({ phase: 'error', error: 'The network list did not open: x' });
+});
+
+test('balances: a scan longer than the wait for Complete is done at Complete, and a Complete that never comes is the network\'s error', async () => {
+  // No Bun.sleep here: it does not move under fake timers. Only promises and the database.
+  const listeners = new Set<(e: EngineEvent) => void>();
+  const emit = (e: EngineEvent) => listeners.forEach((l) => l(e));
+  let release: (() => void) | null = null;
+  const engine: Engine = {
+    send: async <T>(c: Parameters<Engine['send']>[0]): Promise<T> => {
+      if (c.type === 'createWallet') return { id: 'w', railgunAddress: '0zk' } as T;
+      if (c.type === 'refreshBalances') await new Promise<void>((r) => (release = r));
+      return null as T;
+    },
+    onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
+    restart: () => {},
+  };
+  const flush = async () => {
+    for (let i = 0; i < 200; i++) await Promise.resolve();
+  };
+  /** Waits for the scan's command, then answers it. */
+  const answerScan = async () => {
+    for (let i = 0; i < 50 && !release; i++) await flush();
+    expect(release).not.toBeNull();
+    release!();
+    release = null;
+    await flush();
+  };
+  const openSql = memorySql([]);
+  const words = phrase();
+  const db = await openWalletDb(openSql, words);
+  const svc = balancesOn(openSql, { engine });
+  jest.useFakeTimers();
+  try {
+    const opening = svc.open(db, words);
+    for (let i = 0; i < 50 && !release; i++) await flush();
+    // The first scan runs for 10 minutes; `Complete` comes just after its command.
+    jest.advanceTimersByTime(10 * 60_000);
+    await answerScan();
+    emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Complete', progress: 1 });
+    await opening;
+    expect(statuses(svc)).toEqual(['sepolia:done']);
+
+    // A `Complete` that never comes: the error of the network, 60 s after the command.
+    const again = svc.refresh();
+    await answerScan();
+    jest.advanceTimersByTime(61_000);
+    await again;
+    expect(svc.getState().scans).toMatchObject([{ status: 'error', error: 'The scan ended, but its balances did not come. Refresh to try again.' }]);
+    expect(svc.getState().phase).toBe('ready');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('balances: a network is checked at Complete while its command still runs, and the next scan waits for the command', async () => {
+  const e = scanEngine();
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('sepolia')]) });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  // RAILGUN gives the balances and `Complete`, then syncs its transaction IDs before the command ends.
+  e.emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Updated', progress: 0.97 });
+  e.emit(balancesEvent('w', 5n));
+  e.emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Complete', progress: 0 });
+  await until(() => svc.getState().scans[1]?.status === 'done');
+  expect(svc.getState().scans[1]).toMatchObject({ network: 'sepolia', progress: 1 });
+  expect(svc.getState().balances.map((b) => b.raw)).toEqual(['5']);
+  await Bun.sleep(5);
+  expect(e.log).not.toContain('load Ethereum');
+  await e.answer('scan 11155111', undefined, false);
+  await e.answer('load Ethereum');
+  await e.answer('scan 1');
+  await opening;
+  expect(statuses(svc)).toEqual(['ethereum:done', 'sepolia:done']);
+  expect(e.most()).toBe(1);
+});
+
+test('balances: the late Complete of a failed scan does not mark the next scan of the network done', async () => {
+  const e = scanEngine();
+  const { openSql, ctl } = gatedSql();
+  const svc = balancesOn(openSql, { engine: e.engine });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  // A balance whose write waits at the gate, then `Complete`, then the command fails.
+  e.emit(balancesEvent('w', 5n));
+  e.emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Complete', progress: 0 });
+  await e.answer('scan 11155111', 'RPC down');
+  await opening;
+  expect(svc.getState().scans).toMatchObject([{ status: 'error', error: 'RPC down' }]);
+  // A refresh scans again before the write ends.
+  const again = svc.refresh();
+  await until(() => svc.getState().scans[0]?.status === 'scanning');
+  ctl.release();
+  await Bun.sleep(10);
+  expect(statuses(svc)).toEqual(['sepolia:scanning']);
+  await e.answer('scan 11155111');
+  await again;
+  expect(statuses(svc)).toEqual(['sepolia:done']);
 });

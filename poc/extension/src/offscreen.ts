@@ -3,7 +3,6 @@
  * when the side panel closes, so the scan and the state continue.
  */
 import {
-  SEPOLIA,
   appDbKeyFromPhrase,
   createAccounts,
   createBalances,
@@ -83,13 +82,6 @@ const engine = channel.engine;
 // For the e2e: each engine document says when it is ready.
 engine.onEvent((e) => {
   if (e.event === 'ready') console.log('[poc]', 'engine ready');
-});
-
-const balances = createBalances({
-  engine,
-  network: SEPOLIA,
-  rpcUrl: process.env.SEPOLIA_RPC ?? '',
-  log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
 
 /**
@@ -176,9 +168,26 @@ vault.load().catch(() => {});
 // balances; at each lock it closes them. The extension has no secure store that opens before an
 // unlock, so the session opens the app database (the network list) at the unlock too.
 const accounts = createAccounts();
+/**
+ * Keyed RPCs from the build (`.env`), by network key. The free ones cannot serve the RAILGUN scan's
+ * 499-block `eth_getLogs`: a network with none scans with its free RPCs, and its scan can fail.
+ */
+const keyed: Record<string, string> = {
+  ethereum: process.env.ETHEREUM_RPC ?? '',
+  arbitrum: process.env.ARBITRUM_RPC ?? '',
+  polygon: process.env.POLYGON_RPC ?? '',
+  sepolia: process.env.SEPOLIA_RPC ?? '',
+};
+const rpcOverrides = Object.fromEntries(Object.entries(keyed).filter(([, url]) => url).map(([key, url]) => [key, [url]]));
 // A test host: the testnets show until the user hides them.
-const networks = createNetworks({ rpcOverrides: process.env.SEPOLIA_RPC ? { sepolia: [process.env.SEPOLIA_RPC] } : {}, showTestnets: true });
+const networks = createNetworks({ rpcOverrides, showTestnets: true });
 const tokens = createTokens({ networks });
+const balances = createBalances({
+  engine,
+  networks,
+  tokens,
+  log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
+});
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 const session = createSession({
@@ -239,12 +248,13 @@ Object.assign(globalThis, {
   __pocOpenWallet: (key: string) => openSql('wallet', key).then((db) => db.close()),
 });
 
-// One line per phase or source change, for the e2e timing check. `at` is stamped here, when the
-// state changes, so that the check does not depend on when the log line arrives.
+// One line per change of the phase, a scan's status or the row count, for the e2e timing check.
+// `at` is stamped here, when the state changes, so that the check does not depend on when the log
+// line arrives.
 let last = '';
 balances.subscribe(() => {
   const s = balances.getState();
-  const line = `${s.phase} source=${s.source} rows=${s.balances.length}`;
+  const line = `private ${s.phase} ${s.scans.map((n) => `${n.network}=${n.status}`).join(' ')} rows=${s.balances.length}`;
   if (line !== last) console.log('[poc]', (last = line), `at=${Date.now()}`);
 });
 
@@ -286,6 +296,7 @@ export type Action =
   /** Adds the local anvil chain and makes it active. */
   | { type: 'network-add-local' }
   | { type: 'public-refresh' }
+  | { type: 'private-refresh' }
   | { type: 'testnets'; on: boolean }
   | { type: 'token-add'; chainId: number; address: string }
   | { type: 'token-remove'; chainId: number; address: string }
@@ -355,6 +366,7 @@ chrome.runtime.onConnect.addListener((port) => {
     else if (msg?.type === 'network-remove') logged('remove', networks.remove(msg.key));
     else if (msg?.type === 'network-add-local') logged('add', networks.add(LOCAL_ANVIL).then((n) => networks.select(n.key)));
     else if (msg?.type === 'public-refresh') publicBalances.refresh().catch(() => {});
+    else if (msg?.type === 'private-refresh') balances.refresh().catch(() => {});
     else if (msg?.type === 'testnets') logged(msg.on ? 'testnets on' : 'testnets off', networks.setShowTestnets(msg.on));
     else if (msg?.type === 'token-add') {
       tokens.add(msg.chainId, msg.address).then(

@@ -3,7 +3,6 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { StatusBar } from 'expo-status-bar';
 import { formatEther, formatUnits } from 'ethers';
 import {
-  SEPOLIA,
   appDbKeyFrom,
   createAccounts,
   createBalances,
@@ -25,16 +24,21 @@ import { secrets } from './src/secrets';
 import { deleteSql, openSql } from './src/sql';
 
 const RPC = process.env.EXPO_PUBLIC_SEPOLIA_RPC ?? '';
+/**
+ * Keyed RPCs, by network key. Metro inlines each EXPO_PUBLIC_* at bundle time. The free ones cannot
+ * serve the RAILGUN scan's 499-block `eth_getLogs`: a network with none scans with its free RPCs, and
+ * its scan can fail.
+ */
+const keyed: Record<string, string> = {
+  ethereum: process.env.EXPO_PUBLIC_ETHEREUM_RPC ?? '',
+  arbitrum: process.env.EXPO_PUBLIC_ARBITRUM_RPC ?? '',
+  polygon: process.env.EXPO_PUBLIC_POLYGON_RPC ?? '',
+  sepolia: RPC,
+};
+const rpcOverrides = Object.fromEntries(Object.entries(keyed).filter(([, url]) => url).map(([key, url]) => [key, [url]]));
 
-// The SDK service lives at module scope, outside React: the same service runs in the
-// extension's offscreen document, where React does not render.
-const balances = createBalances({
-  engine: channel.engine,
-  network: SEPOLIA,
-  rpcUrl: RPC,
-  log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
-});
-
+// The SDK services live at module scope, outside React: the same services run in the extension's
+// offscreen document, where React does not render.
 // The vault holds the phrase; the password opens it, or the fingerprint (quick unlock).
 const vault = createVault({ secrets, gate });
 vault.load().catch(() => {});
@@ -45,8 +49,14 @@ const accounts = createAccounts();
 // The network list is in the app database, which opens at start, before any unlock: its random key
 // is in the Keystore, which opens without the password.
 // A test host: the testnets show until the user hides them.
-const networks = createNetworks({ rpcOverrides: RPC ? { sepolia: [RPC] } : {}, showTestnets: true });
+const networks = createNetworks({ rpcOverrides, showTestnets: true });
 const tokens = createTokens({ networks });
+const balances = createBalances({
+  engine: channel.engine,
+  networks,
+  tokens,
+  log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
+});
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances, tokens, publicBalances, send] });
@@ -83,12 +93,13 @@ const timed = async (label: string, action: () => Promise<boolean | void>): Prom
   }
 };
 
-// One logcat line per phase or source change, for the timing check: the cached balances
-// must show before the engine scan.
+// One logcat line per change of the phase, a scan's status or the rows, for the timing check: the
+// cached balances must show before the scan.
 let last = '';
 balances.subscribe(() => {
   const s = balances.getState();
-  const line = `${s.phase} source=${s.source} rows=${s.balances.length}`;
+  const rows = s.balances.map((b) => `${b.network}:${b.symbol}=${b.raw}`);
+  const line = `private ${s.phase} ${s.scans.map((n) => `${n.network}=${n.status}`).join(' ')} rows=${rows.join(',')}`;
   if (line !== last) console.log('[poc]', (last = line));
 });
 
@@ -163,7 +174,6 @@ export default function App() {
   const chosen = assets.some((r) => keyOf(r) === asset) ? asset : assets[0] ? keyOf(assets[0]) : '';
   const shown = nets.networks.filter((n) => nets.showTestnets || !n.isTestnet);
   const chain = tokenChain ?? shown[0]?.chainId ?? 0;
-  const busy = s.phase === 'opening' || s.phase === 'syncing';
 
   return (
     <View style={styles.root}>
@@ -467,16 +477,26 @@ export default function App() {
 
         <Text style={styles.line} testID="phase">
           Phase: {s.phase}
-          {busy && s.scan ? ` · ${s.scan.status} ${Math.round(s.scan.progress * 100)}%` : ''}
         </Text>
         {s.error && <Text style={styles.error}>{s.error}</Text>}
         {s.railgunAddress && <Text style={styles.mono}>{s.railgunAddress.slice(0, 18)}…{s.railgunAddress.slice(-8)}</Text>}
-        <Text style={styles.line} testID="source">
-          Source: {s.source ?? '—'}
-        </Text>
+        {s.scans.map((n) => (
+          <Text key={n.network} style={styles.line} testID={`scan-${n.network}`}>
+            {n.network}: {n.status}
+            {n.status === 'scanning' ? ` ${Math.round(n.progress * 100)}%` : ''}
+            {n.checkedAt ? '' : ' · not checked yet'}
+            {n.error ? ` · ${n.error}` : ''}
+          </Text>
+        ))}
+        {(s.phase === 'syncing' || s.phase === 'ready') && (
+          <Pressable testID="private-refresh" style={styles.button} onPress={() => void balances.refresh().catch(() => {})}>
+            <Text style={styles.buttonText}>Refresh private balances</Text>
+          </Pressable>
+        )}
         {s.balances.map((b) => (
-          <Text key={`${b.bucket}:${b.token}`} style={styles.mono}>
-            {b.symbol} {b.amount} · {b.bucket}
+          <Text key={`${b.network}:${b.bucket}:${b.token}`} style={styles.mono}>
+            {b.network} {b.symbol} {b.amount} · {b.bucket}
+            {b.builtIn ? '' : ` · added ${b.token.slice(0, 10)}…`}
           </Text>
         ))}
       </ScrollView>

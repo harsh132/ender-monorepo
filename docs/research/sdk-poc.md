@@ -206,3 +206,33 @@ A plain ETH transfer costs 21,000 gas, but the Sepolia send used 204,600. Addres
 | Send preview, with the network from the asset | Anvil: 0.5 ETH sent and confirmed. Sepolia: the preview shows; the lock clears it | Sepolia: 0.0001 ETH to address 1, fee at most 0.0000000000008064 ETH (not sent) |
 
 The first version read every network again at each change. In the e2e, four changes within about 1 s (testnets off, testnets on, a token added, a network added) gave 34 HTTP 429 answers from the free RPCs. With one read for each network, the same run gave 1.
+
+## Private balances on every network (2026-11-13)
+
+`bun test` in `packages/sdk` adds these, with a fake engine: the networks scan one at a time (never two scans at once), the active network first, then the networks with cached balances; a dead RPC is the error of its network only, and a refresh retries it with no second provider load; a testnet that shows later joins the queue, and one that hides takes its rows away with no engine command; the scans start when the network list opens, and a list that fails puts the service in error; a network is `done` only at RAILGUN's `Complete`, after balances that come after the scan's command, also after a 10-minute scan, and also while the command still runs (the next scan waits for the command); a `Complete` that never comes is the network's error 60 s after the command; a retry after an error waits for a scan that still runs, also a second retry during the first one's wait; a token that the list does not have is learned once, and then shows its symbol. On `anvil`: `tokens.learn` reads the token on its chain, keeps it as found, returns a token that is in the list already, and the token can be removed. Each fix from the review has a test that fails without it.
+
+| Check | Extension (headless Chromium) |
+|---|---|
+| The networks of the private balances | Ethereum, Arbitrum, Polygon and Sepolia, in list order |
+| First open, new profile | Sepolia (the active network) is done in 19 s, with 4 rows (USDC and WETH, in two buckets). Then Ethereum starts. |
+| Restart, right password | The cached rows show in 0.66 s; Sepolia is done in 2.9 s. The active network is Base Sepolia then, which has no RAILGUN: Sepolia goes first because it holds the cached balances. |
+| Quick unlock after a lock | Sepolia is done 2.2 s after the click |
+| Hide and show the testnets | Sepolia's private rows and scan go, then come back, with no new scan |
+| A wallet from another phrase | Sepolia is done; the mainnets wait in the queue |
+
+After a restart, Sepolia is done at RAILGUN's `Complete`, 2.9 s after the unlock. The scan's command ends later, after RAILGUN's sync of transaction IDs: earlier versions marked Sepolia done at the command's end (5.4 s and 8.3 s in two runs).
+
+The mainnets with the free RPCs (no keyed RPC in the build), in two separate runs of a new wallet, unlocked the whole time:
+
+| Step of Ethereum's first scan (second run) | Time |
+|---|---|
+| Download of the whole history from RAILGUN's Squid, from block 14737691 (progress 10%): 110,701 unshields, 267,444 nullifiers, 197,616 commitments | about 5 min |
+| The 5 merkletrees built from the commitments | about 1.2 min |
+| The newest 33 blocks through the free RPC, and the merkleroots: valid | under 2 s |
+| The wallet's scan of every leaf (progress 70% to 97%) | about 2.5 min |
+| `Complete`, with the balances | about 9.5 min after the start |
+| RAILGUN's sync of 151,088 transaction IDs, in the same command | still running at 15 min |
+
+In the first run, the download did not end in 18 minutes (no error). RAILGUN writes nothing before its download ends (`performQuickSync`), so a lock during a mainnet's first scan loses that work, and the next unlock starts it again. With auto-lock, a mainnet's first scan needs an unlocked time longer than its download. The free RPC served the 33 newest blocks: the 499-block limit matters when the Squid is far behind, or for a network with no Squid data. Arbitrum and Polygon did not start in either run. The first version showed the progress of `Complete` (0%) and kept Ethereum "not checked yet" until the command's end; both are fixed.
+
+Not measured yet: a mainnet scan to its end with keyed RPCs, and the phone (its lock screen asked for a PIN during this work).
