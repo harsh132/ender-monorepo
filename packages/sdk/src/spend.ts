@@ -249,14 +249,33 @@ export const createSpend = ({
       // The request may have reached the sponsor: the spend can still arrive.
       throw new SendError("Ender's sponsor did not answer. The spend may still arrive: the private balance shows it after the next scan.", 'network');
     }
-    const body = (await res.json().catch(() => ({}))) as { hash?: unknown; error?: unknown };
-    if (!res.ok || typeof body.hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(body.hash)) {
-      const why = String(body.error ?? `status ${res.status}`).slice(0, 120);
-      // "Would revert": the sponsor's simulation, as the wallet's own before a broadcast.
-      if (/would revert/i.test(why)) throw new SendError('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.', 'invalid');
-      throw new SendError(`Ender's sponsor did not send the spend (${why}). Nothing was sent.`, res.status === 429 ? 'network' : 'invalid');
+    let body: { hash?: unknown; error?: unknown } = {};
+    try {
+      body = JSON.parse(await res.text()) as typeof body;
+    } catch {
+      // An answer that cannot be read: below, an unclear one.
     }
-    return body.hash.toLowerCase();
+    if (res.ok && typeof body.hash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(body.hash)) return body.hash.toLowerCase();
+    // A refusal before any broadcast: the sponsor checks the request and simulates it first, and
+    // answers those with a 4xx and its reason.
+    if (res.status >= 400 && res.status < 500 && typeof body.error === 'string') {
+      // "Would revert": the sponsor's simulation, as the wallet's own before a broadcast.
+      if (/would revert/i.test(body.error)) throw new SendError('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.', 'invalid');
+      throw new SendError(`Ender's sponsor did not send the spend (${body.error.slice(0, 120)}). Nothing was sent.`, res.status === 429 ? 'network' : 'invalid');
+    }
+    // Any other answer (a 5xx, an answer that cannot be read): the sponsor may have sent it.
+    throw new SendError("Ender's sponsor gave no clear answer. The spend may still arrive: the private balance shows it after the next scan.", 'network');
+  };
+
+  /**
+   * A sponsored make public to the native currency runs in broadcaster mode, where a failed call of
+   * RAILGUN's relay contract does not revert: if the receiver refuses the native currency, the unshield
+   * still happens and the currency stays behind. An address with no code always takes it.
+   */
+  const takesNative = async (provider: AbstractProvider, to: string): Promise<void> => {
+    if ((await provider.getCode(to)) !== '0x') {
+      throw new SendError('The receiver is a contract: a make public to ETH with the gas from the sponsor cannot give it back if the contract refuses it. Make it public as WETH, or pay the gas from a public address.', 'invalid');
+    }
   };
 
   const feesOf = (p: Pick<SendPreview, 'gasPrice' | 'maxFeePerGas' | 'maxPriorityFeePerGas'>): SpendFees =>
@@ -326,6 +345,7 @@ export const createSpend = ({
       const provider = providerFor(n);
       try {
         await balances.loadNetwork(n.key);
+        if (sponsored && unwrap) await takesNative(provider, to);
         const f = sponsored ? await sponsorFees(provider) : await fees(provider);
         const spendFees: SpendFees = f.maxFeePerGas != null ? { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas! } : { gasPrice: f.gasPrice! };
         const spend: PrivateSpend = { kind: draft.kind, networkName, walletId, token: spent, amount, to, unwrap };
@@ -568,6 +588,16 @@ export const createSpend = ({
         // The sponsor simulates it at the real gas price before it sends: the same check as below.
         const account = balances.getState().railgunAddress;
         if (!account) throw new SendError('Unlock the wallet first.', 'invalid');
+        if (p.kind === 'unshield' && p.spend?.unwrap) {
+          const provider = providerFor(n);
+          try {
+            await takesNative(provider, p.to);
+          } catch (e) {
+            throw mapError(e);
+          } finally {
+            provider.destroy();
+          }
+        }
         const hash = await relay(n.chainId, proved, p.gasPrice!);
         // A lock now: the spend is on its way; the next unlock sees it in the balances, not in the history.
         if (mine === session) await send.track(p, hash, account);

@@ -447,7 +447,7 @@ const CALL_ERROR_CODE = '0x7fb8d4413b1c94556140ea4dc9a1208b4ca5a780b4057e9dcaca7
  * A stand-in for Ender's sponsor (`POST /relay`): it keeps each request and sends the call on anvil
  * from its own key, unless `answer` gives a reply first.
  */
-const sponsorServer = (answer?: (body: Record<string, unknown>) => Response | undefined) => {
+const sponsorServer = (answer?: (body: Record<string, unknown>, key: Wallet) => Response | undefined | Promise<Response | undefined>) => {
   const bodies: Record<string, unknown>[] = [];
   const key = new Wallet(FUNDER, chain);
   const server = Bun.serve({
@@ -456,7 +456,7 @@ const sponsorServer = (answer?: (body: Record<string, unknown>) => Response | un
       if (new URL(req.url).pathname !== '/relay') return new Response('not found', { status: 404 });
       const body = (await req.json()) as Record<string, unknown>;
       bodies.push(body);
-      const early = answer?.(body);
+      const early = await answer?.(body, key);
       if (early) return early;
       const tx = await key.sendTransaction({ to: String(body.to), data: String(body.data), type: 0, gasPrice: BigInt(String(body.minGasPrice)) * 2n });
       return Response.json({ hash: tx.hash, gasLimit: '0' });
@@ -517,8 +517,12 @@ it('spend: a sponsored draft is refused with no sponsor for the network, without
     expect(await refused(w.spend.send(all))).toBe('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.');
     reply = Response.json({ error: 'Relay busy; try later' }, { status: 429 });
     expect(await refused(w.spend.send(all))).toBe("Ender's sponsor did not send the spend (Relay busy; try later). Nothing was sent.");
+    // An answer that is not clear: the sponsor may have sent it.
+    const unclear = "Ender's sponsor gave no clear answer. The spend may still arrive: the private balance shows it after the next scan.";
     reply = Response.json({ hash: 'not a hash' });
-    expect(await refused(w.spend.send(all))).toBe("Ender's sponsor did not send the spend (status 200). Nothing was sent.");
+    expect(await refused(w.spend.send(all))).toBe(unclear);
+    reply = new Response('<html>bad gateway</html>', { status: 502 });
+    expect(await refused(w.spend.send(all))).toBe(unclear);
     expect(w.send.getState().transactions).toEqual([]);
   } finally {
     sponsor.stop();
@@ -543,6 +547,60 @@ it('swap: through the sponsor, a failed call of the relay contract makes the swa
     // Selling all 2 WETH leaves no wei for the fee note (after the engine's next balances: settled).
     w.setUpdated(Date.now() + 1000);
     expect(await refused(w.spend.previewSwap({ network: 'sepolia', from: 'sponsor', sell: null, amount: '2' }))).toBe('A sponsored swap needs 1 wei of spendable WETH beside what it sells.');
+  } finally {
+    sponsor.stop();
+  }
+});
+
+it('spend: a sponsor that sends and then gives no readable answer: the spend may still arrive', async () => {
+  const sponsor = sponsorServer(async (body, key) => {
+    await key.sendTransaction({ to: String(body.to), data: String(body.data), type: 0, gasPrice: BigInt(String(body.minGasPrice)) * 2n });
+    return new Response('upstream connection reset', { status: 500 });
+  });
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] } });
+    const before = await chain.getTransactionCount(new Wallet(FUNDER).address);
+    const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: OTHER_ZK });
+    expect(await refused(w.spend.send(p))).toBe("Ender's sponsor gave no clear answer. The spend may still arrive: the private balance shows it after the next scan.");
+    // It was sent: the answer did not say "nothing was sent".
+    expect(await chain.getTransactionCount(new Wallet(FUNDER).address)).toBe(before + 1);
+  } finally {
+    sponsor.stop();
+  }
+});
+
+it('spend: a sponsored make public to ETH refuses a receiver with code, at the preview and at the send', async () => {
+  const sponsor = sponsorServer();
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] } });
+    const contract = Wallet.createRandom().address;
+    await chain.send('anvil_setCode', [contract, '0x00']);
+    const refusal = 'The receiver is a contract: a make public to ETH with the gas from the sponsor cannot give it back if the contract refuses it. Make it public as WETH, or pay the gas from a public address.';
+    expect(await refused(w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: contract }))).toBe(refusal);
+    // As WETH, or with the gas from index 0, it is no sponsored relay call: allowed.
+    await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: WETH, amount: '1', to: contract });
+    await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 0, token: null, amount: '1', to: contract });
+    // Code that comes after the preview: refused at the send, before the relay.
+    const later = Wallet.createRandom().address;
+    const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: later });
+    await chain.send('anvil_setCode', [later, '0x00']);
+    expect(await refused(w.spend.send(p))).toBe(refusal);
+    expect(sponsor.bodies).toEqual([]);
+  } finally {
+    sponsor.stop();
+  }
+});
+
+it('send: an unshield whose relay call failed is failed', async () => {
+  const logger = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [logger, CALL_ERROR_CODE]);
+  const sponsor = sponsorServer();
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n }) });
+    const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: Wallet.createRandom().address });
+    const hash = await w.spend.send(p);
+    expect((await chain.getTransactionReceipt(hash))!.status).toBe(1);
+    await until(() => w.send.getState().transactions[0]?.status === 'failed');
   } finally {
     sponsor.stop();
   }

@@ -104,9 +104,9 @@ export type TxRecord = {
   kind: string;
   /**
    * `failed`: it reverted on chain (it has a block number), or it was dropped: no receipt came while
-   * it was watched, and the RPC then knew nothing of it (no block number). A swap is failed too when
-   * the relay contract logged that its call failed: in broadcaster mode (sponsored) the transaction
-   * goes on, and the relay contract shields back what it holds.
+   * it was watched, and the RPC then knew nothing of it (no block number). A swap or an unshield is
+   * failed too when RAILGUN's relay contract logged that its call failed: in broadcaster mode
+   * (sponsored) the transaction goes on (a swap's relay contract shields back what it holds).
    */
   status: 'pending' | 'confirmed' | 'failed';
   to: string | null;
@@ -327,7 +327,9 @@ export const createSend = ({
           // A dropped connection is not a failed transaction: ask again.
           const receipt = await provider.getTransactionReceipt(r.hash).catch(() => null);
           if (!receipt || session !== s) continue;
-          const callFailed = r.kind === 'swap' && receipt.logs.some((l) => l.topics[0] === CALL_ERROR);
+          // Through RAILGUN's relay contract (a swap, a make public to the native currency): in
+          // broadcaster mode its failed call does not revert the transaction.
+          const callFailed = (r.kind === 'swap' || r.kind === 'unshield') && receipt.logs.some((l) => l.topics[0] === CALL_ERROR);
           await end({ ...r, status: receipt.status === 1 && !callFailed ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() });
           return;
         }
