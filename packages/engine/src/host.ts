@@ -10,6 +10,8 @@ import {
   createRailgunWallet,
   loadProvider,
   loadWalletByID,
+  populateShield,
+  populateShieldBaseToken,
   refreshBalances,
   setLoggers,
   setOnBalanceUpdateCallback,
@@ -22,11 +24,12 @@ import {
 // engine's own Poseidon. The build inlines both .wasm files (see ../build.mjs).
 import initPoseidonWasm, { poseidonHex } from '@railgun-community/poseidon-hash-wasm';
 import initCurve25519Wasm from '@railgun-community/curve25519-scalarmult-wasm';
+import { NETWORK_CONFIG, TXIDVersion, type NetworkName } from '@railgun-community/shared-models';
 import localforage from 'localforage';
 import type { DeleteSql, OpenSql, Sql } from '@ender/sdk';
-import type { BalancesEvent, EngineCommand, EngineEvent } from '@ender/sdk/protocol';
+import type { BalancesEvent, EngineCommand, EngineEvent, ShieldCall } from '@ender/sdk/protocol';
 
-import { Database } from '@railgun-community/engine';
+import { Database, RailgunVersionedSmartContracts } from '@railgun-community/engine';
 
 import { SqlStore, installSqlFastPaths } from './sql-store';
 
@@ -197,6 +200,20 @@ export const createEngineHost = (
       case 'refreshBalances':
         await refreshBalances(command.chain as never, command.walletIds);
         return null;
+      case 'populateShield': {
+        const network = command.networkName as NetworkName;
+        // No gas details: the SDK estimates the gas and the fees on the public RPC.
+        const { transaction } = command.token
+          ? await populateShield(TXIDVersion.V2_PoseidonMerkle, network, command.shieldPrivateKey, [{ tokenAddress: command.token, amount: command.amount, recipientAddress: command.railgunAddress }], [], undefined)
+          : await populateShieldBaseToken(TXIDVersion.V2_PoseidonMerkle, network, command.railgunAddress, command.shieldPrivateKey, { tokenAddress: NETWORK_CONFIG[network].baseToken.wrappedAddress, amount: command.amount }, undefined);
+        return {
+          to: String(transaction.to),
+          data: transaction.data,
+          value: BigInt(transaction.value ?? 0),
+          // In basis points, read from the RAILGUN contract.
+          feeBasisPoints: Number((await RailgunVersionedSmartContracts.fees(TXIDVersion.V2_PoseidonMerkle, NETWORK_CONFIG[network].chain)).shield),
+        } satisfies ShieldCall;
+      }
       default: {
         const unreachable: never = command;
         throw new Error(`unknown engine command ${JSON.stringify(unreachable)}`);

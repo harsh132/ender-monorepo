@@ -10,6 +10,7 @@ import {
   createPublicBalances,
   createSend,
   createSession,
+  createShield,
   createTokens,
   createVault,
   openAppDb,
@@ -59,6 +60,7 @@ const balances = createBalances({
 });
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
+const shield = createShield({ engine: channel.engine, networks, tokens, accounts, balances });
 const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances, tokens, publicBalances, send] });
 
 appDbKeyFrom(secrets)
@@ -429,7 +431,7 @@ export default function App() {
                 const [network = '', token = ''] = chosen.split('|');
                 send.preview({ network, from: 0, to, token: token || null, amount }).then(
                   (p) => {
-                    console.log('[poc]', `preview ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
+                    console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
                     if (current()) setPreview(p);
                   },
                   (e) => {
@@ -441,13 +443,41 @@ export default function App() {
             >
               <Text style={styles.buttonText}>Preview the send from index 0</Text>
             </Pressable>
+            <Pressable
+              testID="shield-preview"
+              style={styles.button}
+              onPress={() => {
+                setPreview(null);
+                setSendError(null);
+                const mine = generation.current;
+                const id = ++requested.current;
+                const current = () => mine === generation.current && id === requested.current;
+                const [network = '', token = ''] = chosen.split('|');
+                shield.preview({ network, from: 0, token: token || null, amount }).then(
+                  (p) => {
+                    console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
+                    if (current()) setPreview(p);
+                  },
+                  (e) => {
+                    console.log('[poc]', `preview failed: ${message(e)}`);
+                    if (current()) setSendError(message(e));
+                  },
+                );
+              }}
+            >
+              <Text style={styles.buttonText}>Preview make private from index 0</Text>
+            </Pressable>
           </>
         )}
         {sendError && <Text style={styles.error}>{sendError}</Text>}
         {preview && (
           <>
             <Text style={styles.mono} testID="send-review">
-              {formatUnits(preview.amount, preview.decimals)} {preview.symbol} to {preview.to} · fee at most {formatEther(preview.maxFee)} · on {preview.network}
+              {preview.kind === 'send' && `${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} to ${preview.to}`}
+              {preview.kind === 'approve' && `Approve ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} for RAILGUN ${preview.to}`}
+              {preview.kind === 'shield' &&
+                `Make ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} private${preview.token ? '' : ` as W${preview.symbol}`} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)}`}
+              {` · fee at most ${formatEther(preview.maxFee)} · on ${preview.network}`}
               {preview.builtIn ? '' : ` · added token ${preview.token}`}
             </Text>
             <Pressable
@@ -471,6 +501,7 @@ export default function App() {
         )}
         {txs.transactions.map((t) => (
           <Text key={t.id} style={styles.mono}>
+            {t.kind === 'send' ? '' : `${t.kind} `}
             {t.status} {formatUnits(t.amount, t.decimals)} {t.symbol} {t.hash.slice(0, 12)}…
           </Text>
         ))}

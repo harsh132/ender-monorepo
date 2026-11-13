@@ -7,6 +7,8 @@ export { createPublicBalances } from './public-balances';
 export type { AssetBalance, PublicBalancesService, PublicBalancesState } from './public-balances';
 export { providerFor } from './rpc';
 export { SendError, createSend } from './send';
+export { createShield } from './shield';
+export type { ShieldDraft, ShieldService } from './shield';
 export type { SendDraft, SendPreview, SendService, SendState, TxRecord } from './send';
 export { createTokens } from './tokens';
 export type { ListedToken, TokensService, TokensState } from './tokens';

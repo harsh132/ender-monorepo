@@ -236,3 +236,21 @@ The mainnets with the free RPCs (no keyed RPC in the build), in two separate run
 In the first run, the download did not end in 18 minutes (no error). RAILGUN writes nothing before its download ends (`performQuickSync`), so a lock during a mainnet's first scan loses that work, and the next unlock starts it again. With auto-lock, a mainnet's first scan needs an unlocked time longer than its download. The free RPC served the 33 newest blocks: the 499-block limit matters when the Squid is far behind, or for a network with no Squid data. Arbitrum and Polygon did not start in either run. The first version showed the progress of `Complete` (0%) and kept Ethereum "not checked yet" until the command's end; both are fixed.
 
 Not measured yet: a mainnet scan to its end with keyed RPCs, and the phone (its lock screen asked for a PIN during this work).
+
+## Make private on a fork of Sepolia (2026-11-13)
+
+`bun test` in `packages/sdk` adds these on `anvil` with Sepolia's chain ID and a fake engine: a token gets an `approve` of exactly the amount, then the shield with the engine's call, recorded as `approve` and `shield`; the engine gets the wallet's 0zk address and the key from the public address's signature of `RAILGUN_SHIELD`; the native currency is the value of the call, with no approve; RAILGUN's fee is 0.25% of the amount; the preview refuses a network with no RAILGUN, a bad amount, a token that is not in the list, too little of the token, too little ETH, and a private balance that is not open, with no command to the engine before those checks; `balances.loadNetwork` loads a provider once in an engine document, shared with the scan, and again after a failed load.
+
+`bun scripts/e2e-shield.mjs` (extension, headless Chromium, anvil fork of Sepolia at block 12127498):
+
+| Check | Result |
+|---|---|
+| Sepolia's first scan on the fork | done in 21 s |
+| Make 0.01 ETH private | "Make 0.01 ETH private as WETH · RAILGUN fee 0.000025 · fee at most 0.001045 ETH", one transaction; the private WETH grows by 0.009975 seven seconds after the confirmation |
+| Make 0.02 WETH private | "Approve 0.02 WETH for RAILGUN 0xeCFC…3fea", confirmed; the next preview gives the shield (fee at most 0.00092 ETH); the private WETH grows by 0.01995, at most 21 s after the shield's confirmation |
+| On the fork after the shields | The address holds 0.03 WETH of 0.05, and the allowance is 0 |
+| The records | `shield`, `approve` and `shield`, each confirmed |
+
+In the first run, the engine polled for new events every 5 minutes, and the service asked for a refresh at each confirmed shield. The refresh waited in the queue behind Ethereum's first scan, and both shields showed only at the next poll, 5 minutes later. With a poll every 30 s, they showed 7 s and at most 21 s after their confirmations, while Ethereum's first scan ran.
+
+Not measured yet: a shield on the real Sepolia (a real transaction needs the user's approval), and on the phone.
