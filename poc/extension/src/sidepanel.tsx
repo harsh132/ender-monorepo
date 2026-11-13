@@ -135,7 +135,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
+  const { vault: v, session, accounts, sites, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -239,6 +239,17 @@ const App = () => {
             New address {accounts.next?.address.slice(0, 8)}…
           </button>
         </>
+      )}
+      {sites.sites.map((x) => (
+        <div key={x.origin} className="mono site">
+          site {x.origin} {x.address}
+          {x.connected ? '' : ' · disconnected'}
+        </div>
+      ))}
+      {sites.phase === 'ready' && (
+        <button id="site-connect" onClick={() => core.send({ type: 'site-connect', url: 'https://app.uniswap.org' })}>
+          Connect https://app.uniswap.org
+        </button>
       )}
       {networks.phase === 'ready' && (
         <button id="testnets" onClick={() => core.send({ type: 'testnets', on: !networks.showTestnets })}>

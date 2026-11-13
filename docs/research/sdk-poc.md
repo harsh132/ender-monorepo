@@ -333,3 +333,13 @@ On the real Sepolia, from the phone (release build), with Canon's hosted sponsor
 | Swap 0.001 ETH for USDC | Type 0 to the relay contract; status 1, 2,414,697 gas, no `CallError` | The pool gave 28.161777 USDC, the exact quote; 28.091373 came back to the private balance | 16.0 s (proof and relay 7.5 s) |
 
 The review says "gas from Ender's sponsor: no address of yours sends it · fee at most 0.0".
+
+## A public address for each site (2026-11-14)
+
+`bun test` in `packages/sdk` adds five tests: the site key (`siteKey`) of hosts, ports, `http`, IPFS and path gateways; three of Canon's own site addresses for anvil's phrase (made with Canon's `dappKeyFor`, `appPath` and `dappPurposeId`); a known site keeps its address after a disconnect and a lock, and the address book does not list it; an address that a row has already is not given again; refusals, and two first contacts at once.
+
+| Check | Extension (e2e, Sepolia build) | Phone (release build) |
+|---|---|---|
+| The test wallet's address for app.uniswap.org | `0xd5ad6bdc803fdafe0974afb777a9a122e29b741c`, the address that Canon's code gives | The same |
+| After a lock and an unlock | The same row | The same row; no row while locked |
+| On disk | The address is in no file of the profile in the clear | Not checked |

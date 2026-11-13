@@ -12,6 +12,7 @@ import {
   createSend,
   createSession,
   createShield,
+  createSites,
   createSpend,
   createTokens,
   createVault,
@@ -28,6 +29,7 @@ import {
   type SessionState,
   type ShieldDraft,
   type SpendDraft,
+  type SitesState,
   type SpendState,
   type SwapDraft,
   type TokensState,
@@ -174,6 +176,7 @@ vault.load().catch(() => {});
 // balances; at each lock it closes them. The extension has no secure store that opens before an
 // unlock, so the session opens the app database (the network list) at the unlock too.
 const accounts = createAccounts();
+const sites = createSites();
 /**
  * Keyed RPCs from the build (`.env`), by network key. The free ones cannot serve the RAILGUN scan's
  * 499-block `eth_getLogs`: a network with none scans with its free RPCs, and its scan can fail.
@@ -207,7 +210,7 @@ const session = createSession({
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, balances, tokens, publicBalances, send, spend],
+  services: [accounts, sites, balances, tokens, publicBalances, send, spend],
   app: { key: appDbKeyFromPhrase, services: [networks] },
 });
 
@@ -290,6 +293,7 @@ export type CoreState = {
   vault: VaultState;
   session: SessionState;
   accounts: AccountsState;
+  sites: SitesState;
   networks: NetworksState;
   tokens: TokensState;
   balances: BalancesState;
@@ -309,6 +313,8 @@ export type Action =
   /** The session closes the services. */
   | { type: 'lock' }
   | { type: 'new-account'; label: string }
+  /** A sample site connects, as an injected provider's would. */
+  | { type: 'site-connect'; url: string }
   /** Adds Base Sepolia and makes it active. */
   | { type: 'network-add' }
   | { type: 'network-remove'; key: string }
@@ -340,6 +346,7 @@ chrome.runtime.onConnect.addListener((port) => {
       vault: vault.getState(),
       session: session.getState(),
       accounts: accounts.getState(),
+      sites: sites.getState(),
       networks: networks.getState(),
       tokens: tokens.getState(),
       balances: balances.getState(),
@@ -357,7 +364,7 @@ chrome.runtime.onConnect.addListener((port) => {
     draft = next;
     push();
   };
-  const offs = [balances, vault, session, accounts, networks, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
+  const offs = [balances, vault, session, accounts, sites, networks, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
   offs.push(
     vault.subscribe(() => {
       if (vault.getState().status === 'unlocked') return;
@@ -444,6 +451,12 @@ chrome.runtime.onConnect.addListener((port) => {
           console.log('[poc]', `send failed: ${message(e)}`);
           if (mine === generation) setDraft({ ...NO_DRAFT, error: message(e) });
         },
+      );
+    }
+    else if (msg?.type === 'site-connect') {
+      sites.connect(msg.url, { verification: 'BROWSER' }).then(
+        (x) => console.log('[poc]', `site ${x.origin} ${x.address}`),
+        (e) => console.log('[poc]', `site failed: ${e instanceof Error ? e.message : String(e)}`),
       );
     }
     else if (msg?.type === 'new-account') {

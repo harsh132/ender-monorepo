@@ -8,6 +8,8 @@ export type { AssetBalance, PublicBalancesService, PublicBalancesState } from '.
 export { providerFor } from './rpc';
 export { SendError, createSend } from './send';
 export { createShield } from './shield';
+export { createSites, siteKey } from './sites';
+export type { Site, SitesService, SitesState, Verification } from './sites';
 export { SWAPS, createSpend } from './spend';
 export type { SpendDraft, SpendService, SpendState, SponsorOptions, SwapDraft } from './spend';
 export type { ShieldDraft, ShieldService } from './shield';
