@@ -733,6 +733,116 @@ test('balances: each network says when its pending notes can clear, and whether 
   expect(svc.getState().scans).toEqual([]);
 });
 
+/** A promise and its resolver: an engine answer that the test gives later. */
+const deferred = <T>() => {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+};
+
+const pendingOn = (chain: { type: number; id: number }, amount: bigint, token = WETH): EngineEvent => ({
+  event: 'balances',
+  balances: { chain, railgunWalletID: 'w', balanceBucket: 'ShieldPending', erc20Amounts: [{ tokenAddress: token, amount }] },
+});
+
+test('balances: a balance change during a read of the pending notes reads them again, and the newest wins', async () => {
+  const reads: ReturnType<typeof deferred<PendingNote[]>>[] = [];
+  const e = scanEngine((c) => {
+    if (c.type !== 'pendingNotes') return undefined;
+    const d = deferred<PendingNote[]>();
+    reads.push(d);
+    return d.promise;
+  });
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf() });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  e.emit(pendingOn(SEPOLIA_CHAIN, 5n));
+  await until(() => reads.length === 1);
+  // A second change while the first read waits: no second read beside it.
+  e.emit(pendingOn(SEPOLIA_CHAIN, 6n));
+  await Bun.sleep(5);
+  expect(reads).toHaveLength(1);
+  reads[0]!.resolve([{ shield: false, at: 0 }]);
+  await until(() => reads.length === 2);
+  const at = Math.floor(Date.now() / 1000);
+  reads[1]!.resolve([{ shield: true, at }]);
+  await until(() => svc.getState().scans[0]!.readyAt === at * 1000 + 12 * 60_000);
+  await e.answer('scan 11155111');
+  await opening;
+});
+
+test("balances: a TXID stop during another network's scan, or with none, checks each network whose TXID sync ended", async () => {
+  const status: Record<string, TxidStatus> = { Ethereum_Sepolia: { local: 4177, validated: 9000 }, Ethereum: { local: 500, validated: 500 } };
+  const asked: string[] = [];
+  const e = scanEngine((c) => (c.type === 'txidStatus' ? (asked.push(c.networkName), status[c.networkName]) : undefined));
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('sepolia')]) });
+  const scan = (key: string) => svc.getState().scans.find((x) => x.network === key)!;
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await e.answer('load Ethereum');
+  await until(() => e.log.includes('scan 1'));
+  // Sepolia's poller stops while Ethereum scans: Sepolia's sync ended, so it is checked now; Ethereum at the end of its scan.
+  e.emit({ event: 'txidStall' });
+  await until(() => scan('sepolia').txidPaused);
+  expect(asked).toEqual(['Ethereum_Sepolia']);
+  await e.answer('scan 1');
+  await opening;
+  await until(() => asked.length === 2);
+  expect(asked).toEqual(['Ethereum_Sepolia', 'Ethereum']);
+  expect(scan('ethereum').txidPaused).toBe(false);
+  expect(scan('sepolia').txidPaused).toBe(true);
+  await svc.close();
+
+  // A stop with no scan, in a new unlock: each network whose sync ended is checked.
+  asked.length = 0;
+  const again = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await e.answer('load Ethereum');
+  await e.answer('scan 1');
+  await again;
+  expect(scan('sepolia').txidPaused).toBe(false);
+  e.emit({ event: 'txidStall' });
+  await until(() => scan('sepolia').txidPaused);
+  expect(asked.sort()).toEqual(['Ethereum', 'Ethereum_Sepolia']);
+  await svc.close();
+});
+
+test('balances: an older TXID answer that comes after a newer one is dropped', async () => {
+  const answers: ReturnType<typeof deferred<TxidStatus>>[] = [];
+  const e = scanEngine((c) => {
+    if (c.type !== 'txidStatus') return undefined;
+    const d = deferred<TxidStatus>();
+    answers.push(d);
+    return d.promise;
+  });
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf() });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  e.emit({ event: 'txidStall' });
+  await e.answer('scan 11155111');
+  await opening;
+  await until(() => answers.length === 1);
+  answers[0]!.resolve({ local: 4177, validated: 9000 });
+  await until(() => svc.getState().scans[0]!.txidPaused);
+
+  // Two scans of the paused network: two checks. The newer one says caught up, then the older one says behind.
+  void svc.refresh();
+  await e.answer('scan 11155111');
+  await until(() => answers.length === 2);
+  void svc.refresh();
+  await e.answer('scan 11155111');
+  await until(() => answers.length === 3);
+  answers[2]!.resolve({ local: 9000, validated: 9000 });
+  await until(() => !svc.getState().scans[0]!.txidPaused);
+  answers[1]!.resolve({ local: 4177, validated: 9000 });
+  await Bun.sleep(10);
+  expect(svc.getState().scans[0]!.txidPaused).toBe(false);
+  await svc.close();
+});
+
 test('balances: a testnet that shows later joins the queue, and its rows hide with it', async () => {
   const e = scanEngine();
   const nets = networksOf([network('ethereum'), network('sepolia')], { showTestnets: false });
