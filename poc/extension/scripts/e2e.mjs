@@ -398,6 +398,18 @@ mkdirSync(profile, { recursive: true });
   await browser.close();
 }
 
+/** Chromium can hold a file for a moment after its close (its GPU cache): the read waits for it, up to 10 s. */
+const readHeld = (f) => {
+  for (let i = 0; ; i++) {
+    try {
+      return readFileSync(f);
+    } catch (e) {
+      if (e?.code !== 'EBUSY' || i === 20) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    }
+  }
+};
+
 /** The profile on disk: is any plaintext there? After run A, and again after run B's quick unlock. */
 const scanDisk = (label) => {
   const files = [];
@@ -430,7 +442,7 @@ const scanDisk = (label) => {
   // table name there is code, not data. Every other needle is checked in every file.
   const codeOnly = new Set(['tableName', 'engineTable', 'customNetwork']);
   for (const f of files) {
-    const buf = readFileSync(f);
+    const buf = readHeld(f);
     const code = /[\\/]Code Cache[\\/]/.test(f);
     for (const [k, n] of Object.entries(needles)) if (!(code && codeOnly.has(k)) && buf.includes(n)) found[k].push(f.slice(profile.length));
     // AccessHandlePoolVFS keeps the SQLite path in a 4096-byte header; the data follows it.
