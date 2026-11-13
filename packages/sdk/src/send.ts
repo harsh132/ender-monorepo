@@ -80,6 +80,10 @@ export type TxRecord = {
   /** The address that signed, lower case. */
   account: string;
   kind: string;
+  /**
+   * `failed`: it reverted on chain (it has a block number), or it was dropped: no receipt came while
+   * it was watched, and the RPC then knew nothing of it (no block number).
+   */
   status: 'pending' | 'confirmed' | 'failed';
   to: string | null;
   token: string | null;
@@ -222,12 +226,15 @@ export const createSend = ({
   accounts,
   tokens,
   pollMs = 4_000,
+  watchMs = WATCH_MS,
 }: {
   networks: Store<NetworksState>;
   accounts: AccountsService;
   tokens: Store<TokensState>;
   /** How often a pending transaction's receipt is asked for. */
   pollMs?: number;
+  /** How long a pending transaction is watched in one unlock. */
+  watchMs?: number;
 }): SendService => {
   let state: SendState = { phase: 'locked', transactions: [], error: null };
   const listeners = new Set<() => void>();
@@ -258,7 +265,14 @@ export const createSend = ({
     if (!n || s.watching.has(r.id)) return;
     s.watching.add(r.id);
     const provider = providerFor(n);
-    const until = Date.now() + WATCH_MS;
+    const until = Date.now() + watchMs;
+    /** Writes the transaction's end, and shows it. */
+    const end = async (done: TxRecord) => {
+      await track(
+        s.db.run('UPDATE transactions SET status = ?, block_number = ?, confirmed_at = ? WHERE id = ?', [done.status, done.blockNumber, done.confirmedAt, done.id]),
+      );
+      show(s, done);
+    };
     void (async () => {
       try {
         while (session === s && Date.now() < until) {
@@ -266,17 +280,16 @@ export const createSend = ({
           // A dropped connection is not a failed transaction: ask again.
           const receipt = await provider.getTransactionReceipt(r.hash).catch(() => null);
           if (!receipt || session !== s) continue;
-          const done: TxRecord = { ...r, status: receipt.status === 1 ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() };
-          await track(
-            s.db.run('UPDATE transactions SET status = ?, block_number = ?, confirmed_at = ? WHERE id = ?', [
-              done.status,
-              done.blockNumber,
-              done.confirmedAt,
-              done.id,
-            ]),
-          );
-          show(s, done);
+          await end({ ...r, status: receipt.status === 1 ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() });
           return;
+        }
+        // No receipt in the window. If the RPC knows nothing of the transaction either, it is on no
+        // chain: dropped. If the RPC knows it, or does not answer, it stays pending, and the next
+        // unlock watches it again.
+        // ponytail: one RPC's view. It was broadcast to every RPC of the network; a node that alone
+        // still holds it could mine it later, and then the record says failed.
+        if (session === s && (await provider.getTransaction(r.hash).catch(() => undefined)) === null) {
+          await end({ ...r, status: 'failed', blockNumber: null, confirmedAt: Date.now() });
         }
       } catch {
         // The write failed: the row stays pending, and the next unlock asks again.

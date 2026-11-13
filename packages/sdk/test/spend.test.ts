@@ -95,7 +95,7 @@ const row = (raw: string, bucket = 'Spendable'): Balance => ({ network: 'sepolia
  * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
  * cannot use). `hold`: the proof waits for `release`.
  */
-const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Pick<ReturnType<typeof createSend>, 'getState' | 'send'> } = {}) => {
+const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Pick<ReturnType<typeof createSend>, 'getState' | 'send'> } = {}) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   const accounts = createAccounts();
@@ -113,7 +113,10 @@ const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; proved?: 
   const engine: Engine = {
     send: async <T>(c: EngineCommand): Promise<T> => {
       commands.push(c);
-      if (c.type === 'estimateSpend') return { gasEstimate: 100_000n, feeBasisPoints: c.spend.kind === 'unshield' ? 25 : 0 } as T;
+      if (c.type === 'estimateSpend') {
+        await opts.estimate?.();
+        return { gasEstimate: 100_000n, feeBasisPoints: c.spend.kind === 'unshield' ? 25 : 0 } as T;
+      }
       if (c.type === 'proveSpend') {
         for (const progress of [0.5, 1]) listeners.forEach((l) => l({ event: 'proof', progress }));
         if (opts.hold) await held;
@@ -268,7 +271,7 @@ it('spend: a preview from an earlier unlock is not sent', async () => {
   expect(w.commands.filter((c) => c.type === 'proveSpend')).toEqual([]);
 });
 
-it('spend: no new spend while one is being sent; a pending spend older than 10 minutes holds none', async () => {
+it('spend: no new spend while one is being sent, or while one is pending however old; a dropped one holds none', async () => {
   let release = () => {};
   const gate = new Promise<void>((r) => (release = r));
   let transactions: SendState['transactions'] = [];
@@ -289,10 +292,24 @@ it('spend: no new spend while one is being sent; a pending spend older than 10 m
   expect(await refused(w.spend.preview(draft))).toBe('A private spend on this network is not settled yet. Try again in a minute.');
   release();
   await sending;
-  // A spend that the network dropped stays pending for good; after 10 minutes it holds nothing.
-  const old = { id: '11155111:0x02', chainId: 11155111, hash: '0x02', account: w.address.toLowerCase(), kind: 'transfer', status: 'pending' as const, to: OTHER_ZK, token: WETH, symbol: 'WETH', decimals: 18, amount: '1', submittedAt: Date.now() - 11 * 60_000, confirmedAt: null, blockNumber: null };
+  // A pending spend holds new ones however old it is: a low fee can keep it in the mempool. Dropped
+  // (the send service's `failed` with no block, long ago), it holds nothing.
+  const old = { id: '11155111:0x02', chainId: 11155111, hash: '0x02', account: w.address.toLowerCase(), kind: 'transfer', status: 'pending' as const, to: OTHER_ZK, token: WETH, symbol: 'WETH', decimals: 18, amount: '1', submittedAt: Date.now() - 60 * 60_000, confirmedAt: null, blockNumber: null };
   transactions = [old];
-  expect(await w.spend.preview(draft)).toMatchObject({ kind: 'transfer' });
-  transactions = [{ ...old, submittedAt: Date.now() - 60_000 }];
   expect(await refused(w.spend.preview(draft))).toBe('A private spend on this network is not settled yet. Try again in a minute.');
+  transactions = [{ ...old, status: 'failed', confirmedAt: Date.now() - 2 * 60_000 }];
+  expect(await w.spend.preview(draft)).toMatchObject({ kind: 'transfer' });
+});
+
+it('spend: a lock and an unlock during the estimate fail the preview: it never gets the next unlock\'s name', async () => {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const w = await setup({ estimate: () => gate });
+  const draft = { kind: 'transfer' as const, network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK };
+  const previewing = refused(w.spend.preview(draft));
+  await until(() => w.commands.some((c) => c.type === 'estimateSpend'));
+  w.spend.close();
+  await w.spend.open(w.db, w.words);
+  release();
+  expect(await previewing).toBe('The wallet was locked. Preview it again.');
 });

@@ -46,13 +46,12 @@ export type SpendService = Store<SpendState> &
 
 /**
  * A spend can start before the engine has seen the last one's nullifiers: it would prove over the
- * same notes, and the chain would refuse it. After the last spend's confirmation, a new one waits
- * for the engine's next balances of that network, or this long. This only saves a proof: before
- * any broadcast, the proved call is simulated, and a spend over spent notes reverts there.
+ * same notes, and the chain would refuse it. A pending spend holds new ones until the send service
+ * ends it (confirmed, failed, or dropped). After a confirmation, a new spend waits for the engine's
+ * next balances of that network, or this long; this only saves a proof: before any broadcast, the
+ * proved call is simulated, and a spend over notes that are spent on chain reverts there.
  */
 const SETTLE_MS = 60_000;
-/** A pending spend older than this (the send service stops asking for its receipt then) no longer holds new ones. */
-const PENDING_MS = 10 * 60_000;
 
 /** Different for each unlock in this process: a preview from an earlier unlock is not sent. */
 let unlocks = 0;
@@ -101,10 +100,7 @@ export const createSpend = ({
     if (e.event === 'proof' && state.proving) set({ proving: { ...state.proving, progress: e.progress } });
   });
 
-  /**
-   * No spend of this network is pending (a dropped one stops counting after `PENDING_MS`), and the
-   * engine has seen the last confirmed one (or `SETTLE_MS` passed).
-   */
+  /** No spend of this network is pending, and the engine has seen the last one that ended (or `SETTLE_MS` passed). */
   const settled = (chainId: number, network: string): boolean => {
     const updatedAt = balances.getState().scans.find((s) => s.network === network)?.updatedAt ?? 0;
     const now = Date.now();
@@ -114,7 +110,7 @@ export const createSpend = ({
         (t) =>
           t.chainId === chainId &&
           (t.kind === 'unshield' || t.kind === 'transfer') &&
-          ((t.status === 'pending' && now < t.submittedAt + PENDING_MS) || (t.confirmedAt != null && updatedAt <= t.confirmedAt && now < t.confirmedAt + SETTLE_MS)),
+          (t.status === 'pending' || (t.confirmedAt != null && updatedAt <= t.confirmedAt && now < t.confirmedAt + SETTLE_MS)),
       );
   };
 
@@ -149,6 +145,9 @@ export const createSpend = ({
       const walletId = balances.walletId();
       const { phase } = balances.getState();
       if (!key || !walletId || (phase !== 'syncing' && phase !== 'ready')) throw new SendError('The private balance is not open yet.', 'invalid');
+      // This unlock's name, now: a lock during the estimate must not give the preview the next one's.
+      const mine = session;
+      const stamp = unlock;
       if (sending || !settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
       const token = draft.token?.toLowerCase() ?? null;
       const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
@@ -182,6 +181,7 @@ export const createSpend = ({
         const unwrap = draft.kind === 'unshield' && token === null;
         const spend: PrivateSpend = { kind: draft.kind, networkName, walletId, token: spent, amount, to, unwrap };
         const estimate = await engine.send<SpendEstimate>({ type: 'estimateSpend', spend, encryptionKey: key, fees: spendFees });
+        if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
         // 20% more, as RAILGUN's own limit: too low a limit fails and still costs the fee.
         const gasLimit = (estimate.gasEstimate * 120n) / 100n;
         const maxFee = gasLimit * (f.maxFeePerGas ?? f.gasPrice!);
@@ -207,7 +207,7 @@ export const createSpend = ({
           maxFee: maxFee.toString(),
           call: null,
           railgunFee: draft.kind === 'unshield' ? ((amount * BigInt(estimate.feeBasisPoints)) / 10_000n).toString() : null,
-          spend: { token: spent, unwrap, gasEstimate: estimate.gasEstimate.toString(), session: unlock },
+          spend: { token: spent, unwrap, gasEstimate: estimate.gasEstimate.toString(), session: stamp },
         };
       } catch (e) {
         throw mapError(e);
