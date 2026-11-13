@@ -1,7 +1,7 @@
 // `bun test` in packages/sdk. The cases from the PR 1 review: the channel close, a failed write,
 // an incomplete scan, and a retry with another phrase.
 import { Database } from 'bun:sqlite';
-import { expect, test } from 'bun:test';
+import { expect, jest, test } from 'bun:test';
 import { Wallet } from 'ethers';
 
 import {
@@ -803,14 +803,19 @@ test('balances: a retry after an error waits for the scan that still runs, so th
   // A failed write puts the wallet in error while its scan still runs.
   e.emit(balancesEvent('w', 5n));
   await until(() => svc.getState().phase === 'error');
-  failing = false;
   const retry = svc.open(db, words);
+  await Bun.sleep(20);
+  // A second failed write while the retry waits, and a second retry.
+  e.emit(balancesEvent('w', 6n));
+  await until(() => svc.getState().phase === 'error');
+  failing = false;
+  const again = svc.open(db, words);
   await Bun.sleep(20);
   expect(e.log.filter((l) => l === 'start')).toHaveLength(1);
   await e.answer('scan 11155111');
-  // The retry goes on only now. The provider is loaded in this engine document already.
+  // The second retry goes on only now. The provider is loaded in this engine document already.
   await e.answer('scan 11155111');
-  await Promise.all([first, retry]);
+  await Promise.all([first, retry, again]);
   expect(e.most()).toBe(1);
   expect(e.log).toEqual(['start', 'createWallet', 'load Ethereum_Sepolia', 'scan 11155111', 'start', 'loadWallet', 'scan 11155111']);
   expect(svc.getState()).toMatchObject({ phase: 'ready', error: null });
@@ -830,4 +835,56 @@ test('balances: a network list that fails to open puts the private balances in e
   const other = balancesOn(memorySql([]), { engine: scanEngine().engine, networks: failed });
   await other.openWith(phrase());
   expect(other.getState()).toMatchObject({ phase: 'error', error: 'The network list did not open: x' });
+});
+
+test('balances: a scan longer than the wait for Complete is done at Complete, and a Complete that never comes is the network\'s error', async () => {
+  // No Bun.sleep here: it does not move under fake timers. Only promises and the database.
+  const listeners = new Set<(e: EngineEvent) => void>();
+  const emit = (e: EngineEvent) => listeners.forEach((l) => l(e));
+  let release: (() => void) | null = null;
+  const engine: Engine = {
+    send: async <T>(c: Parameters<Engine['send']>[0]): Promise<T> => {
+      if (c.type === 'createWallet') return { id: 'w', railgunAddress: '0zk' } as T;
+      if (c.type === 'refreshBalances') await new Promise<void>((r) => (release = r));
+      return null as T;
+    },
+    onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
+    restart: () => {},
+  };
+  const flush = async () => {
+    for (let i = 0; i < 200; i++) await Promise.resolve();
+  };
+  /** Waits for the scan's command, then answers it. */
+  const answerScan = async () => {
+    for (let i = 0; i < 50 && !release; i++) await flush();
+    expect(release).not.toBeNull();
+    release!();
+    release = null;
+    await flush();
+  };
+  const openSql = memorySql([]);
+  const words = phrase();
+  const db = await openWalletDb(openSql, words);
+  const svc = balancesOn(openSql, { engine });
+  jest.useFakeTimers();
+  try {
+    const opening = svc.open(db, words);
+    for (let i = 0; i < 50 && !release; i++) await flush();
+    // The first scan runs for 10 minutes; `Complete` comes just after its command.
+    jest.advanceTimersByTime(10 * 60_000);
+    await answerScan();
+    emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Complete', progress: 1 });
+    await opening;
+    expect(statuses(svc)).toEqual(['sepolia:done']);
+
+    // A `Complete` that never comes: the error of the network, 60 s after the command.
+    const again = svc.refresh();
+    await answerScan();
+    jest.advanceTimersByTime(61_000);
+    await again;
+    expect(svc.getState().scans).toMatchObject([{ status: 'error', error: 'The scan ended, but its balances did not come. Refresh to try again.' }]);
+    expect(svc.getState().phase).toBe('ready');
+  } finally {
+    jest.useRealTimers();
+  }
 });

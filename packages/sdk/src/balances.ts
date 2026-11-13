@@ -154,17 +154,32 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
   const incomplete = new Set<number>();
   /** By chain: the scan that waits for RAILGUN's `Complete`. True at the event; false after `COMPLETE_MS`, or at a lock. */
   const completes = new Map<number, (ok: boolean) => void>();
-  const completion = (chainId: number): Promise<boolean> =>
-    new Promise((resolve) => {
-      const finish = (ok: boolean): void => {
+  /**
+   * A wait for the chain's next `Complete`, registered before the scan's command: the event can come
+   * before the answer. `arm` starts the time limit once the command ends, as a first scan runs for
+   * minutes, and gives the result.
+   */
+  const completion = (chainId: number): { arm(): Promise<boolean> } => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    let finish!: (ok: boolean) => void;
+    const result = new Promise<boolean>((resolve) => {
+      finish = (ok) => {
+        settled = true;
         clearTimeout(timer);
         if (completes.get(chainId) === finish) completes.delete(chainId);
         resolve(ok);
       };
-      const timer = setTimeout(() => finish(false), COMPLETE_MS);
-      completes.get(chainId)?.(false);
-      completes.set(chainId, finish);
     });
+    completes.get(chainId)?.(false);
+    completes.set(chainId, finish);
+    return {
+      arm: () => {
+        if (!settled) timer = setTimeout(() => finish(false), COMPLETE_MS);
+        return result;
+      },
+    };
+  };
   /** The open wallet's rows on every chain, also the ones of networks that do not show. */
   let rows: Row[] = [];
   /** This unlock's scans by network key. A network with no entry has not joined the queue. */
@@ -172,6 +187,11 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
   /** The tokens that this unlock tried to learn, as `chainId:address`. */
   let tried = new Set<string>();
   let run: Run | null = null;
+  /**
+   * The newest pump that has not ended, of this run or of an earlier one. An open waits for it: a
+   * scan cannot stop, and a retry after an error has no lock that restarts the engine.
+   */
+  let pumping: Promise<void> | null = null;
 
   /** The RAILGUN networks that show, in list order. Null until the network list is open. */
   const wanted = (): NetworkInfo[] | null => {
@@ -344,7 +364,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       await engine.send({ type: 'refreshBalances', chain: { type: 0, id: n.chainId }, walletIds: [r.id] });
       alive(r.mine);
       if (incomplete.has(n.chainId)) throw new Error('The scan did not finish. Refresh to try again.');
-      if (!(await complete)) throw new Error('The scan ended, but its balances did not come. Refresh to try again.');
+      if (!(await complete.arm())) throw new Error('The scan ended, but its balances did not come. Refresh to try again.');
       await writes;
       alive(r.mine);
       setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now() });
@@ -400,6 +420,10 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       settle(r);
     })();
     r.pumping = job;
+    pumping = job;
+    void job.then(() => {
+      if (pumping === job) pumping = null;
+    });
     return job;
   };
 
@@ -435,9 +459,6 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     if (state.phase !== 'locked' && state.phase !== 'error') return;
     // A new attempt number stops the earlier attempt's pending writes from touching the state.
     const mine = ++attempt;
-    // A retry after an error, with no lock: a scan of the earlier queue can still run in this engine
-    // document. The retry waits for it, so that two scans never run at once.
-    const earlier = run?.pumping ?? null;
     db = null;
     walletId = null;
     run = null;
@@ -466,8 +487,12 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       // The engine of an earlier lock may still restart.
       await restarting;
       alive(mine);
-      await earlier;
-      alive(mine);
+      // A retry after an error, with no lock: a scan of an earlier queue can still run in this
+      // engine document. The retry waits for it, so that two scans never run at once.
+      while (pumping) {
+        await pumping;
+        alive(mine);
+      }
       engineUsed = true;
       // After each engine command, `alive`: a lock restarts the engine and fails the commands in
       // flight, and nothing may go on to the new document, least of all the phrase.
