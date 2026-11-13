@@ -334,6 +334,18 @@ On the real Sepolia, from the phone (release build), with Canon's hosted sponsor
 
 The review says "gas from Ender's sponsor: no address of yours sends it · fee at most 0.0".
 
+## When pending notes clear (2026-11-14)
+
+`bun test` in `packages/sdk` adds one test with a fake engine: a new shield on Sepolia gives its block time and 12 minutes ("Spendable in about 11 min" a minute after the shield); a note of a spend gives "Clearing proof of innocence"; no pending note gives no time and no read of the notes; a `txidStall` during a scan, with the local TXID tree behind the node's, pauses the network, and its next scan, with the tree caught up, clears that.
+
+On the real Sepolia, from the phone (release build), with the notes of the swap above:
+
+| Check | Result |
+|---|---|
+| The scan line after an unlock | "sepolia: done · Clearing proof of innocence · proof sync paused" |
+| `readyAt` | The swap's USDC shield at 1794599258 s, and 12 minutes. The swap's block has 1794599244: RAILGUN's live listener stamps a note when the event comes (`Date.now()`), here 14 s after its block, so a time can be late by one poll at most |
+| The pause | RAILGUN stopped the TXID queue during Sepolia's scan, and the local tree is behind the node's (Sepolia's TXID data, above) |
+
 ## A public address for each site (2026-11-14)
 
 `bun test` in `packages/sdk` adds five tests: the site key (`siteKey`) of hosts, ports, `http`, IPFS and path gateways; three of Canon's own site addresses for anvil's phrase (made with Canon's `dappKeyFor`, `appPath` and `dappPurposeId`); a known site keeps its address after a disconnect and a lock, and the address book does not list it; an address that a row has already is not given again; refusals, and two first contacts at once.

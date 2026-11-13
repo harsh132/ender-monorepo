@@ -267,7 +267,7 @@ Object.assign(globalThis, {
 let last = '';
 balances.subscribe(() => {
   const s = balances.getState();
-  const line = `private ${s.phase} ${s.scans.map((n) => `${n.network}=${n.status}`).join(' ')} rows=${s.balances.length}`;
+  const line = `private ${s.phase} ${s.scans.map((n) => `${n.network}=${n.status}${n.readyAt != null ? ` ${n.network}-eta=${n.readyAt}` : ''}${n.txidPaused ? ` ${n.network}-paused` : ''}`).join(' ')} rows=${s.balances.length}`;
   if (line !== last) console.log('[poc]', (last = line), `at=${Date.now()}`);
 });
 

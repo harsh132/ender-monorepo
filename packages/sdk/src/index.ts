@@ -1,6 +1,6 @@
 export { createAccounts } from './accounts';
 export type { Account, AccountsService, AccountsState } from './accounts';
-export { createBalances } from './balances';
+export { createBalances, etaText } from './balances';
 export type { Balance, BalancesOptions, BalancesService, BalancesState, NetworkScan } from './balances';
 export { createEngineChannel } from './engine/channel';
 export { createPublicBalances } from './public-balances';

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { formatEther, formatUnits } from 'ethers';
-import type { Store } from '@ender/sdk';
+import { etaText, type Store } from '@ender/sdk';
 import { useStore } from '@ender/react';
 
 import type { Action, CoreState, PasskeyAsk, PasskeyResult } from './offscreen';
@@ -392,6 +392,8 @@ const App = () => {
           {n.status === 'scanning' ? ` ${Math.round(n.progress * 100)}%` : ''}
           {n.checkedAt ? '' : ' · not checked yet'}
           {n.error ? ` · ${n.error}` : ''}
+          {etaText(n.readyAt, Date.now()) ? ` · ${etaText(n.readyAt, Date.now())}` : ''}
+          {n.txidPaused ? ' · proof sync paused' : ''}
         </div>
       ))}
       {(s.phase === 'syncing' || s.phase === 'ready') && (
