@@ -329,3 +329,17 @@ Not tested: a swap on a mainnet. A swap's output is a shield from RAILGUN's rela
 | The test wallet's address for app.uniswap.org | `0xd5ad6bdc803fdafe0974afb777a9a122e29b741c`, the address that Canon's code gives | The same |
 | After a lock and an unlock | The same row | The same row; no row while locked |
 | On disk | The address is in no file of the profile in the clear | Not checked |
+
+## Every RPC request through Nox (2026-11-14)
+
+`bun test` in `packages/sdk` adds two tests with a fake engine document on `anvil`: in `nox` mode every ethers request of the SDK goes to the engine (`rpcFetch`), a chain on the device goes direct, `direct` mode is saved in the app database and goes straight, a new engine document hears the saved mode at its `ready`; and a worker that cannot start fails the reads, with none direct.
+
+| Check | Extension (e2e, Sepolia build) | Phone (release build) |
+|---|---|---|
+| The worker's start | Ready in 3.2 s, in the manifest sandbox page | Ready in 3.5 s, in the harness's inline frame |
+| After Sepolia's first scan | 17 SDK and 33 engine requests through Nox, none direct; every e2e check passes | 13 SDK and 35 engine requests through Nox, none direct |
+| The mainnets | Not waited for | The public balances of every network read through Nox; Ethereum's private scan runs through it |
+
+The first phone build loaded an empty document: with the worker's code in it (twice, as esbuild puts a `define` at each use), the engine document was 18 MB, and the WebView loaded nothing. The old document of 13.4 MB loads, and one of 15.25 MB does not. So on mobile the app sends the worker's code to the document after its load, and the document stays at 13.49 MB.
+
+Nox's specifier on Sepolia names worker 0.5.0 (`workerHash()` `0x86e3…1cf1`) on 2026-11-14. Canon pins 0.4.1, whose hash no longer matches, so Canon refuses to start Nox until it updates.

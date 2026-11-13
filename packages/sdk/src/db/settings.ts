@@ -5,6 +5,8 @@ export const SETTING = {
   activeNetwork: 'settings.activeNetwork',
   /** '1' or '0'. */
   showTestnets: 'settings.showTestnets',
+  /** `nox` or `direct` (`createTransport`). */
+  rpcMode: 'settings.rpcMode',
   walletName: 'wallet.name',
 } as const;
 

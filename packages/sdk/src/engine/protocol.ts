@@ -76,6 +76,13 @@ export type EngineCommand =
   /** Proves a swap (`proof` events), then gives its call (`SpendCall`). */
   | { type: 'proveSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees; gasEstimate: bigint }
   /**
+   * Where this document's requests go (`NoxStatus`): through Nox, or direct. A new document starts in
+   * `nox` mode. Any time, also before `start`.
+   */
+  | { type: 'transport'; mode: RpcMode }
+  /** One HTTP request of the SDK's, sent the way that `transport` set. Bodies are text (JSON-RPC). Any time. */
+  | { type: 'rpcFetch'; url: string; method: string; headers: Record<string, string>; body: string | null }
+  /**
    * At a lock: stops the engine and closes its store. The host then refuses every command until it
    * is restarted (a new document): RAILGUN cannot start again in the same one.
    */
@@ -135,6 +142,18 @@ export type PrivateSwap = {
   to: string;
 };
 
+/**
+ * `nox`: requests go through Nox, the Anon-RPC mixnet worker, and fail when it cannot start.
+ * `direct`: straight to the RPC, which then sees the device's IP with each request.
+ */
+export type RpcMode = 'nox' | 'direct';
+
+/** The engine document's transport. `mixed` and `clear` count its requests through Nox and direct. */
+export type NoxStatus = { mode: RpcMode; state: 'off' | 'booting' | 'ready' | 'error'; error: string | null; bootMs: number | null; mixed: number; clear: number };
+
+/** The answer to `rpcFetch`. */
+export type RpcResponse = { status: number; statusText: string; headers: Record<string, string>; body: string };
+
 /** RAILGUN's `RailgunBalancesEvent`, the part that the SDK reads. */
 export type BalancesEvent = {
   chain: Chain;
@@ -149,6 +168,8 @@ export type EngineEvent =
   | { event: 'log'; level: 'log' | 'error'; message: string }
   | { event: 'merkletreeScan'; chain: Chain; status: string; progress: number }
   | { event: 'balances'; balances: BalancesEvent }
+  /** The engine document's transport changed, or its counts. */
+  | { event: 'nox'; status: NoxStatus }
   /** The progress of the proof that runs, from 0 to 1. */
   | { event: 'proof'; progress: number }
   /** The engine cannot go on in this session (its store stopped). Every later command fails. */

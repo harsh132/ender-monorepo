@@ -228,6 +228,11 @@ mkdirSync(profile, { recursive: true });
   check(JSON.stringify(scanned) === '["ethereum","arbitrum","polygon","sepolia"]', `not every RAILGUN network is in the private balances: ${scanned}`);
   if (wallet.zk) check(result.firstOpen.address === wallet.zk, `the 0zk address is not the wallet file's: ${result.firstOpen.address}`);
   check(result.firstOpen.balances.length > 0, 'the first open shows no balances');
+  // Every RPC request went through Nox: the SDK's and the engine's. Only a chain on this device goes direct.
+  result.rpc = await text(page, '#rpc');
+  const rpc = /^RPC: nox · Nox ready \(([\d.]+) s\) · SDK (\d+) through Nox, (\d+) direct · engine (\d+) through Nox, (\d+) direct$/.exec(result.rpc ?? '');
+  check(!!rpc && Number(rpc[2]) > 0 && Number(rpc[4]) > 0 && rpc[5] === '0', `the reads did not all go through Nox: ${result.rpc}`);
+  console.log(at(), 'rpc:', result.rpc);
   await matchesCore(page, core, 'first open');
   // WebAssembly Poseidon is about 0.1 to 0.2 ms; the JS fallback is about 6.
   const msPerHash = Number(/Poseidon: ([\d.]+) ms/.exec(result.firstOpen.runtime ?? '')?.[1]);

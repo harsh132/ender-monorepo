@@ -1,0 +1,155 @@
+/**
+ * Nox: the Anon-RPC mixnet worker for this document (Canon's `src/core/transport.ts`). In `nox`
+ * mode every JSON-RPC request of the engine (RAILGUN's providers, through one ethers hook), every
+ * request to the proof-of-innocence node (it carries the wallet's blinded commitments), and the
+ * SDK's own requests (`rpcFetch`) go through the worker: the provider sees that someone asked, not
+ * who. Bulk public data (RAILGUN's QuickSync pages, the proving keys) stays direct.
+ *
+ * Fails closed: a worker that cannot start fails the requests; they never go direct on their own.
+ */
+import { AnonRpcWorker } from '@anon-rpc/browser-harness';
+import axios from 'axios';
+import { AbiCoder, FetchRequest, id, keccak256, toUtf8Bytes } from 'ethers';
+import type { NoxStatus, RpcMode } from '@ender/sdk/protocol';
+
+/**
+ * The worker's code, from `@hisoka-io/anon-rpc-worker`, put in by the build (`../build.mjs`), or
+ * null when the host app gives it after the load (mobile). No code is downloaded.
+ */
+declare const __NOX_BUNDLE__: string | null;
+
+/** One use of the build's string: each use of `__NOX_BUNDLE__` is a copy of 1.8 MB in the bundle. */
+const INLINE: string | null = __NOX_BUNDLE__;
+
+/** Nox's specifier contract on Sepolia: it names the worker's hash and where to get it. */
+const NOX_SPECIFIER = '0x35133267A8F7EC35046a83DCA0f4Ca8A6e1b7A9A';
+/** The specifier's read, once for each start, in the clear: it names the worker, not the user. */
+const BOOTSTRAP_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
+const SEL_HASH = id('workerHash()').slice(0, 10);
+const SEL_RESOLVERS = id('workerResolvers()').slice(0, 10);
+/** The proof-of-innocence aggregator: its requests carry the wallet's blinded commitments. */
+const POI_HOSTS = ['ppoi.fdi.network'];
+
+export type Nox = {
+  /** Sets the mode. The document starts in `nox` mode: until the SDK says otherwise, nothing goes direct. */
+  setMode(mode: RpcMode): NoxStatus;
+  /** A request through the worker in `nox` mode, or direct. */
+  fetch(url: string, init: RequestInit): Promise<Response>;
+};
+
+/**
+ * `iframeUrl`: the worker's sandbox page, same origin as this document, when its policy refuses
+ * inline scripts (the extension). Without it, the harness writes the page inline (the mobile WebView).
+ */
+export const createNox = ({
+  emit,
+  iframeUrl,
+  bundle = INLINE != null ? Promise.resolve(INLINE) : new Promise<string>(() => {}),
+}: {
+  emit: (status: NoxStatus) => void;
+  iframeUrl?: string;
+  /** The worker's code; by default the build's. */
+  bundle?: Promise<string>;
+}): Nox => {
+  const realFetch: typeof fetch = globalThis.fetch.bind(globalThis);
+  const status: NoxStatus = { mode: 'nox', state: 'off', error: null, bootMs: null, mixed: 0, clear: 0 };
+  const report = (patch: Partial<NoxStatus>): void => {
+    Object.assign(status, patch);
+    emit({ ...status });
+  };
+  // The counts change at each request: they go out at most once a second.
+  let counted: ReturnType<typeof setTimeout> | null = null;
+  const count = (key: 'mixed' | 'clear'): void => {
+    status[key] += 1;
+    counted ??= setTimeout(() => {
+      counted = null;
+      emit({ ...status });
+    }, 1000);
+  };
+
+  // A blob of the string has the same UTF-8 bytes as the file, so the same keccak.
+  const code = bundle.then((text) => ({ hash: keccak256(toUtf8Bytes(text)), url: URL.createObjectURL(new Blob([text], { type: 'text/javascript' })) }));
+  // The harness reads the specifier through this provider. Its list of places to get the worker is
+  // answered with the packaged bytes; the contract still decides: `workerHash()` must equal their
+  // keccak, and the harness checks it again.
+  const bootstrap = {
+    request: async ({ method, params }: { method: string; params?: unknown[] }): Promise<unknown> => {
+      const data = method === 'eth_call' ? (params?.[0] as { data?: string } | undefined)?.data : undefined;
+      if (data === SEL_RESOLVERS) return AbiCoder.defaultAbiCoder().encode(['string[]'], [[(await code).url]]);
+      const r = await realFetch(BOOTSTRAP_RPC, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: params ?? [] }),
+      });
+      const j = (await r.json()) as { result?: unknown; error?: { message: string } };
+      if (j.error) throw new Error(j.error.message);
+      if (data === SEL_HASH && j.result !== (await code).hash) throw new Error('The Nox worker in this build is out of date. Update Ender, or use direct RPC.');
+      return j.result;
+    },
+  };
+
+  let worker: AnonRpcWorker | null = null;
+  const ensure = (): AnonRpcWorker => {
+    if (worker) return worker;
+    report({ state: 'booting', error: null });
+    // A proof blocks this renderer for seconds: with the worker's 5 s default, a late reply skips a
+    // tunnel exit for 10 minutes (Canon).
+    const w = new AnonRpcWorker({ address: NOX_SPECIFIER, config: { tlsOpenTimeoutMs: 30_000 }, ...(iframeUrl ? { iframeUrl } : {}), preExisting: { rpcProvider: bootstrap } });
+    worker = w;
+    const started = Date.now();
+    w.ready.then(
+      () => report({ state: 'ready', bootMs: Date.now() - started }),
+      (e: unknown) => {
+        if (worker === w) worker = null;
+        report({ state: 'error', error: e instanceof Error ? e.message : String(e) });
+      },
+    );
+    return w;
+  };
+
+  const viaNox = async (url: string, init: RequestInit): Promise<Response> => {
+    count('mixed');
+    return (ensure().fetch as typeof fetch)(url, init);
+  };
+  const direct = (url: string, init: RequestInit): Promise<Response> => {
+    count('clear');
+    return realFetch(url, init);
+  };
+  const nox: Nox = {
+    setMode: (mode) => {
+      report({ mode });
+      if (mode === 'nox') ensure();
+      return { ...status };
+    },
+    // A chain on this device (a test chain) is out of reach of a mixnet exit.
+    fetch: (url, init) => (status.mode === 'nox' && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/.test(url) ? viaNox(url, init) : direct(url, init)),
+  };
+
+  // Every ethers request of this document: RAILGUN's providers.
+  FetchRequest.registerGetUrl(async (req) => {
+    const res = await nox.fetch(req.url, {
+      method: req.method,
+      headers: Object.fromEntries(Object.entries(req.headers)),
+      body: req.body ? new Uint8Array(req.body) : undefined,
+    });
+    const headers: Record<string, string> = {};
+    res.headers.forEach((v, k) => (headers[k] = v));
+    return { statusCode: res.status, statusMessage: res.statusText, headers, body: new Uint8Array(await res.arrayBuffer()) };
+  });
+  // The proof-of-innocence node's requests (axios, which uses XHR in a browser unless told).
+  axios.defaults.adapter = 'fetch';
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (status.mode === 'nox' && /^https:/.test(url) && POI_HOSTS.includes(new URL(url).host)) {
+      const request = input instanceof Request ? input : null;
+      return viaNox(url, {
+        method: init?.method ?? request?.method,
+        headers: init?.headers ?? (request ? Object.fromEntries(request.headers.entries()) : undefined),
+        body: init?.body ?? (request && request.method !== 'GET' ? await request.text() : undefined),
+      });
+    }
+    return realFetch(input, init);
+  }) as typeof fetch;
+
+  return nox;
+};

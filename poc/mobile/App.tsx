@@ -14,6 +14,7 @@ import {
   createShield,
   createSpend,
   createTokens,
+  createTransport,
   createVault,
   openAppDb,
   type NetworkDraft,
@@ -48,6 +49,8 @@ vault.load().catch(() => {});
 
 // At each unlock the session opens the wallet database and gives it to the address book and the
 // balances; at each lock it closes them.
+// Before any service reads: every ethers request of this realm goes through it.
+const transport = createTransport({ engine: channel.engine });
 const accounts = createAccounts();
 const sites = createSites();
 // The network list is in the app database, which opens at start, before any unlock: its random key
@@ -69,7 +72,7 @@ const session = createSession({ vault, openSql, deleteSql, services: [accounts, 
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
-  .then((db) => networks.open(db))
+  .then((db) => Promise.all([networks.open(db), transport.open(db)]))
   .catch((e) => console.log('[poc]', `app database failed: ${e instanceof Error ? e.message : String(e)}`));
 networks.subscribe(() => {
   const n = networks.getState();
@@ -153,6 +156,7 @@ export default function App() {
   const book = useStore(accounts);
   const siteList = useStore(sites);
   const nets = useStore(networks);
+  const rt = useStore(transport);
   const custom = nets.networks.find((n) => !n.builtIn);
   const [label, setLabel] = useState('');
   const [phrase, setPhrase] = useState('');
@@ -200,6 +204,12 @@ export default function App() {
         <Text style={styles.line} testID="runtime">
           Runtime: {isHermes ? 'Hermes' : 'not Hermes'} · Poseidon: {s.msPerHash == null ? '…' : `${s.msPerHash.toFixed(2)} ms/hash`}
         </Text>
+        <Text style={styles.line} testID="rpc">
+          RPC: {rt.mode} · Nox {rt.nox}{rt.bootMs != null ? ` (${(rt.bootMs / 1000).toFixed(1)} s)` : ''}{rt.error ? ` · ${rt.error}` : ''} · SDK {rt.mixed} through Nox, {rt.clear} direct · engine {rt.engine.mixed} through Nox, {rt.engine.clear} direct
+        </Text>
+        <Pressable testID="rpc-mode" style={styles.button} onPress={() => void transport.setMode(rt.mode === 'nox' ? 'direct' : 'nox')}>
+          <Text style={styles.buttonText}>{rt.mode === 'nox' ? 'Use direct RPC' : 'Use Nox'}</Text>
+        </Pressable>
         {!RPC && <Text style={styles.error}>EXPO_PUBLIC_SEPOLIA_RPC is not set.</Text>}
 
         <Text style={styles.line} testID="vault">

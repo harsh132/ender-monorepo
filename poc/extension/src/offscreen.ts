@@ -15,6 +15,7 @@ import {
   createSites,
   createSpend,
   createTokens,
+  createTransport,
   createVault,
   type AccountsState,
   type BalancesState,
@@ -31,6 +32,7 @@ import {
   type SpendDraft,
   type SitesState,
   type SpendState,
+  type TransportState,
   type SwapDraft,
   type TokensState,
   type VaultState,
@@ -87,6 +89,8 @@ const loadEngine = (doc: number): void => {
 const channel = createEngineChannel((json) => frame?.contentWindow?.postMessage(json, location.origin), loadEngine);
 loadEngine(0);
 const engine = channel.engine;
+// Before any service reads: every ethers request of this document goes through it.
+const transport = createTransport({ engine });
 // For the e2e: each engine document says when it is ready.
 engine.onEvent((e) => {
   if (e.event === 'ready') console.log('[poc]', 'engine ready');
@@ -209,7 +213,7 @@ const session = createSession({
     await deleteSql(name);
   },
   services: [accounts, sites, balances, tokens, publicBalances, send, spend],
-  app: { key: appDbKeyFromPhrase, services: [networks] },
+  app: { key: appDbKeyFromPhrase, services: [networks, transport] },
 });
 
 /** The e2e's added network. */
@@ -293,6 +297,7 @@ export type CoreState = {
   accounts: AccountsState;
   sites: SitesState;
   networks: NetworksState;
+  transport: TransportState;
   tokens: TokensState;
   balances: BalancesState;
   publicBalances: PublicBalancesState;
@@ -321,6 +326,7 @@ export type Action =
   | { type: 'public-refresh' }
   | { type: 'private-refresh' }
   | { type: 'testnets'; on: boolean }
+  | { type: 'rpc-mode'; mode: 'nox' | 'direct' }
   | { type: 'token-add'; chainId: number; address: string }
   | { type: 'token-remove'; chainId: number; address: string }
   | { type: 'send-preview'; draft: SendDraft }
@@ -346,6 +352,7 @@ chrome.runtime.onConnect.addListener((port) => {
       accounts: accounts.getState(),
       sites: sites.getState(),
       networks: networks.getState(),
+      transport: transport.getState(),
       tokens: tokens.getState(),
       balances: balances.getState(),
       publicBalances: publicBalances.getState(),
@@ -362,7 +369,7 @@ chrome.runtime.onConnect.addListener((port) => {
     draft = next;
     push();
   };
-  const offs = [balances, vault, session, accounts, sites, networks, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
+  const offs = [balances, vault, session, accounts, sites, networks, transport, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
   offs.push(
     vault.subscribe(() => {
       if (vault.getState().status === 'unlocked') return;
@@ -399,6 +406,7 @@ chrome.runtime.onConnect.addListener((port) => {
     else if (msg?.type === 'public-refresh') publicBalances.refresh().catch(() => {});
     else if (msg?.type === 'private-refresh') balances.refresh().catch(() => {});
     else if (msg?.type === 'testnets') logged(msg.on ? 'testnets on' : 'testnets off', networks.setShowTestnets(msg.on));
+    else if (msg?.type === 'rpc-mode') logged(`rpc mode ${msg.mode}`, transport.setMode(msg.mode));
     else if (msg?.type === 'token-add') {
       tokens.add(msg.chainId, msg.address).then(
         (t) => console.log('[poc]', `token added ${t.chainId} ${t.symbol} ${t.decimals}`),

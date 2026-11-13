@@ -14,8 +14,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@anon-rpc/browser-harness": "0.4.0",
     "@ender/sdk": "workspace:*",
     "@ender/web-sqlite": "workspace:*",
+    "@hisoka-io/anon-rpc-worker": "0.5.0",
     "@railgun-community/curve25519-scalarmult-wasm": "0.1.5",
     "@railgun-community/engine": "9.9.1",
     "@railgun-community/poseidon-hash-wasm": "1.0.3",

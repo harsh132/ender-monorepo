@@ -4,6 +4,7 @@ import WebView from 'react-native-webview';
 import { createEngineChannel } from '@ender/sdk';
 
 import { ENGINE_HTML } from './engine-html.generated';
+import { NOX_BUNDLE } from './nox-bundle.generated';
 
 let webview: WebView | null = null;
 
@@ -50,6 +51,8 @@ export const EngineHost = () => {
       }}
       source={{ html: ENGINE_HTML, baseUrl: 'http://localhost/' }}
       onMessage={(e) => channel.receive(e.nativeEvent.data, doc)}
+      // The Nox worker's code, after the load: the document cannot hold it (see the engine build).
+      onLoadEnd={() => webview?.postMessage(JSON.stringify({ noxBundle: NOX_BUNDLE }))}
       originWhitelist={[]}
       onShouldStartLoadWithRequest={() => false}
       javaScriptEnabled
