@@ -266,7 +266,8 @@ mkdirSync(profile, { recursive: true });
   check(await publicRow(page, `^sepolia ${index0} ETH [\\d.]+$`), `the testnets did not show again: ${await text(page, '#testnets')}`);
   // And show again, scanned already: no new scan.
   const privateBack = await page
-    .waitForFunction(() => /^sepolia: done$/.test(document.querySelector('#scan-sepolia')?.textContent ?? '') && [...document.querySelectorAll('.balance')].some((e) => e.textContent?.startsWith('sepolia ')), { timeout: 10_000, polling: 100 })
+    // Done and checked: the line may go on with the time of the pending notes, never with "not checked yet".
+    .waitForFunction(() => /^sepolia: done( · (?!not checked yet).*)?$/.test(document.querySelector('#scan-sepolia')?.textContent ?? '') && [...document.querySelectorAll('.balance')].some((e) => e.textContent?.startsWith('sepolia ')), { timeout: 10_000, polling: 100 })
     .then(() => true, () => false);
   check(privateBack, `the private balances of Sepolia did not show again: ${await text(page, '#scan-sepolia')}`);
 

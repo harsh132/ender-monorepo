@@ -319,3 +319,15 @@ A swap on the real Sepolia, from the phone (release build, after the review's `S
 | The private balances | USDC grew by 28.095143, as `ShieldPending`; the 0.00299 WETH of change went to `MissingExternalPOI` |
 
 Not tested: a swap on a mainnet. A swap's output is a shield from RAILGUN's relay contract: the proof-of-innocence node holds such a shield until the swap's unshield has its proof. On Sepolia, that proof needs the TXID data from RAILGUN's Squid, which breaks at index 4188 (Canon's `docs/research/railgun-poi.md`). So the swap's USDC can stay `ShieldPending` there, as the change of the phone's spends stays `MissingExternalPOI`.
+
+## When pending notes clear (2026-11-14)
+
+`bun test` in `packages/sdk` adds one test with a fake engine: a new shield on Sepolia gives its block time and 12 minutes ("Spendable in about 11 min" a minute after the shield); a note of a spend gives "Clearing proof of innocence"; no pending note gives no time and no read of the notes; a `txidStall` during a scan, with the local TXID tree behind the node's, pauses the network, and its next scan, with the tree caught up, clears that.
+
+On the real Sepolia, from the phone (release build), with the notes of the swap above:
+
+| Check | Result |
+|---|---|
+| The scan line after an unlock | "sepolia: done · Clearing proof of innocence · proof sync paused" |
+| `readyAt` | The swap's USDC shield at 1794599258 s, and 12 minutes. The swap's block has 1794599244: RAILGUN's live listener stamps a note when the event comes (`Date.now()`), here 14 s after its block, so a time can be late by one poll at most |
+| The pause | RAILGUN stopped the TXID queue during Sepolia's scan, and the local tree is behind the node's (Sepolia's TXID data, above) |

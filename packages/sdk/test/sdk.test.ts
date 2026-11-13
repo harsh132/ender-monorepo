@@ -9,6 +9,7 @@ import {
   BUILT_IN_TOKENS,
   createBalances,
   createEngineChannel,
+  etaText,
   openWalletDb,
   type BalancesOptions,
   type Engine,
@@ -21,6 +22,7 @@ import {
   type Store,
   type TokensState,
 } from '../src';
+import type { PendingNote, TxidStatus } from '../src/engine/protocol';
 
 const phrase = () => Wallet.createRandom().mnemonic!.phrase;
 
@@ -586,7 +588,7 @@ const until = async (f: () => boolean) => {
  * An engine whose provider loads and scans wait for the test, with a log of each command and its
  * network. `most`: the most scans that ran at one time.
  */
-const scanEngine = () => {
+const scanEngine = (reply?: (c: Parameters<Engine['send']>[0]) => unknown) => {
   const log: string[] = [];
   const waiting = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   const listeners = new Set<(e: EngineEvent) => void>();
@@ -608,6 +610,8 @@ const scanEngine = () => {
         }
       }
       log.push(c.type);
+      const answer = reply?.(c);
+      if (answer !== undefined) return answer as T;
       if (c.type === 'loadWallet') return { id: c.railgunWalletID, railgunAddress: '0zk' } as T;
       return (c.type === 'createWallet' ? { id: 'w', railgunAddress: '0zk' } : null) as T;
     },
@@ -677,6 +681,56 @@ test('balances: the networks scan one at a time, the active one first, and each 
   expect(e.log).toEqual(['scan 11155111', 'scan 137', 'load Ethereum', 'scan 1']);
   expect(statuses(svc)).toEqual(['ethereum:done', 'polygon:done', 'sepolia:done']);
   expect(svc.getState().phase).toBe('ready');
+});
+
+test('balances: each network says when its pending notes can clear, and whether its TXID queue stopped', async () => {
+  const shieldAt = Math.floor(Date.now() / 1000) - 60;
+  let notes: PendingNote[] = [{ shield: true, at: shieldAt }];
+  let txid: TxidStatus = { local: 4177, validated: 9000 };
+  const e = scanEngine((c) => (c.type === 'pendingNotes' ? notes : c.type === 'txidStatus' ? txid : undefined));
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf() });
+  const pending = (amount: bigint): EngineEvent => ({
+    event: 'balances',
+    balances: { chain: SEPOLIA_CHAIN, railgunWalletID: 'w', balanceBucket: 'ShieldPending', erc20Amounts: [{ tokenAddress: WETH, amount }] },
+  });
+  const sepolia = () => svc.getState().scans[0]!;
+
+  // A new shield on Sepolia: its block time and Sepolia's 12 minutes. The engine stops its TXID
+  // queue during the scan, and the tree is behind the node's: paused.
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  e.emit(pending(5n));
+  e.emit({ event: 'txidStall' });
+  await e.answer('scan 11155111');
+  await opening;
+  await until(() => sepolia().readyAt !== null && sepolia().txidPaused);
+  expect(sepolia().readyAt).toBe(shieldAt * 1000 + 12 * 60_000);
+  expect(etaText(sepolia().readyAt, Date.now())).toBe('Spendable in about 11 min');
+
+  // A note of a spend waits on proof of innocence alone: no time to give. The tree caught up: a
+  // paused network is checked at its next scan, with no stall.
+  notes = [{ shield: false, at: 0 }];
+  txid = { local: 9000, validated: 9000 };
+  const again = svc.refresh();
+  await until(() => e.log.filter((x) => x === 'scan 11155111').length === 2);
+  e.emit(pending(6n));
+  await e.answer('scan 11155111');
+  await again;
+  await until(() => sepolia().readyAt === 0 && !sepolia().txidPaused);
+  expect(etaText(sepolia().readyAt, Date.now())).toBe('Clearing proof of innocence');
+
+  // No pending note: no time, and no read of the notes.
+  const reads = e.log.filter((x) => x === 'pendingNotes').length;
+  e.emit(pending(0n));
+  await until(() => sepolia().readyAt === null);
+  expect(e.log.filter((x) => x === 'pendingNotes').length).toBe(reads);
+  expect(etaText(null, Date.now())).toBeNull();
+
+  // A stall with no scan changes nothing; a lock clears it all.
+  e.emit({ event: 'txidStall' });
+  await svc.close();
+  expect(svc.getState().scans).toEqual([]);
 });
 
 test('balances: a testnet that shows later joins the queue, and its rows hide with it', async () => {

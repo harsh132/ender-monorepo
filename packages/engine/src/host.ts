@@ -17,6 +17,8 @@ import {
   generateTransferProof,
   generateUnshieldBaseTokenProof,
   generateUnshieldProof,
+  getFallbackProviderForNetwork,
+  getLatestRailgunTxidData,
   getProver,
   loadProvider,
   loadWalletByID,
@@ -32,7 +34,9 @@ import {
   setOnUTXOMerkletreeScanCallback,
   startRailgunEngine,
   stopRailgunEngine,
+  walletForID,
   ArtifactStore,
+  POINodeRequest,
 } from '@railgun-community/wallet';
 // The same module instance that the engine binds, so that the timing below measures the
 // engine's own Poseidon. The build inlines both .wasm files (see ../build.mjs).
@@ -42,9 +46,21 @@ import { EVMGasType, NETWORK_CONFIG, TXIDVersion, getEVMGasTypeForTransaction, t
 import localforage from 'localforage';
 import { groth16 } from 'snarkjs';
 import type { DeleteSql, OpenSql, Sql } from '@ender/sdk';
-import type { BalancesEvent, EngineCommand, EngineEvent, PrivateSpend, PrivateSwap, ShieldCall, SpendCall, SpendEstimate, SpendFees } from '@ender/sdk/protocol';
+import type {
+  BalancesEvent,
+  EngineCommand,
+  EngineEvent,
+  PendingNote,
+  PrivateSpend,
+  PrivateSwap,
+  ShieldCall,
+  SpendCall,
+  SpendEstimate,
+  SpendFees,
+  TxidStatus,
+} from '@ender/sdk/protocol';
 
-import { Database, POI, RailgunVersionedSmartContracts, WalletBalanceBucket, type SnarkJSGroth16 } from '@railgun-community/engine';
+import { CommitmentType, Database, POI, RailgunVersionedSmartContracts, WalletBalanceBucket, type SnarkJSGroth16 } from '@railgun-community/engine';
 
 import { SqlStore, installSqlFastPaths } from './sql-store';
 
@@ -54,6 +70,17 @@ const V2 = TXIDVersion.V2_PoseidonMerkle;
 
 /** Errors that the engine logs in normal operation. */
 const BENIGN = ['Failed to decrypt', 'Could not decrypt', 'Stopping queue of Railgun TXIDs'];
+
+/** RAILGUN's TXID data does not verify: the queue stops, and the spends' proofs of innocence wait (Canon's Sepolia). */
+const TXID_STALL = 'Stopping queue of Railgun TXIDs - Invalid verification hash';
+
+/** The buckets of notes that wait on proof of innocence. */
+const PENDING = new Set<string>([
+  WalletBalanceBucket.ShieldPending,
+  WalletBalanceBucket.ProofSubmitted,
+  WalletBalanceBucket.MissingInternalPOI,
+  WalletBalanceBucket.MissingExternalPOI,
+]);
 
 /** The engine wraps most failures as `new Error(msg, { cause })`; the cause is the useful half. */
 const describe = (err: unknown, depth = 0): string => {
@@ -168,12 +195,32 @@ export const createEngineHost = (
    * one would run beside them. Only a new document (the host restarts) starts clean.
    */
   let spent: Error | null = null;
+  let poiNodes: string[] = [];
+  /** By `network:block`: the block's time in seconds. A failed read is not kept. */
+  const blockTimes = new Map<string, Promise<number>>();
+  const blockTime = (network: NetworkName, block: number): Promise<number> => {
+    const key = `${network}:${block}`;
+    let p = blockTimes.get(key);
+    if (!p) {
+      p = getFallbackProviderForNetwork(network)
+        .getBlock(block)
+        .then((b) => {
+          if (!b) throw new Error(`no block ${block}`);
+          return b.timestamp;
+        });
+      p.catch(() => blockTimes.delete(key));
+      blockTimes.set(key, p);
+    }
+    return p.catch(() => 0);
+  };
 
   const start = async (walletSource: string, poiNodeUrls: string[], storeKey: string): Promise<void> => {
+    poiNodes = poiNodeUrls;
     setLoggers(
       (message: string) => emit({ event: 'log', level: 'log', message }),
       (err: string | Error) => {
         const message = describe(err);
+        if (message.includes(TXID_STALL)) emit({ event: 'txidStall' });
         if (!BENIGN.some((b) => message.includes(b))) emit({ event: 'log', level: 'error', message });
       },
     );
@@ -353,6 +400,30 @@ export const createEngineHost = (
           V2, network, w.walletId, unshields, [], shields, [], w.calls, undefined, true, undefined, gasDetailsFor(network, command.fees, command.gasEstimate),
         );
         return { to: String(transaction.to), data: transaction.data, value: BigInt(transaction.value ?? 0) } satisfies SpendCall;
+      }
+      case 'pendingNotes': {
+        const network = command.networkName as NetworkName;
+        const txos = await walletForID(command.walletId).TXOs(V2, NETWORK_CONFIG[network].chain);
+        return Promise.all(
+          txos
+            .filter((t) => PENDING.has(POI.getBalanceBucket(t)))
+            .map(async (t): Promise<PendingNote> => {
+              // A swap's output is a shield too: from RAILGUN's relay contract.
+              const shield = t.commitmentType === CommitmentType.ShieldCommitment || t.commitmentType === CommitmentType.LegacyGeneratedCommitment;
+              // RAILGUN gives a note its block time from its history, and the time that its live
+              // listener got the event (a poll after the block at most: 14 s on Sepolia). A note
+              // with neither gets its block's.
+              return { shield, at: t.timestamp || (shield ? await blockTime(network, t.blockNumber) : 0) };
+            }),
+        );
+      }
+      case 'txidStatus': {
+        const network = command.networkName as NetworkName;
+        const [local, node] = await Promise.all([
+          getLatestRailgunTxidData(V2, network).catch(() => null),
+          new POINodeRequest(poiNodes).getLatestValidatedRailgunTxid(V2, NETWORK_CONFIG[network].chain).catch(() => null),
+        ]);
+        return { local: local?.txidIndex ?? null, validated: node?.validatedTxidIndex ?? null } satisfies TxidStatus;
       }
       default: {
         const unreachable: never = command;
