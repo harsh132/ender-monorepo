@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { Wallet } from 'ethers';
 
-import { SEPOLIA, appDbKeyFromPhrase, createBalances, createSession, openWalletDb, type DeleteSql, type Engine, type EngineEvent, type OpenSql, type Sql, type VaultService, type VaultState, type WalletService } from '../src';
+import { BUILT_IN_NETWORKS, appDbKeyFromPhrase, createBalances, createSession, openWalletDb, type DeleteSql, type Engine, type EngineEvent, type OpenSql, type Sql, type VaultService, type VaultState, type WalletService } from '../src';
 
 const phrase = () => Wallet.createRandom().mnemonic!.phrase;
 
@@ -107,7 +107,12 @@ test('balances: a reset sends the engine its reset, and a fatal error before it 
     onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
     restart: () => void sent.push('restart'),
   };
-  const balances = createBalances({ engine, network: SEPOLIA, rpcUrl: 'x' });
+  const sepolia = BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!;
+  const balances = createBalances({
+    engine,
+    networks: { getState: () => ({ phase: 'ready', networks: [sepolia], active: sepolia, showTestnets: true, error: null }), subscribe: () => () => {} },
+    tokens: { getState: () => ({ phase: 'ready', tokens: [], error: null }), subscribe: () => () => {}, learn: () => Promise.reject(new Error('no token')) },
+  });
   listeners.forEach((l) => l({ event: 'fatal', message: 'The engine store failed.' }));
   await balances.reset();
   expect(sent).toEqual(['reset', 'restart']);

@@ -82,16 +82,27 @@ const snapshot = async (page) => ({
   phase: await text(page, '#phase'),
   runtime: await text(page, '#runtime'),
   address: await text(page, '#address'),
-  source: await text(page, '#source'),
+  sepolia: await text(page, '#scan-sepolia'),
+  scans: await page.$$eval('.scan', (els) => els.map((e) => e.textContent)),
   error: await text(page, '#error'),
   balances: await page.$$eval('.balance', (els) => els.map((e) => e.textContent)),
 });
 
+/** The status in a `#scan-sepolia` line: `sepolia: done`, `sepolia: scanning 40% · not checked yet`. */
+const statusOf = (line) => /^sepolia: (\w+)/.exec(line ?? '')?.[1] ?? null;
+
 /**
- * The core is `ready` with the engine's balances, and the page renders exactly that state: the
- * same wallet, phase, source and balance rows. Matching states are not enough: a late failed
- * write would put both in `error`. A state reaches the page over the port a few ms late, and a
- * balance event can still come after `ready`, so the page gets up to 2 s to match.
+ * A core log line that ends an open's wait: Sepolia's private scan ended, or the balances failed.
+ * The mainnets scan in the queue too, with free RPCs unless the build has keyed ones: the e2e does
+ * not wait for them.
+ */
+const PRIVATE_END = /^\[poc\] private (error |.*\bsepolia=(done|error) )/;
+
+/**
+ * Sepolia's private scan is done with balance rows, and the page renders exactly the core's state:
+ * the same wallet, phase, Sepolia status and balance rows. Matching states are not enough: a late
+ * failed write would put both in `error`. A state reaches the page over the port a few ms late,
+ * and a balance event can still come after the scan, so the page gets up to 2 s to match.
  */
 const matchesCore = async (page, core, label) => {
   let want;
@@ -99,15 +110,20 @@ const matchesCore = async (page, core, label) => {
   for (let i = 0; i < 20; i++) {
     want = await core.evaluate(() => {
       const s = globalThis.__pocState();
-      return { address: s.railgunAddress, phase: s.phase, source: s.source, rows: s.balances.map((b) => `${b.symbol} ${b.amount} · ${b.bucket}`) };
+      return {
+        address: s.railgunAddress,
+        phase: s.phase,
+        sepolia: s.scans.find((n) => n.network === 'sepolia')?.status ?? null,
+        rows: s.balances.map((b) => `${b.network} ${b.symbol} ${b.amount} · ${b.bucket}${b.builtIn ? '' : ` · added ${b.token}`}`),
+      };
     });
     got = await snapshot(page);
     const same =
       got.address === want.address &&
       got.phase === `Phase: ${want.phase}` &&
-      got.source === `Source: ${want.source}` &&
+      statusOf(got.sepolia) === want.sepolia &&
       JSON.stringify(got.balances) === JSON.stringify(want.rows);
-    if (same && want.phase === 'ready' && want.source === 'engine' && want.rows.length > 0) return;
+    if (same && want.sepolia === 'done' && want.phase !== 'error' && want.rows.length > 0) return;
     await new Promise((r) => setTimeout(r, 100));
   }
   check(false, `${label}: the page does not render the core's state (page ${JSON.stringify(got)}, core ${JSON.stringify(want)})`);
@@ -157,9 +173,13 @@ const unlockWith = async (page, password) => {
   await page.click('#submit');
 };
 
-const waitPhase = async (page, re, timeout) => {
-  const done = page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#phase')?.textContent ?? ''), { timeout, polling: 500 }, re);
-  const tick = setInterval(async () => console.log(at(), (await text(page, '#phase')) ?? ''), 30_000);
+/** Waits until Sepolia's private scan ends, or the balances fail. */
+const waitSepolia = async (page, timeout) => {
+  const done = page.waitForFunction(
+    () => /^sepolia: (done|error)/.test(document.querySelector('#scan-sepolia')?.textContent ?? '') || /Phase: error/.test(document.querySelector('#phase')?.textContent ?? ''),
+    { timeout, polling: 500 },
+  );
+  const tick = setInterval(async () => console.log(at(), (await page.$$eval('.scan', (els) => els.map((e) => e.textContent).join(' | ')).catch(() => '')) ?? ''), 30_000);
   try {
     await done;
   } finally {
@@ -190,10 +210,13 @@ mkdirSync(profile, { recursive: true });
       }),
   );
   await createWith(page, phrase, PASSWORD);
-  await waitPhase(page, 'Phase: (ready|error)', SCAN_TIMEOUT);
+  await waitSepolia(page, SCAN_TIMEOUT);
   result.firstOpen = { seconds: (Date.now() - t0) / 1000, ...(await snapshot(page)) };
   console.log(at(), 'first open:', result.firstOpen);
-  if (!/ready/.test(result.firstOpen.phase ?? '')) throw new Error(`first open did not reach ready: ${result.firstOpen.error}`);
+  if (statusOf(result.firstOpen.sepolia) !== 'done') throw new Error(`the first scan of Sepolia did not end: ${result.firstOpen.sepolia} ${result.firstOpen.error}`);
+  // Every RAILGUN network is in the queue, in the order of the list.
+  const scanned = result.firstOpen.scans.map((l) => l.split(':')[0]);
+  check(JSON.stringify(scanned) === '["ethereum","arbitrum","polygon","sepolia"]', `not every RAILGUN network is in the private balances: ${scanned}`);
   if (wallet.zk) check(result.firstOpen.address === wallet.zk, `the 0zk address is not the wallet file's: ${result.firstOpen.address}`);
   check(result.firstOpen.balances.length > 0, 'the first open shows no balances');
   await matchesCore(page, core, 'first open');
@@ -232,8 +255,15 @@ mkdirSync(profile, { recursive: true });
     .waitForFunction(() => document.querySelector('#testnets')?.textContent === 'Show testnets' && ![...document.querySelectorAll('.public')].some((e) => e.textContent?.startsWith('sepolia ')), { timeout: 30_000, polling: 100 })
     .then(() => true, () => false);
   check(hidden, `the testnets did not hide: ${await text(page, '#testnets')}`);
+  // The private balances of Sepolia hide with it.
+  check((await text(page, '#scan-sepolia')) === null && !(await snapshot(page)).balances.some((b) => b.startsWith('sepolia ')), 'the private balances of Sepolia did not hide');
   await page.click('#testnets');
   check(await publicRow(page, `^sepolia ${index0} ETH [\\d.]+$`), `the testnets did not show again: ${await text(page, '#testnets')}`);
+  // And show again, scanned already: no new scan.
+  const privateBack = await page
+    .waitForFunction(() => /^sepolia: done$/.test(document.querySelector('#scan-sepolia')?.textContent ?? '') && [...document.querySelectorAll('.balance')].some((e) => e.textContent?.startsWith('sepolia ')), { timeout: 10_000, polling: 100 })
+    .then(() => true, () => false);
+  check(privateBack, `the private balances of Sepolia did not show again: ${await text(page, '#scan-sepolia')}`);
 
   // A token that the user adds: its symbol and decimals come from its chain.
   await page.select('#token-chain', '11155111');
@@ -293,12 +323,14 @@ mkdirSync(profile, { recursive: true });
   await page.close();
   const reopened = Date.now();
   page = await ui(browser, id);
-  await waitPhase(page, 'Phase: ready', 5000);
+  await waitSepolia(page, 5000);
   result.reopenedUi = { ms: Date.now() - reopened, ...(await snapshot(page)) };
   // The same wallet. Its balance rows can change after `ready` (a late balance event), so the rows
   // are compared with the core's state below, not with the first page.
   check(result.reopenedUi.address === result.firstOpen.address, 'the reopened UI page does not show the same wallet');
   await matchesCore(page, core, 'reopened page');
+  // The mainnets' scans so far, for the record: with free RPCs they can fail.
+  result.privateScansA = (await snapshot(page)).scans;
 
   // What the engine's own store holds, read through IndexedDB.
   const markers = { phrase, address: result.firstOpen.address ?? '' };
@@ -423,7 +455,7 @@ result.disk = scanDisk('after run A');
     const from = coreLog.length;
     const started = Date.now();
     await unlockWith(page, password);
-    const ended = () => coreLog.slice(from).find((l) => /^\[poc\] (ready|error) /.test(l.text));
+    const ended = () => coreLog.slice(from).find((l) => PRIVATE_END.test(l.text));
     for (let waited = 0; !ended(); waited += 500) {
       if (waited > SCAN_TIMEOUT) throw new Error('an open attempt did not end');
       await new Promise((r) => setTimeout(r, 500));
@@ -455,42 +487,42 @@ result.disk = scanDisk('after run A');
   await page.evaluate(() => {
     window.__seen = [];
     const look = () => {
-      const source = /Source: (\w+)/.exec(document.querySelector('#source')?.textContent ?? '')?.[1] ?? '';
+      const sepolia = /^sepolia: (\w+)/.exec(document.querySelector('#scan-sepolia')?.textContent ?? '')?.[1] ?? '';
       const phase = /Phase: (\w+)/.exec(document.querySelector('#phase')?.textContent ?? '')?.[1] ?? '';
       const rows = document.querySelectorAll('.balance').length;
       const last = window.__seen.at(-1);
-      if (!last || last.source !== source || last.phase !== phase || last.rows !== rows) window.__seen.push({ at: Date.now(), source, phase, rows });
+      if (!last || last.sepolia !== sepolia || last.phase !== phase || last.rows !== rows) window.__seen.push({ at: Date.now(), sepolia, phase, rows });
     };
     new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
   const right = await attempt(PASSWORD);
   const log = right.lines.map((l) => l.text);
-  check(right.last.startsWith('[poc] ready'), `the right password did not reopen the wallet: ${right.error}`);
-  // The core: the cache first, then an engine report. A refresh that never reports would leave
-  // stale balances on the screen.
-  const cached = log.findIndex((t) => /source=database rows=[1-9]/.test(t));
-  const engine = log.findIndex((t) => /source=engine/.test(t));
-  check(cached !== -1 && engine !== -1 && cached < engine, 'the core did not give the cached balances before the engine balances');
-  // The page: it must reach the engine's state too, not stay on the cache.
+  check(/\bsepolia=done /.test(right.last), `the right password did not reopen the wallet: ${right.error}`);
+  // The core: the cache first (Sepolia not checked yet), then the scan. A scan that never ends
+  // would leave stale balances on the screen.
+  const cached = log.findIndex((t) => /\bsepolia=(waiting|scanning) .*rows=[1-9]/.test(t));
+  const engine = log.findIndex((t) => /\bsepolia=done /.test(t));
+  check(cached !== -1 && engine !== -1 && cached < engine, 'the core did not give the cached balances before the scanned balances');
+  // The page: it must reach the scanned state too, not stay on the cache.
   const reachedEngine = await page
-    .waitForFunction(() => /ready/.test(document.querySelector('#phase')?.textContent ?? '') && /engine/.test(document.querySelector('#source')?.textContent ?? ''), { timeout: 10_000, polling: 100 })
+    .waitForFunction(() => /^sepolia: done/.test(document.querySelector('#scan-sepolia')?.textContent ?? ''), { timeout: 10_000, polling: 100 })
     .then(() => true, () => false);
   const seen = await page.evaluate(() => window.__seen);
-  const pageCache = seen.find((s) => s.source === 'database' && s.rows > 0);
-  const pageEngine = seen.find((s) => s.source === 'engine');
+  const pageCache = seen.find((s) => (s.sepolia === 'waiting' || s.sepolia === 'scanning') && s.rows > 0);
+  const pageEngine = seen.find((s) => s.sepolia === 'done');
   // The core stamps `at=` when its state changes; the page stamps its renders. Both read the same
   // system clock: the offscreen document and the page are on one machine.
-  const engineReported = Number(/ at=(\d+)/.exec(right.lines.find((l) => /source=engine/.test(l.text))?.text ?? '')?.[1] ?? 0);
-  check(engineReported > 0, 'the core gave no time for its first engine report');
+  const engineReported = Number(/ at=(\d+)/.exec(right.lines.find((l) => /\bsepolia=done /.test(l.text))?.text ?? '')?.[1] ?? 0);
+  check(engineReported > 0, 'the core gave no time for the end of the Sepolia scan');
   result.restart = {
     seconds: (Date.now() - right.started) / 1000,
     pocLog: right.lines.map((l) => `${l.at - right.started}ms ${l.text}`),
-    page: seen.map((s) => `${s.at - right.started}ms ${s.phase} source=${s.source} rows=${s.rows}`),
+    page: seen.map((s) => `${s.at - right.started}ms ${s.phase} sepolia=${s.sepolia} rows=${s.rows}`),
     phase: right.phase,
     error: right.error,
     balances: right.balances,
   };
-  check(reachedEngine, 'the page did not reach ready with the engine balances');
+  check(reachedEngine, 'the page did not reach the scanned balances of Sepolia');
   await matchesCore(page, core, 'restart');
   const book = await accountRows(page);
   check(JSON.stringify(book) === JSON.stringify([ACCOUNT_ROW]), `the address book is not the same after the restart: ${book}`);
@@ -604,10 +636,11 @@ result.disk = scanDisk('after run A');
   result.quickUnlock = { msFromClick: Date.now() - clicked, core: opened };
   check(/vault quick-unlock \d+ms/.test(opened), `the passkey did not unlock the vault: ${opened}`);
   // The new engine document loads the wallet again; the cached balances show first.
-  const reopened = await waitLog(from, /^\[poc\] (ready|error) /, 180_000).catch(() => 'none');
+  const reopened = await waitLog(from, PRIVATE_END, 180_000).catch(() => 'none');
   result.quickUnlock.readyMsFromClick = Date.now() - clicked;
   result.quickUnlock.end = reopened;
-  check(reopened.startsWith('[poc] ready'), `after the restart, the balances did not reach ready: ${reopened}`);
+  check(/\bsepolia=done /.test(reopened), `after the restart, the Sepolia scan did not end: ${reopened}`);
+  result.privateScansB = (await snapshot(page)).scans;
 
   // A failed user check (the user closed the prompt): no error, still locked, quick unlock still on.
   // Last: after one failed check, the virtual authenticator refuses every later check too.
@@ -687,10 +720,10 @@ const poolPaths = () => {
   const { browser, id } = await launch();
   const page = await ui(browser, id);
   await createWith(page, other, PASSWORD);
-  await waitPhase(page, 'Phase: (ready|error)', SCAN_TIMEOUT);
+  await waitSepolia(page, SCAN_TIMEOUT);
   const opened = await snapshot(page);
-  result.otherWallet = { phase: opened.phase, error: opened.error, session: await text(page, '#session'), next: await text(page, '#new-account') };
-  check(/ready/.test(opened.phase ?? ''), `a wallet from another phrase did not open: ${opened.error}`);
+  result.otherWallet = { phase: opened.phase, sepolia: opened.sepolia, error: opened.error, session: await text(page, '#session'), next: await text(page, '#new-account') };
+  check(statusOf(opened.sepolia) === 'done' && !/error/.test(opened.phase ?? ''), `a wallet from another phrase did not open: ${opened.sepolia} ${opened.error}`);
   check(opened.address !== result.firstOpen.address, 'the new wallet shows the old 0zk address');
   check(result.otherWallet.session === 'Session: open · Addresses: ready', `the new wallet's address book did not open: ${result.otherWallet.session}`);
   const first = HDNodeWallet.fromPhrase(other, undefined, "m/44'/60'/0'/0/0").address.toLowerCase().slice(0, 8);

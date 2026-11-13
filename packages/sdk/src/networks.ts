@@ -1,25 +1,15 @@
 import { SETTING, readSetting, writeSetting, type SharedSql } from './db';
-import type { Chain } from './engine/protocol';
 import type { Store } from './ports';
 
-/** A RAILGUN network for the balances service. It moves onto `NetworkInfo` with the private balances on all networks. */
-export type Network = {
-  /** RAILGUN's `NetworkName`. */
-  name: string;
-  chain: Chain;
-  poiNodeUrls: string[];
-  /** Known tokens by lower-case address. */
-  tokens: Record<string, { symbol: string; decimals: number }>;
-};
-
-export const SEPOLIA: Network = {
-  name: 'Ethereum_Sepolia',
-  chain: { type: 0, id: 11155111 },
-  poiNodeUrls: ['https://ppoi.fdi.network'],
-  tokens: {
-    '0xfff9976782d46cc05630d1f6ebab18b2324d6b14': { symbol: 'WETH', decimals: 18 },
-    '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238': { symbol: 'USDC', decimals: 6 },
-  },
+/**
+ * RAILGUN's `NetworkName` for each built-in network that RAILGUN runs on, by network key. The
+ * private balances scan these. A network that the user adds has no RAILGUN contracts.
+ */
+export const RAILGUN_NETWORKS: Readonly<Record<string, string>> = {
+  ethereum: 'Ethereum',
+  arbitrum: 'Arbitrum',
+  polygon: 'Polygon',
+  sepolia: 'Ethereum_Sepolia',
 };
 
 /** An EVM network: Ender's `NetworkInfo` (`src/lib/chains/networks.ts` in ender-wallet), without its token list. */

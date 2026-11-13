@@ -17,8 +17,10 @@ if (existsSync(envFile)) {
     if (m) env[m[1]] = m[2];
   }
 }
-const rpc = process.env.SEPOLIA_RPC ?? env.SEPOLIA_RPC ?? '';
-if (!rpc) console.warn('SEPOLIA_RPC is not set: the engine cannot scan.');
+// Keyed RPCs, one for each RAILGUN network. A network with none uses its free RPCs.
+const RPC_NAMES = ['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'SEPOLIA_RPC'];
+const rpcs = Object.fromEntries(RPC_NAMES.map((name) => [`process.env.${name}`, JSON.stringify(process.env[name] ?? env[name] ?? '')]));
+if (rpcs['process.env.SEPOLIA_RPC'] === '""') console.warn('SEPOLIA_RPC is not set: the engine cannot scan Sepolia.');
 
 const engine = engineBuildOptions();
 const web = { bundle: true, platform: 'browser', target: 'es2022', format: 'esm', outdir: dist, minify: true, logLevel: 'warning' };
@@ -34,7 +36,7 @@ await Promise.all([
     ...engine,
     entryPoints: { offscreen: join(app, 'src', 'offscreen.ts'), 'engine-frame': join(app, 'src', 'engine-frame.ts') },
     outdir: dist,
-    define: { ...engine.define, 'process.env.SEPOLIA_RPC': JSON.stringify(rpc) },
+    define: { ...engine.define, ...rpcs },
   }),
   build({ ...workerBuildOptions(), outfile: join(dist, 'sql-worker.js') }),
   build({ ...web, entryPoints: { background: join(app, 'src', 'background.ts') } }),

@@ -359,6 +359,27 @@ it('tokens: a balance read that ends during a remove does not bring the token ba
   expect(await real.all('SELECT metadata FROM tokens WHERE address = ?', [other])).toEqual([]);
 });
 
+it('tokens: a token from a private balance is learned on its chain, kept as found, and can be removed', async () => {
+  const w = await wallet();
+  const deployed = await (await funder.sendTransaction({ data: TOKEN_CODE })).wait();
+  const other = deployed!.contractAddress!.toLowerCase();
+  const tokens = createTokens({ networks: networksStore(ANVIL_NET) });
+  await tokens.open(w.db, w.words);
+  const learned = await tokens.learn(31337, other);
+  expect(learned).toEqual({ chainId: 31337, address: other, symbol: 'TST', name: 'Test Token', decimals: 6, builtIn: false });
+  // A token in the list: that token, and no error.
+  expect(await tokens.learn(31337, other)).toBe(learned);
+  expect(await tokens.learn(31337, token.address)).toMatchObject({ builtIn: true });
+  await expect(tokens.add(31337, other)).rejects.toThrow('That token is already in the list.');
+  expect(await (w.db as SharedSql).all('SELECT metadata FROM tokens WHERE address = ?', [other])).toEqual([{ metadata: '{"added":"private"}' }]);
+  // It stays after a lock, and goes with a remove.
+  await tokens.close();
+  await tokens.open(w.db, w.words);
+  expect(tokens.getState().tokens.filter((t) => !t.builtIn)).toEqual([learned]);
+  await tokens.remove(31337, other);
+  expect(tokens.getState().tokens.some((t) => t.address === other)).toBe(false);
+});
+
 it('send: native and token, recorded at once, then confirmed; the record stays after a lock', async () => {
   const w = await wallet();
   await fund(w.address, '1', 100_000_000n);

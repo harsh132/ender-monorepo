@@ -3,20 +3,47 @@ import { formatUnits } from 'ethers';
 import { getMeta, setMeta, type SharedSql } from './db';
 import type { BalancesEvent, WalletInfo } from './engine/protocol';
 import { engineKey, engineStoreKey, normaliseMnemonic } from './keys';
-import type { Network } from './networks';
+import { RAILGUN_NETWORKS, shownNetworks, type NetworkInfo, type NetworksState } from './networks';
 import type { Engine, Store } from './ports';
 import type { WalletService } from './session';
+import type { TokensService } from './tokens';
 
-/** One token in one RAILGUN bucket. Plain JSON, so that it can cross a Chrome port. */
-export type Balance = { token: string; symbol: string; bucket: string; raw: string; amount: string };
+/** One token in one RAILGUN bucket on one network. Plain JSON, so that it can cross a Chrome port. */
+export type Balance = {
+  /** The network's key. */
+  network: string;
+  chainId: number;
+  token: string;
+  symbol: string;
+  /** False for a token that the wallet found or the user added: such a token can call itself "USDC". */
+  builtIn: boolean;
+  bucket: string;
+  raw: string;
+  amount: string;
+};
+
+/** The scans of one network in this unlock. */
+export type NetworkScan = {
+  /** The network's key. */
+  network: string;
+  status: 'waiting' | 'scanning' | 'done' | 'error';
+  progress: number;
+  /** When a scan of this network last ended. Null: not checked yet, and its balances are the ones that the database kept. */
+  checkedAt: number | null;
+  error: string | null;
+};
 
 export type BalancesState = {
+  /**
+   * `syncing`: a network waits for its scan, or scans. `ready`: each scan ended; the error of one
+   * network is in its `scans` entry. `error`: the wallet itself failed (the engine, the database).
+   */
   phase: 'locked' | 'opening' | 'syncing' | 'ready' | 'error';
   railgunAddress: string | null;
+  /** In the order of `scans`. */
   balances: Balance[];
-  /** Where `balances` came from: the database before the engine reports, then the engine. */
-  source: 'database' | 'engine' | null;
-  scan: { status: string; progress: number } | null;
+  /** The RAILGUN networks that show, in the order of the network list. */
+  scans: NetworkScan[];
   error: string | null;
   /** From the engine host's ready report. About 0.2 with WebAssembly. */
   msPerHash: number | null;
@@ -26,30 +53,64 @@ export type BalancesService = Store<BalancesState> &
   WalletService & {
     /** Shows the balances in the wallet database, then starts the engine and scans. Again after an error: a retry. */
     open(db: SharedSql, phrase: string): Promise<void>;
+    /** Scans each network again, one at a time. Also the retry after the error of one network. */
+    refresh(): Promise<void>;
     /** At a reset: the engine deletes its store. */
     reset(): Promise<void>;
   };
 
 export type BalancesOptions = {
   engine: Engine;
-  network: Network;
-  rpcUrl: string;
+  /** The RAILGUN networks that show are the ones that the service scans, with their RPCs. */
+  networks: Store<NetworksState>;
+  /** For the symbols. A token that the list does not have is learned. */
+  tokens: Pick<TokensService, 'getState' | 'subscribe' | 'learn'>;
   log?: (level: 'log' | 'error', message: string) => void;
 };
 
+/** The proof-of-innocence aggregator for every network. It is community run, and it sees the queries. */
+const POI_NODE_URLS = ['https://ppoi.fdi.network'];
+
+/** How often a loaded network asks its RPC for new RAILGUN events. */
+const POLL_MS = 5 * 60_000;
+
 /**
- * The private balances of one wallet on one network.
- *
- * The proof-of-concept service: it shows the SDK pattern (state, actions, `subscribe`, and
- * platform code only through ports) on the smallest real flow.
+ * RAILGUN's fallback provider config. The ethers quorum is half the total weight: with one or two
+ * RPCs, one answer is enough, and the next RPC takes over from one that fails. With three or more,
+ * most of them must agree.
  */
-export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions): BalancesService => {
+const providerConfig = (n: NetworkInfo) => ({
+  chainId: n.chainId,
+  providers: n.rpcUrls.map((provider, i) => ({
+    provider,
+    priority: i + 1,
+    weight: n.rpcUrls.length === 1 ? 2 : 1,
+    maxLogsPerBatch: 1,
+    stallTimeout: 2500,
+  })),
+});
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+type Row = { chain_id: number; bucket: string; token_address: string; raw: string };
+
+/** The scan queue of an open whose wallet is loaded. */
+type Run = { mine: number; id: string; queued: string[]; pumping: Promise<void> | null };
+
+/**
+ * The private balances of one wallet on each RAILGUN network that shows.
+ *
+ * One engine document holds every network. The scans run one at a time (`enqueue` gives the order):
+ * the first scan of a network reads its whole RAILGUN history, and in Ender two of them at once ran
+ * past RAILGUN's page timeouts and gave wrong balances (wallet2's `sync-queue.ts`). A network that
+ * shows later (the testnet setting) joins the queue.
+ */
+export const createBalances = ({ engine, networks, tokens, log }: BalancesOptions): BalancesService => {
   let state: BalancesState = {
     phase: 'locked',
     railgunAddress: null,
     balances: [],
-    source: null,
-    scan: null,
+    scans: [],
     error: null,
     msPerHash: null,
   };
@@ -63,10 +124,8 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
   let walletId: string | null = null;
   // Balance events can arrive close together; one write at a time keeps the transactions apart.
   let writes = Promise.resolve();
-  // The first failed write since the open began. The queue continues, but the open fails.
+  // The first failed write since the open began. The service is in error from then on.
   let writeFailure: string | null = null;
-  // RAILGUN reports a failed scan as an `Incomplete` status and can still resolve the refresh.
-  let scanIncomplete = false;
   // Counts open attempts and closes. A write from an earlier attempt may finish during a retry; it
   // must not change the state, or count as the retry's failure. An open from before a close stops.
   let attempt = 0;
@@ -80,33 +139,80 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
   let restarting: Promise<void> = Promise.resolve();
   /** How long a lock waits for the engine's stop. The new document clears the memory either way. */
   const STOP_MS = 5000;
+  /** The networks whose provider the engine document loaded. A new document has none. */
+  const loaded = new Set<string>();
+  // RAILGUN reports a failed scan as an `Incomplete` status and can still resolve the refresh.
+  const incomplete = new Set<number>();
+  /** The open wallet's rows on every chain, also the ones of networks that do not show. */
+  let rows: Row[] = [];
+  /** This unlock's scans by network key. A network with no entry has not joined the queue. */
+  let scans = new Map<string, NetworkScan>();
+  /** The tokens that this unlock tried to learn, as `chainId:address`. */
+  let tried = new Set<string>();
+  let run: Run | null = null;
 
-  const read = async (d: SharedSql, id: string): Promise<Balance[]> => {
-    const rows = await d.all<{ bucket: string; token_address: string; raw: string }>(
-      'SELECT bucket, token_address, raw FROM private_balances WHERE wallet_id = ? AND chain_id = ? ORDER BY bucket, token_address',
-      [id, network.chain.id],
-    );
-    return rows.map((r) => {
-      const t = network.tokens[r.token_address];
-      return {
-        token: r.token_address,
-        symbol: t?.symbol ?? `${r.token_address.slice(0, 6)}…`,
-        bucket: r.bucket,
-        raw: r.raw,
-        amount: t ? formatUnits(BigInt(r.raw), t.decimals) : r.raw,
-      };
-    });
+  /** The RAILGUN networks that show, in list order. Null until the network list is open. */
+  const wanted = (): NetworkInfo[] | null => {
+    const s = networks.getState();
+    return s.phase === 'ready' ? shownNetworks(s).filter((n) => n.builtIn && RAILGUN_NETWORKS[n.key]) : null;
   };
+
+  /**
+   * Shows the rows and the scans of the networks that show. A token that the list does not have
+   * shows its address, and the token list learns it: the symbol shows when the list has it.
+   */
+  const show = (patch: Partial<BalancesState> = {}): void => {
+    const list = wanted() ?? [];
+    const t = tokens.getState();
+    const balances: Balance[] = [];
+    const learn: Array<[NetworkInfo, string]> = [];
+    for (const n of list) {
+      for (const r of rows) {
+        if (r.chain_id !== n.chainId) continue;
+        const token = t.tokens.find((k) => k.chainId === n.chainId && k.address === r.token_address);
+        balances.push({
+          network: n.key,
+          chainId: n.chainId,
+          token: r.token_address,
+          symbol: token?.symbol ?? `${r.token_address.slice(0, 6)}…`,
+          builtIn: token?.builtIn ?? false,
+          bucket: r.bucket,
+          raw: r.raw,
+          amount: token ? formatUnits(BigInt(r.raw), token.decimals) : r.raw,
+        });
+        const id = `${n.chainId}:${r.token_address}`;
+        if (!token && t.phase === 'ready' && !tried.has(id)) {
+          tried.add(id);
+          learn.push([n, r.token_address]);
+        }
+      }
+    }
+    const shown = list.map((n) => scans.get(n.key) ?? { network: n.key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null });
+    set({ ...patch, balances, scans: shown });
+    // After the set: a learn shows its token through a later one.
+    for (const [n, address] of learn) {
+      tokens.learn(n.chainId, address).catch((e: unknown) => log?.('error', `The token ${address} on ${n.key} was not learned: ${message(e)}`));
+    }
+  };
+
+  const setScan = (key: string, patch: Partial<NetworkScan>): void => {
+    const now = scans.get(key) ?? { network: key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null };
+    scans.set(key, { ...now, ...patch });
+    show();
+  };
+
+  const read = (d: SharedSql, id: string): Promise<Row[]> =>
+    d.all<Row>('SELECT chain_id, bucket, token_address, raw FROM private_balances WHERE wallet_id = ? ORDER BY bucket, token_address', [id]);
 
   const save = async (d: SharedSql, id: string, b: BalancesEvent, mine: number): Promise<void> => {
     const now = Date.now();
     await d.transaction(async (tx) => {
-      await tx.run('DELETE FROM private_balances WHERE wallet_id = ? AND chain_id = ? AND bucket = ?', [id, network.chain.id, b.balanceBucket]);
+      await tx.run('DELETE FROM private_balances WHERE wallet_id = ? AND chain_id = ? AND bucket = ?', [id, b.chain.id, b.balanceBucket]);
       for (const a of b.erc20Amounts) {
         if (a.amount === 0n) continue;
         await tx.run('INSERT INTO private_balances VALUES (?, ?, ?, ?, ?, ?)', [
           id,
-          network.chain.id,
+          b.chain.id,
           b.balanceBucket,
           a.tokenAddress.toLowerCase(),
           a.amount.toString(),
@@ -114,8 +220,10 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
         ]);
       }
     });
-    const balances = await read(d, id);
-    if (mine === attempt) set({ balances, source: 'engine' });
+    const fresh = await read(d, id);
+    if (mine !== attempt) return;
+    rows = fresh;
+    show();
   };
 
   engine.onEvent((e) => {
@@ -125,27 +233,28 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
       fatal = `${e.message} Lock the wallet and unlock it to try again.`;
       // While locked, the next open shows it.
       if (state.phase !== 'locked') set({ phase: 'error', error: fatal });
-    }
-    else if (e.event === 'merkletreeScan') {
+    } else if (e.event === 'merkletreeScan') {
       // A scan goes on after a lock; a locked service shows none of it.
-      if (e.chain.id !== network.chain.id || state.phase === 'locked') return;
-      if (e.status === 'Incomplete') scanIncomplete = true;
-      set({ scan: { status: e.status, progress: e.progress } });
+      if (state.phase === 'locked') return;
+      if (e.status === 'Incomplete') incomplete.add(e.chain.id);
+      const n = wanted()?.find((m) => m.chainId === e.chain.id);
+      if (n && scans.get(n.key)?.status === 'scanning') setScan(n.key, { progress: e.progress });
     } else if (e.event === 'balances') {
+      // Every loaded network, also one that no longer shows: its rows stay in the database.
       const b = e.balances;
       const d = db;
       const id = walletId;
-      if (!d || !id || b.railgunWalletID !== id || b.chain.id !== network.chain.id) return;
+      if (!d || !id || b.railgunWalletID !== id) return;
       const mine = attempt;
       writes = writes
         .then(() => save(d, id, b, mine))
         .catch((err: unknown) => {
-          const message = `The balances could not be saved: ${err instanceof Error ? err.message : String(err)}`;
-          log?.('error', message);
+          const text = `The balances could not be saved: ${message(err)}`;
+          log?.('error', text);
           if (mine !== attempt) return;
-          writeFailure ??= message;
-          // During an open, `open` reports it. After one, the shown balances are now stale.
-          if (state.phase === 'ready') set({ phase: 'error', error: message });
+          writeFailure ??= text;
+          // The shown balances are stale from now on. A scan that runs stops at its next check.
+          set({ phase: 'error', error: writeFailure });
         });
     }
   });
@@ -158,6 +267,7 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
   const restartEngine = (): void => {
     if (!engineUsed) return;
     engineUsed = false;
+    loaded.clear();
     restarting = restarting.then(async () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([engine.send({ type: 'stop' }), new Promise((r) => (timer = setTimeout(r, STOP_MS)))]).catch(() => {});
@@ -172,6 +282,7 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
     const done = restarting.then(async () => {
       await engine.send({ type: 'reset' });
       engineUsed = false;
+      loaded.clear();
       engine.restart();
       fatal = null;
     });
@@ -181,29 +292,117 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
 
   /** Thrown inside an open that a close or a newer open replaced: it stops with no change. */
   const STALE = new Error('stale');
+  /** Stops the work of an open after a close or a newer open. */
+  const current = (mine: number): void => {
+    if (mine !== attempt) throw STALE;
+  };
+  /**
+   * `current`, and stops at a wallet error. Only after the wait for a restart: the restart that a
+   * lock started clears a fatal error, and an unlock that comes during it must not fail on it.
+   */
+  const alive = (mine: number): void => {
+    current(mine);
+    if (fatal) throw new Error(fatal);
+    if (writeFailure) throw new Error(writeFailure);
+  };
+
+  /** One network: its provider at its first scan, then the scan. Its own error stays in its entry. */
+  const scan = async (r: Run, n: NetworkInfo): Promise<void> => {
+    setScan(n.key, { status: 'scanning', progress: 0, error: null });
+    try {
+      if (!loaded.has(n.key)) {
+        await engine.send({ type: 'loadProvider', networkName: RAILGUN_NETWORKS[n.key]!, providerConfig: providerConfig(n), pollingInterval: POLL_MS });
+        alive(r.mine);
+        loaded.add(n.key);
+      }
+      incomplete.delete(n.chainId);
+      await engine.send({ type: 'refreshBalances', chain: { type: 0, id: n.chainId }, walletIds: [r.id] });
+      await writes;
+      alive(r.mine);
+      if (incomplete.has(n.chainId)) throw new Error('The scan did not finish. Refresh to try again.');
+      setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now() });
+    } catch (e) {
+      // A lock, a fatal error and a failed write end the queue: they are the wallet's.
+      if (e === STALE || r.mine !== attempt || fatal || writeFailure) throw e;
+      setScan(n.key, { status: 'error', error: message(e) });
+    }
+  };
+
+  /**
+   * Queues a scan of each network: the active one, then the ones that hold private balances, then
+   * the others, each part in list order. A network that waits or scans keeps its place.
+   */
+  const enqueue = (r: Run, list: NetworkInfo[]): void => {
+    const active = networks.getState().active.key;
+    const rank = (n: NetworkInfo): number => (n.key === active ? 0 : rows.some((x) => x.chain_id === n.chainId) ? 1 : 2);
+    for (const n of [0, 1, 2].flatMap((k) => list.filter((m) => rank(m) === k))) {
+      if (r.queued.includes(n.key) || scans.get(n.key)?.status === 'scanning') continue;
+      r.queued.push(n.key);
+      scans.set(n.key, { ...(scans.get(n.key) ?? { network: n.key, progress: 0, checkedAt: null }), status: 'waiting', error: null });
+    }
+    show(r.queued.length && state.phase === 'ready' ? { phase: 'syncing' } : {});
+  };
+
+  /**
+   * Runs the queued scans one at a time. A scan in RAILGUN cannot stop: a lock fails the command
+   * that waits for it, and the new engine document starts from what the store kept.
+   */
+  // ponytail: no time cap per scan. A scan that never ends holds the queue until the next lock; add
+  // wallet2's 15-minute cap if a real RPC does that.
+  const pump = (r: Run): Promise<void> => {
+    if (r.pumping) return r.pumping;
+    const job = (async () => {
+      // After the assignment below: the end of the job clears it.
+      await null;
+      try {
+        while (run === r && r.queued.length) {
+          const key = r.queued.shift();
+          // A network that no longer shows is skipped: it waits until it shows again.
+          const n = wanted()?.find((m) => m.key === key);
+          if (n) await scan(r, n);
+        }
+      } catch (e) {
+        r.pumping = null;
+        if (e !== STALE && r.mine === attempt) set({ phase: 'error', error: fatal ?? message(e) });
+        return;
+      }
+      r.pumping = null;
+      if (run === r && state.phase === 'syncing' && wanted()) set({ phase: 'ready' });
+    })();
+    r.pumping = job;
+    return job;
+  };
+
+  /** A change of the network list or the token list: the rows again, and a scan of each network that shows and waits. */
+  const onLists = (): void => {
+    if (state.phase === 'locked') return;
+    show();
+    const r = run;
+    const list = wanted();
+    if (!r || !list || state.phase === 'error') return;
+    // Waiting and in no queue: a network that was not shown when its turn came, or never before.
+    const fresh = list.filter((n) => !r.queued.includes(n.key) && (scans.get(n.key)?.status ?? 'waiting') === 'waiting');
+    if (!fresh.length) return;
+    enqueue(r, fresh);
+    void pump(r);
+  };
+  networks.subscribe(onLists);
+  tokens.subscribe(onLists);
 
   const open = async (d: SharedSql, phrase: string): Promise<void> => {
     if (state.phase !== 'locked' && state.phase !== 'error') return;
     // A new attempt number stops the earlier attempt's pending writes from touching the state.
     const mine = ++attempt;
-    /** Stops this open after a close or a newer open. */
-    const current = (): void => {
-      if (mine !== attempt) throw STALE;
-    };
-    /**
-     * `current`, and stops at a fatal error. Only after the wait for a restart: the restart that a
-     * lock started clears the error, and an unlock that comes during it must not fail on it.
-     */
-    const alive = (): void => {
-      current();
-      if (fatal) throw new Error(fatal);
-    };
     db = null;
     walletId = null;
-    set({ phase: 'opening', error: null, railgunAddress: null, balances: [], source: null, scan: null });
+    run = null;
+    rows = [];
+    scans = new Map();
+    tried = new Set();
+    set({ phase: 'opening', error: null, railgunAddress: null, balances: [], scans: [] });
     await writes;
     try {
-      current();
+      current(mine);
       writeFailure = null;
       const mnemonic = normaliseMnemonic(phrase);
       db = d;
@@ -213,59 +412,55 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
       if (known) {
         const railgunAddress = await getMeta(d, 'railgun_address');
         const cached = await read(d, known);
-        current();
+        current(mine);
         walletId = known;
-        set({ railgunAddress, balances: cached, source: 'database' });
+        rows = cached;
+        show({ railgunAddress });
       }
 
       // The engine of an earlier lock may still restart.
       await restarting;
-      alive();
+      alive(mine);
       engineUsed = true;
       // After each engine command, `alive`: a lock restarts the engine and fails the commands in
       // flight, and nothing may go on to the new document, least of all the phrase.
-      await engine.send({ type: 'start', walletSource: 'ender', poiNodeUrls: network.poiNodeUrls, storeKey: engineStoreKey(mnemonic) });
-      alive();
-      await engine.send({
-        type: 'loadProvider',
-        networkName: network.name,
-        // One provider needs weight 2 to meet the fallback quorum.
-        providerConfig: {
-          chainId: network.chain.id,
-          providers: [{ provider: rpcUrl, priority: 1, weight: 2, maxLogsPerBatch: 1, stallTimeout: 2500 }],
-        },
-        pollingInterval: 5 * 60_000,
-      });
-      alive();
+      await engine.send({ type: 'start', walletSource: 'ender', poiNodeUrls: POI_NODE_URLS, storeKey: engineStoreKey(mnemonic) });
+      alive(mine);
 
+      // The wallet before any network: a network loads its merkletrees into the wallets that are loaded.
       const key = engineKey(mnemonic);
       let info = known
         ? await engine.send<WalletInfo>({ type: 'loadWallet', encryptionKey: key, railgunWalletID: known }).catch(() => null)
         : null;
       // A load that failed because of a lock is no missing wallet.
-      alive();
+      alive(mine);
       if (!info) {
         info = await engine.send<WalletInfo>({ type: 'createWallet', encryptionKey: key, mnemonic });
-        alive();
+        alive(mine);
         await setMeta(d, 'railgun_wallet_id', info.id);
         await setMeta(d, 'railgun_address', info.railgunAddress);
       }
-      alive();
+      alive(mine);
       walletId = info.id;
-      set({ railgunAddress: info.railgunAddress, phase: 'syncing' });
-
-      scanIncomplete = false;
-      await engine.send({ type: 'refreshBalances', chain: network.chain, walletIds: [info.id] });
-      await writes;
-      alive();
-      if (writeFailure) throw new Error(writeFailure);
-      if (scanIncomplete) throw new Error('The scan did not finish. Open the wallet again to retry.');
-      set({ phase: 'ready' });
+      const r: Run = { mine, id: info.id, queued: [], pumping: null };
+      run = r;
+      show({ railgunAddress: info.railgunAddress, phase: 'syncing' });
+      // Until the network list opens, nothing: its open starts the scans.
+      enqueue(r, wanted() ?? []);
+      await pump(r);
     } catch (e) {
       if (e === STALE || mine !== attempt) return;
       // The fatal error wins: the engine's own failure says less about what to do.
-      set({ phase: 'error', error: fatal ?? (e instanceof Error ? e.message : String(e)) });
+      set({ phase: 'error', error: fatal ?? message(e) });
     }
+  };
+
+  const refresh = (): Promise<void> => {
+    const r = run;
+    const list = wanted();
+    if (!r || !list || state.phase === 'error') return Promise.resolve();
+    enqueue(r, list);
+    return pump(r);
   };
 
   /**
@@ -276,7 +471,10 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
     attempt += 1;
     db = null;
     walletId = null;
-    set({ phase: 'locked', railgunAddress: null, balances: [], source: null, scan: null, error: null });
+    run = null;
+    rows = [];
+    scans = new Map();
+    set({ phase: 'locked', railgunAddress: null, balances: [], scans: [], error: null });
     restartEngine();
     return writes;
   };
@@ -288,6 +486,7 @@ export const createBalances = ({ engine, network, rpcUrl, log }: BalancesOptions
       return () => listeners.delete(l);
     },
     open,
+    refresh,
     close,
     reset,
   };

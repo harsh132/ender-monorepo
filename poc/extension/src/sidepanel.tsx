@@ -145,7 +145,6 @@ const App = () => {
   const chain = tokenChain || String(shown[0]?.chainId ?? '');
   const p = draft.preview;
   const custom = networks.networks.find((n) => !n.builtIn);
-  const busy = s.phase === 'opening' || s.phase === 'syncing';
   const asking = (v.status === 'none' || v.status === 'locked') && !v.busy;
   return (
     <main>
@@ -322,16 +321,26 @@ const App = () => {
           {t.status} {formatUnits(t.amount, t.decimals)} {t.symbol} {t.hash}
         </div>
       ))}
-      <div className="dim" id="phase">
-        Phase: {s.phase}
-        {busy && s.scan ? ` · ${s.scan.status} ${Math.round(s.scan.progress * 100)}%` : ''}
-      </div>
+      <div className="dim" id="phase">Phase: {s.phase}</div>
       {s.error && <div className="error" id="error">{s.error}</div>}
       {s.railgunAddress && <div className="mono" id="address">{s.railgunAddress}</div>}
-      <div className="dim" id="source">Source: {s.source ?? '—'}</div>
+      {s.scans.map((n) => (
+        <div key={n.network} className="dim scan" id={`scan-${n.network}`}>
+          {n.network}: {n.status}
+          {n.status === 'scanning' ? ` ${Math.round(n.progress * 100)}%` : ''}
+          {n.checkedAt ? '' : ' · not checked yet'}
+          {n.error ? ` · ${n.error}` : ''}
+        </div>
+      ))}
+      {(s.phase === 'syncing' || s.phase === 'ready') && (
+        <button id="private-refresh" onClick={() => core.send({ type: 'private-refresh' })}>
+          Refresh private balances
+        </button>
+      )}
       {s.balances.map((b) => (
-        <div key={`${b.bucket}:${b.token}`} className="mono balance">
-          {b.symbol} {b.amount} · {b.bucket}
+        <div key={`${b.network}:${b.bucket}:${b.token}`} className="mono balance">
+          {b.network} {b.symbol} {b.amount} · {b.bucket}
+          {b.builtIn ? '' : ` · added ${b.token}`}
         </div>
       ))}
     </main>

@@ -20,7 +20,15 @@ export type TokensService = Store<TokensState> &
   WalletService & {
     /** Reads the token's symbol, name and decimals on its chain, then adds it. */
     add(chainId: number, address: string): Promise<ListedToken>;
-    /** Only a token that the user added. Its cached balances go with it. */
+    /**
+     * Adds a token that the wallet found in a private balance, as `add` does, marked in the database
+     * as found. A token that is in the list already: that token, with no read.
+     */
+    learn(chainId: number, address: string): Promise<ListedToken>;
+    /**
+     * Only a token that is not built in. Its cached balances go with it. A found token comes back at a
+     * later unlock while a private balance holds it.
+     */
     remove(chainId: number, address: string): Promise<void>;
   };
 
@@ -32,6 +40,8 @@ const META = new Interface([
 
 /** `tokens.metadata` of a token that the user added. The public balances also write rows here, for their cache. */
 const ADDED = '{"added":"user"}';
+/** `tokens.metadata` of a token that the wallet found in a private balance. */
+const LEARNED = '{"added":"private"}';
 
 /** Control, zero-width and direction characters: a name with them can show as another token's. */
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g;
@@ -90,6 +100,43 @@ export const createTokens = ({ networks }: { networks: Store<NetworksState> }): 
     }
   };
 
+  /** Reads the token's metadata on its chain and keeps the token, with `metadata` in its row. */
+  const put = (chainId: number, input: string, metadata: string): Promise<ListedToken> =>
+    change(async (s) => {
+      const n = networks.getState().networks.find((m) => m.chainId === chainId);
+      if (!n) throw new Error('That network is not in the list.');
+      const address = addressOf(input);
+      const known = find(chainId, address);
+      if (known && metadata === LEARNED) return known;
+      if (known) throw new Error('That token is already in the list.');
+      const provider = providerFor(n);
+      let token: ListedToken;
+      try {
+        const [symbolData, nameData, decimalsData] = await Promise.all(
+          (['symbol', 'name', 'decimals'] as const).map((fn) => provider.call({ to: address, data: META.encodeFunctionData(fn) })),
+        );
+        const symbol = text('symbol', symbolData!);
+        const decimals = Number(META.decodeFunctionResult('decimals', decimalsData!)[0]);
+        if (!symbol || symbol.length > 32 || decimals > 36) throw new Error('not a token');
+        token = { chainId, address, symbol, name: (text('name', nameData!) || symbol).slice(0, 64), decimals, builtIn: false };
+      } catch (e) {
+        if (isError(e, 'NETWORK_ERROR') || isError(e, 'TIMEOUT') || isError(e, 'SERVER_ERROR')) throw new Error('The network did not answer. Try again.');
+        throw new Error(`That address is not an ERC-20 token on ${n.shortName}.`);
+      } finally {
+        provider.destroy();
+      }
+      await s.db.run(
+        `INSERT INTO tokens (chain_id, address, symbol, name, decimals, logo_uri, metadata, updated_at)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+         ON CONFLICT (chain_id, address) DO UPDATE SET
+           symbol = excluded.symbol, name = excluded.name, decimals = excluded.decimals,
+           metadata = excluded.metadata, updated_at = excluded.updated_at`,
+        [chainId, address, token.symbol, token.name, token.decimals, metadata, Date.now()],
+      );
+      if (session === s) set({ tokens: [...state.tokens, token] });
+      return token;
+    });
+
   return {
     getState: () => state,
     subscribe: (l) => {
@@ -109,7 +156,7 @@ export const createTokens = ({ networks }: { networks: Store<NetworksState> }): 
           if (session !== s) return;
           const tokens = builtIns();
           for (const r of rows) {
-            if (r.metadata !== ADDED || tokens.some((t) => t.chainId === r.chain_id && t.address === r.address)) continue;
+            if ((r.metadata !== ADDED && r.metadata !== LEARNED) || tokens.some((t) => t.chainId === r.chain_id && t.address === r.address)) continue;
             tokens.push({ chainId: r.chain_id, address: r.address, symbol: r.symbol, name: r.name, decimals: r.decimals, builtIn: false });
           }
           set({ phase: 'ready', tokens });
@@ -126,39 +173,8 @@ export const createTokens = ({ networks }: { networks: Store<NetworksState> }): 
       return queue.then(() => {});
     },
 
-    add: (chainId, input) =>
-      change(async (s) => {
-        const n = networks.getState().networks.find((m) => m.chainId === chainId);
-        if (!n) throw new Error('That network is not in the list.');
-        const address = addressOf(input);
-        if (find(chainId, address)) throw new Error('That token is already in the list.');
-        const provider = providerFor(n);
-        let token: ListedToken;
-        try {
-          const [symbolData, nameData, decimalsData] = await Promise.all(
-            (['symbol', 'name', 'decimals'] as const).map((fn) => provider.call({ to: address, data: META.encodeFunctionData(fn) })),
-          );
-          const symbol = text('symbol', symbolData!);
-          const decimals = Number(META.decodeFunctionResult('decimals', decimalsData!)[0]);
-          if (!symbol || symbol.length > 32 || decimals > 36) throw new Error('not a token');
-          token = { chainId, address, symbol, name: (text('name', nameData!) || symbol).slice(0, 64), decimals, builtIn: false };
-        } catch (e) {
-          if (isError(e, 'NETWORK_ERROR') || isError(e, 'TIMEOUT') || isError(e, 'SERVER_ERROR')) throw new Error('The network did not answer. Try again.');
-          throw new Error(`That address is not an ERC-20 token on ${n.shortName}.`);
-        } finally {
-          provider.destroy();
-        }
-        await s.db.run(
-          `INSERT INTO tokens (chain_id, address, symbol, name, decimals, logo_uri, metadata, updated_at)
-           VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
-           ON CONFLICT (chain_id, address) DO UPDATE SET
-             symbol = excluded.symbol, name = excluded.name, decimals = excluded.decimals,
-             metadata = excluded.metadata, updated_at = excluded.updated_at`,
-          [chainId, address, token.symbol, token.name, token.decimals, ADDED, Date.now()],
-        );
-        if (session === s) set({ tokens: [...state.tokens, token] });
-        return token;
-      }),
+    add: (chainId, input) => put(chainId, input, ADDED),
+    learn: (chainId, input) => put(chainId, input, LEARNED),
 
     remove: (chainId, input) =>
       change(async (s) => {

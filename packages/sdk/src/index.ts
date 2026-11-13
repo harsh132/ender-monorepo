@@ -1,7 +1,7 @@
 export { createAccounts } from './accounts';
 export type { Account, AccountsService, AccountsState } from './accounts';
 export { createBalances } from './balances';
-export type { Balance, BalancesOptions, BalancesService, BalancesState } from './balances';
+export type { Balance, BalancesOptions, BalancesService, BalancesState, NetworkScan } from './balances';
 export { createEngineChannel } from './engine/channel';
 export { createPublicBalances } from './public-balances';
 export type { AssetBalance, PublicBalancesService, PublicBalancesState } from './public-balances';
@@ -18,7 +18,7 @@ export { MIN_PASSWORD_LENGTH, isAcceptablePassword, scorePassword, type Password
 export { accountPath, appDbKeyFromPhrase, deriveAccount, generateMnemonic, normaliseMnemonic } from './keys';
 export * from './db';
 export type * from './engine/protocol';
-export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, SEPOLIA, colorForChainId, createNetworks, shownNetworks } from './networks';
-export type { Network, NetworkDraft, NetworkInfo, NetworksService, NetworksState, TokenInfo } from './networks';
+export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWORKS, colorForChainId, createNetworks, shownNetworks } from './networks';
+export type { NetworkDraft, NetworkInfo, NetworksService, NetworksState, TokenInfo } from './networks';
 export { unclosedOf, withUnclosed } from './ports';
 export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';
