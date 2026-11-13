@@ -319,3 +319,13 @@ A swap on the real Sepolia, from the phone (release build, after the review's `S
 | The private balances | USDC grew by 28.095143, as `ShieldPending`; the 0.00299 WETH of change went to `MissingExternalPOI` |
 
 Not tested: a swap on a mainnet. A swap's output is a shield from RAILGUN's relay contract: the proof-of-innocence node holds such a shield until the swap's unshield has its proof. On Sepolia, that proof needs the TXID data from RAILGUN's Squid, which breaks at index 4188 (Canon's `docs/research/railgun-poi.md`). So the swap's USDC can stay `ShieldPending` there, as the change of the phone's spends stays `MissingExternalPOI`.
+
+## A public address for each site (2026-11-14)
+
+`bun test` in `packages/sdk` adds five tests: the site key (`siteKey`) of hosts, ports, `http`, IPFS and path gateways; three of Canon's own site addresses for anvil's phrase (made with Canon's `dappKeyFor`, `appPath` and `dappPurposeId`); a known site keeps its address after a disconnect and a lock, and the address book does not list it; an address that a row has already is not given again; refusals, and two first contacts at once.
+
+| Check | Extension (e2e, Sepolia build) | Phone (release build) |
+|---|---|---|
+| The test wallet's address for app.uniswap.org | `0xd5ad6bdc803fdafe0974afb777a9a122e29b741c`, the address that Canon's code gives | The same |
+| After a lock and an unlock | The same row | The same row; no row while locked |
+| On disk | The address is in no file of the profile in the clear | Not checked |
