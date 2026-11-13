@@ -312,7 +312,17 @@ export const createEngineHost = (
           await generateUnshieldProof(V2, network, s.walletId, command.encryptionKey, recipients, [], undefined, true, undefined, progress);
           ({ transaction } = await populateProvedUnshield(V2, network, s.walletId, recipients, [], undefined, true, undefined, gas));
         }
-        return { to: String(transaction.to), data: transaction.data, value: BigInt(transaction.value ?? 0) } satisfies SpendCall;
+        // A native unshield runs through RAILGUN's 7702 relay: its authorization goes with the call.
+        const auth = (transaction as { authorizationList?: { address: string; nonce: bigint; chainId: bigint; signature: { r: string; s: string; yParity: number } }[] })
+          .authorizationList;
+        return {
+          to: String(transaction.to),
+          data: transaction.data,
+          value: BigInt(transaction.value ?? 0),
+          ...(auth?.length
+            ? { authorizationList: auth.map((a) => ({ address: a.address, nonce: BigInt(a.nonce), chainId: BigInt(a.chainId), r: a.signature.r, s: a.signature.s, yParity: a.signature.yParity })) }
+            : {}),
+        } satisfies SpendCall;
       }
       default: {
         const unreachable: never = command;

@@ -50,16 +50,25 @@ export type SendPreview = {
   gasPrice: string | null;
   /** `gasLimit` × (`maxFeePerGas` or `gasPrice`): the most that the fee can be, in wei. */
   maxFee: string;
-  /** The transaction to sign, when it is not a payment of `amount` to `to`. `value` is in wei. */
-  call: { to: string; data: string; value: string } | null;
+  /**
+   * The transaction to sign, when it is not a payment of `amount` to `to`. `value` is in wei. With
+   * `authorizationList`, an EIP-7702 transaction (type 4).
+   */
+  call: {
+    to: string;
+    data: string;
+    value: string;
+    authorizationList?: { address: string; nonce: string; chainId: string; r: string; s: string; yParity: number }[];
+  } | null;
   /** A shield or an unshield: RAILGUN's fee, in base units of the token; the receiver gets `amount` less it. */
   railgunFee: string | null;
   /**
    * An unshield or a transfer: the token that leaves the private balance (the wrapped token for the
-   * native currency), whether an unshield pays out the native currency, and RAILGUN's gas estimate.
-   * The call comes from the proof, at the send.
+   * native currency), whether an unshield pays out the native currency, RAILGUN's gas estimate, and
+   * the unlock that made the preview: a preview from an earlier unlock is not sent. The call comes
+   * from the proof, at the send.
    */
-  spend: { token: string; unwrap: boolean; gasEstimate: string } | null;
+  spend: { token: string; unwrap: boolean; gasEstimate: string; session: string } | null;
 };
 
 /** A transaction that this wallet sent. The wallet database keeps it: no indexer knows of it. */
@@ -183,6 +192,14 @@ const broadcast = (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, signed: string):
   });
 };
 
+/** An authorization of a preview's call, for ethers. */
+export const authorization = (a: NonNullable<NonNullable<SendPreview['call']>['authorizationList']>[number]) => ({
+  address: a.address,
+  nonce: BigInt(a.nonce),
+  chainId: BigInt(a.chainId),
+  signature: { r: a.r, s: a.s, yParity: a.yParity as 0 | 1 },
+});
+
 /** EIP-1559 fees when the chain has a base fee; a gas price, for a legacy transaction, when not. */
 export const fees = async (provider: AbstractProvider) => {
   const f = await provider.getFeeData();
@@ -294,7 +311,12 @@ export const createSend = ({
 
   const call = (p: Pick<SendPreview, 'to' | 'token' | 'amount'> & Partial<Pick<SendPreview, 'call'>>) =>
     p.call
-      ? { to: p.call.to, data: p.call.data, value: BigInt(p.call.value) }
+      ? {
+          to: p.call.to,
+          data: p.call.data,
+          value: BigInt(p.call.value),
+          ...(p.call.authorizationList ? { authorizationList: p.call.authorizationList.map(authorization) } : {}),
+        }
       : p.token
         ? { to: p.token, data: ERC20.encodeFunctionData('transfer', [p.to, BigInt(p.amount)]) }
         : { to: p.to, value: BigInt(p.amount) };
@@ -451,10 +473,13 @@ export const createSend = ({
             try {
               // The gas and fees of the preview: what the user confirmed, not a new price. Only the
               // nonce comes from the RPC.
+              // An EIP-7702 call is type 4, with the EIP-1559 fees.
+              const delegates = !!p.call?.authorizationList?.length;
+              if (delegates && p.gasPrice != null) throw new SendError('This network has no EIP-1559 fees for this transaction.', 'invalid');
               const fee =
                 p.gasPrice != null
                   ? { type: 0, gasPrice: BigInt(p.gasPrice) }
-                  : { type: 2, maxFeePerGas: BigInt(p.maxFeePerGas!), maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas!) };
+                  : { type: delegates ? 4 : 2, maxFeePerGas: BigInt(p.maxFeePerGas!), maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas!) };
               signed = await signer.signTransaction(
                 await signer.populateTransaction({ ...call(p), chainId: p.chainId, gasLimit: BigInt(p.gasLimit), ...fee }),
               );

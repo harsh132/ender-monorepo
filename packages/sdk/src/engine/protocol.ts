@@ -104,8 +104,15 @@ export type SpendFees = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } |
 /** RAILGUN's gas estimate for a spend (with a dummy proof), and its fee: the unshield fee in basis points, 0 for a transfer. */
 export type SpendEstimate = { gasEstimate: bigint; feeBasisPoints: number };
 
-/** The proved transaction's call. */
-export type SpendCall = { to: string; data: string; value: bigint };
+/** An EIP-7702 authorization, with its signature's parts. */
+export type SpendAuthorization = { address: string; nonce: bigint; chainId: bigint; r: string; s: string; yParity: number };
+
+/**
+ * The proved transaction's call. With `authorizationList`, an EIP-7702 transaction (type 4): RAILGUN
+ * runs a native unshield from an ephemeral account that delegates to its relay contract. Without
+ * the authorization that account has no code, and the transaction would do nothing.
+ */
+export type SpendCall = { to: string; data: string; value: bigint; authorizationList?: SpendAuthorization[] };
 
 /** RAILGUN's `RailgunBalancesEvent`, the part that the SDK reads. */
 export type BalancesEvent = {

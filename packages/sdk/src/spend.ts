@@ -1,14 +1,14 @@
-import { getAddress } from 'ethers';
+import { getAddress, isError } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { BalancesService } from './balances';
 import type { SharedSql } from './db';
 import type { PrivateSpend, SpendCall, SpendEstimate, SpendFees } from './engine/protocol';
 import { engineKey, normaliseMnemonic } from './keys';
-import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, type NetworksState } from './networks';
+import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, type NetworkInfo, type NetworksState } from './networks';
 import type { Engine, Store } from './ports';
 import { providerFor } from './rpc';
-import { SendError, fees, mapError, parseAmount, type SendPreview, type SendService } from './send';
+import { SendError, authorization, fees, mapError, parseAmount, type SendPreview, type SendService } from './send';
 import type { WalletService } from './session';
 import type { TokensState } from './tokens';
 
@@ -47,9 +47,15 @@ export type SpendService = Store<SpendState> &
 /**
  * A spend can start before the engine has seen the last one's nullifiers: it would prove over the
  * same notes, and the chain would refuse it. After the last spend's confirmation, a new one waits
- * for the engine's next balances of that network, or this long.
+ * for the engine's next balances of that network, or this long. This only saves a proof: before
+ * any broadcast, the proved call is simulated, and a spend over spent notes reverts there.
  */
 const SETTLE_MS = 60_000;
+/** A pending spend older than this (the send service stops asking for its receipt then) no longer holds new ones. */
+const PENDING_MS = 10 * 60_000;
+
+/** Different for each unlock in this process: a preview from an earlier unlock is not sent. */
+let unlocks = 0;
 
 /** A RAILGUN address: `0zk1` and bech32m characters. The engine checks it in full. */
 const RAILGUN_ADDRESS = /^0zk1[02-9ac-hj-np-z]{90,}$/;
@@ -86,21 +92,29 @@ export const createSpend = ({
   let key: string | null = null;
   /** Moves at each open and close: a proof that ends after a lock sends nothing. */
   let session = 0;
+  /** The unlock's name in its previews. */
+  let unlock = '';
+  /** A spend from its proof until its record and broadcast end: one at a time. */
+  let sending = false;
 
   engine.onEvent((e) => {
     if (e.event === 'proof' && state.proving) set({ proving: { ...state.proving, progress: e.progress } });
   });
 
-  /** No spend of this network is pending, and the engine has seen the last one. */
+  /**
+   * No spend of this network is pending (a dropped one stops counting after `PENDING_MS`), and the
+   * engine has seen the last confirmed one (or `SETTLE_MS` passed).
+   */
   const settled = (chainId: number, network: string): boolean => {
     const updatedAt = balances.getState().scans.find((s) => s.network === network)?.updatedAt ?? 0;
+    const now = Date.now();
     return !send
       .getState()
       .transactions.some(
         (t) =>
           t.chainId === chainId &&
           (t.kind === 'unshield' || t.kind === 'transfer') &&
-          (t.status === 'pending' || (t.confirmedAt != null && updatedAt <= t.confirmedAt && Date.now() < t.confirmedAt + SETTLE_MS)),
+          ((t.status === 'pending' && now < t.submittedAt + PENDING_MS) || (t.confirmedAt != null && updatedAt <= t.confirmedAt && now < t.confirmedAt + SETTLE_MS)),
       );
   };
 
@@ -115,6 +129,7 @@ export const createSpend = ({
     },
     open: async (_db: SharedSql, phrase: string) => {
       session += 1;
+      unlock = `${Date.now()}-${++unlocks}`;
       key = engineKey(normaliseMnemonic(phrase));
       set({ phase: 'ready', proving: null });
     },
@@ -134,7 +149,7 @@ export const createSpend = ({
       const walletId = balances.walletId();
       const { phase } = balances.getState();
       if (!key || !walletId || (phase !== 'syncing' && phase !== 'ready')) throw new SendError('The private balance is not open yet.', 'invalid');
-      if (!settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
+      if (sending || !settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
       const token = draft.token?.toLowerCase() ?? null;
       const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
@@ -192,7 +207,7 @@ export const createSpend = ({
           maxFee: maxFee.toString(),
           call: null,
           railgunFee: draft.kind === 'unshield' ? ((amount * BigInt(estimate.feeBasisPoints)) / 10_000n).toString() : null,
-          spend: { token: spent, unwrap, gasEstimate: estimate.gasEstimate.toString() },
+          spend: { token: spent, unwrap, gasEstimate: estimate.gasEstimate.toString(), session: unlock },
         };
       } catch (e) {
         throw mapError(e);
@@ -207,16 +222,30 @@ export const createSpend = ({
       const k = key;
       const walletId = balances.walletId();
       if (!k || !walletId) throw new SendError('Unlock the wallet first.', 'invalid');
-      if (state.proving) throw new SendError('A proof runs already. Wait for it to end.', 'invalid');
+      if (p.spend.session !== unlock) throw new SendError('This preview is from an earlier unlock. Preview it again.', 'invalid');
+      if (sending) throw new SendError('A private spend is being sent. Wait for it to end.', 'invalid');
       const n = networks.getState().networks.find((m) => m.key === p.network && m.chainId === p.chainId);
       const networkName = n?.builtIn ? RAILGUN_NETWORKS[n.key] : undefined;
       if (!n || !networkName) throw new SendError('The network of this preview is not in the list any more.', 'invalid');
       if (!settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
+      sending = true;
+      try {
+        return await prove(p, n, networkName, walletId, k, mine);
+      } finally {
+        sending = false;
+      }
+    },
+  };
+
+  /** Proves the spend, simulates the proved call, then hands it to `send.send`. */
+  async function prove(p: SendPreview, n: NetworkInfo, networkName: string, walletId: string, k: string, mine: number): Promise<string> {
+    {
+      const info = p.spend!;
       set({ proving: { network: n.key, progress: 0 } });
       let call: SpendCall;
       try {
-        const spend: PrivateSpend = { kind: p.kind, networkName, walletId, token: p.spend.token, amount: BigInt(p.amount), to: p.to, unwrap: p.spend.unwrap };
-        call = await engine.send<SpendCall>({ type: 'proveSpend', spend, encryptionKey: k, fees: feesOf(p), gasEstimate: BigInt(p.spend.gasEstimate) });
+        const spend: PrivateSpend = { kind: p.kind as PrivateSpend['kind'], networkName, walletId, token: info.token, amount: BigInt(p.amount), to: p.to, unwrap: info.unwrap };
+        call = await engine.send<SpendCall>({ type: 'proveSpend', spend, encryptionKey: k, fees: feesOf(p), gasEstimate: BigInt(info.gasEstimate) });
       } catch (e) {
         throw mapError(e);
       } finally {
@@ -224,7 +253,33 @@ export const createSpend = ({
       }
       // A lock during the proof: nothing is signed.
       if (mine !== session) throw new SendError('The wallet was locked. Nothing was sent.', 'invalid');
-      return send.send({ ...p, call: { to: call.to, data: call.data, value: call.value.toString() } });
-    },
-  };
+      const proved: NonNullable<SendPreview['call']> = {
+        to: call.to,
+        data: call.data,
+        value: call.value.toString(),
+        ...(call.authorizationList
+          ? { authorizationList: call.authorizationList.map((a) => ({ address: a.address, nonce: a.nonce.toString(), chainId: a.chainId.toString(), r: a.r, s: a.s, yParity: a.yParity })) }
+          : {}),
+      };
+      // The chain's own check before any broadcast: a spend over notes that are spent already (the
+      // engine had not seen them yet) reverts here, and costs nothing.
+      const provider = providerFor(n);
+      try {
+        await provider.call({
+          from: p.fromAddress,
+          to: proved.to,
+          data: proved.data,
+          value: BigInt(proved.value),
+          ...(proved.authorizationList ? { type: 4, authorizationList: proved.authorizationList.map(authorization) } : {}),
+        });
+      } catch (e) {
+        if (isError(e, 'CALL_EXCEPTION')) throw new SendError('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.', 'invalid');
+        throw mapError(e);
+      } finally {
+        provider.destroy();
+      }
+      if (mine !== session) throw new SendError('The wallet was locked. Nothing was sent.', 'invalid');
+      return send.send({ ...p, call: proved });
+    }
+  }
 };
