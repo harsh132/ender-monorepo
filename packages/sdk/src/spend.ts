@@ -95,8 +95,10 @@ const ERC20 = new Interface(['function approve(address spender, uint256 amount) 
 const PERMIT = new Interface(['function approve(address token, address spender, uint160 amount, uint48 expiration)']);
 
 /**
- * The router's input: V4_SWAP (0x10) with SWAP_EXACT_IN_SINGLE (0x06), SETTLE_ALL (0x0c) and
- * TAKE_ALL (0x0f), on the pool of the native currency and USDC (Canon's `src/core/swap.ts`).
+ * The router's V4_SWAP (0x10) input: SWAP_EXACT_IN_SINGLE (0x06), SETTLE_ALL (0x0c) and TAKE_ALL
+ * (0x0f), on the pool of the native currency and USDC (Canon's `src/core/swap.ts`). SETTLE_ALL pays
+ * only what the pool takes: after a partial fill, the rest of a native input stays in the router, so
+ * the native swap ends with a SWEEP (0x04) of the router's native balance back to the relay contract.
  */
 const v4Swap = (usdc: string, pool: readonly [number, number], zeroForOne: boolean, amountIn: bigint, minOut: bigint): string => {
   const actions = solidityPacked(['uint8', 'uint8', 'uint8'], [0x06, 0x0c, 0x0f]);
@@ -339,10 +341,11 @@ export const createSpend = ({
         const spendFees: SpendFees = f.maxFeePerGas != null ? { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas! } : { gasPrice: f.gasPrice! };
         const quoter = new Contract(venue.quoter, QUOTER, provider);
         const zeroForOne = sell === null;
-        // RAILGUN's fee comes off before the relay contract has the tokens: 0.25% on every network
-        // now. The engine gives the real one; a quote on another fee is made again once.
-        let feeBps = 25n;
-        for (let round = 0; ; round++) {
+        // RAILGUN's fee comes off before the relay contract has the tokens: the calls must spend what
+        // it really gets, or RAILGUN's estimate and the swap fail.
+        const railgun = await engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName });
+        const feeBps = BigInt(railgun.unshield);
+        {
           const swapped = amount - (amount * feeBps) / 10_000n;
           const quotes = await Promise.all(
             POOLS.map(async (pool) => {
@@ -355,9 +358,14 @@ export const createSpend = ({
           if (best.out === 0n) throw new SendError('No Uniswap pool gave a quote for this swap.', 'invalid');
           const minOut = (best.out * (10_000n - SLIPPAGE_BPS)) / 10_000n;
           const deadline = Math.floor(Date.now() / 1000) + DEADLINE_S;
+          const swapInput = v4Swap(venue.usdc, best.pool, zeroForOne, swapped, minOut);
+          // The native swap: V4_SWAP, then SWEEP of the router's native balance to the relay contract.
+          const sweep = abi.encode(['address', 'address', 'uint256'], [NATIVE, venue.relayAdapt, 0n]);
           const execute = (value: bigint) => ({
             to: venue.router,
-            data: ROUTER.encodeFunctionData('execute', ['0x10', [v4Swap(venue.usdc, best.pool, zeroForOne, swapped, minOut)], deadline]),
+            data: zeroForOne
+              ? ROUTER.encodeFunctionData('execute', ['0x1004', [swapInput, sweep], deadline])
+              : ROUTER.encodeFunctionData('execute', ['0x10', [swapInput], deadline]),
             value,
           });
           // The native currency: unwrap all, swap, wrap what is left. USDC: Permit2 moves it for the
@@ -375,10 +383,6 @@ export const createSpend = ({
           const swap: PrivateSwap = { networkName, walletId, unshield: { token: spent, amount }, shield, calls, to: railgunAddress };
           const estimate = await engine.send<SpendEstimate>({ type: 'estimateSwap', swap, encryptionKey: key, fees: spendFees });
           if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
-          if (BigInt(estimate.feeBasisPoints) !== feeBps && round === 0) {
-            feeBps = BigInt(estimate.feeBasisPoints);
-            continue;
-          }
           const gasLimit = (estimate.gasEstimate * 120n) / 100n;
           const maxFee = gasLimit * (f.maxFeePerGas ?? f.gasPrice!);
           if ((await provider.getBalance(fromAddress)) < maxFee) {

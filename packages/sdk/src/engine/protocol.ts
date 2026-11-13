@@ -69,6 +69,8 @@ export type EngineCommand =
    * (`SpendCall`). The SDK signs it with the gas limit and fees of the preview.
    */
   | { type: 'proveSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees; gasEstimate: bigint }
+  /** RAILGUN's fees on the network, in basis points, from its contract: `{ shield, unshield }`. The network must be loaded. */
+  | { type: 'railgunFees'; networkName: string }
   /** RAILGUN's gas estimate for a swap, before any proof. Gives a `SpendEstimate` (its fee: the unshield fee). */
   | { type: 'estimateSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees }
   /** Proves a swap (`proof` events), then gives its call (`SpendCall`). */

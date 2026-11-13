@@ -327,6 +327,10 @@ export const createEngineHost = (
             : {}),
         } satisfies SpendCall;
       }
+      case 'railgunFees': {
+        const fees = await RailgunVersionedSmartContracts.fees(V2, NETWORK_CONFIG[command.networkName as NetworkName].chain);
+        return { shield: Number(fees.shield), unshield: Number(fees.unshield) };
+      }
       case 'estimateSwap': {
         const w: PrivateSwap = command.swap;
         const network = w.networkName as NetworkName;
