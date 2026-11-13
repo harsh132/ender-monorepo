@@ -612,7 +612,11 @@ const scanEngine = () => {
       return (c.type === 'createWallet' ? { id: 'w', railgunAddress: '0zk' } : null) as T;
     },
     onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
-    restart: () => {},
+    // As the channel: a new document fails the commands in flight.
+    restart: () => {
+      for (const w of waiting.values()) w.reject(new Error('The engine restarts.'));
+      waiting.clear();
+    },
   };
   const emit = (e: EngineEvent) => listeners.forEach((l) => l(e));
   /** Waits for the command, then answers it: null, or the error. A scan that ends also reports `Complete`, unless `complete` is false. */
@@ -934,4 +938,58 @@ test('balances: the late Complete of a failed scan does not mark the next scan o
   await e.answer('scan 11155111');
   await again;
   expect(statuses(svc)).toEqual(['sepolia:done']);
+});
+
+test('balances: loadNetwork loads a provider once in the engine document, shared with the scan, and again after a failure', async () => {
+  const e = scanEngine();
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('sepolia')]) });
+  await expect(svc.loadNetwork('sepolia')).rejects.toThrow('The private balance is not open yet.');
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  await expect(svc.loadNetwork('arbitrum')).rejects.toThrow('RAILGUN does not run on that network, or it does not show.');
+  // A failed load, then a load that works: the queue's scan of Ethereum does not load it again.
+  // Not `expect(...).rejects`: it waits for the promise at once, before the answer below.
+  const failed = svc.loadNetwork('ethereum').then(() => 'loaded', (err: Error) => err.message);
+  await e.answer('load Ethereum', 'RPC down');
+  expect(await failed).toBe('RPC down');
+  const loading = svc.loadNetwork('ethereum');
+  await e.answer('load Ethereum');
+  await loading;
+  await e.answer('scan 11155111');
+  await e.answer('scan 1');
+  await opening;
+  expect(e.log).toEqual(['start', 'createWallet', 'load Ethereum_Sepolia', 'scan 11155111', 'load Ethereum', 'load Ethereum', 'scan 1']);
+  expect(statuses(svc)).toEqual(['ethereum:done', 'sepolia:done']);
+});
+
+test('balances: a load that the scan and loadNetwork ask for at once is one command; a lock during a load gives the next document its own load', async () => {
+  const e = scanEngine();
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('sepolia')]) });
+  const words = phrase();
+  const opening = svc.openWith(words);
+  // The queue's load of Sepolia waits; a shield asks for the same network.
+  await until(() => e.log.includes('load Ethereum_Sepolia'));
+  const shared = svc.loadNetwork('sepolia');
+  await Bun.sleep(5);
+  expect(e.log.filter((l) => l === 'load Ethereum_Sepolia')).toHaveLength(1);
+  await e.answer('load Ethereum_Sepolia');
+  await shared;
+  await e.answer('scan 11155111');
+
+  // A load of Ethereum waits when the wallet locks: the next unlock loads it again in the new document.
+  await until(() => e.log.includes('load Ethereum'));
+  const before = svc.loadNetwork('ethereum').then(() => 'loaded', (err: Error) => err.message);
+  svc.close();
+  await opening;
+  expect(await before).toBe('The engine restarts.');
+  const again = svc.openWith(words);
+  await until(() => e.log.filter((l) => l === 'load Ethereum_Sepolia').length === 2);
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await until(() => e.log.filter((l) => l === 'load Ethereum').length === 2);
+  await e.answer('load Ethereum');
+  await e.answer('scan 1');
+  await again;
+  expect(statuses(svc)).toEqual(['ethereum:done', 'sepolia:done']);
 });

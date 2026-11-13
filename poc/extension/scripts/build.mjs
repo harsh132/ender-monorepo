@@ -7,7 +7,8 @@ import { engineBuildOptions } from '@ender/engine/build';
 import { wasmPath, workerBuildOptions } from '@ender/web-sqlite/build';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
-const dist = join(app, 'dist');
+// `DIST`: another out folder, for a build with other RPCs (the e2e's fork of Sepolia).
+const dist = process.env.DIST ?? join(app, 'dist');
 
 const env = {};
 const envFile = join(app, '.env');

@@ -276,6 +276,15 @@ const App = () => {
           >
             Preview the send from index 0
           </button>
+          <button
+            id="shield-preview"
+            onClick={() => {
+              const [network = '', token = ''] = chosen.split('|');
+              core.send({ type: 'shield-preview', draft: { network, from: 0, token: token || null, amount } });
+            }}
+          >
+            Preview make private from index 0
+          </button>
         </>
       )}
       {tokens.phase === 'ready' && (
@@ -307,7 +316,11 @@ const App = () => {
       {p && (
         <>
           <div className="mono" id="send-review">
-            {formatUnits(p.amount, p.decimals)} {p.symbol} to {p.to} · fee at most {formatEther(p.maxFee)} · on {p.network}
+            {p.kind === 'send' && `${formatUnits(p.amount, p.decimals)} ${p.symbol} to ${p.to}`}
+            {p.kind === 'approve' && `Approve ${formatUnits(p.amount, p.decimals)} ${p.symbol} for RAILGUN ${p.to}`}
+            {p.kind === 'shield' &&
+              `Make ${formatUnits(p.amount, p.decimals)} ${p.symbol} private${p.token ? '' : ` as W${p.symbol}`} · RAILGUN fee ${formatUnits(p.railgunFee ?? '0', p.decimals)}`}
+            {` · fee at most ${formatEther(p.maxFee)} · on ${p.network}`}
             {p.builtIn ? '' : ` · added token ${p.token}`}
           </div>
           <button id="send-confirm" onClick={() => core.send({ type: 'send-confirm', id: draft.id })}>
@@ -318,6 +331,7 @@ const App = () => {
       {draft.hash && <div className="mono" id="send-hash">{draft.hash}</div>}
       {send.transactions.map((t) => (
         <div key={t.id} className="mono tx">
+          {t.kind === 'send' ? '' : `${t.kind} `}
           {t.status} {formatUnits(t.amount, t.decimals)} {t.symbol} {t.hash}
         </div>
       ))}

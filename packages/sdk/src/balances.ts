@@ -55,6 +55,11 @@ export type BalancesService = Store<BalancesState> &
     open(db: SharedSql, phrase: string): Promise<void>;
     /** Scans each network again, one at a time. Also the retry after the error of one network. */
     refresh(): Promise<void>;
+    /**
+     * Loads the network's provider in the engine, as its first scan does, for an engine command that
+     * needs the network (a shield). It starts no scan. The wallet must be open.
+     */
+    loadNetwork(key: string): Promise<void>;
     /** At a reset: the engine deletes its store. */
     reset(): Promise<void>;
   };
@@ -71,8 +76,12 @@ export type BalancesOptions = {
 /** The proof-of-innocence aggregator for every network. It is community run, and it sees the queries. */
 const POI_NODE_URLS = ['https://ppoi.fdi.network'];
 
-/** How often a loaded network asks its RPC for new RAILGUN events. */
-const POLL_MS = 5 * 60_000;
+/**
+ * How often a loaded network asks its RPC for new RAILGUN events. The poller brings them to the
+ * private balance (a shield, a payment) beside a running scan; a refresh waits in the queue behind a
+ * first scan, which takes minutes. 30 s: wallet2's value, inside the free RPCs' limits.
+ */
+const POLL_MS = 30_000;
 
 /**
  * How long a scan waits, after its command ends, for RAILGUN's `Complete`. RAILGUN gives the scan's
@@ -148,8 +157,8 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
   let restarting: Promise<void> = Promise.resolve();
   /** How long a lock waits for the engine's stop. The new document clears the memory either way. */
   const STOP_MS = 5000;
-  /** The networks whose provider the engine document loaded. A new document has none. */
-  const loaded = new Set<string>();
+  /** By network key: the provider load of the engine document. A new document has none. */
+  const providers = new Map<string, Promise<void>>();
   // RAILGUN reports a failed scan as an `Incomplete` status and can still resolve the refresh.
   const incomplete = new Set<number>();
   /** By chain: the scan that waits for RAILGUN's `Complete`. True at the event; false after `COMPLETE_MS`, or at a lock. */
@@ -315,7 +324,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
   const restartEngine = (): void => {
     if (!engineUsed) return;
     engineUsed = false;
-    loaded.clear();
+    providers.clear();
     restarting = restarting.then(async () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([engine.send({ type: 'stop' }), new Promise((r) => (timer = setTimeout(r, STOP_MS)))]).catch(() => {});
@@ -330,7 +339,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     const done = restarting.then(async () => {
       await engine.send({ type: 'reset' });
       engineUsed = false;
-      loaded.clear();
+      providers.clear();
       engine.restart();
       fatal = null;
     });
@@ -354,17 +363,28 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     if (writeFailure) throw new Error(writeFailure);
   };
 
+  /** One load of the network's provider in this engine document, for a scan and for other commands. A failed load can run again. */
+  const provider = (n: NetworkInfo): Promise<void> => {
+    let p = providers.get(n.key);
+    if (!p) {
+      const load = engine.send({ type: 'loadProvider', networkName: RAILGUN_NETWORKS[n.key]!, providerConfig: providerConfig(n), pollingInterval: POLL_MS }).then(() => {});
+      providers.set(n.key, load);
+      load.catch(() => {
+        if (providers.get(n.key) === load) providers.delete(n.key);
+      });
+      p = load;
+    }
+    return p;
+  };
+
   /** One network: its provider at its first scan, then the scan. Its own error stays in its entry. */
   const scan = async (r: Run, n: NetworkInfo): Promise<void> => {
     // True once this scan ends: its late `Complete` must not mark a later scan of the network.
     let ended = false;
     setScan(n.key, { status: 'scanning', progress: 0, error: null });
     try {
-      if (!loaded.has(n.key)) {
-        await engine.send({ type: 'loadProvider', networkName: RAILGUN_NETWORKS[n.key]!, providerConfig: providerConfig(n), pollingInterval: POLL_MS });
-        alive(r.mine);
-        loaded.add(n.key);
-      }
+      await provider(n);
+      alive(r.mine);
       incomplete.delete(n.chainId);
       // Before the command: the event can come before its answer.
       const complete = completion(n.chainId);
@@ -546,6 +566,15 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     }
   };
 
+  const loadNetwork = async (key: string): Promise<void> => {
+    const r = run;
+    const n = wanted()?.find((m) => m.key === key);
+    if (!r || state.phase === 'error') throw new Error('The private balance is not open yet.');
+    if (!n) throw new Error('RAILGUN does not run on that network, or it does not show.');
+    await provider(n);
+    if (r.mine !== attempt) throw new Error('The wallet was locked.');
+  };
+
   const refresh = (): Promise<void> => {
     const r = run;
     const list = wanted();
@@ -579,6 +608,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     },
     open,
     refresh,
+    loadNetwork,
     close,
     reset,
   };

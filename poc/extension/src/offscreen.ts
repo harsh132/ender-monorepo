@@ -11,6 +11,7 @@ import {
   createPublicBalances,
   createSend,
   createSession,
+  createShield,
   createTokens,
   createVault,
   type AccountsState,
@@ -24,6 +25,7 @@ import {
   type SendPreview,
   type SendState,
   type SessionState,
+  type ShieldDraft,
   type TokensState,
   type VaultState,
 } from '@ender/sdk';
@@ -190,6 +192,7 @@ const balances = createBalances({
 });
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
+const shield = createShield({ engine, networks, tokens, accounts, balances });
 const session = createSession({
   vault,
   openSql,
@@ -301,6 +304,8 @@ export type Action =
   | { type: 'token-add'; chainId: number; address: string }
   | { type: 'token-remove'; chainId: number; address: string }
   | { type: 'send-preview'; draft: SendDraft }
+  /** Make private: the next transaction of the shield (an approve first, for a token that needs it). */
+  | { type: 'shield-preview'; draft: ShieldDraft }
   /** Sends the preview that the page shows: `id` is its number. */
   | { type: 'send-confirm'; id: number }
   /** Deletes the wallet from this device. */
@@ -379,14 +384,14 @@ chrome.runtime.onConnect.addListener((port) => {
         (e) => console.log('[poc]', `token remove failed: ${message(e)}`),
       );
     }
-    else if (msg?.type === 'send-preview') {
+    else if (msg?.type === 'send-preview' || msg?.type === 'shield-preview') {
       const mine = generation;
       const id = ++requested;
       setDraft(NO_DRAFT);
       const current = () => mine === generation && id === requested;
-      send.preview(msg.draft).then(
+      (msg.type === 'send-preview' ? send.preview(msg.draft) : shield.preview(msg.draft)).then(
         (preview) => {
-          console.log('[poc]', `preview ${preview.amount} ${preview.symbol} fee<=${preview.maxFee}`);
+          console.log('[poc]', `preview ${preview.kind} ${preview.amount} ${preview.symbol} fee<=${preview.maxFee}`);
           if (current()) setDraft({ ...NO_DRAFT, id, preview });
         },
         (e) => {

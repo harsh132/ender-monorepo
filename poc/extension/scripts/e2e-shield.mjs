@@ -1,0 +1,189 @@
+// End-to-end check of make private (shield), in Chromium, on a local fork of Sepolia: no real funds.
+//   CHROME=<chromium binary> PHRASE_FILE=<json with "phrase"> bun scripts/e2e-shield.mjs
+//
+// It starts `anvil --fork-url <SEPOLIA_RPC>` (anvil must be on the PATH; SEPOLIA_RPC from the
+// environment or `.env`), builds the extension into `.cache/dist-fork` with Sepolia's RPC on the
+// fork, and gives the phrase's index 0 ETH and WETH on the fork. RAILGUN's Squid still gives the
+// history; the engine scans the fork's new blocks over its RPC. Then, in the side panel: make 0.01
+// ETH private (one transaction, wrapped to WETH), and 0.02 WETH (an approve, then the shield). Each
+// shield must show in the private balance, less RAILGUN's fee.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+import { HDNodeWallet, Interface, JsonRpcProvider, formatUnits, parseEther, parseUnits } from 'ethers';
+
+const app = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dist = join(app, '.cache', 'dist-fork');
+const profile = join(app, '.cache', 'profile-shield');
+const phrase = JSON.parse(readFileSync(process.env.PHRASE_FILE ?? '', 'utf8')).phrase;
+const env = {};
+if (existsSync(join(app, '.env'))) {
+  for (const line of readFileSync(join(app, '.env'), 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m) env[m[1]] = m[2];
+  }
+}
+const upstream = process.env.SEPOLIA_RPC ?? env.SEPOLIA_RPC;
+if (!phrase || !process.env.CHROME || !upstream) throw new Error('Set CHROME, PHRASE_FILE and SEPOLIA_RPC.');
+
+const FORK_PORT = 18546;
+const FORK = `http://127.0.0.1:${FORK_PORT}`;
+const WETH = '0xfff9976782d46cc05630d1f6ebab18b2324d6b14';
+const PASSWORD = 'Ender e2e Pass 42';
+const t0 = Date.now();
+const at = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
+const result = {};
+const failures = [];
+const check = (ok, message) => {
+  if (!ok) failures.push(message);
+};
+
+// The fork. Chain ID 11155111, so RAILGUN's Sepolia config and Squid stay valid.
+const anvil = spawn(process.env.ANVIL ?? 'anvil', ['--fork-url', upstream, '--port', String(FORK_PORT), '--chain-id', '11155111', '--silent'], { stdio: 'ignore' });
+let browser = null;
+const stop = async (code) => {
+  await browser?.close().catch(() => {});
+  anvil.kill();
+  process.exit(code);
+};
+process.on('uncaughtException', (e) => (console.error(at(), 'failed:', e?.message ?? e), stop(1)));
+process.on('unhandledRejection', (e) => (console.error(at(), 'failed:', e?.message ?? e), stop(1)));
+const fork = new JsonRpcProvider(FORK, 11155111, { staticNetwork: true, cacheTimeout: -1 });
+for (let i = 0; ; i++) {
+  try {
+    result.forkBlock = await fork.getBlockNumber();
+    break;
+  } catch (e) {
+    if (i > 300) throw new Error(`the fork did not start: ${e?.message ?? e}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+console.log(at(), 'fork at block', result.forkBlock);
+
+// The extension, with Sepolia's RPC on the fork.
+const built = spawnSync('bun', ['scripts/build.mjs'], { cwd: app, env: { ...process.env, DIST: dist, SEPOLIA_RPC: FORK }, stdio: 'inherit', shell: true });
+if (built.status !== 0) throw new Error('the build failed');
+
+// Index 0 gets 1 ETH, and wraps 0.05 of it to WETH: on the fork only.
+const index0 = HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0").connect(fork);
+const ERC20 = new Interface(['function balanceOf(address) view returns (uint256)', 'function allowance(address, address) view returns (uint256)']);
+const wethOf = async (owner) => BigInt(await fork.call({ to: WETH, data: ERC20.encodeFunctionData('balanceOf', [owner]) }));
+await fork.send('anvil_setBalance', [index0.address, `0x${parseEther('1').toString(16)}`]);
+await (await index0.sendTransaction({ to: WETH, value: parseEther('0.05'), data: '0xd0e30db0' })).wait();
+result.wethBefore = formatUnits(await wethOf(index0.address), 18);
+
+rmSync(profile, { recursive: true, force: true });
+mkdirSync(profile, { recursive: true });
+browser = await puppeteer.launch({
+  executablePath: process.env.CHROME,
+  headless: true,
+  userDataDir: profile,
+  protocolTimeout: 900_000,
+  args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--no-first-run'],
+});
+const sw = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20_000 });
+const id = new URL(sw.url()).host;
+const core = await (await browser.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20_000 })).asPage();
+core.on('console', (m) => {
+  const text = m.text();
+  if (/^\[poc\] (preview|sent|tx|private)/.test(text) || (m.type() === 'error' && /engine/.test(text))) console.log(at(), text.slice(0, 260));
+});
+const page = await browser.newPage();
+await page.goto(`chrome-extension://${id}/sidepanel.html`);
+await page.waitForSelector('#phase', { timeout: 20_000 });
+
+const text = (sel) => page.$eval(sel, (el) => el.textContent ?? '').catch(() => null);
+const fill = async (sel, value) => {
+  await page.waitForSelector(sel);
+  await page.$eval(sel, (el) => el.select());
+  await page.keyboard.press('Backspace');
+  await page.type(sel, value);
+};
+/** The private WETH of Sepolia, in base units, in every bucket. */
+const privateWeth = () =>
+  page.$$eval('.balance', (els) =>
+    els
+      .map((e) => /^sepolia WETH ([\d.]+) · /.exec(e.textContent ?? '')?.[1])
+      .filter(Boolean)
+      .reduce((sum, a) => {
+        const [whole, frac = ''] = a.split('.');
+        return (BigInt(sum) + BigInt(whole) * 10n ** 18n + BigInt(frac.padEnd(18, '0'))).toString();
+      }, '0'),
+  );
+/** Waits until `f` is true, for `ms`. */
+const until = async (f, ms) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 500))) if (await f()) return true;
+  return false;
+};
+
+await fill('#phrase', phrase);
+await fill('#password', PASSWORD);
+await page.click('#submit');
+const scanned = await until(async () => /^sepolia: (done|error)/.test((await text('#scan-sepolia')) ?? ''), 15 * 60_000);
+result.firstScan = { seconds: (Date.now() - t0) / 1000, sepolia: await text('#scan-sepolia') };
+if (!scanned || !/^sepolia: done/.test(result.firstScan.sepolia ?? '')) throw new Error(`the Sepolia scan did not end: ${result.firstScan.sepolia}`);
+let before = BigInt(await privateWeth());
+result.privateWethAtStart = formatUnits(before, 18);
+
+/**
+ * Previews the next transaction of a shield and confirms it. Gives the review line, and waits for
+ * the newest transaction row to be confirmed with `kind`.
+ */
+const shieldStep = async (asset, amount, kind) => {
+  await page.select('#send-asset', asset);
+  await fill('#send-amount', amount);
+  await page.click('#shield-preview');
+  await page.waitForSelector('#send-review', { timeout: 60_000 });
+  const review = await text('#send-review');
+  console.log(at(), 'review:', review);
+  await page.click('#send-confirm');
+  const confirmed = await until(async () => new RegExp(`^${kind} confirmed `).test((await text('.tx')) ?? ''), 60_000);
+  check(confirmed, `the ${kind} was not confirmed: ${await text('.tx')} ${await text('#send-error')}`);
+  return review;
+};
+
+/**
+ * Waits until the private WETH grows by `by`. No refresh: the engine's poller (every 30 s) brings
+ * the shield, while the queue scans Ethereum for the first time.
+ */
+const grows = async (by) => {
+  const want = before + by;
+  const ok = await until(async () => BigInt(await privateWeth()) === want, 3 * 60_000);
+  const now = BigInt(await privateWeth());
+  before = now;
+  return { ok, now: formatUnits(now, 18) };
+};
+
+// ETH: one transaction, wrapped to WETH. RAILGUN keeps 0.25%.
+const t1 = Date.now();
+result.ethReview = await shieldStep('sepolia|', '0.01', 'shield');
+check(/^Make 0\.01 ETH private as WETH · RAILGUN fee 0\.000025 · fee at most 0\.\d+ · on sepolia$/.test(result.ethReview ?? ''), `the ETH shield review is not right: ${result.ethReview}`);
+result.ethShield = { ...(await grows(parseEther('0.009975'))), seconds: (Date.now() - t1) / 1000 };
+check(result.ethShield.ok, `the ETH shield did not show in the private balance: ${result.ethShield.now}`);
+
+// WETH: an approve of exactly the amount, then the shield.
+const t2 = Date.now();
+result.approveReview = await shieldStep(`sepolia|${WETH}`, '0.02', 'approve');
+check(/^Approve 0\.02 WETH for RAILGUN 0x[0-9a-fA-F]{40} · fee at most /.test(result.approveReview ?? ''), `the approve review is not right: ${result.approveReview}`);
+result.wethReview = await shieldStep(`sepolia|${WETH}`, '0.02', 'shield');
+check(/^Make 0\.02 WETH private · RAILGUN fee 0\.00005 · fee at most /.test(result.wethReview ?? ''), `the WETH shield review is not right: ${result.wethReview}`);
+result.wethShield = { ...(await grows(parseUnits('0.01995', 18))), seconds: (Date.now() - t2) / 1000 };
+check(result.wethShield.ok, `the WETH shield did not show in the private balance: ${result.wethShield.now}`);
+
+// On the fork: 0.02 WETH left the address, and no allowance stays.
+const proxy = /RAILGUN (0x[0-9a-fA-F]{40})/.exec(result.approveReview ?? '')?.[1];
+result.wethAfter = formatUnits(await wethOf(index0.address), 18);
+result.allowanceAfter = proxy ? (BigInt(await fork.call({ to: WETH, data: ERC20.encodeFunctionData('allowance', [index0.address, proxy]) }))).toString() : null;
+check(result.wethAfter === '0.03', `the address does not hold 0.03 WETH: ${result.wethAfter}`);
+check(result.allowanceAfter === '0', `an allowance stays: ${result.allowanceAfter}`);
+result.transactions = await page.$$eval('.tx', (els) => els.map((e) => e.textContent));
+
+console.log(JSON.stringify(result, null, 2));
+if (failures.length) {
+  console.error(`FAILED:\n- ${failures.join('\n- ')}`);
+  await stop(1);
+}
+console.log('all checks passed');
+await stop(0);

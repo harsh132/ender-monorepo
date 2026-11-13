@@ -49,12 +49,29 @@ export type EngineCommand =
   /** Scans the chain for the given wallets. Resolves when the scan ends. */
   | { type: 'refreshBalances'; chain: Chain; walletIds: string[] }
   /**
+   * The call of a shield (make private) to `railgunAddress`: RAILGUN's `populateShield`, or
+   * `populateShieldBaseToken` when `token` is null (the native currency, wrapped on the way). No gas
+   * details: the SDK estimates them. The network must be loaded (`loadProvider`). Gives a `ShieldCall`.
+   */
+  | {
+      type: 'populateShield';
+      networkName: string;
+      /** 32-byte hex: keccak256 of the public account's signature of RAILGUN's shield message. */
+      shieldPrivateKey: string;
+      railgunAddress: string;
+      token: string | null;
+      amount: bigint;
+    }
+  /**
    * At a lock: stops the engine and closes its store. The host then refuses every command until it
    * is restarted (a new document): RAILGUN cannot start again in the same one.
    */
   | { type: 'stop' }
   /** At a wallet reset: `stop`, then deletes the store. */
   | { type: 'reset' };
+
+/** A shield's call, and RAILGUN's shield fee on the network. */
+export type ShieldCall = { to: string; data: string; value: bigint; feeBasisPoints: number };
 
 /** RAILGUN's `RailgunBalancesEvent`, the part that the SDK reads. */
 export type BalancesEvent = {

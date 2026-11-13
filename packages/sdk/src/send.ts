@@ -26,11 +26,13 @@ export type SendDraft = {
  * can cross a Chrome port. Amounts are base units.
  */
 export type SendPreview = {
+  /** `send`: a payment. `approve`: lets RAILGUN move the token, before a shield. `shield`: make private. */
+  kind: 'send' | 'approve' | 'shield';
   network: string;
   chainId: number;
   from: number;
   fromAddress: string;
-  /** Checksummed. */
+  /** Checksummed. The receiver of a payment; the RAILGUN contract of an approve or a shield. */
   to: string;
   token: string | null;
   symbol: string;
@@ -45,6 +47,10 @@ export type SendPreview = {
   gasPrice: string | null;
   /** `gasLimit` × (`maxFeePerGas` or `gasPrice`): the most that the fee can be, in wei. */
   maxFee: string;
+  /** The transaction to sign, when it is not a payment of `amount` to `to`. `value` is in wei. */
+  call: { to: string; data: string; value: string } | null;
+  /** A shield: RAILGUN's fee, in base units of the token; the private balance gets `amount` less it. */
+  railgunFee: string | null;
 };
 
 /** A transaction that this wallet sent. The wallet database keeps it: no indexer knows of it. */
@@ -102,7 +108,7 @@ const ERC20 = new Interface(['function transfer(address to, uint256 amount) retu
 const NATIVE = 'native';
 
 /** Parsed with the asset's own decimals: never float arithmetic on an amount. */
-const parseAmount = (input: string, decimals: number): bigint => {
+export const parseAmount = (input: string, decimals: number): bigint => {
   const t = input.trim();
   if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) throw new SendError('Enter a valid amount.', 'invalid');
   let raw: bigint;
@@ -115,7 +121,7 @@ const parseAmount = (input: string, decimals: number): bigint => {
   return raw;
 };
 
-const mapError = (e: unknown): SendError => {
+export const mapError = (e: unknown): SendError => {
   if (e instanceof SendError) return e;
   if (isError(e, 'INSUFFICIENT_FUNDS')) return new SendError('The balance cannot pay the amount and the fee.', 'insufficient-funds');
   // A transfer that reverts in the estimate almost always moves more than the balance.
@@ -166,6 +172,14 @@ const broadcast = (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, signed: string):
       );
     }
   });
+};
+
+/** EIP-1559 fees when the chain has a base fee; a gas price, for a legacy transaction, when not. */
+export const fees = async (provider: AbstractProvider) => {
+  const f = await provider.getFeeData();
+  if (f.maxFeePerGas != null) return { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas ?? 0n, gasPrice: null };
+  if (f.gasPrice != null) return { maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice: f.gasPrice };
+  throw new SendError('The network did not give a gas price.', 'network');
 };
 
 /** The receipt is asked for this long, then the row stays pending until the next unlock. */
@@ -269,18 +283,12 @@ export const createSend = ({
     if (session === s) set({ transactions: state.transactions.filter((t) => t.id !== r.id) });
   };
 
-  const call = (p: Pick<SendPreview, 'to' | 'token' | 'amount'>) =>
-    p.token
-      ? { to: p.token, data: ERC20.encodeFunctionData('transfer', [p.to, BigInt(p.amount)]) }
-      : { to: p.to, value: BigInt(p.amount) };
-
-  /** EIP-1559 fees when the chain has a base fee; a gas price, for a legacy transaction, when not. */
-  const fees = async (provider: AbstractProvider) => {
-    const f = await provider.getFeeData();
-    if (f.maxFeePerGas != null) return { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas ?? 0n, gasPrice: null };
-    if (f.gasPrice != null) return { maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice: f.gasPrice };
-    throw new SendError('The network did not give a gas price.', 'network');
-  };
+  const call = (p: Pick<SendPreview, 'to' | 'token' | 'amount'> & Partial<Pick<SendPreview, 'call'>>) =>
+    p.call
+      ? { to: p.call.to, data: p.call.data, value: BigInt(p.call.value) }
+      : p.token
+        ? { to: p.token, data: ERC20.encodeFunctionData('transfer', [p.to, BigInt(p.amount)]) }
+        : { to: p.to, value: BigInt(p.amount) };
 
   return {
     getState: () => state,
@@ -391,6 +399,7 @@ export const createSend = ({
           throw new SendError(`There is not enough ${sym} for the amount and the network fee. You can send ${max} ${sym} at most.`, 'insufficient-funds');
         }
         return {
+          kind: 'send',
           network: n.key,
           chainId: n.chainId,
           from: draft.from,
@@ -406,6 +415,8 @@ export const createSend = ({
           maxPriorityFeePerGas: maxPriorityFeePerGas?.toString() ?? null,
           gasPrice: gasPrice?.toString() ?? null,
           maxFee: maxFee.toString(),
+          call: null,
+          railgunFee: null,
         };
       } catch (e) {
         throw mapError(e);
@@ -446,7 +457,7 @@ export const createSend = ({
               chainId: p.chainId,
               hash,
               account: p.fromAddress,
-              kind: 'send',
+              kind: p.kind,
               status: 'pending',
               to: p.to,
               token: p.token,
