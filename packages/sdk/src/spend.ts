@@ -359,7 +359,7 @@ export const createSpend = ({
           });
           // The native currency: unwrap all, swap, wrap what is left. USDC: Permit2 moves it for the
           // router, for exactly this amount; the native currency that comes out is wrapped.
-          const calls: SpendCall[] = zeroForOne
+          const calls: PrivateSwap['calls'] = zeroForOne
             ? [{ to: venue.relayAdapt, data: RELAY.encodeFunctionData('unwrapBase', [0n]), value: 0n }, execute(swapped), { to: venue.relayAdapt, data: RELAY.encodeFunctionData('wrapBase', [0n]), value: 0n }]
             : [
                 { to: venue.usdc, data: ERC20.encodeFunctionData('approve', [PERMIT2, swapped]), value: 0n },

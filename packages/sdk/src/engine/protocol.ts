@@ -129,7 +129,7 @@ export type PrivateSwap = {
   walletId: string;
   unshield: { token: string; amount: bigint };
   shield: string[];
-  calls: SpendCall[];
+  calls: { to: string; data: string; value: bigint }[];
   to: string;
 };
 
