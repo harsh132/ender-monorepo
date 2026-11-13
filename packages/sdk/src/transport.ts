@@ -116,7 +116,9 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
       }
       set({ mixed: state.mixed + 1 });
       const res = await engine.send<RpcResponse>({ type: 'rpcFetch', url, method: init.method, headers: init.headers, body: init.body });
-      return new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
+      // A status that has no body (204, 304, …) takes none: the constructor throws on any, also an empty one.
+      const noBody = [101, 103, 204, 205, 304].includes(res.status);
+      return new Response(noBody ? null : res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
     },
     // The new mode at once, here and in the engine document; then it is saved. A failed save rejects:
     // the mode holds for this session, and the next one starts from the saved one.

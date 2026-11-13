@@ -207,3 +207,12 @@ it("transport: the SDK's own HTTP requests (the sponsor's) go through Nox too, a
   expect(e.commands.filter((c) => c.type === 'rpcFetch')).toHaveLength(1);
   expect(transport.getState()).toMatchObject({ mixed: 1, clear: 2 });
 });
+
+it('transport: an answer with no body (204) through Nox is a Response, not an error', async () => {
+  const e = fakeEngine();
+  const transport = createTransport({ engine: e.engine });
+  e.engine.send = (async () => ({ status: 204, statusText: 'No Content', headers: {}, body: '' })) as typeof e.engine.send;
+  const res = await transport.fetch(REMOTE, { method: 'POST', headers: {}, body: '{}' });
+  expect(res.status).toBe(204);
+  expect(await res.text()).toBe('');
+});
