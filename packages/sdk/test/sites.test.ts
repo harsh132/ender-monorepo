@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { Wallet } from 'ethers';
 
-import { createAccounts, createSites, openWalletDb, siteKey, type OpenSql, type Sql } from '../src';
+import { createAccounts, createSites, deriveAccount, openWalletDb, siteKey, type OpenSql, type Sql } from '../src';
 
 /** bun:sqlite as the SQL port, one database for each name and key. */
 const memorySql = (): OpenSql => {
@@ -120,4 +120,28 @@ test('sites: refusals, and two first contacts at once take two addresses', async
   expect(sites.getState().sites).toHaveLength(3);
   await sites.close();
   await expect(sites.connect('https://a.example', { verification: 'BROWSER' })).rejects.toThrow('Unlock the wallet first.');
+});
+
+test('sites: a binding that an earlier build made to an address-book row keeps that address', async () => {
+  const { sites, db } = await open();
+  const index0 = deriveAccount(WORDS, 0).address.toLowerCase();
+  const stranger = Wallet.createRandom().address.toLowerCase();
+  await db.run(`INSERT INTO wallets (address, kind, derivation_index, label, auto_shield, created_at, archived_at, metadata) VALUES (?, 'public', 0, 'Main', 0, 1, NULL, '{}')`, [index0]);
+  await db.run(`INSERT INTO wallets (address, kind, derivation_index, label, auto_shield, created_at, archived_at, metadata) VALUES (?, 'public', NULL, 'x', 0, 1, NULL, '{}')`, [stranger]);
+  for (const [origin, address] of [['legacy.example', index0], ['nokey.example', stranger]]) {
+    await db.run(`INSERT INTO dapps (origin, wallet_address, name, icon_uri, verification, first_seen_at, last_seen_at, metadata) VALUES (?, ?, NULL, NULL, 'VALID', 1, 2, '{}')`, [origin, address]);
+  }
+  await sites.close();
+  await sites.open(db, WORDS);
+  expect(sites.preview('https://legacy.example')).toEqual({ origin: 'legacy.example', address: index0, known: true });
+  const again = await sites.connect('https://legacy.example', { verification: 'BROWSER' });
+  expect(again.address).toBe(index0);
+  expect(sites.signer('legacy.example').address.toLowerCase()).toBe(index0);
+  // An address with no known path keeps its binding too; it has no signer.
+  expect((await sites.connect('https://nokey.example', { verification: 'BROWSER' })).address).toBe(stranger);
+  expect(() => sites.signer('nokey.example')).toThrow("This wallet has no key for that site's address.");
+  expect(await db.all('SELECT origin, wallet_address FROM dapps ORDER BY origin')).toEqual([
+    { origin: 'legacy.example', wallet_address: index0 },
+    { origin: 'nokey.example', wallet_address: stranger },
+  ]);
 });

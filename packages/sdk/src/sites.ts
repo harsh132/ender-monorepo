@@ -1,7 +1,7 @@
 import { HDNodeWallet, keccak256, toUtf8Bytes } from 'ethers';
 
 import type { SharedSql } from './db';
-import { normaliseMnemonic } from './keys';
+import { accountPath, normaliseMnemonic } from './keys';
 import type { Store } from './ports';
 import type { WalletService } from './session';
 
@@ -110,6 +110,7 @@ type Row = {
   last_seen_at: number;
   dapp_metadata: string;
   wallet_metadata: string;
+  derivation_index: number | null;
 };
 
 const json = (text: string): Record<string, unknown> => {
@@ -180,7 +181,7 @@ export const createSites = (): SitesService => {
         const [rows, taken] = await Promise.all([
           db.all<Row>(
             `SELECT d.origin, d.wallet_address, d.name, d.icon_uri, d.verification, d.first_seen_at, d.last_seen_at,
-                    d.metadata AS dapp_metadata, w.metadata AS wallet_metadata
+                    d.metadata AS dapp_metadata, w.metadata AS wallet_metadata, w.derivation_index
                FROM dapps d JOIN wallets w ON w.address = d.wallet_address`,
           ),
           db.all<{ address: string }>(`SELECT address FROM wallets WHERE kind = 'public' AND derivation_index IS NULL`),
@@ -189,10 +190,12 @@ export const createSites = (): SitesService => {
         for (const t of taken) s.taken.add(t.address);
         const sites: Site[] = [];
         for (const r of rows) {
-          const path = json(r.wallet_metadata).path;
-          // A binding to an address with no site path (none is written so) has no key here: left out.
-          if (typeof path !== 'string' || !path.startsWith(SITE_PATH)) continue;
-          s.paths.set(r.origin, path);
+          // The key of the bound address: a site path, or the standard path of an address-book row
+          // (a binding that an earlier build made). A binding with neither stays, with its address,
+          // and has no signer: a reconnect must never give the site another address.
+          const meta = json(r.wallet_metadata).path;
+          const path = typeof meta === 'string' && meta.startsWith(SITE_PATH) ? meta : r.derivation_index != null ? accountPath(r.derivation_index) : null;
+          if (path) s.paths.set(r.origin, path);
           sites.push({
             origin: r.origin,
             address: r.wallet_address,
@@ -272,7 +275,8 @@ export const createSites = (): SitesService => {
       const s = session;
       if (!s) throw new Error('Unlock the wallet first.');
       const path = s.paths.get(origin);
-      if (!path || !state.sites.find((x) => x.origin === origin)?.connected) throw new Error('That site is not connected.');
+      if (!state.sites.find((x) => x.origin === origin)?.connected) throw new Error('That site is not connected.');
+      if (!path) throw new Error("This wallet has no key for that site's address.");
       return s.root.derivePath(path);
     },
   };
