@@ -377,3 +377,17 @@ Nox's specifier on Sepolia names worker 0.5.0 (`workerHash()` `0x86e3…1cf1`) o
 On the real Sepolia, from the phone (release build, `nox` mode): a sponsored private send of 0.0005 WETH. Tx `0x42fba70ecbf2132266f2275b24ae02e50e3fca9378bdeca64fbebb190436642f`, from the sponsor `0x254d…3141` to the RAILGUN proxy, status 1; proof and relay 10.6 s after the confirm, confirmed 10.5 s later. The RPC line went from 14 to 17 SDK requests through Nox, none direct: the fees, the relay request and the receipt.
 
 In one of four extension e2e runs through Nox, RAILGUN logged "Failed to validate V2 merkleroot" 26 s into Sepolia's first scan, and the scan then moved from 50% to 51% in 15 minutes, past the e2e's wait. The next run, a few minutes later on the same build, passed every check, with the first scan done in 34 s. A scan has no time cap (`balances.ts`), so such a scan holds the queue until the next lock.
+
+## The private flows on a fork of Ethereum (2026-11-14)
+
+`NETWORK=ethereum bun scripts/e2e-private.mjs` (extension, headless Chromium, `anvil` fork of Ethereum at block 26409281, its upstream a public RPC, no POI checks): every check passes, with RAILGUN's Ethereum contracts and Uniswap v4's Ethereum pools.
+
+| Step | Result | From the confirm to the result |
+|---|---|---|
+| Ethereum's first private scan | Done | 552 s after the start |
+| Make 0.01 ETH private, and 0.02 WETH (an approve, then the shield) | Both in the private balance, less 0.25% | 32 s and 30 s |
+| Make 0.005 WETH public as ETH | The receiver got 0.0049875 ETH | 20 s |
+| Send 0.003 WETH privately | Out of the private balance | 6 s |
+| Make 0.002 WETH public as WETH | The receiver got 0.001995 WETH | 17 s |
+| Swap 0.002 ETH for USDC ("quote 3.822933, at least 3.784703") | 3.813376 USDC in the private balance | 14 s |
+| Swap 2 USDC for ETH ("quote 0.00103982, at least 0.00102942") | The private WETH grew by more than the least less 0.25% | 6 s |
