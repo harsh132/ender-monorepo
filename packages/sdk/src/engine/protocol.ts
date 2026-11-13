@@ -63,18 +63,18 @@ export type EngineCommand =
       amount: bigint;
     }
   /** RAILGUN's gas estimate for a spend, before any proof. Gives a `SpendEstimate`. */
-  | { type: 'estimateSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees }
+  | { type: 'estimateSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees; sponsored?: boolean }
   /**
    * Proves a spend (seconds to minutes; `proof` events give the progress), then gives its call
    * (`SpendCall`). The SDK signs it with the gas limit and fees of the preview.
    */
-  | { type: 'proveSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees; gasEstimate: bigint }
+  | { type: 'proveSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees; gasEstimate: bigint; sponsored?: boolean }
   /** RAILGUN's fees on the network, in basis points, from its contract: `{ shield, unshield }`. The network must be loaded. */
   | { type: 'railgunFees'; networkName: string }
   /** RAILGUN's gas estimate for a swap, before any proof. Gives a `SpendEstimate` (its fee: the unshield fee). */
-  | { type: 'estimateSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees }
+  | { type: 'estimateSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees; sponsored?: boolean }
   /** Proves a swap (`proof` events), then gives its call (`SpendCall`). */
-  | { type: 'proveSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees; gasEstimate: bigint }
+  | { type: 'proveSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees; gasEstimate: bigint; sponsored?: boolean }
   /**
    * The wallet's notes on the network that wait on proof of innocence (`PendingNote[]`). A shield
    * with no time of its own gets its block's. The network must be loaded.
@@ -89,6 +89,14 @@ export type EngineCommand =
   | { type: 'stop' }
   /** At a wallet reset: `stop`, then deletes the store. */
   | { type: 'reset' };
+
+/**
+ * `sponsored` on the four spend commands: RAILGUN's broadcaster mode, for a call that another account
+ * sends (Ender's sponsor). `fees` must be `{ gasPrice }`: the proof commits to it as the least gas
+ * price (`minGasPrice`). A spend through RAILGUN's relay contract (an unshield to the native currency,
+ * a swap) also carries a fee note of 1 wei of the wrapped native token to the wallet itself, which the
+ * relay contract's dummy proofs need in this mode (Canon).
+ */
 
 /** A shield's call, and RAILGUN's shield fee on the network. */
 export type ShieldCall = { to: string; data: string; value: bigint; feeBasisPoints: number };

@@ -11,7 +11,7 @@ export { createShield } from './shield';
 export { createSites, siteKey } from './sites';
 export type { Site, SitesService, SitesState, Verification } from './sites';
 export { SWAPS, createSpend } from './spend';
-export type { SpendDraft, SpendService, SpendState, SwapDraft } from './spend';
+export type { SpendDraft, SpendService, SpendState, SponsorOptions, SwapDraft } from './spend';
 export type { ShieldDraft, ShieldService } from './shield';
 export type { SendDraft, SendPreview, SendService, SendState, SwapDetails, TxRecord } from './send';
 export { createTokens } from './tokens';

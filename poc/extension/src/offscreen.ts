@@ -200,7 +200,9 @@ const balances = createBalances({
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 const shield = createShield({ engine, networks, tokens, accounts, balances });
-const spend = createSpend({ engine, networks, tokens, accounts, balances, send });
+/** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
+const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
+const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR });
 const session = createSession({
   vault,
   openSql,
