@@ -837,6 +837,37 @@ test('balances: a stop after a network was checked, within the throttle, checks 
   await svc.close();
 });
 
+test('balances: a scan that starts after a stop, while the sweep waits, checks its network at its end', async () => {
+  const status: Record<string, TxidStatus> = { Ethereum_Sepolia: { local: 9000, validated: 9000 }, Ethereum: { local: 500, validated: 500 } };
+  const asked: string[] = [];
+  const e = scanEngine((c) => (c.type === 'txidStatus' ? (asked.push(c.networkName), status[c.networkName]) : undefined));
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('sepolia')]), sweepMs: 100 });
+  const scan = (key: string) => svc.getState().scans.find((x) => x.network === key)!;
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await e.answer('load Ethereum');
+  await e.answer('scan 1');
+  await opening;
+  // A stop with no scan: the first sweep runs at once and checks both.
+  e.emit({ event: 'txidStall' });
+  await until(() => asked.length === 2);
+  // Another stop: its sweep waits for the throttle. A refresh starts Sepolia's scan before it fires.
+  status.Ethereum_Sepolia = { local: 4177, validated: 9000 };
+  e.emit({ event: 'txidStall' });
+  const again = svc.refresh();
+  await until(() => e.log.filter((x) => x === 'scan 11155111').length === 2);
+  // The sweep checks Ethereum and leaves Sepolia, which scans, to its scan.
+  await until(() => asked.length === 3);
+  expect(asked[2]).toBe('Ethereum');
+  await e.answer('scan 11155111');
+  await until(() => scan('sepolia').txidPaused);
+  expect(asked[3]).toBe('Ethereum_Sepolia');
+  await e.answer('scan 1');
+  await again;
+  await svc.close();
+});
+
 test('balances: an older TXID answer that comes after a newer one is dropped', async () => {
   const answers: ReturnType<typeof deferred<TxidStatus>>[] = [];
   const e = scanEngine((c) => {

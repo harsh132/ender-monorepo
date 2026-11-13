@@ -254,7 +254,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
   /** The chain IDs with a read of the pending notes that runs. A balance change during it reads again after it. */
   let etaRunning = new Set<number>();
   let etaDirty = new Set<number>();
-  /** Counts the engine's `txidStall` events. */
+  /** Counts the engine's `txidStall` events in this unlock (its engine document). */
   let stalls = 0;
   /** The chain IDs whose scan command, with its TXID sync, ended in this unlock: their trees can be compared with the node's. */
   let synced = new Set<number>();
@@ -425,7 +425,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
         if (mine !== attempt) return;
         sweepAt = Date.now();
         for (const n of wanted() ?? []) {
-          if (synced.has(n.chainId) && n.chainId !== inFlight && (checkedAt.get(n.chainId) ?? -1) < stalls) void checkTxid(n, mine);
+          if (synced.has(n.chainId) && n.chainId !== inFlight && (checkedAt.get(n.chainId) ?? 0) < stalls) void checkTxid(n, mine);
         }
       },
       Math.max(0, sweepAt + sweepMs - Date.now()),
@@ -543,7 +543,6 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
       incomplete.delete(n.chainId);
       // Before the command: the event can come before its answer.
       const complete = completion(n.chainId);
-      const stalled = stalls;
       inFlight = n.chainId;
       const command = engine.send({ type: 'refreshBalances', chain: { type: 0, id: n.chainId }, walletIds: [r.id] }).finally(() => {
         if (inFlight === n.chainId) inFlight = null;
@@ -561,9 +560,10 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
       await command;
       alive(r.mine);
       synced.add(n.chainId);
-      // The command's TXID sync stopped (the event names no network: another network's poller can
-      // stop too, and the check of the tree tells them apart), or the network was paused before.
-      if (stalls > stalled || paused.has(n.chainId)) void checkTxid(n, r.mine);
+      // A stop since the network's last check (during this scan, or before it, while a sweep waited
+      // and then skipped the scanning network), or a pause: check its tree against the node's. The
+      // event names no network: another network's poller can stop too, and the check tells them apart.
+      if ((checkedAt.get(n.chainId) ?? 0) < stalls || paused.has(n.chainId)) void checkTxid(n, r.mine);
       if (incomplete.has(n.chainId)) throw new Error('The scan did not finish. Refresh to try again.');
       if (!(await complete.arm())) throw new Error('The scan ended, but its balances did not come. Refresh to try again.');
       await writes;
@@ -674,6 +674,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     synced = new Set();
     txidTurns = new Map();
     checkedAt = new Map();
+    stalls = 0;
     if (sweepTimer) clearTimeout(sweepTimer);
     sweepTimer = null;
     sweepAt = 0;
@@ -775,6 +776,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     synced = new Set();
     txidTurns = new Map();
     checkedAt = new Map();
+    stalls = 0;
     if (sweepTimer) clearTimeout(sweepTimer);
     sweepTimer = null;
     sweepAt = 0;
