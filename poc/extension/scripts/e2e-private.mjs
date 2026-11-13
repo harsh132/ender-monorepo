@@ -3,7 +3,8 @@
 //   CHROME=<chromium binary> PHRASE_FILE=<json with "phrase"> [NETWORK=ethereum] bun scripts/e2e-private.mjs
 //
 // For Ethereum the fork's upstream is ETHEREUM_RPC, or a public RPC when that is not set; the swap
-// back sells 2 USDC, as 0.002 ETH buys less USDC there than on Sepolia's pools.
+// back sells 2 USDC, as 0.002 ETH buys less USDC there than on Sepolia's pools. NETWORK=arbitrum needs
+// an archive RPC in ARBITRUM_RPC.
 //
 // It starts `anvil --fork-url <SEPOLIA_RPC>` (anvil must be on the PATH; SEPOLIA_RPC from the
 // environment or `.env`), builds the extension into `.cache/dist-fork` with Sepolia's RPC on the
@@ -36,6 +37,9 @@ if (existsSync(join(app, '.env'))) {
 const NETS = {
   sepolia: { chainId: 11155111, rpcEnv: 'SEPOLIA_RPC', weth: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14', usdc: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', swapBack: '10', scanMinutes: 15 },
   ethereum: { chainId: 1, rpcEnv: 'ETHEREUM_RPC', weth: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', usdc: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', swapBack: '2', scanMinutes: 40, publicRpc: 'https://ethereum-rpc.publicnode.com' },
+  // No public RPC: with four blocks a second, the fork's block is soon older than a free RPC keeps,
+  // and every state read of the fork fails (PublicNode: "Archive requests require a personal token").
+  arbitrum: { chainId: 42161, rpcEnv: 'ARBITRUM_RPC', weth: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', swapBack: '2', scanMinutes: 40 },
 };
 const NET = process.env.NETWORK ?? 'sepolia';
 const net = NETS[NET];
