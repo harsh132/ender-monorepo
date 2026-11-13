@@ -10,6 +10,7 @@ import {
   createPublicBalances,
   createSend,
   createSession,
+  createSites,
   createShield,
   createSpend,
   createTokens,
@@ -49,6 +50,7 @@ vault.load().catch(() => {});
 // At each unlock the session opens the wallet database and gives it to the address book and the
 // balances; at each lock it closes them.
 const accounts = createAccounts();
+const sites = createSites();
 // The network list is in the app database, which opens at start, before any unlock: its random key
 // is in the Keystore, which opens without the password.
 // A test host: the testnets show until the user hides them.
@@ -64,7 +66,7 @@ const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 const shield = createShield({ engine: channel.engine, networks, tokens, accounts, balances });
 const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send });
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances, tokens, publicBalances, send, spend] });
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, tokens, publicBalances, send, spend] });
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
@@ -150,6 +152,7 @@ export default function App() {
   const v = useStore(vault);
   const sess = useStore(session);
   const book = useStore(accounts);
+  const siteList = useStore(sites);
   const nets = useStore(networks);
   const custom = nets.networks.find((n) => !n.builtIn);
   const [label, setLabel] = useState('');
@@ -356,6 +359,27 @@ export default function App() {
               <Text style={styles.buttonText}>New address</Text>
             </Pressable>
           </>
+        )}
+
+        {siteList.sites.map((x) => (
+          <Text key={x.origin} style={styles.mono} testID="site">
+            site {x.origin} {x.address.slice(0, 10)}…{x.address.slice(-6)}
+            {x.connected ? '' : ' · disconnected'}
+          </Text>
+        ))}
+        {siteList.phase === 'ready' && (
+          <Pressable
+            testID="site-connect"
+            style={styles.button}
+            onPress={() =>
+              sites.connect('https://app.uniswap.org', { verification: 'BROWSER' }).then(
+                (x) => console.log('[poc]', `site ${x.origin} ${x.address}`),
+                (e) => console.log('[poc]', `site failed: ${e instanceof Error ? e.message : String(e)}`),
+              )
+            }
+          >
+            <Text style={styles.buttonText}>Connect https://app.uniswap.org</Text>
+          </Pressable>
         )}
 
         <Text style={styles.line} testID="public">
