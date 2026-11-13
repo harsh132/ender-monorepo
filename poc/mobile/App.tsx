@@ -15,6 +15,7 @@ import {
   createSpend,
   createTokens,
   createVault,
+  etaText,
   openAppDb,
   type NetworkDraft,
   type SendPreview,
@@ -105,7 +106,7 @@ let last = '';
 balances.subscribe(() => {
   const s = balances.getState();
   const rows = s.balances.map((b) => `${b.network}:${b.symbol}=${b.raw}`);
-  const line = `private ${s.phase} ${s.scans.map((n) => `${n.network}=${n.status}`).join(' ')} rows=${rows.join(',')}`;
+  const line = `private ${s.phase} ${s.scans.map((n) => `${n.network}=${n.status}${n.readyAt != null ? ` ${n.network}-eta=${n.readyAt}` : ''}${n.txidPaused ? ` ${n.network}-paused` : ''}`).join(' ')} rows=${rows.join(',')}`;
   if (line !== last) console.log('[poc]', (last = line));
 });
 
@@ -616,6 +617,8 @@ export default function App() {
             {n.status === 'scanning' ? ` ${Math.round(n.progress * 100)}%` : ''}
             {n.checkedAt ? '' : ' · not checked yet'}
             {n.error ? ` · ${n.error}` : ''}
+            {etaText(n.readyAt, Date.now()) ? ` · ${etaText(n.readyAt, Date.now())}` : ''}
+            {n.txidPaused ? ' · proof sync paused' : ''}
           </Text>
         ))}
         {(s.phase === 'syncing' || s.phase === 'ready') && (
