@@ -281,7 +281,9 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       if (e.status === 'Incomplete') incomplete.add(e.chain.id);
       if (e.status === 'Complete') completes.get(e.chain.id)?.(true);
       const n = wanted()?.find((m) => m.chainId === e.chain.id);
-      if (n && scans.get(n.key)?.status === 'scanning') setScan(n.key, { progress: e.progress });
+      const now = n && scans.get(n.key);
+      // RAILGUN repeats a progress many times: a new state only for a change.
+      if (n && now?.status === 'scanning' && now.progress !== e.progress) setScan(n.key, { progress: e.progress });
     } else if (e.event === 'balances') {
       // Every loaded network, also one that no longer shows: its rows stay in the database.
       const b = e.balances;

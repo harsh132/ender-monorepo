@@ -154,9 +154,14 @@ const publicRow = (page, want) =>
 /** LINK on Sepolia: the token that the e2e adds. */
 const LINK = '0x779877a7b0d9e8603169ddbd7836e478b4624789';
 
+/**
+ * Clears the field with key presses, then types. A clear through `el.value` does not reach React:
+ * a render before the typing puts the old text back.
+ */
 const fill = async (page, selector, value) => {
   await page.waitForSelector(selector);
-  await page.$eval(selector, (el) => (el.value = ''));
+  await page.$eval(selector, (el) => el.select());
+  await page.keyboard.press('Backspace');
   await page.type(selector, value);
 };
 
