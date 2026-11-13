@@ -80,7 +80,7 @@ export type EngineCommand =
    * `nox` mode. Any time, also before `start`.
    */
   | { type: 'transport'; mode: RpcMode }
-  /** One HTTP request of the SDK's, sent the way that `transport` set. Bodies are text (JSON-RPC). Any time. */
+  /** One HTTP request of the SDK's, always through Nox (a local URL goes direct). Bodies are text (JSON-RPC). Any time. */
   | { type: 'rpcFetch'; url: string; method: string; headers: Record<string, string>; body: string | null }
   /**
    * At a lock: stops the engine and closes its store. The host then refuses every command until it

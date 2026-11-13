@@ -76,26 +76,38 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
     return { statusCode: res.status, statusMessage: res.statusText, headers: res.headers, body: toUtf8Bytes(res.body) };
   });
 
+  /** One open or change of mode at a time: a setting read late must not undo a newer choice. */
+  let queue: Promise<unknown> = Promise.resolve();
+  const serial = <T>(job: () => Promise<T>): Promise<T> => {
+    const done = queue.then(job, job);
+    queue = done.catch(() => {});
+    return done;
+  };
+
   return {
     getState: () => state,
     subscribe: (l) => {
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    open: async (d) => {
-      db = d;
-      // A setting that cannot be read leaves `nox`: closed, not open.
-      const saved = await readSetting(d, SETTING.rpcMode).catch(() => null);
-      set({ mode: saved === 'direct' ? 'direct' : 'nox' });
-      await tell();
-    },
+    open: (d) =>
+      serial(async () => {
+        db = d;
+        // A setting that cannot be read leaves `nox`: closed, not open.
+        const saved = await readSetting(d, SETTING.rpcMode).catch(() => null);
+        set({ mode: saved === 'direct' ? 'direct' : 'nox' });
+        await tell();
+      }),
     close: () => {
       db = null;
     },
-    setMode: async (mode) => {
-      set({ mode });
-      if (db) await writeSetting(db, SETTING.rpcMode, mode);
-      await tell();
-    },
+    // The new mode at once, here and in the engine document; then it is saved. A failed save rejects:
+    // the mode holds for this session, and the next one starts from the saved one.
+    setMode: (mode) =>
+      serial(async () => {
+        set({ mode });
+        await tell();
+        if (db) await writeSetting(db, SETTING.rpcMode, mode);
+      }),
   };
 };

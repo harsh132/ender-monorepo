@@ -246,7 +246,8 @@ export const createEngineHost = (
     if (command.type === 'stop') return stop().then(() => null);
     if (command.type === 'transport') return nox.setMode(command.mode);
     if (command.type === 'rpcFetch') {
-      const res = await nox.fetch(command.url, { method: command.method, headers: command.headers, body: command.body ?? undefined });
+      // Through the worker whatever this document's mode: the SDK asks only in its `nox` mode.
+      const res = await nox.private(command.url, { method: command.method, headers: command.headers, body: command.body ?? undefined });
       const headers: Record<string, string> = {};
       res.headers.forEach((v, k) => (headers[k] = v));
       return { status: res.status, statusText: res.statusText, headers, body: await res.text() } satisfies RpcResponse;

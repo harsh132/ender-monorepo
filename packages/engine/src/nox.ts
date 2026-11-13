@@ -33,9 +33,17 @@ const POI_HOSTS = ['ppoi.fdi.network'];
 export type Nox = {
   /** Sets the mode. The document starts in `nox` mode: until the SDK says otherwise, nothing goes direct. */
   setMode(mode: RpcMode): NoxStatus;
-  /** A request through the worker in `nox` mode, or direct. */
+  /** A request of this document: through the worker in `nox` mode, or direct. */
   fetch(url: string, init: RequestInit): Promise<Response>;
+  /**
+   * A request of the SDK's (`rpcFetch`): always through the worker, whatever this document's mode.
+   * The SDK sends one only in its `nox` mode, so a switch of modes never sends one direct.
+   */
+  private(url: string, init: RequestInit): Promise<Response>;
 };
+
+/** A chain on this device (a test chain) is out of reach of a mixnet exit, and its requests leave nothing. */
+const LOCAL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
 
 /**
  * `iframeUrl`: the worker's sandbox page, same origin as this document, when its policy refuses
@@ -121,8 +129,8 @@ export const createNox = ({
       if (mode === 'nox') ensure();
       return { ...status };
     },
-    // A chain on this device (a test chain) is out of reach of a mixnet exit.
-    fetch: (url, init) => (status.mode === 'nox' && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/.test(url) ? viaNox(url, init) : direct(url, init)),
+    fetch: (url, init) => (status.mode === 'nox' && !LOCAL.test(url) ? viaNox(url, init) : direct(url, init)),
+    private: (url, init) => (LOCAL.test(url) ? direct(url, init) : viaNox(url, init)),
   };
 
   // Every ethers request of this document: RAILGUN's providers.

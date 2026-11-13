@@ -136,3 +136,56 @@ it('transport: fails closed when the worker cannot start: no request goes direct
   expect(transport.getState()).toMatchObject({ mode: 'nox', mixed: 1, clear: 0 });
   provider.destroy();
 });
+
+it('transport: a change of mode reaches the engine before the save; a failed save rejects; a late read does not undo it', async () => {
+  const e = fakeEngine();
+  const transport = createTransport({ engine: e.engine });
+  const base = await openAppDb(memorySql(), 'k');
+  let hold: Promise<void> = Promise.resolve();
+  let failWrite = false;
+  // The app database, with its writes held or failed, and its reads held.
+  const db = {
+    ...base,
+    run: async (sql: string, params?: unknown[]) => {
+      if (/INSERT INTO settings/.test(sql)) {
+        await hold;
+        if (failWrite) throw new Error('disk full');
+      }
+      return base.run(sql, params as never);
+    },
+    all: async <T>(sql: string, params?: unknown[]) => {
+      await hold;
+      return base.all<T>(sql, params as never);
+    },
+  } as typeof base;
+  await transport.open(db);
+  await transport.setMode('direct');
+
+  // Back to nox while the save waits: the engine hears it first, and the SDK's requests go to it.
+  let release = () => {};
+  hold = new Promise<void>((r) => (release = r));
+  const switching = transport.setMode('nox');
+  await Bun.sleep(5);
+  expect(e.commands.at(-1)).toEqual({ type: 'transport', mode: 'nox' });
+  const provider = new JsonRpcProvider(REMOTE, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  expect(await provider.getBlockNumber()).toBe(0);
+  expect(e.commands.at(-1)).toMatchObject({ type: 'rpcFetch', url: REMOTE });
+  release();
+  await switching;
+
+  // A failed save rejects; the mode holds for this session.
+  failWrite = true;
+  expect(await transport.setMode('direct').then(() => 'saved', (err: Error) => err.message)).toBe('disk full');
+  expect(transport.getState().mode).toBe('direct');
+  failWrite = false;
+
+  // An open whose read is slow, then a change: the change wins.
+  hold = new Promise<void>((r) => (release = r));
+  const reopening = transport.open(db);
+  const change = transport.setMode('nox');
+  release();
+  await Promise.all([reopening, change]);
+  expect(transport.getState().mode).toBe('nox');
+  expect(e.commands.at(-1)).toEqual({ type: 'transport', mode: 'nox' });
+  provider.destroy();
+});
