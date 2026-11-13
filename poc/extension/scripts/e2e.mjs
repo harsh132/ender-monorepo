@@ -20,7 +20,7 @@ import { readFileSync, readdirSync, rmSync, statSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { HDNodeWallet, JsonRpcProvider, Wallet, parseEther } from 'ethers';
+import { HDNodeWallet, JsonRpcProvider, Wallet, keccak256, parseEther, toUtf8Bytes } from 'ethers';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, 'dist');
@@ -136,6 +136,10 @@ const ACCOUNT_LABEL = 'E2E savings 7';
 /** The address book's first address: index 0 of MetaMask's path. */
 const ACCOUNT_ROW = `0 ${ACCOUNT_LABEL} ${HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0").address.toLowerCase()}`;
 const accountRows = (page) => page.$$eval('.account', (els) => els.map((e) => e.textContent));
+/** The sample site's row: Canon's path for app.uniswap.org, index 0 (Canon's `appPath` and `dappPurposeId`). */
+const SITE_PURPOSE = Number.parseInt(keccak256(toUtf8Bytes('app.uniswap.org')).slice(2, 10), 16) & 0x7fffffff;
+const SITE_ROW = `site app.uniswap.org ${HDNodeWallet.fromPhrase(phrase, undefined, `m/44'/60'/1984'/7702'/0'/${SITE_PURPOSE}'/0'`).address.toLowerCase()}`;
+const siteRows = (page) => page.$$eval('.site', (els) => els.map((e) => e.textContent));
 /** Waits until the network line matches, and returns whether it did. */
 const networkIs = (page, line) =>
   page.waitForFunction((want) => document.querySelector('#network')?.textContent === want, { timeout: 15_000, polling: 100 }, line).then(
@@ -235,6 +239,13 @@ mkdirSync(profile, { recursive: true });
   await page.waitForFunction(() => document.querySelectorAll('.account').length > 0, { timeout: 10_000 });
   result.accounts = await accountRows(page);
   check(JSON.stringify(result.accounts) === JSON.stringify([ACCOUNT_ROW]), `the new address is not index 0 of the phrase: ${result.accounts}`);
+
+  // A site gets its own address, on Canon's path, and not in the address book.
+  await page.click('#site-connect');
+  await page.waitForFunction(() => document.querySelectorAll('.site').length > 0, { timeout: 10_000 });
+  result.sites = await siteRows(page);
+  check(JSON.stringify(result.sites) === JSON.stringify([SITE_ROW]), `the site's address is not Canon's: ${result.sites}`);
+  check((await accountRows(page)).length === 1, 'the site address is in the address book');
 
   // The network list is in the app database, which the session opens at the unlock.
   check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `the network list did not open: ${await text(page, '#network')}`);
@@ -407,6 +418,8 @@ const scanDisk = (label) => {
     phrase: Buffer.from(phrase),
     password: Buffer.from(PASSWORD),
     accountLabel: Buffer.from(ACCOUNT_LABEL),
+    // A list of the sites that someone uses is what site addresses exist to hide.
+    siteAddress: Buffer.from(SITE_ROW.split(' ').at(-1)),
     customNetwork: Buffer.from('custom-84532'),
     // The record of the send is in the wallet database only.
     sentHash: Buffer.from(result.sentHash || 'none'),
@@ -443,6 +456,7 @@ const scanDisk = (label) => {
   check(found.tableName.length === 0 && found.engineTable.length === 0, `${label}: a table name is on disk: ${[...found.tableName, ...found.engineTable].join(', ')}`);
   check(found.address.length === 0, `${label}: the 0zk address is on disk: ${found.address.join(', ')}`);
   check(found.accountLabel.length === 0, `${label}: an address label is on disk: ${found.accountLabel.join(', ')}`);
+  check(found.siteAddress.length === 0, `${label}: a site's address is on disk: ${found.siteAddress.join(', ')}`);
   check(found.sentHash.length === 0, `${label}: the sent transaction's hash is on disk: ${found.sentHash.join(', ')}`);
   // Not asserted: deleteDatabase removes the planted store (asserted above), but Chrome keeps
   // the deleted bytes in its IndexedDB LevelDB files until it compacts them, and a page cannot
@@ -531,6 +545,8 @@ result.disk = scanDisk('after run A');
   await matchesCore(page, core, 'restart');
   const book = await accountRows(page);
   check(JSON.stringify(book) === JSON.stringify([ACCOUNT_ROW]), `the address book is not the same after the restart: ${book}`);
+  const siteBook = await siteRows(page);
+  check(JSON.stringify(siteBook) === JSON.stringify([SITE_ROW]), `the sites are not the same after the restart: ${siteBook}`);
   const txs = await page.$$eval('.tx', (els) => els.map((e) => e.textContent));
   check(JSON.stringify(txs) === JSON.stringify([`confirmed 0.5 ETH ${result.sentHash}`]), `the record of the send is not the same after the restart: ${txs}`);
   // The added token is in the wallet database; a remove takes it and its rows away.
