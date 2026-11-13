@@ -143,6 +143,7 @@ export const createShield = ({
           maxFee: maxFee.toString(),
           call: { to: tx.to, data: tx.data, value: tx.value.toString() },
           railgunFee: kind === 'shield' ? ((amount * BigInt(shield.feeBasisPoints)) / 10_000n).toString() : null,
+          spend: null,
         };
       } catch (e) {
         throw mapError(e);

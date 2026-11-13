@@ -26,8 +26,11 @@ export type SendDraft = {
  * can cross a Chrome port. Amounts are base units.
  */
 export type SendPreview = {
-  /** `send`: a payment. `approve`: lets RAILGUN move the token, before a shield. `shield`: make private. */
-  kind: 'send' | 'approve' | 'shield';
+  /**
+   * `send`: a payment. `approve`: lets RAILGUN move the token, before a shield. `shield`: make
+   * private. `unshield`: make public, to `to`. `transfer`: a private send, to the 0zk address `to`.
+   */
+  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer';
   network: string;
   chainId: number;
   from: number;
@@ -47,10 +50,25 @@ export type SendPreview = {
   gasPrice: string | null;
   /** `gasLimit` × (`maxFeePerGas` or `gasPrice`): the most that the fee can be, in wei. */
   maxFee: string;
-  /** The transaction to sign, when it is not a payment of `amount` to `to`. `value` is in wei. */
-  call: { to: string; data: string; value: string } | null;
-  /** A shield: RAILGUN's fee, in base units of the token; the private balance gets `amount` less it. */
+  /**
+   * The transaction to sign, when it is not a payment of `amount` to `to`. `value` is in wei. With
+   * `authorizationList`, an EIP-7702 transaction (type 4).
+   */
+  call: {
+    to: string;
+    data: string;
+    value: string;
+    authorizationList?: { address: string; nonce: string; chainId: string; r: string; s: string; yParity: number }[];
+  } | null;
+  /** A shield or an unshield: RAILGUN's fee, in base units of the token; the receiver gets `amount` less it. */
   railgunFee: string | null;
+  /**
+   * An unshield or a transfer: the token that leaves the private balance (the wrapped token for the
+   * native currency), whether an unshield pays out the native currency, RAILGUN's gas estimate, and
+   * the unlock that made the preview: a preview from an earlier unlock is not sent. The call comes
+   * from the proof, at the send.
+   */
+  spend: { token: string; unwrap: boolean; gasEstimate: string; session: string } | null;
 };
 
 /** A transaction that this wallet sent. The wallet database keeps it: no indexer knows of it. */
@@ -62,6 +80,10 @@ export type TxRecord = {
   /** The address that signed, lower case. */
   account: string;
   kind: string;
+  /**
+   * `failed`: it reverted on chain (it has a block number), or it was dropped: no receipt came while
+   * it was watched, and the RPC then knew nothing of it (no block number).
+   */
   status: 'pending' | 'confirmed' | 'failed';
   to: string | null;
   token: string | null;
@@ -174,12 +196,35 @@ const broadcast = (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, signed: string):
   });
 };
 
+/** An authorization of a preview's call, for ethers. */
+export const authorization = (a: NonNullable<NonNullable<SendPreview['call']>['authorizationList']>[number]) => ({
+  address: a.address,
+  nonce: BigInt(a.nonce),
+  chainId: BigInt(a.chainId),
+  signature: { r: a.r, s: a.s, yParity: a.yParity as 0 | 1 },
+});
+
 /** EIP-1559 fees when the chain has a base fee; a gas price, for a legacy transaction, when not. */
 export const fees = async (provider: AbstractProvider) => {
   const f = await provider.getFeeData();
   if (f.maxFeePerGas != null) return { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas ?? 0n, gasPrice: null };
   if (f.gasPrice != null) return { maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice: f.gasPrice };
   throw new SendError('The network did not give a gas price.', 'network');
+};
+
+/**
+ * Whether no RPC of the network knows the transaction: each one asked on its own, as the broadcast
+ * sends to each. True only when every RPC answers that it has none; an RPC that has it, or does not
+ * answer, gives false.
+ */
+const unknownEverywhere = async (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, hash: string): Promise<boolean> => {
+  const list = n.rpcUrls.map((u) => new JsonRpcProvider(u, n.chainId, { staticNetwork: true }));
+  try {
+    const answers = await Promise.all(list.map((p) => p.getTransaction(hash).then((t) => t === null, () => false)));
+    return answers.length > 0 && answers.every(Boolean);
+  } finally {
+    list.forEach((p) => p.destroy());
+  }
 };
 
 /** The receipt is asked for this long, then the row stays pending until the next unlock. */
@@ -196,12 +241,15 @@ export const createSend = ({
   accounts,
   tokens,
   pollMs = 4_000,
+  watchMs = WATCH_MS,
 }: {
   networks: Store<NetworksState>;
   accounts: AccountsService;
   tokens: Store<TokensState>;
   /** How often a pending transaction's receipt is asked for. */
   pollMs?: number;
+  /** How long a pending transaction is watched in one unlock. */
+  watchMs?: number;
 }): SendService => {
   let state: SendState = { phase: 'locked', transactions: [], error: null };
   const listeners = new Set<() => void>();
@@ -232,7 +280,14 @@ export const createSend = ({
     if (!n || s.watching.has(r.id)) return;
     s.watching.add(r.id);
     const provider = providerFor(n);
-    const until = Date.now() + WATCH_MS;
+    const until = Date.now() + watchMs;
+    /** Writes the transaction's end, and shows it. */
+    const end = async (done: TxRecord) => {
+      await track(
+        s.db.run('UPDATE transactions SET status = ?, block_number = ?, confirmed_at = ? WHERE id = ?', [done.status, done.blockNumber, done.confirmedAt, done.id]),
+      );
+      show(s, done);
+    };
     void (async () => {
       try {
         while (session === s && Date.now() < until) {
@@ -240,17 +295,14 @@ export const createSend = ({
           // A dropped connection is not a failed transaction: ask again.
           const receipt = await provider.getTransactionReceipt(r.hash).catch(() => null);
           if (!receipt || session !== s) continue;
-          const done: TxRecord = { ...r, status: receipt.status === 1 ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() };
-          await track(
-            s.db.run('UPDATE transactions SET status = ?, block_number = ?, confirmed_at = ? WHERE id = ?', [
-              done.status,
-              done.blockNumber,
-              done.confirmedAt,
-              done.id,
-            ]),
-          );
-          show(s, done);
+          await end({ ...r, status: receipt.status === 1 ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() });
           return;
+        }
+        // No receipt in the window. If no RPC of the network knows the transaction either, it is on
+        // no chain: dropped. If one knows it, or does not answer, it stays pending, and the next
+        // unlock watches it again.
+        if (session === s && (await unknownEverywhere(n, r.hash))) {
+          await end({ ...r, status: 'failed', blockNumber: null, confirmedAt: Date.now() });
         }
       } catch {
         // The write failed: the row stays pending, and the next unlock asks again.
@@ -285,7 +337,12 @@ export const createSend = ({
 
   const call = (p: Pick<SendPreview, 'to' | 'token' | 'amount'> & Partial<Pick<SendPreview, 'call'>>) =>
     p.call
-      ? { to: p.call.to, data: p.call.data, value: BigInt(p.call.value) }
+      ? {
+          to: p.call.to,
+          data: p.call.data,
+          value: BigInt(p.call.value),
+          ...(p.call.authorizationList ? { authorizationList: p.call.authorizationList.map(authorization) } : {}),
+        }
       : p.token
         ? { to: p.token, data: ERC20.encodeFunctionData('transfer', [p.to, BigInt(p.amount)]) }
         : { to: p.to, value: BigInt(p.amount) };
@@ -417,6 +474,7 @@ export const createSend = ({
           maxFee: maxFee.toString(),
           call: null,
           railgunFee: null,
+          spend: null,
         };
       } catch (e) {
         throw mapError(e);
@@ -441,10 +499,13 @@ export const createSend = ({
             try {
               // The gas and fees of the preview: what the user confirmed, not a new price. Only the
               // nonce comes from the RPC.
+              // An EIP-7702 call is type 4, with the EIP-1559 fees.
+              const delegates = !!p.call?.authorizationList?.length;
+              if (delegates && p.gasPrice != null) throw new SendError('This network has no EIP-1559 fees for this transaction.', 'invalid');
               const fee =
                 p.gasPrice != null
                   ? { type: 0, gasPrice: BigInt(p.gasPrice) }
-                  : { type: 2, maxFeePerGas: BigInt(p.maxFeePerGas!), maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas!) };
+                  : { type: delegates ? 4 : 2, maxFeePerGas: BigInt(p.maxFeePerGas!), maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas!) };
               signed = await signer.signTransaction(
                 await signer.populateTransaction({ ...call(p), chainId: p.chainId, gasLimit: BigInt(p.gasLimit), ...fee }),
               );

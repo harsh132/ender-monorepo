@@ -133,7 +133,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, networks, tokens, balances: s, publicBalances: pb, send, draft } = state;
+  const { vault: v, session, accounts, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -285,6 +285,18 @@ const App = () => {
           >
             Preview make private from index 0
           </button>
+          {(['unshield', 'transfer'] as const).map((kind) => (
+            <button
+              key={kind}
+              id={`${kind}-preview`}
+              onClick={() => {
+                const [network = '', token = ''] = chosen.split('|');
+                core.send({ type: 'spend-preview', draft: { kind, network, from: 0, token: token || null, amount, to } });
+              }}
+            >
+              {kind === 'unshield' ? 'Preview make public to the address (gas from index 0)' : 'Preview private send to the 0zk address (gas from index 0)'}
+            </button>
+          ))}
         </>
       )}
       {tokens.phase === 'ready' && (
@@ -320,6 +332,10 @@ const App = () => {
             {p.kind === 'approve' && `Approve ${formatUnits(p.amount, p.decimals)} ${p.symbol} for RAILGUN ${p.to}`}
             {p.kind === 'shield' &&
               `Make ${formatUnits(p.amount, p.decimals)} ${p.symbol} private${p.token ? '' : ` as W${p.symbol}`} · RAILGUN fee ${formatUnits(p.railgunFee ?? '0', p.decimals)}`}
+            {p.kind === 'unshield' &&
+              `Make ${formatUnits(p.amount, p.decimals)} ${p.token ? p.symbol : `W${p.symbol}`} public to ${p.to}${p.spend?.unwrap ? ` as ${p.symbol}` : ''} · RAILGUN fee ${formatUnits(p.railgunFee ?? '0', p.decimals)}`}
+            {p.kind === 'transfer' && `Send ${formatUnits(p.amount, p.decimals)} ${p.token ? p.symbol : `W${p.symbol}`} privately to ${p.to}`}
+            {p.kind === 'unshield' || p.kind === 'transfer' ? ` · gas from ${p.fromAddress}, which the chain links to this spend` : ''}
             {` · fee at most ${formatEther(p.maxFee)} · on ${p.network}`}
             {p.builtIn ? '' : ` · added token ${p.token}`}
           </div>
@@ -327,6 +343,11 @@ const App = () => {
             Confirm the send
           </button>
         </>
+      )}
+      {spend.proving && (
+        <div className="dim" id="proving">
+          Proving on {spend.proving.network}: {Math.round(spend.proving.progress * 100)}%
+        </div>
       )}
       {draft.hash && <div className="mono" id="send-hash">{draft.hash}</div>}
       {send.transactions.map((t) => (

@@ -15,19 +15,20 @@
   },
   "dependencies": {
     "@ender/sdk": "workspace:*",
+    "@ender/web-sqlite": "workspace:*",
     "@railgun-community/curve25519-scalarmult-wasm": "0.1.5",
     "@railgun-community/engine": "9.9.1",
     "@railgun-community/poseidon-hash-wasm": "1.0.3",
     "@railgun-community/shared-models": "8.2.1",
     "@railgun-community/wallet": "11.3.0",
+    "abstract-leveldown": "7.2.0",
     "buffer": "^6.0.3",
     "crypto-browserify": "^3.12.1",
     "ethers": "6.14.3",
     "localforage": "^1.10.0",
     "path-browserify": "^1.0.1",
-    "stream-browserify": "^3.0.0",
-    "abstract-leveldown": "7.2.0",
-    "@ender/web-sqlite": "workspace:*"
+    "snarkjs": "0.7.6",
+    "stream-browserify": "^3.0.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

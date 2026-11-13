@@ -1,3 +1,4 @@
+/// <reference path="./snarkjs.d.ts" />
 /**
  * The RAILGUN engine host: it runs the RAILGUN wallet SDK and answers the SDK's engine
  * commands (`@ender/sdk/protocol`).
@@ -8,8 +9,18 @@
  */
 import {
   createRailgunWallet,
+  gasEstimateForUnprovenTransfer,
+  gasEstimateForUnprovenUnshield,
+  gasEstimateForUnprovenUnshieldBaseToken,
+  generateTransferProof,
+  generateUnshieldBaseTokenProof,
+  generateUnshieldProof,
+  getProver,
   loadProvider,
   loadWalletByID,
+  populateProvedTransfer,
+  populateProvedUnshield,
+  populateProvedUnshieldBaseToken,
   populateShield,
   populateShieldBaseToken,
   refreshBalances,
@@ -24,16 +35,19 @@ import {
 // engine's own Poseidon. The build inlines both .wasm files (see ../build.mjs).
 import initPoseidonWasm, { poseidonHex } from '@railgun-community/poseidon-hash-wasm';
 import initCurve25519Wasm from '@railgun-community/curve25519-scalarmult-wasm';
-import { NETWORK_CONFIG, TXIDVersion, type NetworkName } from '@railgun-community/shared-models';
+import { EVMGasType, NETWORK_CONFIG, TXIDVersion, getEVMGasTypeForTransaction, type NetworkName, type TransactionGasDetails } from '@railgun-community/shared-models';
 import localforage from 'localforage';
+import { groth16 } from 'snarkjs';
 import type { DeleteSql, OpenSql, Sql } from '@ender/sdk';
-import type { BalancesEvent, EngineCommand, EngineEvent, ShieldCall } from '@ender/sdk/protocol';
+import type { BalancesEvent, EngineCommand, EngineEvent, PrivateSpend, ShieldCall, SpendCall, SpendEstimate, SpendFees } from '@ender/sdk/protocol';
 
-import { Database, RailgunVersionedSmartContracts } from '@railgun-community/engine';
+import { Database, POI, RailgunVersionedSmartContracts, WalletBalanceBucket, type SnarkJSGroth16 } from '@railgun-community/engine';
 
 import { SqlStore, installSqlFastPaths } from './sql-store';
 
 installSqlFastPaths(Database as never);
+
+const V2 = TXIDVersion.V2_PoseidonMerkle;
 
 /** Errors that the engine logs in normal operation. */
 const BENIGN = ['Failed to decrypt', 'Could not decrypt', 'Stopping queue of Railgun TXIDs'];
@@ -70,6 +84,47 @@ const artifactStore = (): ArtifactStore => {
 };
 
 export type EngineHost = { handle(command: EngineCommand): Promise<unknown> };
+
+/**
+ * A test build on a local fork (`ENDER_FORK=1` at build time; never a real network): no
+ * proof-of-innocence aggregator watches a fork, so every shield would stay `ShieldPending`. Unspent
+ * notes are spendable, and no POI proof is made. From Canon's `src/core/railgun.ts`.
+ */
+const FORK = process.env.ENDER_FORK === '1';
+const patchPoiForFork = (): void => {
+  for (const config of Object.values(NETWORK_CONFIG)) delete (config as { poi?: unknown }).poi;
+  const poi = POI as unknown as Record<string, unknown>;
+  poi.lists = [];
+  poi.getActiveListKeys = () => [];
+  poi.getAllListKeys = () => [];
+  poi.getBalanceBucket = (txo: { spendtxid: unknown }) => (txo.spendtxid !== false ? WalletBalanceBucket.Spent : WalletBalanceBucket.Spendable);
+};
+
+/**
+ * snarkjs spreads a proof over blob: workers, which a page's security policy can refuse. Probe once:
+ * one thread is slower, a refused worker would hang. From Canon. The extension's engine frame allows them.
+ */
+const blobWorkersAllowed = (): boolean => {
+  try {
+    const url = URL.createObjectURL(new Blob([''], { type: 'text/javascript' }));
+    new Worker(url).terminate();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** RAILGUN's gas details for a self-signed spend, with the SDK's fees. */
+const gasDetailsFor = (networkName: NetworkName, fees: SpendFees, gasEstimate: bigint): TransactionGasDetails => {
+  const type = getEVMGasTypeForTransaction(networkName, true);
+  if (type === EVMGasType.Type2) {
+    if (!('maxFeePerGas' in fees)) throw new Error(`${networkName} needs EIP-1559 fees.`);
+    return { evmGasType: type, gasEstimate, maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas };
+  }
+  const gasPrice = 'gasPrice' in fees ? fees.gasPrice : fees.maxFeePerGas;
+  return { evmGasType: type, gasEstimate, gasPrice } as TransactionGasDetails;
+};
 
 /**
  * The store of earlier builds: `level-js` over IndexedDB, with the wallet's notes in plaintext.
@@ -132,8 +187,17 @@ export const createEngineHost = (
         emit({ event: 'fatal', message: err.message });
       },
     });
+    if (FORK) patchPoiForFork();
     // shouldDebug true: without it the SDK connects no engine logger, and engine errors are lost.
     await startRailgunEngine(walletSource, store, true, artifactStore(), false, false, poiNodeUrls);
+    if (FORK) patchPoiForFork();
+    const singleThread = !blobWorkersAllowed();
+    emit({ event: 'log', level: 'log', message: `prover: snarkjs, ${singleThread ? 'one thread' : 'workers'}${FORK ? ', fork mode (no POI)' : ''}` });
+    getProver().setSnarkJSGroth16({
+      fullProve: (input: unknown, wasm: unknown, zkey: unknown, logger: unknown) =>
+        (groth16.fullProve as (...a: unknown[]) => Promise<unknown>)(input, wasm, zkey, logger, undefined, { singleThread }),
+      verify: groth16.verify,
+    } as unknown as SnarkJSGroth16);
     // After the start: these callbacks call getEngine().
     setOnUTXOMerkletreeScanCallback((e) =>
       emit({ event: 'merkletreeScan', chain: e.chain, status: e.scanStatus, progress: e.progress }),
@@ -213,6 +277,52 @@ export const createEngineHost = (
           // In basis points, read from the RAILGUN contract.
           feeBasisPoints: Number((await RailgunVersionedSmartContracts.fees(TXIDVersion.V2_PoseidonMerkle, NETWORK_CONFIG[network].chain)).shield),
         } satisfies ShieldCall;
+      }
+      case 'estimateSpend': {
+        const s = command.spend;
+        const network = s.networkName as NetworkName;
+        const gas = gasDetailsFor(network, command.fees, 0n);
+        const recipients = [{ tokenAddress: s.token, amount: s.amount, recipientAddress: s.to }];
+        const { gasEstimate } =
+          s.kind === 'transfer'
+            ? await gasEstimateForUnprovenTransfer(V2, network, s.walletId, command.encryptionKey, undefined, recipients, [], gas, undefined, true)
+            : s.unwrap
+              ? await gasEstimateForUnprovenUnshieldBaseToken(V2, network, s.to, s.walletId, command.encryptionKey, { tokenAddress: s.token, amount: s.amount }, gas, undefined, true)
+              : await gasEstimateForUnprovenUnshield(V2, network, s.walletId, command.encryptionKey, recipients, [], gas, undefined, true);
+        // In basis points, read from the RAILGUN contract.
+        const feeBasisPoints = s.kind === 'unshield' ? Number((await RailgunVersionedSmartContracts.fees(V2, NETWORK_CONFIG[network].chain)).unshield) : 0;
+        return { gasEstimate, feeBasisPoints } satisfies SpendEstimate;
+      }
+      case 'proveSpend': {
+        const s: PrivateSpend = command.spend;
+        const network = s.networkName as NetworkName;
+        const recipients = [{ tokenAddress: s.token, amount: s.amount, recipientAddress: s.to }];
+        // RAILGUN gives the progress from 0 to 100.
+        const progress = (p: number) => emit({ event: 'proof', progress: Math.min(1, Math.max(0, p / 100)) });
+        const gas = gasDetailsFor(network, command.fees, command.gasEstimate);
+        let transaction;
+        if (s.kind === 'transfer') {
+          await generateTransferProof(V2, network, s.walletId, command.encryptionKey, false, undefined, recipients, [], undefined, true, undefined, progress);
+          ({ transaction } = await populateProvedTransfer(V2, network, s.walletId, false, undefined, recipients, [], undefined, true, undefined, gas));
+        } else if (s.unwrap) {
+          const wrapped = { tokenAddress: s.token, amount: s.amount };
+          await generateUnshieldBaseTokenProof(V2, network, s.to, s.walletId, command.encryptionKey, wrapped, undefined, true, undefined, progress);
+          ({ transaction } = await populateProvedUnshieldBaseToken(V2, network, s.to, s.walletId, wrapped, undefined, true, undefined, gas));
+        } else {
+          await generateUnshieldProof(V2, network, s.walletId, command.encryptionKey, recipients, [], undefined, true, undefined, progress);
+          ({ transaction } = await populateProvedUnshield(V2, network, s.walletId, recipients, [], undefined, true, undefined, gas));
+        }
+        // A native unshield runs through RAILGUN's 7702 relay: its authorization goes with the call.
+        const auth = (transaction as { authorizationList?: { address: string; nonce: bigint; chainId: bigint; signature: { r: string; s: string; yParity: number } }[] })
+          .authorizationList;
+        return {
+          to: String(transaction.to),
+          data: transaction.data,
+          value: BigInt(transaction.value ?? 0),
+          ...(auth?.length
+            ? { authorizationList: auth.map((a) => ({ address: a.address, nonce: BigInt(a.nonce), chainId: BigInt(a.chainId), r: a.signature.r, s: a.signature.s, yParity: a.signature.yParity })) }
+            : {}),
+        } satisfies SpendCall;
       }
       default: {
         const unreachable: never = command;
