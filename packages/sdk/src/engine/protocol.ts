@@ -83,6 +83,13 @@ export type EngineCommand =
   /** One HTTP request of the SDK's, always through Nox (a local URL goes direct). Bodies are text (JSON-RPC). Any time. */
   | { type: 'rpcFetch'; url: string; method: string; headers: Record<string, string>; body: string | null }
   /**
+   * The wallet's notes on the network that wait on proof of innocence (`PendingNote[]`). A shield
+   * with no time of its own gets its block's. The network must be loaded.
+   */
+  | { type: 'pendingNotes'; networkName: string; walletId: string }
+  /** The network's TXID tree against the proof-of-innocence node (`TxidStatus`). The network must be loaded. */
+  | { type: 'txidStatus'; networkName: string }
+  /**
    * At a lock: stops the engine and closes its store. The host then refuses every command until it
    * is restarted (a new document): RAILGUN cannot start again in the same one.
    */
@@ -154,6 +161,12 @@ export type NoxStatus = { mode: RpcMode; state: 'off' | 'booting' | 'ready' | 'e
 /** The answer to `rpcFetch`. */
 export type RpcResponse = { status: number; statusText: string; headers: Record<string, string>; body: string };
 
+/** A note that waits on proof of innocence. `shield`: a shield (also a swap's output). `at`: its block time in seconds, 0 when not known. */
+export type PendingNote = { shield: boolean; at: number };
+
+/** The newest TXID index of the local tree, and the newest that the proof-of-innocence node validated. Null: not known. */
+export type TxidStatus = { local: number | null; validated: number | null };
+
 /** RAILGUN's `RailgunBalancesEvent`, the part that the SDK reads. */
 export type BalancesEvent = {
   chain: Chain;
@@ -170,6 +183,11 @@ export type EngineEvent =
   | { event: 'balances'; balances: BalancesEvent }
   /** The engine document's transport changed, or its counts. */
   | { event: 'nox'; status: NoxStatus }
+  /**
+   * RAILGUN stopped its TXID queue: the transaction data does not verify, and the proofs of
+   * innocence of the wallet's spends wait. The event names no network.
+   */
+  | { event: 'txidStall' }
   /** The progress of the proof that runs, from 0 to 1. */
   | { event: 'proof'; progress: number }
   /** The engine cannot go on in this session (its store stopped). Every later command fails. */

@@ -9,6 +9,7 @@ import {
   BUILT_IN_TOKENS,
   createBalances,
   createEngineChannel,
+  etaText,
   openWalletDb,
   type BalancesOptions,
   type Engine,
@@ -21,6 +22,7 @@ import {
   type Store,
   type TokensState,
 } from '../src';
+import type { PendingNote, TxidStatus } from '../src/engine/protocol';
 
 const phrase = () => Wallet.createRandom().mnemonic!.phrase;
 
@@ -586,7 +588,7 @@ const until = async (f: () => boolean) => {
  * An engine whose provider loads and scans wait for the test, with a log of each command and its
  * network. `most`: the most scans that ran at one time.
  */
-const scanEngine = () => {
+const scanEngine = (reply?: (c: Parameters<Engine['send']>[0]) => unknown) => {
   const log: string[] = [];
   const waiting = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   const listeners = new Set<(e: EngineEvent) => void>();
@@ -608,6 +610,8 @@ const scanEngine = () => {
         }
       }
       log.push(c.type);
+      const answer = reply?.(c);
+      if (answer !== undefined) return answer as T;
       if (c.type === 'loadWallet') return { id: c.railgunWalletID, railgunAddress: '0zk' } as T;
       return (c.type === 'createWallet' ? { id: 'w', railgunAddress: '0zk' } : null) as T;
     },
@@ -677,6 +681,225 @@ test('balances: the networks scan one at a time, the active one first, and each 
   expect(e.log).toEqual(['scan 11155111', 'scan 137', 'load Ethereum', 'scan 1']);
   expect(statuses(svc)).toEqual(['ethereum:done', 'polygon:done', 'sepolia:done']);
   expect(svc.getState().phase).toBe('ready');
+});
+
+test('balances: each network says when its pending notes can clear, and whether its TXID queue stopped', async () => {
+  const shieldAt = Math.floor(Date.now() / 1000) - 60;
+  let notes: PendingNote[] = [{ shield: true, at: shieldAt }];
+  let txid: TxidStatus = { local: 4177, validated: 9000 };
+  const e = scanEngine((c) => (c.type === 'pendingNotes' ? notes : c.type === 'txidStatus' ? txid : undefined));
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf() });
+  const pending = (amount: bigint): EngineEvent => ({
+    event: 'balances',
+    balances: { chain: SEPOLIA_CHAIN, railgunWalletID: 'w', balanceBucket: 'ShieldPending', erc20Amounts: [{ tokenAddress: WETH, amount }] },
+  });
+  const sepolia = () => svc.getState().scans[0]!;
+
+  // A new shield on Sepolia: its block time and Sepolia's 12 minutes. The engine stops its TXID
+  // queue during the scan, and the tree is behind the node's: paused.
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  e.emit(pending(5n));
+  e.emit({ event: 'txidStall' });
+  await e.answer('scan 11155111');
+  await opening;
+  await until(() => sepolia().readyAt !== null && sepolia().txidPaused);
+  expect(sepolia().readyAt).toBe(shieldAt * 1000 + 12 * 60_000);
+  expect(etaText(sepolia().readyAt, Date.now())).toBe('Spendable in about 11 min');
+
+  // A note of a spend waits on proof of innocence alone: no time to give. The tree caught up: a
+  // paused network is checked at its next scan, with no stall.
+  notes = [{ shield: false, at: 0 }];
+  txid = { local: 9000, validated: 9000 };
+  const again = svc.refresh();
+  await until(() => e.log.filter((x) => x === 'scan 11155111').length === 2);
+  e.emit(pending(6n));
+  await e.answer('scan 11155111');
+  await again;
+  await until(() => sepolia().readyAt === 0 && !sepolia().txidPaused);
+  expect(etaText(sepolia().readyAt, Date.now())).toBe('Clearing proof of innocence');
+
+  // No pending note: no time, and no read of the notes.
+  const reads = e.log.filter((x) => x === 'pendingNotes').length;
+  e.emit(pending(0n));
+  await until(() => sepolia().readyAt === null);
+  expect(e.log.filter((x) => x === 'pendingNotes').length).toBe(reads);
+  expect(etaText(null, Date.now())).toBeNull();
+
+  // A stall with no scan changes nothing; a lock clears it all.
+  e.emit({ event: 'txidStall' });
+  await svc.close();
+  expect(svc.getState().scans).toEqual([]);
+});
+
+/** A promise and its resolver: an engine answer that the test gives later. */
+const deferred = <T>() => {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+};
+
+const pendingOn = (chain: { type: number; id: number }, amount: bigint, token = WETH): EngineEvent => ({
+  event: 'balances',
+  balances: { chain, railgunWalletID: 'w', balanceBucket: 'ShieldPending', erc20Amounts: [{ tokenAddress: token, amount }] },
+});
+
+test('balances: a balance change during a read of the pending notes reads them again, and the newest wins', async () => {
+  const reads: ReturnType<typeof deferred<PendingNote[]>>[] = [];
+  const e = scanEngine((c) => {
+    if (c.type !== 'pendingNotes') return undefined;
+    const d = deferred<PendingNote[]>();
+    reads.push(d);
+    return d.promise;
+  });
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf() });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  e.emit(pendingOn(SEPOLIA_CHAIN, 5n));
+  await until(() => reads.length === 1);
+  // A second change while the first read waits: no second read beside it.
+  e.emit(pendingOn(SEPOLIA_CHAIN, 6n));
+  await Bun.sleep(5);
+  expect(reads).toHaveLength(1);
+  reads[0]!.resolve([{ shield: false, at: 0 }]);
+  await until(() => reads.length === 2);
+  const at = Math.floor(Date.now() / 1000);
+  reads[1]!.resolve([{ shield: true, at }]);
+  await until(() => svc.getState().scans[0]!.readyAt === at * 1000 + 12 * 60_000);
+  await e.answer('scan 11155111');
+  await opening;
+});
+
+test("balances: a TXID stop during another network's scan, or with none, checks each network whose TXID sync ended", async () => {
+  const status: Record<string, TxidStatus> = { Ethereum_Sepolia: { local: 4177, validated: 9000 }, Ethereum: { local: 500, validated: 500 } };
+  const asked: string[] = [];
+  const e = scanEngine((c) => (c.type === 'txidStatus' ? (asked.push(c.networkName), status[c.networkName]) : undefined));
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('sepolia')]) });
+  const scan = (key: string) => svc.getState().scans.find((x) => x.network === key)!;
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await e.answer('load Ethereum');
+  await until(() => e.log.includes('scan 1'));
+  // Sepolia's poller stops while Ethereum scans: Sepolia's sync ended, so it is checked now; Ethereum at the end of its scan.
+  e.emit({ event: 'txidStall' });
+  await until(() => scan('sepolia').txidPaused);
+  expect(asked).toEqual(['Ethereum_Sepolia']);
+  await e.answer('scan 1');
+  await opening;
+  await until(() => asked.length === 2);
+  expect(asked).toEqual(['Ethereum_Sepolia', 'Ethereum']);
+  expect(scan('ethereum').txidPaused).toBe(false);
+  expect(scan('sepolia').txidPaused).toBe(true);
+  await svc.close();
+
+  // A stop with no scan, in a new unlock: each network whose sync ended is checked.
+  asked.length = 0;
+  const again = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await e.answer('load Ethereum');
+  await e.answer('scan 1');
+  await again;
+  expect(scan('sepolia').txidPaused).toBe(false);
+  e.emit({ event: 'txidStall' });
+  await until(() => scan('sepolia').txidPaused);
+  expect(asked.sort()).toEqual(['Ethereum', 'Ethereum_Sepolia']);
+  await svc.close();
+});
+
+test('balances: a stop after a network was checked, within the throttle, checks it again at the next sweep', async () => {
+  const status: Record<string, TxidStatus> = { Ethereum_Sepolia: { local: 9000, validated: 9000 }, Ethereum: { local: 500, validated: 500 } };
+  const asked: string[] = [];
+  const e = scanEngine((c) => (c.type === 'txidStatus' ? (asked.push(c.networkName), status[c.networkName]) : undefined));
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('sepolia')]), sweepMs: 100 });
+  const scan = (key: string) => svc.getState().scans.find((x) => x.network === key)!;
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await e.answer('load Ethereum');
+  await until(() => e.log.includes('scan 1'));
+  // A stop while Ethereum scans: the sweep checks Sepolia, and Ethereum's scan checks Ethereum at its end.
+  e.emit({ event: 'txidStall' });
+  await until(() => asked.length === 1);
+  await e.answer('scan 1');
+  await opening;
+  await until(() => asked.length === 2);
+  expect(asked).toEqual(['Ethereum_Sepolia', 'Ethereum']);
+  // Ethereum's poller stops now, twice, inside the throttle: one sweep checks both networks again.
+  status.Ethereum = { local: 500, validated: 900 };
+  e.emit({ event: 'txidStall' });
+  e.emit({ event: 'txidStall' });
+  await until(() => scan('ethereum').txidPaused);
+  expect(asked.slice(2).sort()).toEqual(['Ethereum', 'Ethereum_Sepolia']);
+  expect(scan('sepolia').txidPaused).toBe(false);
+  await svc.close();
+});
+
+test('balances: a scan that starts after a stop, while the sweep waits, checks its network at its end', async () => {
+  const status: Record<string, TxidStatus> = { Ethereum_Sepolia: { local: 9000, validated: 9000 }, Ethereum: { local: 500, validated: 500 } };
+  const asked: string[] = [];
+  const e = scanEngine((c) => (c.type === 'txidStatus' ? (asked.push(c.networkName), status[c.networkName]) : undefined));
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('sepolia')]), sweepMs: 100 });
+  const scan = (key: string) => svc.getState().scans.find((x) => x.network === key)!;
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await e.answer('load Ethereum');
+  await e.answer('scan 1');
+  await opening;
+  // A stop with no scan: the first sweep runs at once and checks both.
+  e.emit({ event: 'txidStall' });
+  await until(() => asked.length === 2);
+  // Another stop: its sweep waits for the throttle. A refresh starts Sepolia's scan before it fires.
+  status.Ethereum_Sepolia = { local: 4177, validated: 9000 };
+  e.emit({ event: 'txidStall' });
+  const again = svc.refresh();
+  await until(() => e.log.filter((x) => x === 'scan 11155111').length === 2);
+  // The sweep checks Ethereum and leaves Sepolia, which scans, to its scan.
+  await until(() => asked.length === 3);
+  expect(asked[2]).toBe('Ethereum');
+  await e.answer('scan 11155111');
+  await until(() => scan('sepolia').txidPaused);
+  expect(asked[3]).toBe('Ethereum_Sepolia');
+  await e.answer('scan 1');
+  await again;
+  await svc.close();
+});
+
+test('balances: an older TXID answer that comes after a newer one is dropped', async () => {
+  const answers: ReturnType<typeof deferred<TxidStatus>>[] = [];
+  const e = scanEngine((c) => {
+    if (c.type !== 'txidStatus') return undefined;
+    const d = deferred<TxidStatus>();
+    answers.push(d);
+    return d.promise;
+  });
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf() });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  e.emit({ event: 'txidStall' });
+  await e.answer('scan 11155111');
+  await opening;
+  await until(() => answers.length === 1);
+  answers[0]!.resolve({ local: 4177, validated: 9000 });
+  await until(() => svc.getState().scans[0]!.txidPaused);
+
+  // Two scans of the paused network: two checks. The newer one says caught up, then the older one says behind.
+  void svc.refresh();
+  await e.answer('scan 11155111');
+  await until(() => answers.length === 2);
+  void svc.refresh();
+  await e.answer('scan 11155111');
+  await until(() => answers.length === 3);
+  answers[2]!.resolve({ local: 9000, validated: 9000 });
+  await until(() => !svc.getState().scans[0]!.txidPaused);
+  answers[1]!.resolve({ local: 4177, validated: 9000 });
+  await Bun.sleep(10);
+  expect(svc.getState().scans[0]!.txidPaused).toBe(false);
+  await svc.close();
 });
 
 test('balances: a testnet that shows later joins the queue, and its rows hide with it', async () => {

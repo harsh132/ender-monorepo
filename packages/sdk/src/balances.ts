@@ -1,7 +1,7 @@
 import { formatUnits } from 'ethers';
 
 import { getMeta, setMeta, type SharedSql } from './db';
-import type { BalancesEvent, WalletInfo } from './engine/protocol';
+import type { BalancesEvent, PendingNote, TxidStatus, WalletInfo } from './engine/protocol';
 import { engineKey, engineStoreKey, normaliseMnemonic } from './keys';
 import { RAILGUN_NETWORKS, shownNetworks, type NetworkInfo, type NetworksState } from './networks';
 import type { Engine, Store } from './ports';
@@ -33,7 +33,21 @@ export type NetworkScan = {
   /** When the engine last gave this network's balances in this unlock (a scan, or its poller). */
   updatedAt: number | null;
   error: string | null;
+  /**
+   * When the newest note that waits on proof of innocence could become spendable, in ms (`etaText`).
+   * 0: only proof of innocence is left, with no time to give. Null: no note waits, or no time is
+   * known (a shield on a network whose hold was not measured, or a failed read).
+   */
+  readyAt: number | null;
+  /**
+   * RAILGUN's TXID queue stopped on this network: the transaction data does not verify, and the
+   * proofs of innocence of the wallet's spends wait for it (Canon's Sepolia).
+   */
+  txidPaused: boolean;
 };
+
+/** A scan entry as the service keeps it: `show` adds the rest. */
+type ScanEntry = Omit<NetworkScan, 'updatedAt' | 'readyAt' | 'txidPaused'>;
 
 export type BalancesState = {
   /**
@@ -75,7 +89,39 @@ export type BalancesOptions = {
   /** For the symbols. A token that the list does not have is learned. */
   tokens: Pick<TokensService, 'getState' | 'subscribe' | 'learn'>;
   log?: (level: 'log' | 'error', message: string) => void;
+  /** After RAILGUN stops its TXID queue, the trees are compared with the node's at most this often (default 60 s): each check asks the node. */
+  sweepMs?: number;
 };
+
+/**
+ * How long a new shield waits before proof of innocence can clear it, by chain ID. RAILGUN's config
+ * has no such value, so it is measured: Sepolia about 12 minutes (Canon, 2026-11-06). No entry, no time.
+ */
+// ponytail: Sepolia only. RAILGUN's docs give new shields a 1-hour standby "to begin with", with no
+// value for each chain: measure a mainnet before it gets an entry.
+const SHIELD_HOLD_MS: Record<number, number> = { 11155111: 12 * 60_000 };
+
+/** The buckets of notes that wait on proof of innocence. */
+const PENDING = new Set(['ShieldPending', 'ProofSubmitted', 'MissingInternalPOI', 'MissingExternalPOI']);
+
+/**
+ * When the last pending note could clear: a shield at its block time and the hold, any other note
+ * at once (it waits on proof of innocence alone). The latest, not the soonest: a note that waits on
+ * proof of innocence alone must not hide a new shield's hold. Null when no note has the data. From
+ * Canon's `shared/eta.ts`.
+ */
+const pendingEta = (notes: PendingNote[], holdMs: number | undefined): number | null => {
+  let readyAt: number | null = null;
+  for (const n of notes) {
+    const t = !n.shield ? 0 : holdMs != null && n.at > 0 ? n.at * 1000 + holdMs : null;
+    if (t != null && (readyAt == null || t > readyAt)) readyAt = t;
+  }
+  return readyAt;
+};
+
+/** The text for a network's `readyAt`. Null when there is nothing to say. Whole minutes, rounded up. */
+export const etaText = (readyAt: number | null, now: number): string | null =>
+  readyAt == null ? null : readyAt <= now ? 'Clearing proof of innocence' : `Spendable in about ${Math.ceil((readyAt - now) / 60_000)} min`;
 
 /** The proof-of-innocence aggregator for every network. It is community run, and it sees the queries. */
 const POI_NODE_URLS = ['https://ppoi.fdi.network'];
@@ -92,6 +138,7 @@ const POLL_MS = 30_000;
  * balances after the command, then reports `Complete`; it does that in 5 to 10 s, it says.
  */
 const COMPLETE_MS = 60_000;
+
 
 /**
  * RAILGUN's fallback provider config. The ethers quorum is half the total weight: with one or two
@@ -127,7 +174,7 @@ type Run = { mine: number; id: string; queued: string[]; pumping: Promise<void> 
  * past RAILGUN's page timeouts and gave wrong balances (wallet2's `sync-queue.ts`). A network that
  * shows later (the testnet setting) joins the queue.
  */
-export const createBalances = ({ engine, networks, tokens, log }: BalancesOptions): BalancesService => {
+export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000 }: BalancesOptions): BalancesService => {
   let state: BalancesState = {
     phase: 'locked',
     railgunAddress: null,
@@ -197,9 +244,29 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
   /** The open wallet's rows on every chain, also the ones of networks that do not show. */
   let rows: Row[] = [];
   /** This unlock's scans by network key. A network with no entry has not joined the queue. */
-  let scans = new Map<string, Omit<NetworkScan, 'updatedAt'>>();
+  let scans = new Map<string, ScanEntry>();
   /** By chain ID: when the engine last gave the chain's balances in this open. */
   let updated = new Map<number, number>();
+  /** By chain ID: the `readyAt` of the chain's pending notes. */
+  let etas = new Map<number, number | null>();
+  /** The chain IDs whose TXID queue stopped. */
+  let paused = new Set<number>();
+  /** The chain IDs with a read of the pending notes that runs. A balance change during it reads again after it. */
+  let etaRunning = new Set<number>();
+  let etaDirty = new Set<number>();
+  /** Counts the engine's `txidStall` events in this unlock (its engine document). */
+  let stalls = 0;
+  /** The chain IDs whose scan command, with its TXID sync, ended in this unlock: their trees can be compared with the node's. */
+  let synced = new Set<number>();
+  /** The chain whose scan command runs now: its TXID sync is not over, and its scan checks it at the end. */
+  let inFlight: number | null = null;
+  /** By chain ID: the newest TXID check. An older answer that comes later is dropped. */
+  let txidTurns = new Map<number, number>();
+  /** By chain ID: the count of stops when its newest TXID check started. A stop after it needs another check. */
+  let checkedAt = new Map<number, number>();
+  /** When the last sweep of the trees ran, and the sweep that waits. */
+  let sweepAt = 0;
+  let sweepTimer: ReturnType<typeof setTimeout> | null = null;
   /** The tokens that this unlock tried to learn, as `chainId:address`. */
   let tried = new Set<string>();
   let run: Run | null = null;
@@ -248,6 +315,8 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     const shown = list.map((n) => ({
       ...(scans.get(n.key) ?? { network: n.key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null }),
       updatedAt: updated.get(n.chainId) ?? null,
+      readyAt: etas.get(n.chainId) ?? null,
+      txidPaused: paused.has(n.chainId),
     }));
     set({ ...patch, balances, scans: shown });
     // After the set: a learn shows its token through a later one.
@@ -256,7 +325,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     }
   };
 
-  const setScan = (key: string, patch: Partial<Omit<NetworkScan, 'updatedAt'>>): void => {
+  const setScan = (key: string, patch: Partial<ScanEntry>): void => {
     const now = scans.get(key) ?? { network: key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null };
     scans.set(key, { ...now, ...patch });
     show();
@@ -286,11 +355,87 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     rows = fresh;
     updated.set(b.chain.id, Date.now());
     show();
+    readEta(b.chain.id, mine);
+  };
+
+  /**
+   * The chain's `readyAt`, after a change of its balances: from the engine's pending notes, when the
+   * chain has pending rows. A failed read gives no time, never a wrong one.
+   */
+  const readEta = (chainId: number, mine: number): void => {
+    const running = etaRunning;
+    const dirty = etaDirty;
+    dirty.add(chainId);
+    if (running.has(chainId)) return;
+    running.add(chainId);
+    void (async () => {
+      // The loop's last check of `dirty` and the delete from `running` are one step: a change
+      // after the last read either finds the read running, or starts a new one.
+      try {
+        while (dirty.delete(chainId)) {
+          const id = run?.id;
+          const n = wanted()?.find((m) => m.chainId === chainId);
+          const pending = rows.some((r) => r.chain_id === chainId && PENDING.has(r.bucket));
+          const notes =
+            id && n && pending
+              ? await engine.send<PendingNote[]>({ type: 'pendingNotes', networkName: RAILGUN_NETWORKS[n.key]!, walletId: id }).catch(() => null)
+              : null;
+          if (mine !== attempt) return;
+          etas.set(chainId, notes ? pendingEta(notes, SHIELD_HOLD_MS[chainId]) : null);
+          show();
+        }
+      } finally {
+        running.delete(chainId);
+      }
+    })();
+  };
+
+  /**
+   * After RAILGUN stopped its TXID queue, or at the end of a paused network's scan: the network is
+   * paused while its local TXID tree is behind the proof-of-innocence node's. A failed read changes
+   * nothing, and only the newest check of a network counts.
+   */
+  // ponytail: "behind" is compared only after the network's own TXID sync ended in this unlock, so a
+  // healthy tree is level with the node or ahead of it (the node validates what the squid gave);
+  // a margin is the upgrade if a healthy network shows paused.
+  const checkTxid = async (n: NetworkInfo, mine: number): Promise<void> => {
+    const turn = (txidTurns.get(n.chainId) ?? 0) + 1;
+    txidTurns.set(n.chainId, turn);
+    checkedAt.set(n.chainId, stalls);
+    const s = await engine.send<TxidStatus>({ type: 'txidStatus', networkName: RAILGUN_NETWORKS[n.key]! }).catch(() => null);
+    if (mine !== attempt || txidTurns.get(n.chainId) !== turn || s?.local == null || s.validated == null) return;
+    if (s.local < s.validated) paused.add(n.chainId);
+    else paused.delete(n.chainId);
+    show();
+  };
+
+  /**
+   * RAILGUN's stop names no network, and a network's poller can stop beside another's scan, or with
+   * none. A sweep, at most once in `sweepMs`, checks each network whose TXID sync ended in this
+   * unlock and whose last check started before the newest stop. The network that scans at the sweep
+   * is checked at the end of its scan.
+   */
+  const onStall = (): void => {
+    stalls += 1;
+    if (state.phase === 'locked' || sweepTimer) return;
+    const mine = attempt;
+    sweepTimer = setTimeout(
+      () => {
+        sweepTimer = null;
+        if (mine !== attempt) return;
+        sweepAt = Date.now();
+        for (const n of wanted() ?? []) {
+          if (synced.has(n.chainId) && n.chainId !== inFlight && (checkedAt.get(n.chainId) ?? 0) < stalls) void checkTxid(n, mine);
+        }
+      },
+      Math.max(0, sweepAt + sweepMs - Date.now()),
+    );
   };
 
   engine.onEvent((e) => {
     if (e.event === 'ready') set({ msPerHash: e.report.msPerHash });
     else if (e.event === 'log') log?.(e.level, e.message);
+    else if (e.event === 'txidStall') onStall();
     else if (e.event === 'fatal') {
       fatal = `${e.message} Lock the wallet and unlock it to try again.`;
       // While locked, the next open shows it.
@@ -398,7 +543,10 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       incomplete.delete(n.chainId);
       // Before the command: the event can come before its answer.
       const complete = completion(n.chainId);
-      const command = engine.send({ type: 'refreshBalances', chain: { type: 0, id: n.chainId }, walletIds: [r.id] });
+      inFlight = n.chainId;
+      const command = engine.send({ type: 'refreshBalances', chain: { type: 0, id: n.chainId }, walletIds: [r.id] }).finally(() => {
+        if (inFlight === n.chainId) inFlight = null;
+      });
       // After `Complete`, the command still syncs RAILGUN's transaction IDs (minutes on Ethereum),
       // which the balances do not need: the network is checked at `Complete`. The queue waits for
       // the command, so that no other scan runs beside it.
@@ -411,6 +559,11 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       });
       await command;
       alive(r.mine);
+      synced.add(n.chainId);
+      // A stop since the network's last check (during this scan, or before it, while a sweep waited
+      // and then skipped the scanning network), or a pause: check its tree against the node's. The
+      // event names no network: another network's poller can stop too, and the check tells them apart.
+      if ((checkedAt.get(n.chainId) ?? 0) < stalls || paused.has(n.chainId)) void checkTxid(n, r.mine);
       if (incomplete.has(n.chainId)) throw new Error('The scan did not finish. Refresh to try again.');
       if (!(await complete.arm())) throw new Error('The scan ended, but its balances did not come. Refresh to try again.');
       await writes;
@@ -514,6 +667,17 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     rows = [];
     scans = new Map();
     updated = new Map();
+    etas = new Map();
+    paused = new Set();
+    etaRunning = new Set();
+    etaDirty = new Set();
+    synced = new Set();
+    txidTurns = new Map();
+    checkedAt = new Map();
+    stalls = 0;
+    if (sweepTimer) clearTimeout(sweepTimer);
+    sweepTimer = null;
+    sweepAt = 0;
     tried = new Set();
     set({ phase: 'opening', error: null, railgunAddress: null, balances: [], scans: [] });
     await writes;
@@ -605,6 +769,17 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     run = null;
     rows = [];
     scans = new Map();
+    etas = new Map();
+    paused = new Set();
+    etaRunning = new Set();
+    etaDirty = new Set();
+    synced = new Set();
+    txidTurns = new Map();
+    checkedAt = new Map();
+    stalls = 0;
+    if (sweepTimer) clearTimeout(sweepTimer);
+    sweepTimer = null;
+    sweepAt = 0;
     for (const finish of [...completes.values()]) finish(false);
     set({ phase: 'locked', railgunAddress: null, balances: [], scans: [], error: null });
     restartEngine();
