@@ -23,13 +23,26 @@ declare const __SQL_WASM_B64__: string;
 const worker = new Worker(URL.createObjectURL(new Blob([__SQL_WORKER__], { type: 'text/javascript' })), { type: 'module' });
 const wasm = Uint8Array.from(atob(__SQL_WASM_B64__), (c) => c.charCodeAt(0)).buffer;
 
+// The Nox worker's code comes from the app after the load: the WebView loads no document above about
+// 14 MB. The host still checks its keccak against the specifier contract.
+let giveNox: (code: string) => void = () => {};
+const noxBundle = new Promise<string>((resolve) => (giveNox = resolve));
+
 const send = (msg: EngineMessage): void => window.ReactNativeWebView?.postMessage(encode(msg));
-const host = createEngineHost(send, createWebSqlite(worker, wasm));
+const host = createEngineHost(send, { ...createWebSqlite(worker, wasm), noxBundle });
 
 const onMessage = (event: MessageEvent): void => {
+  // The app only: its bridge's events have no source. A frame of this document (Nox's sandbox) posts
+  // with one, and must not command the engine.
+  if (event.source) return;
+  const raw = String(event.data);
+  if (raw.startsWith('{"noxBundle":')) {
+    giveNox((JSON.parse(raw) as { noxBundle: string }).noxBundle);
+    return;
+  }
   let request: EngineRequest;
   try {
-    request = decode<EngineRequest>(String(event.data));
+    request = decode<EngineRequest>(raw);
   } catch {
     return;
   }

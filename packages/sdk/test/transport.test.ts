@@ -1,0 +1,191 @@
+// `bun test` in packages/sdk: the transport, with a fake engine document on a local anvil chain.
+// Without anvil (Foundry) on the PATH, these tests are skipped.
+import { Database } from 'bun:sqlite';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { FetchRequest, JsonRpcProvider } from 'ethers';
+
+import { createTransport, openAppDb, type Engine, type EngineCommand, type EngineEvent, type OpenSql, type Sql } from '../src';
+import type { NoxStatus } from '../src/engine/protocol';
+
+const ANVIL = Bun.which('anvil');
+const PORT = 22_545 + Math.floor(Math.random() * 1000);
+const RPC = `http://127.0.0.1:${PORT}`;
+let anvil: ReturnType<typeof Bun.spawn> | null = null;
+
+beforeAll(async () => {
+  if (!ANVIL) return;
+  anvil = Bun.spawn([ANVIL, '--port', String(PORT), '--silent'], { stdout: 'ignore', stderr: 'ignore' });
+  for (let i = 0; ; i++) {
+    try {
+      await fetch(RPC, { method: 'POST', body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' });
+      break;
+    } catch (e) {
+      if (i > 100) throw e;
+      await Bun.sleep(100);
+    }
+  }
+});
+
+afterAll(() => {
+  // The hook is global to this process's ethers: the default again for the other test files.
+  FetchRequest.registerGetUrl(FetchRequest.createGetUrlFunc());
+  anvil?.kill();
+});
+
+const memorySql = (): OpenSql => {
+  const files = new Map<string, Database>();
+  return async (name, key) => {
+    if (!files.has(`${name}:${key}`)) files.set(`${name}:${key}`, new Database(':memory:'));
+    const db = files.get(`${name}:${key}`)!;
+    const sql: Sql = {
+      exec: async (s) => void db.exec(s),
+      run: async (s, p = []) => void db.query(s).run(...(p as never[])),
+      all: async (s, p = []) => db.query(s).all(...(p as never[])) as never,
+      close: async () => {},
+    };
+    return sql;
+  };
+};
+
+/** An RPC that is not on this device; the fake engine sends its requests to anvil. */
+const REMOTE = 'https://rpc.example/';
+
+/** A fake engine document: `rpcFetch` sends the request to anvil itself (as the worker would), unless `down`. */
+const fakeEngine = (opts: { down?: boolean } = {}) => {
+  const commands: EngineCommand[] = [];
+  const listeners = new Set<(e: EngineEvent) => void>();
+  let mode: NoxStatus['mode'] = 'nox';
+  const status = (): NoxStatus => ({ mode, state: opts.down ? 'error' : 'ready', error: opts.down ? 'No exit offers TLS tunnels' : null, bootMs: 5, mixed: 0, clear: 0 });
+  const engine: Engine = {
+    send: async <T>(c: EngineCommand): Promise<T> => {
+      commands.push(c);
+      if (c.type === 'transport') {
+        mode = c.mode;
+        return status() as T;
+      }
+      if (c.type === 'rpcFetch') {
+        if (opts.down) throw new Error('No exit offers TLS tunnels');
+        const res = await fetch(c.url === REMOTE ? RPC : c.url, { method: c.method, headers: c.headers, body: c.body ?? undefined });
+        return { status: res.status, statusText: res.statusText, headers: Object.fromEntries(res.headers.entries()), body: await res.text() } as T;
+      }
+      throw new Error(`unexpected ${c.type}`);
+    },
+    onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
+    restart: () => {},
+  };
+  return { engine, commands, emit: (e: EngineEvent) => listeners.forEach((l) => l(e)) };
+};
+
+const it = ANVIL ? test : test.skip;
+
+it('transport: in nox mode every ethers request goes to the engine; direct mode is saved and goes straight', async () => {
+  const e = fakeEngine();
+  const transport = createTransport({ engine: e.engine });
+  const db = await openAppDb(memorySql(), 'k');
+  await transport.open(db);
+  expect(transport.getState()).toMatchObject({ mode: 'nox', nox: 'ready' });
+  expect(e.commands[0]).toEqual({ type: 'transport', mode: 'nox' });
+
+  const provider = new JsonRpcProvider(REMOTE, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  expect(await provider.getBlockNumber()).toBe(0);
+  const fetched = e.commands.filter((c) => c.type === 'rpcFetch');
+  expect(fetched).toHaveLength(1);
+  expect(fetched[0]).toMatchObject({ url: REMOTE, method: 'POST' });
+  expect(JSON.parse((fetched[0] as { body: string }).body)).toMatchObject({ method: 'eth_blockNumber' });
+  expect(transport.getState()).toMatchObject({ mixed: 1, clear: 0 });
+
+  // A chain on this device goes direct, also in nox mode.
+  const local = new JsonRpcProvider(RPC, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  expect(await local.getBlockNumber()).toBe(0);
+  expect(e.commands.filter((c) => c.type === 'rpcFetch')).toHaveLength(1);
+  expect(transport.getState()).toMatchObject({ mixed: 1, clear: 1 });
+  local.destroy();
+
+  // Direct: the request goes straight (to an RPC that does not exist here), not to the engine.
+  await transport.setMode('direct');
+  expect(e.commands.at(-1)).toEqual({ type: 'transport', mode: 'direct' });
+  const straight = await provider.getBlockNumber().then(() => 'answered', () => 'failed');
+  expect(straight).toBe('failed');
+  expect(e.commands.filter((c) => c.type === 'rpcFetch')).toHaveLength(1);
+  expect(transport.getState()).toMatchObject({ mode: 'direct', mixed: 1 });
+  expect(transport.getState().clear).toBeGreaterThan(1);
+
+  // A new engine document starts in nox mode: it hears the saved choice at its `ready`.
+  e.emit({ event: 'ready', report: { msPerHash: 0.1, origin: 'x', isSecureContext: true } });
+  await Bun.sleep(5);
+  expect(e.commands.at(-1)).toEqual({ type: 'transport', mode: 'direct' });
+
+  // The choice stays in the app database.
+  const again = createTransport({ engine: fakeEngine().engine });
+  await again.open(db);
+  expect(again.getState().mode).toBe('direct');
+  await again.setMode('nox');
+  provider.destroy();
+});
+
+it('transport: fails closed when the worker cannot start: no request goes direct', async () => {
+  const e = fakeEngine({ down: true });
+  const transport = createTransport({ engine: e.engine });
+  const provider = new JsonRpcProvider(REMOTE, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  // Before the app database opens, the mode is nox.
+  const failed = await provider.getBlockNumber().then(
+    () => null,
+    (err: Error) => err.message,
+  );
+  expect(failed).toContain('No exit offers TLS tunnels');
+  expect(transport.getState()).toMatchObject({ mode: 'nox', mixed: 1, clear: 0 });
+  provider.destroy();
+});
+
+it('transport: a change of mode reaches the engine before the save; a failed save rejects; a late read does not undo it', async () => {
+  const e = fakeEngine();
+  const transport = createTransport({ engine: e.engine });
+  const base = await openAppDb(memorySql(), 'k');
+  let hold: Promise<void> = Promise.resolve();
+  let failWrite = false;
+  // The app database, with its writes held or failed, and its reads held.
+  const db = {
+    ...base,
+    run: async (sql: string, params?: unknown[]) => {
+      if (/INSERT INTO settings/.test(sql)) {
+        await hold;
+        if (failWrite) throw new Error('disk full');
+      }
+      return base.run(sql, params as never);
+    },
+    all: async <T>(sql: string, params?: unknown[]) => {
+      await hold;
+      return base.all<T>(sql, params as never);
+    },
+  } as typeof base;
+  await transport.open(db);
+  await transport.setMode('direct');
+
+  // Back to nox while the save waits: the engine hears it first, and the SDK's requests go to it.
+  let release = () => {};
+  hold = new Promise<void>((r) => (release = r));
+  const switching = transport.setMode('nox');
+  await Bun.sleep(5);
+  expect(e.commands.at(-1)).toEqual({ type: 'transport', mode: 'nox' });
+  const provider = new JsonRpcProvider(REMOTE, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  expect(await provider.getBlockNumber()).toBe(0);
+  expect(e.commands.at(-1)).toMatchObject({ type: 'rpcFetch', url: REMOTE });
+  release();
+  await switching;
+
+  // A failed save rejects; the mode holds for this session.
+  failWrite = true;
+  expect(await transport.setMode('direct').then(() => 'saved', (err: Error) => err.message)).toBe('disk full');
+  expect(transport.getState().mode).toBe('direct');
+  failWrite = false;
+
+  // An open whose read is slow, then a change: the change wins.
+  hold = new Promise<void>((r) => (release = r));
+  const reopening = transport.open(db);
+  const change = transport.setMode('nox');
+  release();
+  await Promise.all([reopening, change]);
+  expect(transport.getState().mode).toBe('nox');
+  expect(e.commands.at(-1)).toEqual({ type: 'transport', mode: 'nox' });
+  provider.destroy();
+});

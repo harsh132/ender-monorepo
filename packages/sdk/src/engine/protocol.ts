@@ -76,6 +76,13 @@ export type EngineCommand =
   /** Proves a swap (`proof` events), then gives its call (`SpendCall`). */
   | { type: 'proveSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees; gasEstimate: bigint; sponsored?: boolean }
   /**
+   * Where this document's requests go (`NoxStatus`): through Nox, or direct. A new document starts in
+   * `nox` mode. Any time, also before `start`.
+   */
+  | { type: 'transport'; mode: RpcMode }
+  /** One HTTP request of the SDK's, always through Nox (a local URL goes direct). Bodies are text (JSON-RPC). Any time. */
+  | { type: 'rpcFetch'; url: string; method: string; headers: Record<string, string>; body: string | null }
+  /**
    * The wallet's notes on the network that wait on proof of innocence (`PendingNote[]`). A shield
    * with no time of its own gets its block's. The network must be loaded.
    */
@@ -150,6 +157,18 @@ export type PrivateSwap = {
   to: string;
 };
 
+/**
+ * `nox`: requests go through Nox, the Anon-RPC mixnet worker, and fail when it cannot start.
+ * `direct`: straight to the RPC, which then sees the device's IP with each request.
+ */
+export type RpcMode = 'nox' | 'direct';
+
+/** The engine document's transport. `mixed` and `clear` count its requests through Nox and direct. */
+export type NoxStatus = { mode: RpcMode; state: 'off' | 'booting' | 'ready' | 'error'; error: string | null; bootMs: number | null; mixed: number; clear: number };
+
+/** The answer to `rpcFetch`. */
+export type RpcResponse = { status: number; statusText: string; headers: Record<string, string>; body: string };
+
 /** A note that waits on proof of innocence. `shield`: a shield (also a swap's output). `at`: its block time in seconds, 0 when not known. */
 export type PendingNote = { shield: boolean; at: number };
 
@@ -170,6 +189,8 @@ export type EngineEvent =
   | { event: 'log'; level: 'log' | 'error'; message: string }
   | { event: 'merkletreeScan'; chain: Chain; status: string; progress: number }
   | { event: 'balances'; balances: BalancesEvent }
+  /** The engine document's transport changed, or its counts. */
+  | { event: 'nox'; status: NoxStatus }
   /**
    * RAILGUN stopped its TXID queue: the transaction data does not verify, and the proofs of
    * innocence of the wallet's spends wait. The event names no network.

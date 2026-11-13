@@ -15,6 +15,8 @@ export type { SpendDraft, SpendService, SpendState, SponsorOptions, SwapDraft } 
 export type { ShieldDraft, ShieldService } from './shield';
 export type { SendDraft, SendPreview, SendService, SendState, SwapDetails, TxRecord } from './send';
 export { createTokens } from './tokens';
+export { createTransport } from './transport';
+export type { TransportService, TransportState } from './transport';
 export type { ListedToken, TokensService, TokensState } from './tokens';
 export { createSession } from './session';
 export type { AppService, SessionOptions, SessionService, SessionState, WalletService } from './session';

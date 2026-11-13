@@ -16,7 +16,8 @@ const sql = createWebSqlite(
 );
 
 const send = (msg: EngineMessage): void => window.parent.postMessage(encode(msg), location.origin);
-const host = createEngineHost(send, sql);
+// Nox's iframe from a sandbox page of this extension: this frame's policy refuses inline scripts.
+const host = createEngineHost(send, { ...sql, noxFrame: new URL('nox-frame.html', location.href).href });
 
 window.addEventListener('message', (event) => {
   // The core only: the parent, from this extension.

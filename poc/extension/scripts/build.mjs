@@ -3,7 +3,7 @@ import { cpSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { engineBuildOptions } from '@ender/engine/build';
+import { engineBuildOptions, noxFrameScript } from '@ender/engine/build';
 import { wasmPath, workerBuildOptions } from '@ender/web-sqlite/build';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,6 +30,9 @@ rmSync(dist, { recursive: true, force: true });
 cpSync(join(app, 'public'), dist, { recursive: true });
 // The encrypted SQLite worker's WebAssembly. The offscreen document gives the worker its URL.
 cpSync(wasmPath(), join(dist, 'mc-wa-sqlite.wasm'));
+// Nox's sandbox page: the engine frame's policy refuses inline scripts, so the harness loads its
+// iframe from this page (a manifest sandbox page, with its own policy).
+cpSync(noxFrameScript(), join(dist, 'nox-frame.js'));
 
 await Promise.all([
   // The core (the SDK), and the engine host in its frame.

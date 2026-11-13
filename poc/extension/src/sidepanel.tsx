@@ -135,7 +135,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, sites, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
+  const { vault: v, session, accounts, sites, transport: rt, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -154,6 +154,12 @@ const App = () => {
       <div className="dim" id="runtime">
         Runtime: offscreen document · Poseidon: {s.msPerHash == null ? '…' : `${s.msPerHash.toFixed(2)} ms/hash`}
       </div>
+      <div className="dim" id="rpc">
+        RPC: {rt.mode} · Nox {rt.nox}{rt.bootMs != null ? ` (${(rt.bootMs / 1000).toFixed(1)} s)` : ''}{rt.error ? ` · ${rt.error}` : ''} · SDK {rt.mixed} through Nox, {rt.clear} direct · engine {rt.engine.mixed} through Nox, {rt.engine.clear} direct
+      </div>
+      <button id="rpc-mode" onClick={() => core.send({ type: 'rpc-mode', mode: rt.mode === 'nox' ? 'direct' : 'nox' })}>
+        {rt.mode === 'nox' ? 'Use direct RPC' : 'Use Nox'}
+      </button>
       <div className="dim" id="vault">
         Vault: {v.status}
         {v.quickUnlock ? ' · quick unlock on' : ''}

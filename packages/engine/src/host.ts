@@ -62,6 +62,7 @@ import type {
   PendingNote,
   PrivateSpend,
   PrivateSwap,
+  RpcResponse,
   ShieldCall,
   SpendCall,
   SpendEstimate,
@@ -71,6 +72,7 @@ import type {
 
 import { CommitmentType, Database, POI, RailgunVersionedSmartContracts, WalletBalanceBucket, type SnarkJSGroth16 } from '@railgun-community/engine';
 
+import { createNox } from './nox';
 import { SqlStore, installSqlFastPaths } from './sql-store';
 
 installSqlFastPaths(Database as never);
@@ -191,8 +193,10 @@ const deleteDatabase = (name: string): Promise<void> =>
  */
 export const createEngineHost = (
   emit: (event: EngineEvent) => void,
-  { openSql, deleteSql }: { openSql: OpenSql; deleteSql: DeleteSql },
+  { openSql, deleteSql, noxFrame, noxBundle }: { openSql: OpenSql; deleteSql: DeleteSql; noxFrame?: string; noxBundle?: Promise<string> },
 ): EngineHost => {
+  // Before any engine code reads: every request of this document goes through it.
+  const nox = createNox({ emit: (status) => emit({ event: 'nox', status }), iframeUrl: noxFrame, bundle: noxBundle });
   const ready = Promise.all([initPoseidonWasm(), initCurve25519Wasm()]).then(() =>
     emit({ event: 'ready', report: { msPerHash: timePoseidon(), origin: location.origin, isSecureContext } }),
   );
@@ -320,6 +324,14 @@ export const createEngineHost = (
     await ready;
     if (command.type === 'reset') return reset().then(() => null);
     if (command.type === 'stop') return stop().then(() => null);
+    if (command.type === 'transport') return nox.setMode(command.mode);
+    if (command.type === 'rpcFetch') {
+      // Through the worker whatever this document's mode: the SDK asks only in its `nox` mode.
+      const res = await nox.private(command.url, { method: command.method, headers: command.headers, body: command.body ?? undefined });
+      const headers: Record<string, string> = {};
+      res.headers.forEach((v, k) => (headers[k] = v));
+      return { status: res.status, statusText: res.statusText, headers, body: await res.text() } satisfies RpcResponse;
+    }
     if (spent) throw spent;
     if (stopped) throw stopped;
     switch (command.type) {

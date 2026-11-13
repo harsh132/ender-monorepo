@@ -98,8 +98,18 @@ const shimPlugin = () => {
   };
 };
 
-/** esbuild options for a browser bundle that holds the engine. Spread into `build()`. */
-export const engineBuildOptions = ({ dev = false } = {}) => ({
+/** The Nox harness's sandbox script (`@anon-rpc/browser-harness/iframe-boot.js`), for a host whose policy refuses inline scripts: it serves it as a page of its own. */
+export const noxFrameScript = () => join(pkg('@anon-rpc/browser-harness'), 'dist', 'iframe-boot.js');
+
+/** The Nox worker's code (`@hisoka-io/anon-rpc-worker`). */
+export const noxBundlePath = () => join(pkg('@hisoka-io/anon-rpc-worker'), 'dist', 'anon-rpc-worker.js');
+
+/**
+ * esbuild options for a browser bundle that holds the engine. Spread into `build()`. `noxInline`:
+ * the Nox worker's code in the bundle (1.8 MB). The mobile WebView loads no document above about
+ * 14 MB, so there the app sends the code after the load (`createEngineHost`'s `noxBundle`).
+ */
+export const engineBuildOptions = ({ dev = false, noxInline = true } = {}) => ({
   bundle: true,
   platform: 'browser',
   format: 'iife',
@@ -108,6 +118,8 @@ export const engineBuildOptions = ({ dev = false } = {}) => ({
     'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
     // A test build on a local fork (the extension's fork e2e): no proof-of-innocence checks. Never for a real network.
     'process.env.ENDER_FORK': JSON.stringify(process.env.ENDER_FORK === '1' ? '1' : ''),
+    // Nox's worker, packaged: its keccak must equal the specifier's `workerHash()` (`src/nox.ts`).
+    __NOX_BUNDLE__: noxInline ? JSON.stringify(readFileSync(noxBundlePath(), 'utf8')) : 'null',
     global: 'globalThis',
     // An IIFE has no import.meta. Only the wasm-bindgen branch that the wrapper bypasses reads it.
     'import.meta.url': '"about:blank"',
