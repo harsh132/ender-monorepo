@@ -888,3 +888,26 @@ test('balances: a scan longer than the wait for Complete is done at Complete, an
     jest.useRealTimers();
   }
 });
+
+test('balances: a network is checked at Complete while its command still runs, and the next scan waits for the command', async () => {
+  const e = scanEngine();
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('sepolia')]) });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  // RAILGUN gives the balances and `Complete`, then syncs its transaction IDs before the command ends.
+  e.emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Updated', progress: 0.97 });
+  e.emit(balancesEvent('w', 5n));
+  e.emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Complete', progress: 0 });
+  await until(() => svc.getState().scans[1]?.status === 'done');
+  expect(svc.getState().scans[1]).toMatchObject({ network: 'sepolia', progress: 1 });
+  expect(svc.getState().balances.map((b) => b.raw)).toEqual(['5']);
+  await Bun.sleep(5);
+  expect(e.log).not.toContain('load Ethereum');
+  await e.answer('scan 11155111', undefined, false);
+  await e.answer('load Ethereum');
+  await e.answer('scan 1');
+  await opening;
+  expect(statuses(svc)).toEqual(['ethereum:done', 'sepolia:done']);
+  expect(e.most()).toBe(1);
+});

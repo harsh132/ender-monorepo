@@ -156,10 +156,10 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
   const completes = new Map<number, (ok: boolean) => void>();
   /**
    * A wait for the chain's next `Complete`, registered before the scan's command: the event can come
-   * before the answer. `arm` starts the time limit once the command ends, as a first scan runs for
-   * minutes, and gives the result.
+   * before the answer. `result` has no time limit; `arm` starts one once the command ends, as a first
+   * scan runs for minutes, and gives the same result.
    */
-  const completion = (chainId: number): { arm(): Promise<boolean> } => {
+  const completion = (chainId: number): { result: Promise<boolean>; arm(): Promise<boolean> } => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
     let finish!: (ok: boolean) => void;
@@ -174,6 +174,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     completes.get(chainId)?.(false);
     completes.set(chainId, finish);
     return {
+      result,
       arm: () => {
         if (!settled) timer = setTimeout(() => finish(false), COMPLETE_MS);
         return result;
@@ -282,8 +283,10 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       if (e.status === 'Complete') completes.get(e.chain.id)?.(true);
       const n = wanted()?.find((m) => m.chainId === e.chain.id);
       const now = n && scans.get(n.key);
-      // RAILGUN repeats a progress many times: a new state only for a change.
-      if (n && now?.status === 'scanning' && now.progress !== e.progress) setScan(n.key, { progress: e.progress });
+      // `Complete` and `Incomplete` carry no progress (RAILGUN gives 0). RAILGUN repeats a progress
+      // many times: a new state only for a change.
+      const moved = e.status !== 'Complete' && e.status !== 'Incomplete' && now?.progress !== e.progress;
+      if (n && now?.status === 'scanning' && moved) setScan(n.key, { progress: e.progress });
     } else if (e.event === 'balances') {
       // Every loaded network, also one that no longer shows: its rows stay in the database.
       const b = e.balances;
@@ -363,7 +366,18 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       incomplete.delete(n.chainId);
       // Before the command: the event can come before its answer.
       const complete = completion(n.chainId);
-      await engine.send({ type: 'refreshBalances', chain: { type: 0, id: n.chainId }, walletIds: [r.id] });
+      const command = engine.send({ type: 'refreshBalances', chain: { type: 0, id: n.chainId }, walletIds: [r.id] });
+      // After `Complete`, the command still syncs RAILGUN's transaction IDs (minutes on Ethereum),
+      // which the balances do not need: the network is checked at `Complete`. The queue waits for
+      // the command, so that no other scan runs beside it.
+      void complete.result.then(async (ok) => {
+        if (!ok) return;
+        await writes;
+        if (r.mine === attempt && !writeFailure && scans.get(n.key)?.status === 'scanning') {
+          setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now() });
+        }
+      });
+      await command;
       alive(r.mine);
       if (incomplete.has(n.chainId)) throw new Error('The scan did not finish. Refresh to try again.');
       if (!(await complete.arm())) throw new Error('The scan ended, but its balances did not come. Refresh to try again.');
