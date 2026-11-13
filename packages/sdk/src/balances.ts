@@ -30,6 +30,8 @@ export type NetworkScan = {
   progress: number;
   /** When a scan of this network last ended. Null: not checked yet, and its balances are the ones that the database kept. */
   checkedAt: number | null;
+  /** When the engine last gave this network's balances in this unlock (a scan, or its poller). */
+  updatedAt: number | null;
   error: string | null;
 };
 
@@ -60,6 +62,8 @@ export type BalancesService = Store<BalancesState> &
      * needs the network (a shield). It starts no scan. The wallet must be open.
      */
     loadNetwork(key: string): Promise<void>;
+    /** RAILGUN's ID of the open wallet in the engine, once it is loaded. */
+    walletId(): string | null;
     /** At a reset: the engine deletes its store. */
     reset(): Promise<void>;
   };
@@ -193,7 +197,9 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
   /** The open wallet's rows on every chain, also the ones of networks that do not show. */
   let rows: Row[] = [];
   /** This unlock's scans by network key. A network with no entry has not joined the queue. */
-  let scans = new Map<string, NetworkScan>();
+  let scans = new Map<string, Omit<NetworkScan, 'updatedAt'>>();
+  /** By chain ID: when the engine last gave the chain's balances in this open. */
+  let updated = new Map<number, number>();
   /** The tokens that this unlock tried to learn, as `chainId:address`. */
   let tried = new Set<string>();
   let run: Run | null = null;
@@ -239,7 +245,10 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
         }
       }
     }
-    const shown = list.map((n) => scans.get(n.key) ?? { network: n.key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null });
+    const shown = list.map((n) => ({
+      ...(scans.get(n.key) ?? { network: n.key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null }),
+      updatedAt: updated.get(n.chainId) ?? null,
+    }));
     set({ ...patch, balances, scans: shown });
     // After the set: a learn shows its token through a later one.
     for (const [n, address] of learn) {
@@ -247,7 +256,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     }
   };
 
-  const setScan = (key: string, patch: Partial<NetworkScan>): void => {
+  const setScan = (key: string, patch: Partial<Omit<NetworkScan, 'updatedAt'>>): void => {
     const now = scans.get(key) ?? { network: key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null };
     scans.set(key, { ...now, ...patch });
     show();
@@ -275,6 +284,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     const fresh = await read(d, id);
     if (mine !== attempt) return;
     rows = fresh;
+    updated.set(b.chain.id, Date.now());
     show();
   };
 
@@ -503,6 +513,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     run = null;
     rows = [];
     scans = new Map();
+    updated = new Map();
     tried = new Set();
     set({ phase: 'opening', error: null, railgunAddress: null, balances: [], scans: [] });
     await writes;
@@ -609,6 +620,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     open,
     refresh,
     loadNetwork,
+    walletId: () => run?.id ?? null,
     close,
     reset,
   };

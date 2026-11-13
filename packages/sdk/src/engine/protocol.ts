@@ -62,6 +62,13 @@ export type EngineCommand =
       token: string | null;
       amount: bigint;
     }
+  /** RAILGUN's gas estimate for a spend, before any proof. Gives a `SpendEstimate`. */
+  | { type: 'estimateSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees }
+  /**
+   * Proves a spend (seconds to minutes; `proof` events give the progress), then gives its call
+   * (`SpendCall`). The SDK signs it with the gas limit and fees of the preview.
+   */
+  | { type: 'proveSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees; gasEstimate: bigint }
   /**
    * At a lock: stops the engine and closes its store. The host then refuses every command until it
    * is restarted (a new document): RAILGUN cannot start again in the same one.
@@ -72,6 +79,33 @@ export type EngineCommand =
 
 /** A shield's call, and RAILGUN's shield fee on the network. */
 export type ShieldCall = { to: string; data: string; value: bigint; feeBasisPoints: number };
+
+/**
+ * A spend of the private balance, with the gas paid by a public address (RAILGUN's
+ * `sendWithPublicWallet`): an unshield (make public) to a 0x address, or a transfer (private send)
+ * to a 0zk address.
+ */
+export type PrivateSpend = {
+  kind: 'unshield' | 'transfer';
+  networkName: string;
+  walletId: string;
+  /** Lower case: the token that leaves the private balance. For the native currency, its wrapped token. */
+  token: string;
+  amount: bigint;
+  /** A 0x address for an unshield, a 0zk address for a transfer. */
+  to: string;
+  /** An unshield of the wrapped native token that pays out the native currency, through RAILGUN's relay contract. */
+  unwrap: boolean;
+};
+
+/** The fees of the transaction that spends: EIP-1559, or a gas price on a chain with no base fee. */
+export type SpendFees = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } | { gasPrice: bigint };
+
+/** RAILGUN's gas estimate for a spend (with a dummy proof), and its fee: the unshield fee in basis points, 0 for a transfer. */
+export type SpendEstimate = { gasEstimate: bigint; feeBasisPoints: number };
+
+/** The proved transaction's call. */
+export type SpendCall = { to: string; data: string; value: bigint };
 
 /** RAILGUN's `RailgunBalancesEvent`, the part that the SDK reads. */
 export type BalancesEvent = {
@@ -87,6 +121,8 @@ export type EngineEvent =
   | { event: 'log'; level: 'log' | 'error'; message: string }
   | { event: 'merkletreeScan'; chain: Chain; status: string; progress: number }
   | { event: 'balances'; balances: BalancesEvent }
+  /** The progress of the proof that runs, from 0 to 1. */
+  | { event: 'proof'; progress: number }
   /** The engine cannot go on in this session (its store stopped). Every later command fails. */
   | { event: 'fatal'; message: string };
 

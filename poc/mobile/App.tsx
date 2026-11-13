@@ -11,6 +11,7 @@ import {
   createSend,
   createSession,
   createShield,
+  createSpend,
   createTokens,
   createVault,
   openAppDb,
@@ -61,7 +62,8 @@ const balances = createBalances({
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 const shield = createShield({ engine: channel.engine, networks, tokens, accounts, balances });
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances, tokens, publicBalances, send] });
+const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send });
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances, tokens, publicBalances, send, spend] });
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
@@ -127,6 +129,14 @@ send.subscribe(() => {
 });
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+// For logcat: the proof's progress, in steps of a tenth.
+let lastProof = '';
+spend.subscribe(() => {
+  const p = spend.getState().proving;
+  const line = p ? `proving ${p.network} ${Math.floor(p.progress * 10) * 10}%` : 'proving none';
+  if (line !== lastProof) console.log('[poc]', (lastProof = line), `at=${Date.now()}`);
+});
+
 // Each engine document says when it is ready: at start, and after each restart (each lock).
 channel.engine.onEvent((e) => {
   if (e.event === 'ready') console.log('[poc]', 'engine ready');
@@ -147,6 +157,7 @@ export default function App() {
   const [quickPassword, setQuickPassword] = useState('');
   const pub = useStore(publicBalances);
   const txs = useStore(send);
+  const proving = useStore(spend).proving;
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   // `network|token`: the asset gives the send its network.
@@ -467,9 +478,41 @@ export default function App() {
             >
               <Text style={styles.buttonText}>Preview make private from index 0</Text>
             </Pressable>
+            {(['unshield', 'transfer'] as const).map((kind) => (
+              <Pressable
+                key={kind}
+                testID={`${kind}-preview`}
+                style={styles.button}
+                onPress={() => {
+                  setPreview(null);
+                  setSendError(null);
+                  const mine = generation.current;
+                  const id = ++requested.current;
+                  const current = () => mine === generation.current && id === requested.current;
+                  const [network = '', token = ''] = chosen.split('|');
+                  spend.preview({ kind, network, from: 0, token: token || null, amount, to }).then(
+                    (p) => {
+                      console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
+                      if (current()) setPreview(p);
+                    },
+                    (e) => {
+                      console.log('[poc]', `preview failed: ${message(e)}`);
+                      if (current()) setSendError(message(e));
+                    },
+                  );
+                }}
+              >
+                <Text style={styles.buttonText}>{kind === 'unshield' ? 'Preview make public to the address' : 'Preview private send to the 0zk address'}</Text>
+              </Pressable>
+            ))}
           </>
         )}
         {sendError && <Text style={styles.error}>{sendError}</Text>}
+        {proving && (
+          <Text style={styles.line} testID="proving">
+            Proving on {proving.network}: {Math.round(proving.progress * 100)}%
+          </Text>
+        )}
         {preview && (
           <>
             <Text style={styles.mono} testID="send-review">
@@ -477,6 +520,10 @@ export default function App() {
               {preview.kind === 'approve' && `Approve ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} for RAILGUN ${preview.to}`}
               {preview.kind === 'shield' &&
                 `Make ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} private${preview.token ? '' : ` as W${preview.symbol}`} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)}`}
+              {preview.kind === 'unshield' &&
+                `Make ${formatUnits(preview.amount, preview.decimals)} ${preview.token ? preview.symbol : `W${preview.symbol}`} public to ${preview.to}${preview.spend?.unwrap ? ` as ${preview.symbol}` : ''} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)}`}
+              {preview.kind === 'transfer' && `Send ${formatUnits(preview.amount, preview.decimals)} ${preview.token ? preview.symbol : `W${preview.symbol}`} privately to ${preview.to}`}
+              {preview.kind === 'unshield' || preview.kind === 'transfer' ? ` · gas from ${preview.fromAddress}, which the chain links to this spend` : ''}
               {` · fee at most ${formatEther(preview.maxFee)} · on ${preview.network}`}
               {preview.builtIn ? '' : ` · added token ${preview.token}`}
             </Text>
@@ -486,8 +533,10 @@ export default function App() {
               onPress={() => {
                 setPreview(null);
                 const mine = generation.current;
-                send.send(preview).then(
-                  (hash) => console.log('[poc]', `sent ${hash}`),
+                const t = Date.now();
+                // A private spend is proved first, then sent as a payment is.
+                (preview.kind === 'unshield' || preview.kind === 'transfer' ? spend.send(preview) : send.send(preview)).then(
+                  (hash) => console.log('[poc]', `sent ${hash} after ${Date.now() - t}ms`),
                   (e) => {
                     console.log('[poc]', `send failed: ${message(e)}`);
                     if (mine === generation.current) setSendError(message(e));

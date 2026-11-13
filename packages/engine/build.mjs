@@ -106,6 +106,8 @@ export const engineBuildOptions = ({ dev = false } = {}) => ({
   target: 'es2022',
   define: {
     'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+    // A test build on a local fork (the extension's fork e2e): no proof-of-innocence checks. Never for a real network.
+    'process.env.ENDER_FORK': JSON.stringify(process.env.ENDER_FORK === '1' ? '1' : ''),
     global: 'globalThis',
     // An IIFE has no import.meta. Only the wasm-bindgen branch that the wrapper bypasses reads it.
     'import.meta.url': '"about:blank"',

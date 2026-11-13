@@ -254,3 +254,28 @@ Not measured yet: a mainnet scan to its end with keyed RPCs, and the phone (its 
 In the first run, the engine polled for new events every 5 minutes, and the service asked for a refresh at each confirmed shield. The refresh waited in the queue behind Ethereum's first scan, and both shields showed only at the next poll, 5 minutes later. With a poll every 30 s, they showed 7 s and at most 21 s after their confirmations, while Ethereum's first scan ran.
 
 Not measured yet: a shield on the real Sepolia (a real transaction needs the user's approval), and on the phone.
+
+## Make public and private send, on a fork and on Sepolia (2026-11-14)
+
+`bun test` in `packages/sdk` adds these on `anvil` with Sepolia's chain ID and a fake engine: make public checks the spendable bucket only (a pending note does not count), sends the native currency's wrapped token and pays out the native currency, gets RAILGUN's estimate and fee, and at the send proves, then signs the proved call with the preview's gas limit; a private send takes a 0zk address; the preview refuses an address of the wrong kind, too little that is spendable, and a network with no RAILGUN; a new spend waits while the last one is pending, and after its confirmation until the engine gives the balances again; a lock during the proof signs nothing, and one proof runs at a time.
+
+`bun scripts/e2e-private.mjs` (extension, headless Chromium, anvil fork of Sepolia, no POI checks), after the two shields:
+
+| Spend | Result | From the confirm to the confirmation |
+|---|---|---|
+| Make 0.005 WETH public as ETH, to a new address | The address gets 0.0049875 ETH; the private WETH goes down by 0.005 | 8.7 s (proof 4.3 s, with the artifacts' first download) |
+| Send 0.003 WETH privately to another 0zk address | The private WETH goes down by 0.003 | 6.6 s (proof 2.1 s) |
+| Make 0.002 WETH public as WETH | The address gets 0.001995 WETH | 5.4 s (proof 1.3 s) |
+
+The engine frame of the extension allows blob workers, so snarkjs proves on several threads there.
+
+On the real Sepolia, from the phone (release build, the user's approval for Sepolia tests):
+
+| Check | Result |
+|---|---|
+| The private balances after an unlock | The cached rows in 0.25 s; Sepolia done in 4.4 s; then Ethereum scans |
+| Make 0.001 ETH private | Confirmed 8 s after the send; in the private balance (`ShieldPending`, 0.0009975 WETH) 22 s after the confirmation |
+| Make 0.0005 WETH public to index 0 | Proof 4.6 s, sent after 5.0 s, confirmed 8 s later (status 1, 1,481,907 gas); index 0 got 0.00049875 WETH; the private WETH went down by 0.0005 |
+| Send 0.0003 WETH privately to another 0zk address | Proof 3.5 s, sent after 4.1 s, confirmed 8 s later |
+
+A shield on Sepolia became `Spendable` some time after it was made: the proof-of-innocence service accepts Sepolia shields. A new extension profile showed the same note as `ShieldPending` right after its first scan, because RAILGUN asks the service for the notes' status after the scan; so its preview refused it ("There is not enough spendable WETH").

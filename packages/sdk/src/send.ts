@@ -26,8 +26,11 @@ export type SendDraft = {
  * can cross a Chrome port. Amounts are base units.
  */
 export type SendPreview = {
-  /** `send`: a payment. `approve`: lets RAILGUN move the token, before a shield. `shield`: make private. */
-  kind: 'send' | 'approve' | 'shield';
+  /**
+   * `send`: a payment. `approve`: lets RAILGUN move the token, before a shield. `shield`: make
+   * private. `unshield`: make public, to `to`. `transfer`: a private send, to the 0zk address `to`.
+   */
+  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer';
   network: string;
   chainId: number;
   from: number;
@@ -49,8 +52,14 @@ export type SendPreview = {
   maxFee: string;
   /** The transaction to sign, when it is not a payment of `amount` to `to`. `value` is in wei. */
   call: { to: string; data: string; value: string } | null;
-  /** A shield: RAILGUN's fee, in base units of the token; the private balance gets `amount` less it. */
+  /** A shield or an unshield: RAILGUN's fee, in base units of the token; the receiver gets `amount` less it. */
   railgunFee: string | null;
+  /**
+   * An unshield or a transfer: the token that leaves the private balance (the wrapped token for the
+   * native currency), whether an unshield pays out the native currency, and RAILGUN's gas estimate.
+   * The call comes from the proof, at the send.
+   */
+  spend: { token: string; unwrap: boolean; gasEstimate: string } | null;
 };
 
 /** A transaction that this wallet sent. The wallet database keeps it: no indexer knows of it. */
@@ -417,6 +426,7 @@ export const createSend = ({
           maxFee: maxFee.toString(),
           call: null,
           railgunFee: null,
+          spend: null,
         };
       } catch (e) {
         throw mapError(e);

@@ -1,0 +1,227 @@
+// `bun test` in packages/sdk: make public and private send, on a local anvil chain with Sepolia's
+// chain ID. The engine is a fake that estimates and "proves"; the RAILGUN proof itself runs in the
+// extension's e2e on a fork of Sepolia. Without anvil (Foundry) on the PATH, these tests are skipped.
+import { Database } from 'bun:sqlite';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { JsonRpcProvider, Wallet, getAddress, parseEther } from 'ethers';
+
+import {
+  BUILT_IN_NETWORKS,
+  BUILT_IN_TOKENS,
+  createAccounts,
+  createSend,
+  createSpend,
+  openWalletDb,
+  type Balance,
+  type BalancesState,
+  type Engine,
+  type EngineCommand,
+  type EngineEvent,
+  type ListedToken,
+  type NetworkInfo,
+  type NetworksState,
+  type OpenSql,
+  type Sql,
+  type Store,
+  type TokensState,
+} from '../src';
+import { engineKey, normaliseMnemonic } from '../src/keys';
+
+const ANVIL = Bun.which('anvil');
+const PORT = 20_545 + Math.floor(Math.random() * 1000);
+const RPC = `http://127.0.0.1:${PORT}`;
+const WETH = '0xfff9976782d46cc05630d1f6ebab18b2324d6b14';
+/** The 0zk address of the phrase "test test test test test test test test test test test junk". */
+const OTHER_ZK = '0zk1qyk9nn28x0u3rwn5pknglda68wrn7gw6anjw8gg94mcj6eq5u48tlrv7j6fe3z53lama02nutwtcqc979wnce0qwly4y7w4rls5cq040g7z8eagshxrw5ajy990';
+const SEPOLIA: NetworkInfo = { ...BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!, rpcUrls: [RPC] };
+const ADDED: NetworkInfo = { ...SEPOLIA, key: 'custom-31337', chainId: 31337, builtIn: false };
+/** The RAILGUN contract of the fake proved call: an address with no code, so any call to it succeeds. */
+const PROXY = Wallet.createRandom().address;
+
+const store = <S>(state: S): Store<S> => ({ getState: () => state, subscribe: () => () => {} });
+
+const memorySql = (): OpenSql => {
+  const files = new Map<string, Database>();
+  return async (name, key) => {
+    if (!files.has(`${name}:${key}`)) files.set(`${name}:${key}`, new Database(':memory:'));
+    const db = files.get(`${name}:${key}`)!;
+    const sql: Sql = {
+      exec: async (s) => void db.exec(s),
+      run: async (s, p = []) => void db.query(s).run(...(p as never[])),
+      all: async (s, p = []) => db.query(s).all(...(p as never[])) as never,
+      close: async () => {},
+    };
+    return sql;
+  };
+};
+
+let anvil: ReturnType<typeof Bun.spawn> | null = null;
+let chain: JsonRpcProvider;
+
+beforeAll(async () => {
+  if (!ANVIL) return;
+  anvil = Bun.spawn([ANVIL, '--port', String(PORT), '--chain-id', '11155111', '--silent'], { stdout: 'ignore', stderr: 'ignore' });
+  chain = new JsonRpcProvider(RPC, 11155111, { staticNetwork: true, cacheTimeout: -1 });
+  for (let i = 0; ; i++) {
+    try {
+      await chain.getBlockNumber();
+      break;
+    } catch (e) {
+      if (i > 100) throw e;
+      await Bun.sleep(100);
+    }
+  }
+});
+
+afterAll(() => {
+  chain?.destroy();
+  anvil?.kill();
+});
+
+const until = async (check: () => boolean, ms = 10_000) => {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await Bun.sleep(20);
+  }
+};
+
+const row = (raw: string, bucket = 'Spendable'): Balance => ({ network: 'sepolia', chainId: 11155111, token: WETH, symbol: 'WETH', builtIn: true, bucket, raw, amount: raw });
+
+/**
+ * A wallet with the services that a spend needs: the address book, the send, and fakes of the
+ * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
+ * cannot use). `hold`: the proof waits for `release`.
+ */
+const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean } = {}) => {
+  const words = Wallet.createRandom().mnemonic!.phrase;
+  const db = await openWalletDb(memorySql(), words);
+  const accounts = createAccounts();
+  await accounts.open(db, words);
+  const address = accounts.signer(0).address;
+  await chain.send('anvil_setBalance', [address, `0x${parseEther('1').toString(16)}`]);
+  const list = opts.networks ?? [SEPOLIA];
+  const networks = store<NetworksState>({ phase: 'ready', networks: list, active: list[0]!, showTestnets: true, error: null });
+  const builtIns: ListedToken[] = BUILT_IN_TOKENS[11155111]!.map((t) => ({ ...t, chainId: 11155111, builtIn: true }));
+  const tokens = store<TokensState>({ phase: 'ready', tokens: builtIns, error: null });
+  const commands: EngineCommand[] = [];
+  const listeners = new Set<(e: EngineEvent) => void>();
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const engine: Engine = {
+    send: async <T>(c: EngineCommand): Promise<T> => {
+      commands.push(c);
+      if (c.type === 'estimateSpend') return { gasEstimate: 100_000n, feeBasisPoints: c.spend.kind === 'unshield' ? 25 : 0 } as T;
+      if (c.type === 'proveSpend') {
+        for (const progress of [0.5, 1]) listeners.forEach((l) => l({ event: 'proof', progress }));
+        if (opts.hold) await held;
+        return { to: PROXY, data: '0x7a11', value: 0n } as T;
+      }
+      throw new Error(`unexpected ${c.type}`);
+    },
+    onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
+    restart: () => {},
+  };
+  const loads: string[] = [];
+  let updatedAt: number | null = null;
+  const balances = {
+    getState: (): BalancesState => ({
+      phase: 'ready',
+      railgunAddress: '0zk-own',
+      balances: [row('2000000000000000000'), row('7000000000000000000', 'ShieldPending')],
+      scans: [{ network: 'sepolia', status: 'done', progress: 1, checkedAt: 1, updatedAt, error: null }],
+      error: null,
+      msPerHash: null,
+    }),
+    loadNetwork: async (key: string) => void loads.push(key),
+    walletId: () => 'w1',
+  };
+  const send = createSend({ networks, accounts, tokens, pollMs: 50 });
+  await send.open(db, words);
+  const spend = createSpend({ engine, networks, tokens, accounts, balances, send });
+  await spend.open(db, words);
+  return { words, db, address, send, spend, commands, loads, release, setUpdated: (t: number) => (updatedAt = t) };
+};
+
+const it = ANVIL ? test : test.skip;
+const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.message);
+
+it('spend: make public checks the spendable balance and gets the estimate; the send proves, then signs the proved call', async () => {
+  const w = await setup();
+  const to = Wallet.createRandom().address.toLowerCase();
+  const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 0, token: null, amount: '1.5', to });
+  expect(p).toMatchObject({
+    kind: 'unshield',
+    to: getAddress(to),
+    token: null,
+    symbol: 'ETH',
+    amount: '1500000000000000000',
+    gasLimit: '120000',
+    call: null,
+    railgunFee: '3750000000000000',
+    spend: { token: WETH, unwrap: true, gasEstimate: '100000' },
+  });
+  // The native currency leaves as its wrapped token, and pays out as ETH.
+  const key = engineKey(normaliseMnemonic(w.words));
+  expect(w.commands[0]).toMatchObject({
+    type: 'estimateSpend',
+    encryptionKey: key,
+    spend: { kind: 'unshield', networkName: 'Ethereum_Sepolia', walletId: 'w1', token: WETH, amount: 1_500_000_000_000_000_000n, to: getAddress(to), unwrap: true },
+  });
+  expect(w.loads).toEqual(['sepolia']);
+
+  const seen: (number | null)[] = [];
+  w.spend.subscribe(() => seen.push(w.spend.getState().proving?.progress ?? null));
+  const hash = await w.spend.send(p);
+  expect(seen).toEqual([0, 0.5, 1, null]);
+  expect(w.commands[1]).toMatchObject({ type: 'proveSpend', encryptionKey: key, gasEstimate: 100_000n, spend: { kind: 'unshield', unwrap: true } });
+  const tx = (await chain.getTransaction(hash))!;
+  expect([tx.to, tx.data, tx.gasLimit]).toEqual([PROXY, '0x7a11', 120_000n]);
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+  expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'unshield', to: getAddress(to), symbol: 'ETH', amount: '1500000000000000000' });
+});
+
+it('spend: a private send to a 0zk address, and the refusals', async () => {
+  const w = await setup({ networks: [SEPOLIA, ADDED] });
+  const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: WETH, amount: '0.25', to: ` ${OTHER_ZK} ` });
+  expect(p).toMatchObject({ kind: 'transfer', to: OTHER_ZK, token: WETH, symbol: 'WETH', railgunFee: null, spend: { token: WETH, unwrap: false } });
+  expect(w.commands[0]).toMatchObject({ type: 'estimateSpend', spend: { kind: 'transfer', to: OTHER_ZK, unwrap: false } });
+
+  const draft = { kind: 'transfer' as const, network: 'sepolia', from: 0, token: WETH, amount: '0.25', to: OTHER_ZK };
+  expect(await refused(w.spend.preview({ ...draft, to: '0x0000000000000000000000000000000000000001' }))).toBe('That is not a RAILGUN address (0zk…).');
+  expect(await refused(w.spend.preview({ ...draft, kind: 'unshield', to: OTHER_ZK }))).toBe('That is not a valid address.');
+  // 2 WETH are spendable; the 7 WETH that wait for their proof of innocence are not.
+  expect(await refused(w.spend.preview({ ...draft, amount: '3' }))).toBe('There is not enough spendable WETH in the private balance.');
+  expect(await refused(w.spend.preview({ ...draft, token: null, amount: '3' }))).toBe('There is not enough spendable WETH in the private balance.');
+  expect(await refused(w.spend.preview({ ...draft, network: 'custom-31337' }))).toBe('RAILGUN does not run on that network.');
+  expect(w.commands).toHaveLength(1);
+  w.spend.close();
+  expect(await refused(w.spend.preview(draft))).toBe('The private balance is not open yet.');
+  expect(await refused(w.spend.send(p))).toBe('Unlock the wallet first.');
+});
+
+it('spend: a new spend waits while the last one is pending, and after its confirmation until the engine gives the balances again', async () => {
+  const w = await setup();
+  const draft = { kind: 'transfer' as const, network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK };
+  await w.spend.send(await w.spend.preview(draft));
+  // Pending, or confirmed with no balances from the engine since: the notes may still look unspent.
+  expect(await refused(w.spend.preview(draft))).toBe('A private spend on this network is not settled yet. Try again in a minute.');
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+  expect(await refused(w.spend.preview(draft))).toBe('A private spend on this network is not settled yet. Try again in a minute.');
+  w.setUpdated(Date.now() + 1);
+  expect(await w.spend.preview(draft)).toMatchObject({ kind: 'transfer' });
+});
+
+it('spend: a lock during the proof signs nothing, and one proof runs at a time', async () => {
+  const w = await setup({ hold: true });
+  const draft = { kind: 'unshield' as const, network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: Wallet.createRandom().address };
+  const p = await w.spend.preview(draft);
+  const first = refused(w.spend.send(p));
+  await until(() => w.spend.getState().proving?.progress === 1);
+  expect(await refused(w.spend.send(p))).toBe('A proof runs already. Wait for it to end.');
+  w.spend.close();
+  w.release();
+  expect(await first).toBe('The wallet was locked. Nothing was sent.');
+  expect(w.send.getState().transactions).toEqual([]);
+  expect(w.spend.getState()).toEqual({ phase: 'locked', proving: null });
+});

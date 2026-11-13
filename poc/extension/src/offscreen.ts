@@ -12,6 +12,7 @@ import {
   createSend,
   createSession,
   createShield,
+  createSpend,
   createTokens,
   createVault,
   type AccountsState,
@@ -26,6 +27,8 @@ import {
   type SendState,
   type SessionState,
   type ShieldDraft,
+  type SpendDraft,
+  type SpendState,
   type TokensState,
   type VaultState,
 } from '@ender/sdk';
@@ -193,6 +196,7 @@ const balances = createBalances({
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 const shield = createShield({ engine, networks, tokens, accounts, balances });
+const spend = createSpend({ engine, networks, tokens, accounts, balances, send });
 const session = createSession({
   vault,
   openSql,
@@ -200,7 +204,7 @@ const session = createSession({
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, balances, tokens, publicBalances, send],
+  services: [accounts, balances, tokens, publicBalances, send, spend],
   app: { key: appDbKeyFromPhrase, services: [networks] },
 });
 
@@ -261,6 +265,14 @@ balances.subscribe(() => {
   if (line !== last) console.log('[poc]', (last = line), `at=${Date.now()}`);
 });
 
+// For the e2e: the proof's progress, in steps of a tenth.
+let lastProof = '';
+spend.subscribe(() => {
+  const p = spend.getState().proving;
+  const line = p ? `proving ${p.network} ${Math.floor(p.progress * 10) * 10}%` : 'proving none';
+  if (line !== lastProof) console.log('[poc]', (lastProof = line), `at=${Date.now()}`);
+});
+
 // For the e2e: each transaction's status.
 const statuses = new Map<string, string>();
 send.subscribe(() => {
@@ -280,6 +292,7 @@ export type CoreState = {
   balances: BalancesState;
   publicBalances: PublicBalancesState;
   send: SendState;
+  spend: SpendState;
   draft: DraftState;
 };
 export type Action =
@@ -306,6 +319,8 @@ export type Action =
   | { type: 'send-preview'; draft: SendDraft }
   /** Make private: the next transaction of the shield (an approve first, for a token that needs it). */
   | { type: 'shield-preview'; draft: ShieldDraft }
+  /** Make public or a private send. The confirm proves it first. */
+  | { type: 'spend-preview'; draft: SpendDraft }
   /** Sends the preview that the page shows: `id` is its number. */
   | { type: 'send-confirm'; id: number }
   /** Deletes the wallet from this device. */
@@ -325,6 +340,7 @@ chrome.runtime.onConnect.addListener((port) => {
       balances: balances.getState(),
       publicBalances: publicBalances.getState(),
       send: send.getState(),
+      spend: spend.getState(),
       draft,
     } satisfies CoreState);
   // This page's send form. A lock clears it, and moves `generation`: a preview or a send that ends
@@ -336,7 +352,7 @@ chrome.runtime.onConnect.addListener((port) => {
     draft = next;
     push();
   };
-  const offs = [balances, vault, session, accounts, networks, tokens, publicBalances, send].map((s) => s.subscribe(push));
+  const offs = [balances, vault, session, accounts, networks, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
   offs.push(
     vault.subscribe(() => {
       if (vault.getState().status === 'unlocked') return;
@@ -384,12 +400,12 @@ chrome.runtime.onConnect.addListener((port) => {
         (e) => console.log('[poc]', `token remove failed: ${message(e)}`),
       );
     }
-    else if (msg?.type === 'send-preview' || msg?.type === 'shield-preview') {
+    else if (msg?.type === 'send-preview' || msg?.type === 'shield-preview' || msg?.type === 'spend-preview') {
       const mine = generation;
       const id = ++requested;
       setDraft(NO_DRAFT);
       const current = () => mine === generation && id === requested;
-      (msg.type === 'send-preview' ? send.preview(msg.draft) : shield.preview(msg.draft)).then(
+      (msg.type === 'send-preview' ? send.preview(msg.draft) : msg.type === 'shield-preview' ? shield.preview(msg.draft) : spend.preview(msg.draft)).then(
         (preview) => {
           console.log('[poc]', `preview ${preview.kind} ${preview.amount} ${preview.symbol} fee<=${preview.maxFee}`);
           if (current()) setDraft({ ...NO_DRAFT, id, preview });
@@ -405,9 +421,11 @@ chrome.runtime.onConnect.addListener((port) => {
       const preview = draft.preview;
       const mine = generation;
       setDraft(NO_DRAFT);
-      send.send(preview).then(
+      const t = Date.now();
+      // A private spend is proved first, then sent as a payment is.
+      (preview.kind === 'unshield' || preview.kind === 'transfer' ? spend.send(preview) : send.send(preview)).then(
         (hash) => {
-          console.log('[poc]', `sent ${hash}`);
+          console.log('[poc]', `sent ${hash} after ${Date.now() - t}ms`);
           if (mine === generation) setDraft({ ...NO_DRAFT, hash });
         },
         (e) => {

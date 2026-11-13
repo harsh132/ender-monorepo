@@ -12,6 +12,17 @@ export const RAILGUN_NETWORKS: Readonly<Record<string, string>> = {
   sepolia: 'Ethereum_Sepolia',
 };
 
+/**
+ * The wrapped native token of each RAILGUN network, by network key: the private balance holds the
+ * native currency as this token (RAILGUN's `baseToken.wrappedAddress`).
+ */
+export const RAILGUN_WRAPPED: Readonly<Record<string, string>> = {
+  ethereum: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+  arbitrum: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1',
+  polygon: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270',
+  sepolia: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14',
+};
+
 /** An EVM network: Ender's `NetworkInfo` (`src/lib/chains/networks.ts` in ender-wallet), without its token list. */
 export type NetworkInfo = {
   key: string;
