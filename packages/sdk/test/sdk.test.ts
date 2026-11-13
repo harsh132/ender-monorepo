@@ -809,6 +809,34 @@ test("balances: a TXID stop during another network's scan, or with none, checks 
   await svc.close();
 });
 
+test('balances: a stop after a network was checked, within the throttle, checks it again at the next sweep', async () => {
+  const status: Record<string, TxidStatus> = { Ethereum_Sepolia: { local: 9000, validated: 9000 }, Ethereum: { local: 500, validated: 500 } };
+  const asked: string[] = [];
+  const e = scanEngine((c) => (c.type === 'txidStatus' ? (asked.push(c.networkName), status[c.networkName]) : undefined));
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks: networksOf([network('ethereum'), network('sepolia')]), sweepMs: 100 });
+  const scan = (key: string) => svc.getState().scans.find((x) => x.network === key)!;
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await e.answer('load Ethereum');
+  await until(() => e.log.includes('scan 1'));
+  // A stop while Ethereum scans: the sweep checks Sepolia, and Ethereum's scan checks Ethereum at its end.
+  e.emit({ event: 'txidStall' });
+  await until(() => asked.length === 1);
+  await e.answer('scan 1');
+  await opening;
+  await until(() => asked.length === 2);
+  expect(asked).toEqual(['Ethereum_Sepolia', 'Ethereum']);
+  // Ethereum's poller stops now, twice, inside the throttle: one sweep checks both networks again.
+  status.Ethereum = { local: 500, validated: 900 };
+  e.emit({ event: 'txidStall' });
+  e.emit({ event: 'txidStall' });
+  await until(() => scan('ethereum').txidPaused);
+  expect(asked.slice(2).sort()).toEqual(['Ethereum', 'Ethereum_Sepolia']);
+  expect(scan('sepolia').txidPaused).toBe(false);
+  await svc.close();
+});
+
 test('balances: an older TXID answer that comes after a newer one is dropped', async () => {
   const answers: ReturnType<typeof deferred<TxidStatus>>[] = [];
   const e = scanEngine((c) => {

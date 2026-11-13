@@ -89,6 +89,8 @@ export type BalancesOptions = {
   /** For the symbols. A token that the list does not have is learned. */
   tokens: Pick<TokensService, 'getState' | 'subscribe' | 'learn'>;
   log?: (level: 'log' | 'error', message: string) => void;
+  /** After RAILGUN stops its TXID queue, the trees are compared with the node's at most this often (default 60 s): each check asks the node. */
+  sweepMs?: number;
 };
 
 /**
@@ -137,8 +139,6 @@ const POLL_MS = 30_000;
  */
 const COMPLETE_MS = 60_000;
 
-/** After RAILGUN stops its TXID queue, the networks' trees are compared with the node's at most this often: each check asks the node. */
-const SWEEP_MS = 60_000;
 
 /**
  * RAILGUN's fallback provider config. The ethers quorum is half the total weight: with one or two
@@ -174,7 +174,7 @@ type Run = { mine: number; id: string; queued: string[]; pumping: Promise<void> 
  * past RAILGUN's page timeouts and gave wrong balances (wallet2's `sync-queue.ts`). A network that
  * shows later (the testnet setting) joins the queue.
  */
-export const createBalances = ({ engine, networks, tokens, log }: BalancesOptions): BalancesService => {
+export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000 }: BalancesOptions): BalancesService => {
   let state: BalancesState = {
     phase: 'locked',
     railgunAddress: null,
@@ -262,6 +262,8 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
   let inFlight: number | null = null;
   /** By chain ID: the newest TXID check. An older answer that comes later is dropped. */
   let txidTurns = new Map<number, number>();
+  /** By chain ID: the count of stops when its newest TXID check started. A stop after it needs another check. */
+  let checkedAt = new Map<number, number>();
   /** When the last sweep of the trees ran, and the sweep that waits. */
   let sweepAt = 0;
   let sweepTimer: ReturnType<typeof setTimeout> | null = null;
@@ -399,6 +401,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
   const checkTxid = async (n: NetworkInfo, mine: number): Promise<void> => {
     const turn = (txidTurns.get(n.chainId) ?? 0) + 1;
     txidTurns.set(n.chainId, turn);
+    checkedAt.set(n.chainId, stalls);
     const s = await engine.send<TxidStatus>({ type: 'txidStatus', networkName: RAILGUN_NETWORKS[n.key]! }).catch(() => null);
     if (mine !== attempt || txidTurns.get(n.chainId) !== turn || s?.local == null || s.validated == null) return;
     if (s.local < s.validated) paused.add(n.chainId);
@@ -408,22 +411,24 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
 
   /**
    * RAILGUN's stop names no network, and a network's poller can stop beside another's scan, or with
-   * none: each network whose TXID sync ended in this unlock is checked, at most once in `SWEEP_MS`.
-   * The network that scans at the stop, or at the sweep, is checked at the end of its scan.
+   * none. A sweep, at most once in `sweepMs`, checks each network whose TXID sync ended in this
+   * unlock and whose last check started before the newest stop. The network that scans at the sweep
+   * is checked at the end of its scan.
    */
   const onStall = (): void => {
     stalls += 1;
     if (state.phase === 'locked' || sweepTimer) return;
     const mine = attempt;
-    const scanning = inFlight;
     sweepTimer = setTimeout(
       () => {
         sweepTimer = null;
         if (mine !== attempt) return;
         sweepAt = Date.now();
-        for (const n of wanted() ?? []) if (synced.has(n.chainId) && n.chainId !== inFlight && n.chainId !== scanning) void checkTxid(n, mine);
+        for (const n of wanted() ?? []) {
+          if (synced.has(n.chainId) && n.chainId !== inFlight && (checkedAt.get(n.chainId) ?? -1) < stalls) void checkTxid(n, mine);
+        }
       },
-      Math.max(0, sweepAt + SWEEP_MS - Date.now()),
+      Math.max(0, sweepAt + sweepMs - Date.now()),
     );
   };
 
@@ -668,6 +673,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     etaDirty = new Set();
     synced = new Set();
     txidTurns = new Map();
+    checkedAt = new Map();
     if (sweepTimer) clearTimeout(sweepTimer);
     sweepTimer = null;
     sweepAt = 0;
@@ -768,6 +774,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     etaDirty = new Set();
     synced = new Set();
     txidTurns = new Map();
+    checkedAt = new Map();
     if (sweepTimer) clearTimeout(sweepTimer);
     sweepTimer = null;
     sweepAt = 0;
