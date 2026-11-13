@@ -214,13 +214,13 @@ The first version read every network again at each change. In the e2e, four chan
 | Check | Extension (headless Chromium) |
 |---|---|
 | The networks of the private balances | Ethereum, Arbitrum, Polygon and Sepolia, in list order |
-| First open, new profile | Sepolia (the active network) is done in 33 s, with 4 rows (USDC and WETH, in two buckets). Then Ethereum starts. |
-| Restart, right password | The cached rows show in 0.58 s; Sepolia is done in 8.3 s. The active network is Base Sepolia then, which has no RAILGUN: Sepolia goes first because it holds the cached balances. |
-| Quick unlock after a lock | Sepolia is done 8.7 s after the click |
+| First open, new profile | Sepolia (the active network) is done in 19 s, with 4 rows (USDC and WETH, in two buckets). Then Ethereum starts. |
+| Restart, right password | The cached rows show in 0.66 s; Sepolia is done in 2.9 s. The active network is Base Sepolia then, which has no RAILGUN: Sepolia goes first because it holds the cached balances. |
+| Quick unlock after a lock | Sepolia is done 2.2 s after the click |
 | Hide and show the testnets | Sepolia's private rows and scan go, then come back, with no new scan |
 | A wallet from another phrase | Sepolia is done; the mainnets wait in the queue |
 
-Sepolia's scan command ends in about 5 s after a restart; RAILGUN's `Complete` comes about 3 s after it, when RAILGUN has given the balances. The first e2e run marked Sepolia done at the command's end (5.4 s), before those balances could come.
+After a restart, Sepolia is done at RAILGUN's `Complete`, 2.9 s after the unlock. The scan's command ends later, after RAILGUN's sync of transaction IDs: earlier versions marked Sepolia done at the command's end (5.4 s and 8.3 s in two runs).
 
 The mainnets with the free RPCs (no keyed RPC in the build), in two separate runs of a new wallet, unlocked the whole time:
 

@@ -911,3 +911,27 @@ test('balances: a network is checked at Complete while its command still runs, a
   expect(statuses(svc)).toEqual(['ethereum:done', 'sepolia:done']);
   expect(e.most()).toBe(1);
 });
+
+test('balances: the late Complete of a failed scan does not mark the next scan of the network done', async () => {
+  const e = scanEngine();
+  const { openSql, ctl } = gatedSql();
+  const svc = balancesOn(openSql, { engine: e.engine });
+  const opening = svc.openWith(phrase());
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  // A balance whose write waits at the gate, then `Complete`, then the command fails.
+  e.emit(balancesEvent('w', 5n));
+  e.emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Complete', progress: 0 });
+  await e.answer('scan 11155111', 'RPC down');
+  await opening;
+  expect(svc.getState().scans).toMatchObject([{ status: 'error', error: 'RPC down' }]);
+  // A refresh scans again before the write ends.
+  const again = svc.refresh();
+  await until(() => svc.getState().scans[0]?.status === 'scanning');
+  ctl.release();
+  await Bun.sleep(10);
+  expect(statuses(svc)).toEqual(['sepolia:scanning']);
+  await e.answer('scan 11155111');
+  await again;
+  expect(statuses(svc)).toEqual(['sepolia:done']);
+});

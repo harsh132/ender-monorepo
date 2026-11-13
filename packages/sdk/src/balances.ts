@@ -356,6 +356,8 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
 
   /** One network: its provider at its first scan, then the scan. Its own error stays in its entry. */
   const scan = async (r: Run, n: NetworkInfo): Promise<void> => {
+    // True once this scan ends: its late `Complete` must not mark a later scan of the network.
+    let ended = false;
     setScan(n.key, { status: 'scanning', progress: 0, error: null });
     try {
       if (!loaded.has(n.key)) {
@@ -373,7 +375,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       void complete.result.then(async (ok) => {
         if (!ok) return;
         await writes;
-        if (r.mine === attempt && !writeFailure && scans.get(n.key)?.status === 'scanning') {
+        if (!ended && r.mine === attempt && !writeFailure && scans.get(n.key)?.status === 'scanning') {
           setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now() });
         }
       });
@@ -389,6 +391,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       if (e === STALE || r.mine !== attempt || fatal || writeFailure) throw e;
       setScan(n.key, { status: 'error', error: message(e) });
     } finally {
+      ended = true;
       // A scan that failed stops its wait.
       completes.get(n.chainId)?.(false);
     }
