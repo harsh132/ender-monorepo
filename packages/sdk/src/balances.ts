@@ -75,10 +75,19 @@ const POI_NODE_URLS = ['https://ppoi.fdi.network'];
 const POLL_MS = 5 * 60_000;
 
 /**
- * RAILGUN's fallback provider config. The ethers quorum is half the total weight: with one or two
- * RPCs, one answer is enough, and the next RPC takes over from one that fails. With three or more,
- * most of them must agree.
+ * How long a scan waits, after its command ends, for RAILGUN's `Complete`. RAILGUN gives the scan's
+ * balances after the command, then reports `Complete`; it does that in 5 to 10 s, it says.
  */
+const COMPLETE_MS = 60_000;
+
+/**
+ * RAILGUN's fallback provider config. The ethers quorum is half the total weight: with one or two
+ * RPCs, one answer is enough; with three or more, most of them must agree. The next RPC is asked
+ * only when one stalls for 2.5 s: ethers counts an error as an answer, so an RPC that refuses a
+ * call (a free one refuses the scan's 499-block `eth_getLogs`) fails it.
+ */
+// ponytail: no failover on an error. RAILGUN builds the provider from this config; a keyed RPC for
+// each network is the fix, or a provider of our own if free RPCs must work.
 const providerConfig = (n: NetworkInfo) => ({
   chainId: n.chainId,
   providers: n.rpcUrls.map((provider, i) => ({
@@ -143,6 +152,19 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
   const loaded = new Set<string>();
   // RAILGUN reports a failed scan as an `Incomplete` status and can still resolve the refresh.
   const incomplete = new Set<number>();
+  /** By chain: the scan that waits for RAILGUN's `Complete`. True at the event; false after `COMPLETE_MS`, or at a lock. */
+  const completes = new Map<number, (ok: boolean) => void>();
+  const completion = (chainId: number): Promise<boolean> =>
+    new Promise((resolve) => {
+      const finish = (ok: boolean): void => {
+        clearTimeout(timer);
+        if (completes.get(chainId) === finish) completes.delete(chainId);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), COMPLETE_MS);
+      completes.get(chainId)?.(false);
+      completes.set(chainId, finish);
+    });
   /** The open wallet's rows on every chain, also the ones of networks that do not show. */
   let rows: Row[] = [];
   /** This unlock's scans by network key. A network with no entry has not joined the queue. */
@@ -237,6 +259,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
       // A scan goes on after a lock; a locked service shows none of it.
       if (state.phase === 'locked') return;
       if (e.status === 'Incomplete') incomplete.add(e.chain.id);
+      if (e.status === 'Complete') completes.get(e.chain.id)?.(true);
       const n = wanted()?.find((m) => m.chainId === e.chain.id);
       if (n && scans.get(n.key)?.status === 'scanning') setScan(n.key, { progress: e.progress });
     } else if (e.event === 'balances') {
@@ -316,15 +339,22 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
         loaded.add(n.key);
       }
       incomplete.delete(n.chainId);
+      // Before the command: the event can come before its answer.
+      const complete = completion(n.chainId);
       await engine.send({ type: 'refreshBalances', chain: { type: 0, id: n.chainId }, walletIds: [r.id] });
-      await writes;
       alive(r.mine);
       if (incomplete.has(n.chainId)) throw new Error('The scan did not finish. Refresh to try again.');
+      if (!(await complete)) throw new Error('The scan ended, but its balances did not come. Refresh to try again.');
+      await writes;
+      alive(r.mine);
       setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now() });
     } catch (e) {
       // A lock, a fatal error and a failed write end the queue: they are the wallet's.
       if (e === STALE || r.mine !== attempt || fatal || writeFailure) throw e;
       setScan(n.key, { status: 'error', error: message(e) });
+    } finally {
+      // A scan that failed stops its wait.
+      completes.get(n.chainId)?.(false);
     }
   };
 
@@ -367,10 +397,21 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
         return;
       }
       r.pumping = null;
-      if (run === r && state.phase === 'syncing' && wanted()) set({ phase: 'ready' });
+      settle(r);
     })();
     r.pumping = job;
     return job;
+  };
+
+  /**
+   * After the queue empties: `ready`. While the network list opens, the phase stays `syncing`; if
+   * the list fails, no scan can start until the next unlock, and the phase is `error`.
+   */
+  const settle = (r: Run): void => {
+    if (run !== r || r.pumping || state.phase !== 'syncing') return;
+    const n = networks.getState();
+    if (n.phase === 'ready') set({ phase: 'ready' });
+    else if (n.phase === 'error') set({ phase: 'error', error: n.error ?? 'The network list did not open.' });
   };
 
   /** A change of the network list or the token list: the rows again, and a scan of each network that shows and waits. */
@@ -378,8 +419,9 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     if (state.phase === 'locked') return;
     show();
     const r = run;
+    if (!r || state.phase === 'error') return;
     const list = wanted();
-    if (!r || !list || state.phase === 'error') return;
+    if (!list) return settle(r);
     // Waiting and in no queue: a network that was not shown when its turn came, or never before.
     const fresh = list.filter((n) => !r.queued.includes(n.key) && (scans.get(n.key)?.status ?? 'waiting') === 'waiting');
     if (!fresh.length) return;
@@ -393,6 +435,9 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     if (state.phase !== 'locked' && state.phase !== 'error') return;
     // A new attempt number stops the earlier attempt's pending writes from touching the state.
     const mine = ++attempt;
+    // A retry after an error, with no lock: a scan of the earlier queue can still run in this engine
+    // document. The retry waits for it, so that two scans never run at once.
+    const earlier = run?.pumping ?? null;
     db = null;
     walletId = null;
     run = null;
@@ -420,6 +465,8 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
 
       // The engine of an earlier lock may still restart.
       await restarting;
+      alive(mine);
+      await earlier;
       alive(mine);
       engineUsed = true;
       // After each engine command, `alive`: a lock restarts the engine and fails the commands in
@@ -474,6 +521,7 @@ export const createBalances = ({ engine, networks, tokens, log }: BalancesOption
     run = null;
     rows = [];
     scans = new Map();
+    for (const finish of [...completes.values()]) finish(false);
     set({ phase: 'locked', railgunAddress: null, balances: [], scans: [], error: null });
     restartEngine();
     return writes;

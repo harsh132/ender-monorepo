@@ -102,6 +102,7 @@ test('balances: a reset sends the engine its reset, and a fatal error before it 
     send: async <T>(c: Parameters<Engine['send']>[0]): Promise<T> => {
       sent.push(c.type);
       if (c.type === 'createWallet') return { id: 'w', railgunAddress: '0zk' } as T;
+      if (c.type === 'refreshBalances') listeners.forEach((l) => l({ event: 'merkletreeScan', chain: c.chain, status: 'Complete', progress: 1 }));
       return null as T;
     },
     onEvent: (l) => (listeners.add(l), () => listeners.delete(l)),
