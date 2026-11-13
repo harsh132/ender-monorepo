@@ -253,7 +253,7 @@ Not measured yet: a mainnet scan to its end with keyed RPCs, and the phone (its 
 
 In the first run, the engine polled for new events every 5 minutes, and the service asked for a refresh at each confirmed shield. The refresh waited in the queue behind Ethereum's first scan, and both shields showed only at the next poll, 5 minutes later. With a poll every 30 s, they showed 7 s and at most 21 s after their confirmations, while Ethereum's first scan ran.
 
-Not measured yet: a shield on the real Sepolia (a real transaction needs the user's approval), and on the phone.
+A shield on the real Sepolia, from the phone: in the next section.
 
 ## Make public and private send, on a fork and on Sepolia (2026-11-14)
 
@@ -280,7 +280,7 @@ On the real Sepolia, from the phone (release build, the user's approval for Sepo
 
 A shield on Sepolia became `Spendable` some time after it was made: the proof-of-innocence service accepts Sepolia shields. A new extension profile showed the same note as `ShieldPending` right after its first scan, because RAILGUN asks the service for the notes' status after the scan; so its preview refused it ("There is not enough spendable WETH").
 
-## Private swap on a fork of Sepolia (2026-11-14)
+## Private swap, on a fork and on Sepolia (2026-11-14)
 
 `bun test` in `packages/sdk` adds these on `anvil` with a stand-in quoter and a fake engine: the native currency for USDC (RAILGUN's 0.25% off before the swap, the best quote, then `unwrapBase`, the router's V4 swap with the exact amount and the minimum, `wrapBase`, and a shield of USDC and WETH back); USDC for the native currency through Permit2, each approval for exactly the amount and the deadline; a quote again when RAILGUN's fee is not 0.25%; the refusals (another token, too little that is spendable, a network with no swap); a quote older than 15 minutes is not sent; a lock during the estimate fails the preview.
 
@@ -309,4 +309,13 @@ More on the real Sepolia, from the phone (2026-11-14, release build):
 | The change of a spend | `MissingExternalPOI`, and it stays so (Sepolia's TXID data, below) |
 | Ethereum's first scan with the free RPCs, on the phone | done about 12 minutes after the unlock, while Sepolia was done in 4 s |
 
-Not tested: a swap on a mainnet, and on the real Sepolia. A swap's output is a shield from RAILGUN's relay contract: on Sepolia, the proof-of-innocence node holds such a shield until the swap's unshield has its proof, and Sepolia's TXID data from RAILGUN's Squid breaks at index 4188 (Canon's `docs/research/railgun-poi.md`), so the output would stay pending there. On the real Sepolia, the change of the phone's spends also stayed `MissingExternalPOI` for the same reason.
+A swap on the real Sepolia, from the phone (release build, after the review's `SWEEP` fix), from the 0.00399 WETH of the new shield:
+
+| Check | Result |
+|---|---|
+| The review | "Swap 0.001 ETH privately for USDC: quote 28.165556, at least 27.8839 · RAILGUN fee 0.0000025 ETH, and 0.25% of what comes back" |
+| The send | Proof and send 3.6 s after the confirm; confirmed 8.7 s later (status 1, 2,311,367 gas, to the relay contract) |
+| The transaction's transfers | RAILGUN unshields 0.0009975 WETH to the relay contract; the router sends 0.0009975 ETH to the pool, which gives 28.165556 USDC, the exact quote; the relay contract shields 28.095143 USDC back (RAILGUN keeps 0.070413); the router holds no ETH after it |
+| The private balances | USDC grew by 28.095143, as `ShieldPending`; the 0.00299 WETH of change went to `MissingExternalPOI` |
+
+Not tested: a swap on a mainnet. A swap's output is a shield from RAILGUN's relay contract: the proof-of-innocence node holds such a shield until the swap's unshield has its proof. On Sepolia, that proof needs the TXID data from RAILGUN's Squid, which breaks at index 4188 (Canon's `docs/research/railgun-poi.md`). So the swap's USDC can stay `ShieldPending` there, as the change of the phone's spends stays `MissingExternalPOI`.
