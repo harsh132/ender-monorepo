@@ -1,4 +1,4 @@
-import { AbiCoder, Contract, Interface, getAddress, isError, solidityPacked } from 'ethers';
+import { AbiCoder, Contract, Interface, getAddress, isError, solidityPacked, type AbstractProvider } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { BalancesService } from './balances';
@@ -17,8 +17,8 @@ export type SpendDraft = {
   kind: 'unshield' | 'transfer';
   /** The network's key: a network that RAILGUN runs on. */
   network: string;
-  /** The HD index of the public address that pays the gas. */
-  from: number;
+  /** The HD index of the public address that pays the gas, or `sponsor`: Ender's sponsor sends it and pays the gas. */
+  from: number | 'sponsor';
   /**
    * Lower case; null for the native currency: its wrapped token leaves the private balance, and an
    * unshield pays out the native currency.
@@ -33,8 +33,8 @@ export type SpendDraft = {
 /** A private swap between the native currency and USDC of one network. */
 export type SwapDraft = {
   network: string;
-  /** The HD index of the public address that pays the gas. */
-  from: number;
+  /** The HD index of the public address that pays the gas, or `sponsor`. */
+  from: number | 'sponsor';
   /** What leaves the private balance: null for the native currency (its wrapped token), or the network's USDC. The other one is bought. */
   sell: string | null;
   /** In whole tokens of what is sold. */
@@ -142,6 +142,21 @@ const SETTLE_MS = 60_000;
 /** Different for each unlock in this process: a preview from an earlier unlock is not sent. */
 let unlocks = 0;
 
+/**
+ * Ender's sponsor: it sends a proved private spend from its own address and pays the gas, so no
+ * address of the user's is linked to the spend on chain (Canon's `apps/sponsor`, `POST /relay`).
+ * `chainIds`: the networks that it serves.
+ */
+export type SponsorOptions = { url: string; chainIds: readonly number[] };
+
+/** The legacy gas price for a sponsored spend: the proof commits to it as the least, and the sponsor pays at least that. */
+const sponsorFees = async (provider: AbstractProvider) => {
+  const f = await provider.getFeeData();
+  const gasPrice = f.gasPrice ?? f.maxFeePerGas;
+  if (gasPrice == null) throw new SendError('The network did not give a gas price.', 'network');
+  return { maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice };
+};
+
 /** A RAILGUN address: `0zk1` and bech32m characters. The engine checks it in full. */
 const RAILGUN_ADDRESS = /^0zk1[02-9ac-hj-np-z]{90,}$/;
 
@@ -159,13 +174,18 @@ export const createSpend = ({
   accounts,
   balances,
   send,
+  sponsor,
+  fetch: request = (...a) => fetch(...a),
 }: {
   engine: Engine;
   networks: Store<NetworksState>;
   tokens: Store<TokensState>;
   accounts: AccountsService;
   balances: Pick<BalancesService, 'getState' | 'loadNetwork' | 'walletId'>;
-  send: Pick<SendService, 'getState' | 'send'>;
+  send: Pick<SendService, 'getState' | 'send' | 'track'>;
+  /** Ender's sponsor. Without it, only a public address can pay the gas. */
+  sponsor?: SponsorOptions;
+  fetch?: typeof fetch;
 }): SpendService => {
   let state: SpendState = { phase: 'locked', proving: null };
   const listeners = new Set<() => void>();
@@ -198,6 +218,66 @@ export const createSpend = ({
           (t.kind === 'unshield' || t.kind === 'transfer' || t.kind === 'swap') &&
           (t.status === 'pending' || (t.confirmedAt != null && updatedAt <= t.confirmedAt && now < t.confirmedAt + SETTLE_MS)),
       );
+  };
+
+  /** A sponsored draft needs a sponsor that serves its network. */
+  const sponsors = (from: number | 'sponsor', n: NetworkInfo): boolean => {
+    if (from !== 'sponsor') return false;
+    if (!sponsor?.chainIds.includes(n.chainId)) throw new SendError("Ender's sponsor does not pay the gas on this network.", 'invalid');
+    return true;
+  };
+
+  /**
+   * Sends a proved call through the sponsor (`POST /relay`), which simulates it, sends it and gives
+   * its hash. `minGasPrice`: the gas price that the proof committed to.
+   */
+  const relay = async (chainId: number, call: NonNullable<SendPreview['call']>, minGasPrice: string): Promise<string> => {
+    let res: Response;
+    try {
+      res = await request(`${sponsor!.url}/relay`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          chainId,
+          to: call.to,
+          data: call.data,
+          minGasPrice,
+          authorizationList: call.authorizationList?.map((a) => ({ ...a, yParity: String(a.yParity) })),
+        }),
+      });
+    } catch {
+      // The request may have reached the sponsor: the spend can still arrive.
+      throw new SendError("Ender's sponsor did not answer. The spend may still arrive: the private balance shows it after the next scan.", 'network');
+    }
+    let body: { hash?: unknown; error?: unknown } = {};
+    try {
+      const parsed = JSON.parse(await res.text()) as unknown;
+      // Only an object is an answer: `null`, a number or a list is an unclear one.
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as typeof body;
+    } catch {
+      // An answer that cannot be read: below, an unclear one.
+    }
+    if (res.ok && typeof body.hash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(body.hash)) return body.hash.toLowerCase();
+    // A refusal before any broadcast: the sponsor checks the request and simulates it first, and
+    // answers those with a 4xx and its reason.
+    if (res.status >= 400 && res.status < 500 && typeof body.error === 'string') {
+      // "Would revert": the sponsor's simulation, as the wallet's own before a broadcast.
+      if (/would revert/i.test(body.error)) throw new SendError('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.', 'invalid');
+      throw new SendError(`Ender's sponsor did not send the spend (${body.error.slice(0, 120)}). Nothing was sent.`, res.status === 429 ? 'network' : 'invalid');
+    }
+    // Any other answer (a 5xx, an answer that cannot be read): the sponsor may have sent it.
+    throw new SendError("Ender's sponsor gave no clear answer. The spend may still arrive: the private balance shows it after the next scan.", 'network');
+  };
+
+  /**
+   * A sponsored make public to the native currency runs in broadcaster mode, where a failed call of
+   * RAILGUN's relay contract does not revert: if the receiver refuses the native currency, the unshield
+   * still happens and the currency stays behind. An address with no code always takes it.
+   */
+  const takesNative = async (provider: AbstractProvider, to: string): Promise<void> => {
+    if ((await provider.getCode(to)) !== '0x') {
+      throw new SendError('The receiver is a contract: a make public to ETH with the gas from the sponsor cannot give it back if the contract refuses it. Make it public as WETH, or pay the gas from a public address.', 'invalid');
+    }
   };
 
   const feesOf = (p: Pick<SendPreview, 'gasPrice' | 'maxFeePerGas' | 'maxPriorityFeePerGas'>): SpendFees =>
@@ -235,6 +315,7 @@ export const createSpend = ({
       const mine = session;
       const stamp = unlock;
       if (sending || !settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
+      const sponsored = sponsors(draft.from, n);
       const token = draft.token?.toLowerCase() ?? null;
       const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
@@ -256,22 +337,26 @@ export const createSpend = ({
         .getState()
         .balances.filter((b) => b.network === n.key && b.token === spent && b.bucket === 'Spendable')
         .reduce((sum, b) => sum + BigInt(b.raw), 0n);
-      if (spendable < amount) throw new SendError(`There is not enough spendable ${token ? asset.symbol : `W${asset.symbol}`} in the private balance.`, 'insufficient-funds');
+      const unwrap = draft.kind === 'unshield' && token === null;
+      // Sponsored through the relay contract: 1 wei more for the fee note to the wallet itself.
+      if (spendable < amount + (sponsored && unwrap ? 1n : 0n)) {
+        throw new SendError(`There is not enough spendable ${token ? asset.symbol : `W${asset.symbol}`} in the private balance.`, 'insufficient-funds');
+      }
 
-      const fromAddress = accounts.signer(draft.from).address;
+      const fromAddress = draft.from === 'sponsor' ? null : accounts.signer(draft.from).address.toLowerCase();
       const provider = providerFor(n);
       try {
         await balances.loadNetwork(n.key);
-        const f = await fees(provider);
+        if (sponsored && unwrap) await takesNative(provider, to);
+        const f = sponsored ? await sponsorFees(provider) : await fees(provider);
         const spendFees: SpendFees = f.maxFeePerGas != null ? { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas! } : { gasPrice: f.gasPrice! };
-        const unwrap = draft.kind === 'unshield' && token === null;
         const spend: PrivateSpend = { kind: draft.kind, networkName, walletId, token: spent, amount, to, unwrap };
-        const estimate = await engine.send<SpendEstimate>({ type: 'estimateSpend', spend, encryptionKey: key, fees: spendFees });
+        const estimate = await engine.send<SpendEstimate>({ type: 'estimateSpend', spend, encryptionKey: key, fees: spendFees, sponsored });
         if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
         // 20% more, as RAILGUN's own limit: too low a limit fails and still costs the fee.
         const gasLimit = (estimate.gasEstimate * 120n) / 100n;
-        const maxFee = gasLimit * (f.maxFeePerGas ?? f.gasPrice!);
-        if ((await provider.getBalance(fromAddress)) < maxFee) {
+        const maxFee = fromAddress ? gasLimit * (f.maxFeePerGas ?? f.gasPrice!) : 0n;
+        if (fromAddress && (await provider.getBalance(fromAddress)) < maxFee) {
           throw new SendError(`There is not enough ${n.nativeCurrency.symbol} at the address that pays the network fee.`, 'insufficient-funds');
         }
         return {
@@ -279,7 +364,7 @@ export const createSpend = ({
           network: n.key,
           chainId: n.chainId,
           from: draft.from,
-          fromAddress: fromAddress.toLowerCase(),
+          fromAddress,
           to,
           token,
           symbol: asset.symbol,
@@ -314,6 +399,7 @@ export const createSpend = ({
       const { phase, railgunAddress } = balances.getState();
       if (!key || !walletId || !railgunAddress || (phase !== 'syncing' && phase !== 'ready')) throw new SendError('The private balance is not open yet.', 'invalid');
       if (sending || !settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
+      const sponsored = sponsors(draft.from, n);
       // This unlock's name, now: a lock during the quote or the estimate must not give the preview the next one's.
       const mine = session;
       const stamp = unlock;
@@ -332,12 +418,20 @@ export const createSpend = ({
         .balances.filter((b) => b.network === n.key && b.token === spent && b.bucket === 'Spendable')
         .reduce((sum, b) => sum + BigInt(b.raw), 0n);
       if (spendable < amount) throw new SendError(`There is not enough spendable ${sell ? usdc.symbol : `W${native.symbol}`} in the private balance.`, 'insufficient-funds');
+      if (sponsored) {
+        // The fee note of a sponsored swap: 1 wei of the wrapped native token, beside what is sold.
+        const wrappedSpendable = balances
+          .getState()
+          .balances.filter((b) => b.network === n.key && b.token === wrapped && b.bucket === 'Spendable')
+          .reduce((sum, b) => sum + BigInt(b.raw), 0n);
+        if (wrappedSpendable < (sell ? 1n : amount + 1n)) throw new SendError(`A sponsored swap needs 1 wei of spendable W${native.symbol} beside what it sells.`, 'insufficient-funds');
+      }
 
-      const fromAddress = accounts.signer(draft.from).address;
+      const fromAddress = draft.from === 'sponsor' ? null : accounts.signer(draft.from).address.toLowerCase();
       const provider = providerFor(n);
       try {
         await balances.loadNetwork(n.key);
-        const f = await fees(provider);
+        const f = sponsored ? await sponsorFees(provider) : await fees(provider);
         const spendFees: SpendFees = f.maxFeePerGas != null ? { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas! } : { gasPrice: f.gasPrice! };
         const quoter = new Contract(venue.quoter, QUOTER, provider);
         const zeroForOne = sell === null;
@@ -381,11 +475,11 @@ export const createSpend = ({
           // Whole balances: the bought token, and the sold one when the swap left some.
           const shield = zeroForOne ? [venue.usdc, wrapped] : [wrapped, venue.usdc];
           const swap: PrivateSwap = { networkName, walletId, unshield: { token: spent, amount }, shield, calls, to: railgunAddress };
-          const estimate = await engine.send<SpendEstimate>({ type: 'estimateSwap', swap, encryptionKey: key, fees: spendFees });
+          const estimate = await engine.send<SpendEstimate>({ type: 'estimateSwap', swap, encryptionKey: key, fees: spendFees, sponsored });
           if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
           const gasLimit = (estimate.gasEstimate * 120n) / 100n;
-          const maxFee = gasLimit * (f.maxFeePerGas ?? f.gasPrice!);
-          if ((await provider.getBalance(fromAddress)) < maxFee) {
+          const maxFee = fromAddress ? gasLimit * (f.maxFeePerGas ?? f.gasPrice!) : 0n;
+          if (fromAddress && (await provider.getBalance(fromAddress)) < maxFee) {
             throw new SendError(`There is not enough ${n.nativeCurrency.symbol} at the address that pays the network fee.`, 'insufficient-funds');
           }
           const details: SwapDetails = {
@@ -403,7 +497,7 @@ export const createSpend = ({
             network: n.key,
             chainId: n.chainId,
             from: draft.from,
-            fromAddress: fromAddress.toLowerCase(),
+            fromAddress,
             to: getAddress(venue.relayAdapt),
             token: sell,
             symbol: sold.symbol,
@@ -442,6 +536,7 @@ export const createSpend = ({
       const networkName = n?.builtIn ? RAILGUN_NETWORKS[n.key] : undefined;
       if (!n || !networkName) throw new SendError('The network of this preview is not in the list any more.', 'invalid');
       if (!settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
+      if (p.from === 'sponsor') sponsors(p.from, n);
       sending = true;
       try {
         return await prove(p, n, networkName, walletId, k, mine);
@@ -471,10 +566,10 @@ export const createSpend = ({
             calls: w.calls.map((c) => ({ to: c.to, data: c.data, value: BigInt(c.value) })),
             to: railgunAddress,
           };
-          call = await engine.send<SpendCall>({ type: 'proveSwap', swap, encryptionKey: k, fees: feesOf(p), gasEstimate });
+          call = await engine.send<SpendCall>({ type: 'proveSwap', swap, encryptionKey: k, fees: feesOf(p), gasEstimate, sponsored: p.from === 'sponsor' });
         } else {
           const spend: PrivateSpend = { kind: p.kind as PrivateSpend['kind'], networkName, walletId, token: info.token, amount: BigInt(p.amount), to: p.to, unwrap: info.unwrap };
-          call = await engine.send<SpendCall>({ type: 'proveSpend', spend, encryptionKey: k, fees: feesOf(p), gasEstimate });
+          call = await engine.send<SpendCall>({ type: 'proveSpend', spend, encryptionKey: k, fees: feesOf(p), gasEstimate, sponsored: p.from === 'sponsor' });
         }
       } catch (e) {
         throw mapError(e);
@@ -491,12 +586,33 @@ export const createSpend = ({
           ? { authorizationList: call.authorizationList.map((a) => ({ address: a.address, nonce: a.nonce.toString(), chainId: a.chainId.toString(), r: a.r, s: a.s, yParity: a.yParity })) }
           : {}),
       };
+      if (p.from === 'sponsor') {
+        // The sponsor simulates it at the real gas price before it sends: the same check as below.
+        const account = balances.getState().railgunAddress;
+        if (!account) throw new SendError('Unlock the wallet first.', 'invalid');
+        if (p.kind === 'unshield' && p.spend?.unwrap) {
+          const provider = providerFor(n);
+          try {
+            await takesNative(provider, p.to);
+          } catch (e) {
+            throw mapError(e);
+          } finally {
+            provider.destroy();
+          }
+          // A lock during that read: nothing goes to the sponsor.
+          if (mine !== session) throw new SendError('The wallet was locked. Nothing was sent.', 'invalid');
+        }
+        const hash = await relay(n.chainId, proved, p.gasPrice!);
+        // A lock now: the spend is on its way; the next unlock sees it in the balances, not in the history.
+        if (mine === session) await send.track(p, hash, account);
+        return hash;
+      }
       // The chain's own check before any broadcast: a spend over notes that are spent already (the
       // engine had not seen them yet) reverts here, and costs nothing.
       const provider = providerFor(n);
       try {
         await provider.call({
-          from: p.fromAddress,
+          from: p.fromAddress!,
           to: proved.to,
           data: proved.data,
           value: BigInt(proved.value),
