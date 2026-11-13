@@ -212,6 +212,21 @@ export const fees = async (provider: AbstractProvider) => {
   throw new SendError('The network did not give a gas price.', 'network');
 };
 
+/**
+ * Whether no RPC of the network knows the transaction: each one asked on its own, as the broadcast
+ * sends to each. True only when every RPC answers that it has none; an RPC that has it, or does not
+ * answer, gives false.
+ */
+const unknownEverywhere = async (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, hash: string): Promise<boolean> => {
+  const list = n.rpcUrls.map((u) => new JsonRpcProvider(u, n.chainId, { staticNetwork: true }));
+  try {
+    const answers = await Promise.all(list.map((p) => p.getTransaction(hash).then((t) => t === null, () => false)));
+    return answers.length > 0 && answers.every(Boolean);
+  } finally {
+    list.forEach((p) => p.destroy());
+  }
+};
+
 /** The receipt is asked for this long, then the row stays pending until the next unlock. */
 const WATCH_MS = 10 * 60 * 1000;
 
@@ -283,12 +298,10 @@ export const createSend = ({
           await end({ ...r, status: receipt.status === 1 ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() });
           return;
         }
-        // No receipt in the window. If the RPC knows nothing of the transaction either, it is on no
-        // chain: dropped. If the RPC knows it, or does not answer, it stays pending, and the next
+        // No receipt in the window. If no RPC of the network knows the transaction either, it is on
+        // no chain: dropped. If one knows it, or does not answer, it stays pending, and the next
         // unlock watches it again.
-        // ponytail: one RPC's view. It was broadcast to every RPC of the network; a node that alone
-        // still holds it could mine it later, and then the record says failed.
-        if (session === s && (await provider.getTransaction(r.hash).catch(() => undefined)) === null) {
+        if (session === s && (await unknownEverywhere(n, r.hash))) {
           await end({ ...r, status: 'failed', blockNumber: null, confirmedAt: Date.now() });
         }
       } catch {

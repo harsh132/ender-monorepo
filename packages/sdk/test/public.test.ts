@@ -404,6 +404,39 @@ it('send: a pending transaction that the RPC does not know when its watch ends i
   ]);
 });
 
+it('send: a pending transaction that one RPC of its network still knows is not dropped', async () => {
+  const w = await wallet();
+  const db = w.db as SharedSql;
+  // A real transaction's JSON, for an RPC that answers every hash with it: it "holds" the transaction.
+  await fund(w.address, '1');
+  const sent = await (await w.accounts.signer(0).connect(chain).sendTransaction({ to: Wallet.createRandom().address, value: 1n })).wait();
+  const json = await chain.send('eth_getTransactionByHash', [sent!.hash]);
+  const holder = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const body = (await req.json()) as { id: number; method: string; params: string[] };
+      const result = body.method === 'eth_getTransactionByHash' ? { ...json, hash: body.params[0], blockHash: null, blockNumber: null, transactionIndex: null } : null;
+      return Response.json({ jsonrpc: '2.0', id: body.id, result });
+    },
+  });
+  try {
+    const hash = `0x${'ef'.repeat(32)}`;
+    await db.run(
+      `INSERT INTO transactions (id, chain_id, hash, wallet_address, kind, status, to_address, submitted_at, source, metadata) VALUES (?, 31337, ?, ?, 'transfer', 'pending', NULL, ?, 'local', '{}')`,
+      [`31337:${hash}`, hash, w.address, Date.now()],
+    );
+    // anvil answers null; the other RPC still holds it.
+    const both = network([RPC, `http://127.0.0.1:${holder.port}`]);
+    const send = createSend({ networks: networksStore(both), accounts: w.accounts, tokens: tokensStore(), pollMs: 20, watchMs: 300 });
+    await send.open(w.db, w.words);
+    await Bun.sleep(900);
+    expect(send.getState().transactions.find((t) => t.hash === hash)?.status).toBe('pending');
+    await send.close();
+  } finally {
+    holder.stop(true);
+  }
+});
+
 it('send: native and token, recorded at once, then confirmed; the record stays after a lock', async () => {
   const w = await wallet();
   await fund(w.address, '1', 100_000_000n);
