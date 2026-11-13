@@ -104,7 +104,7 @@ let last = '';
 balances.subscribe(() => {
   const s = balances.getState();
   const rows = s.balances.map((b) => `${b.network}:${b.symbol}=${b.raw}`);
-  const line = `private ${s.phase} ${s.scans.map((n) => `${n.network}=${n.status}${n.readyAt != null ? `/eta=${n.readyAt}` : ''}${n.txidPaused ? '/paused' : ''}`).join(' ')} rows=${rows.join(',')}`;
+  const line = `private ${s.phase} ${s.scans.map((n) => `${n.network}=${n.status}${n.readyAt != null ? ` ${n.network}-eta=${n.readyAt}` : ''}${n.txidPaused ? ` ${n.network}-paused` : ''}`).join(' ')} rows=${rows.join(',')}`;
   if (line !== last) console.log('[poc]', (last = line));
 });
 
