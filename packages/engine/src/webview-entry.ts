@@ -32,6 +32,9 @@ const send = (msg: EngineMessage): void => window.ReactNativeWebView?.postMessag
 const host = createEngineHost(send, { ...createWebSqlite(worker, wasm), noxBundle });
 
 const onMessage = (event: MessageEvent): void => {
+  // The app only: its bridge's events have no source. A frame of this document (Nox's sandbox) posts
+  // with one, and must not command the engine.
+  if (event.source) return;
   const raw = String(event.data);
   if (raw.startsWith('{"noxBundle":')) {
     giveNox((JSON.parse(raw) as { noxBundle: string }).noxBundle);
