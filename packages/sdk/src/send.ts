@@ -34,8 +34,10 @@ export type SendPreview = {
   kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap';
   network: string;
   chainId: number;
-  from: number;
-  fromAddress: string;
+  /** The HD index of the public address that pays the gas, or `sponsor`: Ender's sponsor sends a private spend and pays its gas. */
+  from: number | 'sponsor';
+  /** Lower case. Null when the sponsor sends it. */
+  fromAddress: string | null;
   /** Checksummed. The receiver of a payment; the RAILGUN contract of an approve or a shield. */
   to: string;
   token: string | null;
@@ -45,11 +47,14 @@ export type SendPreview = {
   decimals: number;
   amount: string;
   gasLimit: string;
-  /** EIP-1559 fees. Null on a chain with no base fee: then `gasPrice`, and a legacy transaction. */
+  /**
+   * EIP-1559 fees. Null on a chain with no base fee: then `gasPrice`, and a legacy transaction. A
+   * sponsored spend has `gasPrice` only: the proof commits to it as the least gas price.
+   */
   maxFeePerGas: string | null;
   maxPriorityFeePerGas: string | null;
   gasPrice: string | null;
-  /** `gasLimit` × (`maxFeePerGas` or `gasPrice`): the most that the fee can be, in wei. */
+  /** `gasLimit` × (`maxFeePerGas` or `gasPrice`): the most that the fee can be, in wei. 0 when the sponsor pays. */
   maxFee: string;
   /**
    * The transaction to sign, when it is not a payment of `amount` to `to`. `value` is in wei. With
@@ -94,12 +99,14 @@ export type TxRecord = {
   id: string;
   chainId: number;
   hash: string;
-  /** The address that signed, lower case. */
+  /** The address that signed, lower case; for a spend that Ender's sponsor sent, the wallet's 0zk address. */
   account: string;
   kind: string;
   /**
    * `failed`: it reverted on chain (it has a block number), or it was dropped: no receipt came while
-   * it was watched, and the RPC then knew nothing of it (no block number).
+   * it was watched, and the RPC then knew nothing of it (no block number). A swap is failed too when
+   * the relay contract logged that its call failed: in broadcaster mode (sponsored) the transaction
+   * goes on, and the relay contract shields back what it holds.
    */
   status: 'pending' | 'confirmed' | 'failed';
   to: string | null;
@@ -129,6 +136,11 @@ export type SendService = Store<SendState> &
      * still arrive, and it shows as pending.
      */
     send(preview: SendPreview): Promise<string>;
+    /**
+     * Records and watches a private spend that Ender's sponsor sent. The record comes after the
+     * sponsor's answer, as the hash comes only with it. `account`: the wallet's 0zk address.
+     */
+    track(preview: SendPreview, hash: string, account: string): Promise<void>;
   };
 
 export class SendError extends Error {
@@ -142,6 +154,9 @@ export class SendError extends Error {
 }
 
 const ERC20 = new Interface(['function transfer(address to, uint256 amount) returns (bool)']);
+
+/** RAILGUN's relay contract: `CallError(uint256 callIndex, bytes revertReason)`, logged when one of its calls fails. */
+const CALL_ERROR = '0xb8d4413b1c94556140ea4dc9a1208b4ca5a780b4057e9dcaca7046449881c392';
 
 /** `transaction_assets.token_address` for the native currency, as in `tokens`. */
 const NATIVE = 'native';
@@ -312,7 +327,8 @@ export const createSend = ({
           // A dropped connection is not a failed transaction: ask again.
           const receipt = await provider.getTransactionReceipt(r.hash).catch(() => null);
           if (!receipt || session !== s) continue;
-          await end({ ...r, status: receipt.status === 1 ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() });
+          const callFailed = r.kind === 'swap' && receipt.logs.some((l) => l.topics[0] === CALL_ERROR);
+          await end({ ...r, status: receipt.status === 1 && !callFailed ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() });
           return;
         }
         // No receipt in the window. If no RPC of the network knows the transaction either, it is on
@@ -329,13 +345,14 @@ export const createSend = ({
     })();
   };
 
-  const record = async (s: Session, r: TxRecord): Promise<void> => {
+  /** `source`: `local` (this wallet signed and broadcast it) or `sponsor` (Ender's sponsor sent it). */
+  const record = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' = 'local'): Promise<void> => {
     // One transaction: a row without its asset would show as a send of nothing.
     await s.db.transaction(async (tx) => {
       await tx.run(
         `INSERT INTO transactions (id, chain_id, hash, wallet_address, kind, status, to_address, submitted_at, source, metadata)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, 'local', '{}') ON CONFLICT (id) DO NOTHING`,
-        [r.id, r.chainId, r.hash, r.account, r.kind, r.to, r.submittedAt],
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, '{}') ON CONFLICT (id) DO NOTHING`,
+        [r.id, r.chainId, r.hash, r.account, r.kind, r.to, r.submittedAt, source],
       );
       await tx.run(
         `INSERT INTO transaction_assets (tx_id, leg, direction, chain_id, token_address, symbol, decimals, amount)
@@ -500,9 +517,37 @@ export const createSend = ({
       }
     },
 
+    track: async (p, hash, account) => {
+      const s = session;
+      if (!s) throw new Error('Unlock the wallet first.');
+      const r: TxRecord = {
+        id: `${p.chainId}:${hash}`,
+        chainId: p.chainId,
+        hash,
+        account: account.toLowerCase(),
+        kind: p.kind,
+        status: 'pending',
+        to: p.to,
+        token: p.token,
+        symbol: p.symbol,
+        decimals: p.decimals,
+        amount: p.amount,
+        submittedAt: Date.now(),
+        confirmedAt: null,
+        blockNumber: null,
+      };
+      // ponytail: the sponsor sent it already; if this record fails, the spend is on chain but not in
+      // the history (the balances still show it). Record a "sent to the sponsor" row first if that is seen.
+      await track(record(s, r, 'sponsor'));
+      show(s, r);
+      watch(s, r);
+    },
+
     send: (p) => {
       const s = session;
       if (!s) return Promise.reject(new Error('Unlock the wallet first.'));
+      if (p.from === 'sponsor' || p.fromAddress === null) return Promise.reject(new SendError('The sponsor sends this spend, not the wallet.', 'invalid'));
+      const from = p.from;
       // The network of the preview, as the list has it now: its RPCs, and its chain ID for the signature.
       const n = networks.getState().networks.find((m) => m.key === p.network && m.chainId === p.chainId);
       if (!n) return Promise.reject(new SendError('The network of this preview is not in the list any more.', 'invalid'));
@@ -510,7 +555,7 @@ export const createSend = ({
       return track(
         (async () => {
           try {
-            const signer = accounts.signer(p.from).connect(provider);
+            const signer = accounts.signer(from).connect(provider);
             if (signer.address.toLowerCase() !== p.fromAddress) throw new SendError('The preview is not for this wallet.', 'invalid');
             let signed: string;
             try {

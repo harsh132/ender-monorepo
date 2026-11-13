@@ -9,7 +9,7 @@ export { providerFor } from './rpc';
 export { SendError, createSend } from './send';
 export { createShield } from './shield';
 export { SWAPS, createSpend } from './spend';
-export type { SpendDraft, SpendService, SpendState, SwapDraft } from './spend';
+export type { SpendDraft, SpendService, SpendState, SponsorOptions, SwapDraft } from './spend';
 export type { ShieldDraft, ShieldService } from './shield';
 export type { SendDraft, SendPreview, SendService, SendState, SwapDetails, TxRecord } from './send';
 export { createTokens } from './tokens';

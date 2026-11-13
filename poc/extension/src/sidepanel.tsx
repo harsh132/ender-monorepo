@@ -120,6 +120,8 @@ const App = () => {
   const [label, setLabel] = useState('');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
+  /** A private spend's gas: Canon's sponsor, or index 0. */
+  const [sponsored, setSponsored] = useState(false);
   // `network|token`: the asset gives the send its network.
   const [asset, setAsset] = useState('');
   const [tokenAddress, setTokenAddress] = useState('');
@@ -285,26 +287,29 @@ const App = () => {
           >
             Preview make private from index 0
           </button>
+          <label>
+            <input id="gas-sponsor" type="checkbox" checked={sponsored} onChange={(e) => setSponsored(e.target.checked)} /> Private spends: gas from the sponsor
+          </label>
           {(['unshield', 'transfer'] as const).map((kind) => (
             <button
               key={kind}
               id={`${kind}-preview`}
               onClick={() => {
                 const [network = '', token = ''] = chosen.split('|');
-                core.send({ type: 'spend-preview', draft: { kind, network, from: 0, token: token || null, amount, to } });
+                core.send({ type: 'spend-preview', draft: { kind, network, from: sponsored ? 'sponsor' : 0, token: token || null, amount, to } });
               }}
             >
-              {kind === 'unshield' ? 'Preview make public to the address (gas from index 0)' : 'Preview private send to the 0zk address (gas from index 0)'}
+              {kind === 'unshield' ? 'Preview make public to the address' : 'Preview private send to the 0zk address'}
             </button>
           ))}
           <button
             id="swap-preview"
             onClick={() => {
               const [network = '', token = ''] = chosen.split('|');
-              core.send({ type: 'swap-preview', draft: { network, from: 0, sell: token || null, amount } });
+              core.send({ type: 'swap-preview', draft: { network, from: sponsored ? 'sponsor' : 0, sell: token || null, amount } });
             }}
           >
-            Preview private swap of the asset (the native currency and USDC; gas from index 0)
+            Preview private swap of the asset (the native currency and USDC)
           </button>
         </>
       )}
@@ -346,7 +351,7 @@ const App = () => {
             {p.kind === 'transfer' && `Send ${formatUnits(p.amount, p.decimals)} ${p.token ? p.symbol : `W${p.symbol}`} privately to ${p.to}`}
             {p.kind === 'swap' && p.spend?.swap &&
               `Swap ${formatUnits(p.amount, p.decimals)} ${p.symbol} privately for ${p.spend.swap.buySymbol}: quote ${formatUnits(p.spend.swap.quote, p.spend.swap.buyDecimals)}, at least ${formatUnits(p.spend.swap.minOut, p.spend.swap.buyDecimals)} · RAILGUN fee ${formatUnits(p.railgunFee ?? '0', p.decimals)} ${p.symbol}, and 0.25% of what comes back`}
-            {p.kind === 'unshield' || p.kind === 'transfer' || p.kind === 'swap' ? ` · gas from ${p.fromAddress}, which the chain links to this spend` : ''}
+            {p.kind === 'unshield' || p.kind === 'transfer' || p.kind === 'swap' ? p.fromAddress ? ` · gas from ${p.fromAddress}, which the chain links to this spend` : " · gas from Ender's sponsor: no address of yours sends it" : ''}
             {` · fee at most ${formatEther(p.maxFee)} · on ${p.network}`}
             {p.builtIn ? '' : ` · added token ${p.token}`}
           </div>

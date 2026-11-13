@@ -62,7 +62,9 @@ const balances = createBalances({
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 const shield = createShield({ engine: channel.engine, networks, tokens, accounts, balances });
-const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send });
+/** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
+const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
+const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR });
 const session = createSession({ vault, openSql, deleteSql, services: [accounts, balances, tokens, publicBalances, send, spend] });
 
 appDbKeyFrom(secrets)
@@ -160,6 +162,8 @@ export default function App() {
   const proving = useStore(spend).proving;
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
+  /** A private spend's gas: Canon's sponsor, or index 0. */
+  const [sponsored, setSponsored] = useState(false);
   // `network|token`: the asset gives the send its network.
   const [asset, setAsset] = useState('');
   const list = useStore(tokens);
@@ -478,6 +482,9 @@ export default function App() {
             >
               <Text style={styles.buttonText}>Preview make private from index 0</Text>
             </Pressable>
+            <Pressable testID="gas-sponsor" style={styles.button} onPress={() => setSponsored(!sponsored)}>
+              <Text style={styles.buttonText}>Private spends: gas from {sponsored ? 'the sponsor' : 'index 0'}</Text>
+            </Pressable>
             {(['unshield', 'transfer'] as const).map((kind) => (
               <Pressable
                 key={kind}
@@ -490,7 +497,7 @@ export default function App() {
                   const id = ++requested.current;
                   const current = () => mine === generation.current && id === requested.current;
                   const [network = '', token = ''] = chosen.split('|');
-                  spend.preview({ kind, network, from: 0, token: token || null, amount, to }).then(
+                  spend.preview({ kind, network, from: sponsored ? 'sponsor' : 0, token: token || null, amount, to }).then(
                     (p) => {
                       console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
                       if (current()) setPreview(p);
@@ -515,7 +522,7 @@ export default function App() {
                 const id = ++requested.current;
                 const current = () => mine === generation.current && id === requested.current;
                 const [network = '', token = ''] = chosen.split('|');
-                spend.previewSwap({ network, from: 0, sell: token || null, amount }).then(
+                spend.previewSwap({ network, from: sponsored ? 'sponsor' : 0, sell: token || null, amount }).then(
                   (p) => {
                     console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
                     if (current()) setPreview(p);
@@ -549,7 +556,7 @@ export default function App() {
               {preview.kind === 'transfer' && `Send ${formatUnits(preview.amount, preview.decimals)} ${preview.token ? preview.symbol : `W${preview.symbol}`} privately to ${preview.to}`}
               {preview.kind === 'swap' && preview.spend?.swap &&
                 `Swap ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} privately for ${preview.spend.swap.buySymbol}: quote ${formatUnits(preview.spend.swap.quote, preview.spend.swap.buyDecimals)}, at least ${formatUnits(preview.spend.swap.minOut, preview.spend.swap.buyDecimals)} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)} ${preview.symbol}, and 0.25% of what comes back`}
-              {preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? ` · gas from ${preview.fromAddress}, which the chain links to this spend` : ''}
+              {preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? preview.fromAddress ? ` · gas from ${preview.fromAddress}, which the chain links to this spend` : " · gas from Ender's sponsor: no address of yours sends it" : ''}
               {` · fee at most ${formatEther(preview.maxFee)} · on ${preview.network}`}
               {preview.builtIn ? '' : ` · added token ${preview.token}`}
             </Text>

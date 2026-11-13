@@ -24,6 +24,7 @@ import {
   type OpenSql,
   type SendState,
   type SpendCall,
+  type SponsorOptions,
   type Sql,
   type Store,
   type TokensState,
@@ -100,7 +101,7 @@ const row = (raw: string, bucket = 'Spendable', token = WETH): Balance => ({ net
  * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
  * cannot use). `hold`: the proof waits for `release`.
  */
-const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Pick<ReturnType<typeof createSend>, 'getState' | 'send'> } = {}) => {
+const setup = async (opts: { sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Pick<ReturnType<typeof createSend>, 'getState' | 'send'> } = {}) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   const accounts = createAccounts();
@@ -158,7 +159,7 @@ const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; estimate?
   };
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
-  const spend = createSpend({ engine, networks, tokens, accounts, balances, send: opts.send ? opts.send(send) : send });
+  const spend = createSpend({ engine, networks, tokens, accounts, balances, send: opts.send ? opts.send(send) : send, sponsor: opts.sponsor });
   await spend.open(db, words);
   return { words, db, address, accounts, send, spend, commands, loads, release, setUpdated: (t: number) => (updatedAt = t) };
 };
@@ -435,4 +436,114 @@ it('swap: a lock and an unlock during the estimate fail the swap preview', async
   await w.spend.open(w.db, w.words);
   release();
   expect(await previewing).toBe('The wallet was locked. Preview it again.');
+});
+
+/** Anvil's first funded account: the stand-in sponsor's key. */
+const FUNDER = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
+/** Code that logs the relay contract's `CallError` and stops: a swap whose call failed, in broadcaster mode. */
+const CALL_ERROR_CODE = '0x7fb8d4413b1c94556140ea4dc9a1208b4ca5a780b4057e9dcaca7046449881c39260006000a100';
+
+/**
+ * A stand-in for Ender's sponsor (`POST /relay`): it keeps each request and sends the call on anvil
+ * from its own key, unless `answer` gives a reply first.
+ */
+const sponsorServer = (answer?: (body: Record<string, unknown>) => Response | undefined) => {
+  const bodies: Record<string, unknown>[] = [];
+  const key = new Wallet(FUNDER, chain);
+  const server = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      if (new URL(req.url).pathname !== '/relay') return new Response('not found', { status: 404 });
+      const body = (await req.json()) as Record<string, unknown>;
+      bodies.push(body);
+      const early = answer?.(body);
+      if (early) return early;
+      const tx = await key.sendTransaction({ to: String(body.to), data: String(body.data), type: 0, gasPrice: BigInt(String(body.minGasPrice)) * 2n });
+      return Response.json({ hash: tx.hash, gasLimit: '0' });
+    },
+  });
+  return { url: `http://127.0.0.1:${server.port}`, bodies, stop: () => server.stop(true) };
+};
+
+it('spend: through the sponsor, the proof is in broadcaster mode, the sponsor sends it, and the record watches it', async () => {
+  const sponsor = sponsorServer();
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] } });
+    const to = Wallet.createRandom().address.toLowerCase();
+    const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1.5', to });
+    // No address of the user pays: no fee for the user, and a legacy gas price for the proof.
+    expect(p).toMatchObject({ from: 'sponsor', fromAddress: null, maxFee: '0', maxFeePerGas: null, maxPriorityFeePerGas: null });
+    expect(BigInt(p.gasPrice!)).toBeGreaterThan(0n);
+    expect(w.commands[0]).toMatchObject({ type: 'estimateSpend', sponsored: true, fees: { gasPrice: BigInt(p.gasPrice!) } });
+
+    const hash = await w.spend.send(p);
+    expect(w.commands[1]).toMatchObject({ type: 'proveSpend', sponsored: true, fees: { gasPrice: BigInt(p.gasPrice!) }, spend: { unwrap: true } });
+    expect(sponsor.bodies).toEqual([{ chainId: 11155111, to: PROXY, data: '0x7a11', minGasPrice: p.gasPrice }]);
+    // The sponsor's transaction: the user's address sent nothing.
+    expect((await chain.getTransaction(hash))!.from).toBe(new Wallet(FUNDER).address);
+    expect(await chain.getTransactionCount(w.address)).toBe(0);
+    expect(w.send.getState().transactions[0]).toMatchObject({ hash, account: '0zk-own', kind: 'unshield', status: 'pending' });
+    await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+    expect(await w.db.all<{ source: string; wallet_address: string }>('SELECT source, wallet_address FROM transactions')).toEqual([{ source: 'sponsor', wallet_address: '0zk-own' }]);
+    // A sponsored preview is the spend service's to send.
+    expect(await refused(w.send.send(p))).toBe('The sponsor sends this spend, not the wallet.');
+  } finally {
+    sponsor.stop();
+  }
+});
+
+it('spend: a sponsored draft is refused with no sponsor for the network, without the fee note, and when the sponsor refuses', async () => {
+  const none = await setup();
+  expect(await refused(none.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: OTHER_ZK }))).toBe(
+    "Ender's sponsor does not pay the gas on this network.",
+  );
+  const other = await setup({ sponsor: { url: 'http://127.0.0.1:1', chainIds: [1] } });
+  expect(await refused(other.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: OTHER_ZK }))).toBe(
+    "Ender's sponsor does not pay the gas on this network.",
+  );
+
+  let reply: Response | undefined;
+  const sponsor = sponsorServer(() => reply);
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] } });
+    const to = Wallet.createRandom().address;
+    // All 2 WETH to ETH needs 1 wei more, for the fee note; a private send of all of it has no fee note.
+    expect(await refused(w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '2', to }))).toBe(
+      'There is not enough spendable WETH in the private balance.',
+    );
+    const all = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: null, amount: '2', to: OTHER_ZK });
+
+    reply = Response.json({ error: 'Would revert: execution reverted' }, { status: 400 });
+    expect(await refused(w.spend.send(all))).toBe('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.');
+    reply = Response.json({ error: 'Relay busy; try later' }, { status: 429 });
+    expect(await refused(w.spend.send(all))).toBe("Ender's sponsor did not send the spend (Relay busy; try later). Nothing was sent.");
+    reply = Response.json({ hash: 'not a hash' });
+    expect(await refused(w.spend.send(all))).toBe("Ender's sponsor did not send the spend (status 200). Nothing was sent.");
+    expect(w.send.getState().transactions).toEqual([]);
+  } finally {
+    sponsor.stop();
+  }
+});
+
+it('swap: through the sponsor, a failed call of the relay contract makes the swap failed', async () => {
+  const logger = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [logger, CALL_ERROR_CODE]);
+  await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
+  const sponsor = sponsorServer();
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n }) });
+    const p = await w.spend.previewSwap({ network: 'sepolia', from: 'sponsor', sell: null, amount: '1' });
+    expect(p).toMatchObject({ kind: 'swap', from: 'sponsor', fromAddress: null, maxFee: '0' });
+    expect(w.commands.find((c) => c.type === 'estimateSwap')).toMatchObject({ sponsored: true });
+    const hash = await w.spend.send(p);
+    expect(w.commands.find((c) => c.type === 'proveSwap')).toMatchObject({ sponsored: true });
+    expect((await chain.getTransactionReceipt(hash))!.status).toBe(1);
+    // The transaction went through, but the relay contract's call failed: the swap did not happen.
+    await until(() => w.send.getState().transactions[0]?.status === 'failed');
+    // Selling all 2 WETH leaves no wei for the fee note (after the engine's next balances: settled).
+    w.setUpdated(Date.now() + 1000);
+    expect(await refused(w.spend.previewSwap({ network: 'sepolia', from: 'sponsor', sell: null, amount: '2' }))).toBe('A sponsored swap needs 1 wei of spendable WETH beside what it sells.');
+  } finally {
+    sponsor.stop();
+  }
 });

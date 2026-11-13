@@ -32,13 +32,23 @@ import {
   setOnUTXOMerkletreeScanCallback,
   startRailgunEngine,
   stopRailgunEngine,
+  walletForID,
   ArtifactStore,
 } from '@railgun-community/wallet';
 // The same module instance that the engine binds, so that the timing below measures the
 // engine's own Poseidon. The build inlines both .wasm files (see ../build.mjs).
 import initPoseidonWasm, { poseidonHex } from '@railgun-community/poseidon-hash-wasm';
 import initCurve25519Wasm from '@railgun-community/curve25519-scalarmult-wasm';
-import { EVMGasType, NETWORK_CONFIG, TXIDVersion, getEVMGasTypeForTransaction, type NetworkName, type TransactionGasDetails } from '@railgun-community/shared-models';
+import {
+  EVMGasType,
+  NETWORK_CONFIG,
+  TXIDVersion,
+  calculateGasPrice,
+  getEVMGasTypeForTransaction,
+  type NetworkName,
+  type RailgunERC20AmountRecipient,
+  type TransactionGasDetails,
+} from '@railgun-community/shared-models';
 import localforage from 'localforage';
 import { groth16 } from 'snarkjs';
 import type { DeleteSql, OpenSql, Sql } from '@ender/sdk';
@@ -118,8 +128,12 @@ const blobWorkersAllowed = (): boolean => {
   }
 };
 
-/** RAILGUN's gas details for a self-signed spend, with the SDK's fees. */
-const gasDetailsFor = (networkName: NetworkName, fees: SpendFees, gasEstimate: bigint): TransactionGasDetails => {
+/** RAILGUN's gas details for a spend, with the SDK's fees: self-signed, or sent by a sponsor (broadcaster mode). */
+const gasDetailsFor = (networkName: NetworkName, fees: SpendFees, gasEstimate: bigint, sponsored = false): TransactionGasDetails => {
+  if (sponsored) {
+    if (!('gasPrice' in fees)) throw new Error('A sponsored spend needs a gas price.');
+    return { evmGasType: EVMGasType.Type1, gasEstimate, gasPrice: fees.gasPrice };
+  }
   const type = getEVMGasTypeForTransaction(networkName, true);
   if (type === EVMGasType.Type2) {
     if (!('maxFeePerGas' in fees)) throw new Error(`${networkName} needs EIP-1559 fees.`);
@@ -237,6 +251,25 @@ export const createEngineHost = (
     await deleteDatabase(PLAINTEXT_STORE);
   };
 
+  /**
+   * A sponsored spend: no public wallet, the gas price as the proof's least, and on the relay contract
+   * a fee note of 1 wei of the wrapped native token to the wallet itself (in the estimate, a fee token
+   * at no cost). A spend that does not use the relay contract has no fee note, so its estimate runs as
+   * a public wallet's: in broadcaster mode the estimate would add a fee output that it does not have.
+   */
+  const broadcasterMode = async (network: NetworkName, walletId: string, relay: boolean, gas: TransactionGasDetails) => {
+    const wrapped = NETWORK_CONFIG[network].baseToken.wrappedAddress;
+    const fee: RailgunERC20AmountRecipient | undefined = relay
+      ? { tokenAddress: wrapped, amount: 1n, recipientAddress: walletForID(walletId).getAddress() }
+      : undefined;
+    return {
+      feeToken: relay ? { tokenAddress: wrapped, feePerUnitGas: 0n } : undefined,
+      estimatePublic: !relay,
+      fee,
+      minGasPrice: calculateGasPrice(gas),
+    };
+  };
+
   const handle = async (command: EngineCommand): Promise<unknown> => {
     await ready;
     if (command.type === 'reset') return reset().then(() => null);
@@ -284,14 +317,17 @@ export const createEngineHost = (
       case 'estimateSpend': {
         const s = command.spend;
         const network = s.networkName as NetworkName;
-        const gas = gasDetailsFor(network, command.fees, 0n);
+        const gas = gasDetailsFor(network, command.fees, 0n, command.sponsored);
         const recipients = [{ tokenAddress: s.token, amount: s.amount, recipientAddress: s.to }];
+        const mode = command.sponsored ? await broadcasterMode(network, s.walletId, s.unwrap, gas) : null;
+        const feeToken = mode?.feeToken;
+        const pub = mode?.estimatePublic ?? true;
         const { gasEstimate } =
           s.kind === 'transfer'
-            ? await gasEstimateForUnprovenTransfer(V2, network, s.walletId, command.encryptionKey, undefined, recipients, [], gas, undefined, true)
+            ? await gasEstimateForUnprovenTransfer(V2, network, s.walletId, command.encryptionKey, undefined, recipients, [], gas, feeToken, pub)
             : s.unwrap
-              ? await gasEstimateForUnprovenUnshieldBaseToken(V2, network, s.to, s.walletId, command.encryptionKey, { tokenAddress: s.token, amount: s.amount }, gas, undefined, true)
-              : await gasEstimateForUnprovenUnshield(V2, network, s.walletId, command.encryptionKey, recipients, [], gas, undefined, true);
+              ? await gasEstimateForUnprovenUnshieldBaseToken(V2, network, s.to, s.walletId, command.encryptionKey, { tokenAddress: s.token, amount: s.amount }, gas, feeToken, pub)
+              : await gasEstimateForUnprovenUnshield(V2, network, s.walletId, command.encryptionKey, recipients, [], gas, feeToken, pub);
         // In basis points, read from the RAILGUN contract.
         const feeBasisPoints = s.kind === 'unshield' ? Number((await RailgunVersionedSmartContracts.fees(V2, NETWORK_CONFIG[network].chain)).unshield) : 0;
         return { gasEstimate, feeBasisPoints } satisfies SpendEstimate;
@@ -302,18 +338,22 @@ export const createEngineHost = (
         const recipients = [{ tokenAddress: s.token, amount: s.amount, recipientAddress: s.to }];
         // RAILGUN gives the progress from 0 to 100.
         const progress = (p: number) => emit({ event: 'proof', progress: Math.min(1, Math.max(0, p / 100)) });
-        const gas = gasDetailsFor(network, command.fees, command.gasEstimate);
+        const gas = gasDetailsFor(network, command.fees, command.gasEstimate, command.sponsored);
+        const mode = command.sponsored ? await broadcasterMode(network, s.walletId, s.unwrap, gas) : null;
+        const fee = mode?.fee;
+        const pub = !mode;
+        const min = mode?.minGasPrice;
         let transaction;
         if (s.kind === 'transfer') {
-          await generateTransferProof(V2, network, s.walletId, command.encryptionKey, false, undefined, recipients, [], undefined, true, undefined, progress);
-          ({ transaction } = await populateProvedTransfer(V2, network, s.walletId, false, undefined, recipients, [], undefined, true, undefined, gas));
+          await generateTransferProof(V2, network, s.walletId, command.encryptionKey, false, undefined, recipients, [], fee, pub, min, progress);
+          ({ transaction } = await populateProvedTransfer(V2, network, s.walletId, false, undefined, recipients, [], fee, pub, min, gas));
         } else if (s.unwrap) {
           const wrapped = { tokenAddress: s.token, amount: s.amount };
-          await generateUnshieldBaseTokenProof(V2, network, s.to, s.walletId, command.encryptionKey, wrapped, undefined, true, undefined, progress);
-          ({ transaction } = await populateProvedUnshieldBaseToken(V2, network, s.to, s.walletId, wrapped, undefined, true, undefined, gas));
+          await generateUnshieldBaseTokenProof(V2, network, s.to, s.walletId, command.encryptionKey, wrapped, fee, pub, min, progress);
+          ({ transaction } = await populateProvedUnshieldBaseToken(V2, network, s.to, s.walletId, wrapped, fee, pub, min, gas));
         } else {
-          await generateUnshieldProof(V2, network, s.walletId, command.encryptionKey, recipients, [], undefined, true, undefined, progress);
-          ({ transaction } = await populateProvedUnshield(V2, network, s.walletId, recipients, [], undefined, true, undefined, gas));
+          await generateUnshieldProof(V2, network, s.walletId, command.encryptionKey, recipients, [], fee, pub, min, progress);
+          ({ transaction } = await populateProvedUnshield(V2, network, s.walletId, recipients, [], fee, pub, min, gas));
         }
         // A native unshield runs through RAILGUN's 7702 relay: its authorization goes with the call.
         const auth = (transaction as { authorizationList?: { address: string; nonce: bigint; chainId: bigint; signature: { r: string; s: string; yParity: number } }[] })
@@ -335,9 +375,12 @@ export const createEngineHost = (
         const w: PrivateSwap = command.swap;
         const network = w.networkName as NetworkName;
         const shields = w.shield.map((tokenAddress) => ({ tokenAddress, recipientAddress: w.to }));
+        const gas = gasDetailsFor(network, command.fees, 0n, command.sponsored);
+        // A swap always runs through the relay contract: sponsored, it has the fee note.
+        const mode = command.sponsored ? await broadcasterMode(network, w.walletId, true, gas) : null;
         const { gasEstimate } = await gasEstimateForUnprovenCrossContractCalls(
           V2, network, w.walletId, command.encryptionKey, [{ tokenAddress: w.unshield.token, amount: w.unshield.amount }], [], shields, [], w.calls,
-          gasDetailsFor(network, command.fees, 0n), undefined, true, undefined,
+          gas, mode?.feeToken, !mode, undefined,
         );
         const feeBasisPoints = Number((await RailgunVersionedSmartContracts.fees(V2, NETWORK_CONFIG[network].chain)).unshield);
         return { gasEstimate, feeBasisPoints } satisfies SpendEstimate;
@@ -348,10 +391,12 @@ export const createEngineHost = (
         const unshields = [{ tokenAddress: w.unshield.token, amount: w.unshield.amount }];
         const shields = w.shield.map((tokenAddress) => ({ tokenAddress, recipientAddress: w.to }));
         const progress = (p: number) => emit({ event: 'proof', progress: Math.min(1, Math.max(0, p / 100)) });
-        await generateCrossContractCallsProof(V2, network, w.walletId, command.encryptionKey, unshields, [], shields, [], w.calls, undefined, true, undefined, undefined, progress);
-        const { transaction } = await populateProvedCrossContractCalls(
-          V2, network, w.walletId, unshields, [], shields, [], w.calls, undefined, true, undefined, gasDetailsFor(network, command.fees, command.gasEstimate),
-        );
+        const gas = gasDetailsFor(network, command.fees, command.gasEstimate, command.sponsored);
+        const mode = command.sponsored ? await broadcasterMode(network, w.walletId, true, gas) : null;
+        // In broadcaster mode a failed inner call does not revert the transaction: the relay
+        // contract logs `CallError`, and shields back what it holds (the send service reads that).
+        await generateCrossContractCallsProof(V2, network, w.walletId, command.encryptionKey, unshields, [], shields, [], w.calls, mode?.fee, !mode, mode?.minGasPrice, undefined, progress);
+        const { transaction } = await populateProvedCrossContractCalls(V2, network, w.walletId, unshields, [], shields, [], w.calls, mode?.fee, !mode, mode?.minGasPrice, gas);
         return { to: String(transaction.to), data: transaction.data, value: BigInt(transaction.value ?? 0) } satisfies SpendCall;
       }
       default: {
