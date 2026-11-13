@@ -300,4 +300,13 @@ Uniswap v4 on each RAILGUN network, read on 2026-11-14 (code at the router, the 
 | 0.002 WETH for USDC | "quote 56.327333, at least 55.764059 · RAILGUN fee 0.000005 ETH, and 0.25% of what comes back" | The private USDC grows by more than the least less 0.25%; the private WETH goes down by exactly 0.002 | 5.0 s (proof 0.7 s) |
 | 10 USDC for ETH | "quote 0.00035298, at least 0.00034945 · RAILGUN fee 0.025 USDC" | The private WETH grows by more than the least less 0.25% | 6.5 s |
 
+More on the real Sepolia, from the phone (2026-11-14, release build):
+
+| Check | Result |
+|---|---|
+| Make 0.001 WETH public as ETH to a new address (RAILGUN's 7702 path, after the review's fix) | Proof 2.8 s, sent after 4.2 s, confirmed 4 s later: a type 4 transaction with 1 authorization, status 1, 1,633,196 gas; the address got 0.0009975 ETH |
+| A new shield of 0.004 ETH | `Spendable` about 20 minutes after it was made |
+| The change of a spend | `MissingExternalPOI`, and it stays so (Sepolia's TXID data, below) |
+| Ethereum's first scan with the free RPCs, on the phone | done about 12 minutes after the unlock, while Sepolia was done in 4 s |
+
 Not tested: a swap on a mainnet, and on the real Sepolia. A swap's output is a shield from RAILGUN's relay contract: on Sepolia, the proof-of-innocence node holds such a shield until the swap's unshield has its proof, and Sepolia's TXID data from RAILGUN's Squid breaks at index 4188 (Canon's `docs/research/railgun-poi.md`), so the output would stay pending there. On the real Sepolia, the change of the phone's spends also stayed `MissingExternalPOI` for the same reason.
