@@ -76,6 +76,8 @@ const index0 = HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0").co
 const ERC20 = new Interface(['function balanceOf(address) view returns (uint256)', 'function allowance(address, address) view returns (uint256)']);
 const wethOf = async (owner) => BigInt(await fork.call({ to: WETH, data: ERC20.encodeFunctionData('balanceOf', [owner]) }));
 await fork.send('anvil_setBalance', [index0.address, `0x${parseEther('1').toString(16)}`]);
+// What the address holds on Sepolia already (an earlier test can leave some): the checks are relative.
+const wethAtFork = await wethOf(index0.address);
 await (await index0.sendTransaction({ to: WETH, value: parseEther('0.05'), data: '0xd0e30db0' })).wait();
 result.wethBefore = formatUnits(await wethOf(index0.address), 18);
 
@@ -186,7 +188,7 @@ check(result.wethShield.ok, `the WETH shield did not show in the private balance
 const proxy = /RAILGUN (0x[0-9a-fA-F]{40})/.exec(result.approveReview ?? '')?.[1];
 result.wethAfter = formatUnits(await wethOf(index0.address), 18);
 result.allowanceAfter = proxy ? (BigInt(await fork.call({ to: WETH, data: ERC20.encodeFunctionData('allowance', [index0.address, proxy]) }))).toString() : null;
-check(result.wethAfter === '0.03', `the address does not hold 0.03 WETH: ${result.wethAfter}`);
+check(result.wethAfter === formatUnits(wethAtFork + parseEther('0.03'), 18), `the address does not hold 0.03 WETH more than at the fork: ${result.wethAfter}`);
 check(result.allowanceAfter === '0', `an allowance stays: ${result.allowanceAfter}`);
 // Make public and private send. The fork build has no POI checks: every unspent note is spendable.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -209,8 +211,13 @@ const spendStep = async (button, asset, amount, to, kind) => {
   }
   console.log(at(), 'review:', review);
   const t = Date.now();
+  // A new row: the newest one before can be of the same kind.
+  const earlier = await text('.tx');
   await page.click('#send-confirm');
-  const confirmed = await until(async () => new RegExp(`^${kind} confirmed `).test((await text('.tx')) ?? ''), 15 * 60_000);
+  const confirmed = await until(async () => {
+    const row = (await text('.tx')) ?? '';
+    return row !== earlier && new RegExp(`^${kind} confirmed `).test(row);
+  }, 15 * 60_000);
   check(confirmed, `the ${kind} was not confirmed: ${await text('.tx')} ${await text('#send-error')}`);
   return { review, seconds: (Date.now() - t) / 1000 };
 };
@@ -257,8 +264,13 @@ const swapStep = async (asset, amount, kind) => {
   }
   console.log(at(), 'review:', review);
   const t = Date.now();
+  // A new row: the newest one before can be the last swap's.
+  const earlier = await text('.tx');
   await page.click('#send-confirm');
-  const confirmed = await until(async () => /^swap confirmed /.test((await text('.tx')) ?? ''), 15 * 60_000);
+  const confirmed = await until(async () => {
+    const row = (await text('.tx')) ?? '';
+    return row !== earlier && /^swap confirmed /.test(row);
+  }, 15 * 60_000);
   check(confirmed, `the ${kind} was not confirmed: ${await text('.tx')} ${await text('#send-error')}`);
   return { review, seconds: (Date.now() - t) / 1000 };
 };

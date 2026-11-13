@@ -22,6 +22,8 @@ import {
   type NetworkInfo,
   type NetworksState,
   type OpenSql,
+  type SendState,
+  type SpendCall,
   type Sql,
   type Store,
   type TokensState,
@@ -98,7 +100,7 @@ const row = (raw: string, bucket = 'Spendable', token = WETH): Balance => ({ net
  * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
  * cannot use). `hold`: the proof waits for `release`.
  */
-const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; swapFee?: number } = {}) => {
+const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Pick<ReturnType<typeof createSend>, 'getState' | 'send'> } = {}) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   const accounts = createAccounts();
@@ -121,7 +123,7 @@ const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; swapFee?:
       if (c.type === 'proveSpend' || c.type === 'proveSwap') {
         for (const progress of [0.5, 1]) listeners.forEach((l) => l({ event: 'proof', progress }));
         if (opts.hold) await held;
-        return { to: PROXY, data: '0x7a11', value: 0n } as T;
+        return (opts.proved ? await opts.proved() : { to: PROXY, data: '0x7a11', value: 0n }) as T;
       }
       throw new Error(`unexpected ${c.type}`);
     },
@@ -144,9 +146,9 @@ const setup = async (opts: { networks?: NetworkInfo[]; hold?: boolean; swapFee?:
   };
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
-  const spend = createSpend({ engine, networks, tokens, accounts, balances, send });
+  const spend = createSpend({ engine, networks, tokens, accounts, balances, send: opts.send ? opts.send(send) : send });
   await spend.open(db, words);
-  return { words, db, address, send, spend, commands, loads, release, setUpdated: (t: number) => (updatedAt = t) };
+  return { words, db, address, accounts, send, spend, commands, loads, release, setUpdated: (t: number) => (updatedAt = t) };
 };
 
 const it = ANVIL ? test : test.skip;
@@ -224,12 +226,81 @@ it('spend: a lock during the proof signs nothing, and one proof runs at a time',
   const p = await w.spend.preview(draft);
   const first = refused(w.spend.send(p));
   await until(() => w.spend.getState().proving?.progress === 1);
-  expect(await refused(w.spend.send(p))).toBe('A proof runs already. Wait for it to end.');
+  expect(await refused(w.spend.send(p))).toBe('A private spend is being sent. Wait for it to end.');
   w.spend.close();
   w.release();
   expect(await first).toBe('The wallet was locked. Nothing was sent.');
   expect(w.send.getState().transactions).toEqual([]);
   expect(w.spend.getState()).toEqual({ phase: 'locked', proving: null });
+});
+
+it('spend: a proved call with an EIP-7702 authorization is sent as a type 4 transaction with it', async () => {
+  // A native unshield runs from RAILGUN's ephemeral account, which delegates to its relay contract.
+  const ephemeral = Wallet.createRandom();
+  const auth = await ephemeral.authorize({ address: PROXY, nonce: 0n, chainId: 11155111n });
+  const w = await setup({
+    proved: async () => ({
+      to: ephemeral.address,
+      data: '0x7a11',
+      value: 0n,
+      authorizationList: [{ address: auth.address, nonce: auth.nonce, chainId: auth.chainId, r: auth.signature.r, s: auth.signature.s, yParity: auth.signature.yParity }],
+    }),
+  });
+  const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 0, token: null, amount: '0.1', to: Wallet.createRandom().address });
+  const hash = await w.spend.send(p);
+  const tx = (await chain.getTransaction(hash))!;
+  expect(tx.type).toBe(4);
+  expect(tx.to).toBe(ephemeral.address);
+  expect(tx.authorizationList?.map((a) => [a.address, a.nonce, a.chainId])).toEqual([[PROXY, 0n, 11155111n]]);
+});
+
+it('spend: a proved call that reverts on chain is not sent, and records nothing', async () => {
+  // INVALID: every call to this address reverts, as a spend over notes that are spent already does.
+  const reverting = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [reverting, '0xfe']);
+  const w = await setup({ proved: async () => ({ to: reverting, data: '0x7a11', value: 0n }) });
+  const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK });
+  expect(await refused(w.spend.send(p))).toBe('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.');
+  expect(w.send.getState().transactions).toEqual([]);
+  expect(w.spend.getState().proving).toBeNull();
+});
+
+it('spend: a preview from an earlier unlock is not sent', async () => {
+  const w = await setup();
+  const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK });
+  w.spend.close();
+  await w.spend.open(w.db, w.words);
+  expect(await refused(w.spend.send(p))).toBe('This preview is from an earlier unlock. Preview it again.');
+  expect(w.commands.filter((c) => c.type === 'proveSpend')).toEqual([]);
+});
+
+it('spend: no new spend while one is being sent; a pending spend older than 10 minutes holds none', async () => {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  let transactions: SendState['transactions'] = [];
+  const w = await setup({
+    send: (real) => ({
+      getState: () => ({ ...real.getState(), transactions }),
+      send: async () => {
+        await gate;
+        return '0x01';
+      },
+    }),
+  });
+  const draft = { kind: 'transfer' as const, network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK };
+  const sending = w.spend.send(await w.spend.preview(draft));
+  await until(() => w.commands.some((c) => c.type === 'proveSpend'));
+  await Bun.sleep(20);
+  // The proof is done and the record is not written yet: still no second spend.
+  expect(await refused(w.spend.preview(draft))).toBe('A private spend on this network is not settled yet. Try again in a minute.');
+  release();
+  await sending;
+  // A spend that the network dropped stays pending for good; after 10 minutes it holds nothing.
+  const old = { id: '11155111:0x02', chainId: 11155111, hash: '0x02', account: w.address.toLowerCase(), kind: 'transfer', status: 'pending' as const, to: OTHER_ZK, token: WETH, symbol: 'WETH', decimals: 18, amount: '1', submittedAt: Date.now() - 11 * 60_000, confirmedAt: null, blockNumber: null };
+  transactions = [old];
+  expect(await w.spend.preview(draft)).toMatchObject({ kind: 'transfer' });
+  transactions = [{ ...old, submittedAt: Date.now() - 60_000 }];
+  expect(await refused(w.spend.preview(draft))).toBe('A private spend on this network is not settled yet. Try again in a minute.');
 });
 
 const ROUTER = new Interface(['function execute(bytes commands, bytes[] inputs, uint256 deadline) payable']);
