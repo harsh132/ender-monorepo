@@ -1,4 +1,4 @@
-import { Interface, getAddress, keccak256 } from 'ethers';
+import { Interface, getAddress, isError, keccak256 } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { BalancesService } from './balances';
@@ -25,7 +25,8 @@ export type ShieldService = {
   /**
    * The next transaction of a shield, for `send.send`. For a token that RAILGUN may not move yet,
    * an `approve` of exactly `amount` (no standing permission); after it is confirmed, the
-   * `shield`. Throws a `SendError`.
+   * `shield`. A token that refuses to change one non-zero allowance to another (USDT) first gets an
+   * `approve` of 0. Throws a `SendError`.
    */
   preview(draft: ShieldDraft): Promise<SendPreview>;
 };
@@ -84,6 +85,7 @@ export const createShield = ({
         // The RAILGUN contract that the call goes to: for a token, the one that moves it.
         const contract = getAddress(shield.to);
         let kind: 'approve' | 'shield' = 'shield';
+        let approveAmount = amount;
         let tx = { to: contract, data: shield.data, value: shield.value };
         if (token) {
           const read = async (fn: 'balanceOf' | 'allowance', args: string[]) =>
@@ -93,6 +95,20 @@ export const createShield = ({
           if (allowed < amount) {
             kind = 'approve';
             tx = { to: getAddress(token), data: ERC20.encodeFunctionData('approve', [contract, amount]), value: 0n };
+            // USDT and some others refuse a change from one non-zero allowance to another: 0 first.
+            const refused =
+              allowed > 0n &&
+              (await provider.estimateGas({ from: fromAddress, ...tx }).then(
+                () => false,
+                (e: unknown) => {
+                  if (isError(e, 'CALL_EXCEPTION')) return true;
+                  throw e;
+                },
+              ));
+            if (refused) {
+              approveAmount = 0n;
+              tx = { ...tx, data: ERC20.encodeFunctionData('approve', [contract, 0n]) };
+            }
           }
         }
         const [{ maxFeePerGas, maxPriorityFeePerGas, gasPrice }, estimate, balance] = await Promise.all([
@@ -118,7 +134,8 @@ export const createShield = ({
           symbol: asset.symbol,
           builtIn: asset.builtIn,
           decimals: asset.decimals,
-          amount: amount.toString(),
+          // An approve's amount is its allowance: 0 for a reset.
+          amount: (kind === 'approve' ? approveAmount : amount).toString(),
           gasLimit: gasLimit.toString(),
           maxFeePerGas: maxFeePerGas?.toString() ?? null,
           maxPriorityFeePerGas: maxPriorityFeePerGas?.toString() ?? null,
