@@ -34,9 +34,9 @@ export type SendPreview = {
   kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap';
   network: string;
   chainId: number;
-  /** The HD index of the public address that pays the gas, or `sponsor`: Ender's sponsor sends a private spend and pays its gas. */
-  from: number | 'sponsor';
-  /** Lower case. Null when the sponsor sends it. */
+  /** The HD index of the public address that pays the gas; `sponsor` or `broadcaster`: another sends a private spend and pays its gas. */
+  from: number | 'sponsor' | 'broadcaster';
+  /** Lower case. Null when the sponsor or a broadcaster sends it. */
   fromAddress: string | null;
   /** Checksummed. The receiver of a payment; the RAILGUN contract of an approve or a shield. */
   to: string;
@@ -74,7 +74,15 @@ export type SendPreview = {
    * the unlock that made the preview: a preview from an earlier unlock is not sent. The call comes
    * from the proof, at the send.
    */
-  spend: { token: string; unwrap: boolean; gasEstimate: string; session: string; swap?: SwapDetails } | null;
+  spend: {
+    token: string;
+    unwrap: boolean;
+    gasEstimate: string;
+    session: string;
+    swap?: SwapDetails;
+    /** A spend that a RAILGUN broadcaster sends (`from: 'broadcaster'`): which one, and its fee (`fee`, in base units of `tokenAddress`). */
+    broadcaster?: { railgunAddress: string; tokenAddress: string; feePerUnitGas: string; feesID: string; fee: string };
+  } | null;
 };
 
 /** A private swap's quote and calls. Amounts are base units; a call's `value` is in wei. */
@@ -144,7 +152,7 @@ export type SendService = Store<SendState> &
      * sponsor sent (`account`: the wallet's 0zk address), or a site's request that its own address
      * signed (`source: 'site'`). The record comes after the broadcast, as the hash comes only then.
      */
-    track(entry: TrackEntry, hash: string, account: string, source?: 'sponsor' | 'site'): Promise<void>;
+    track(entry: TrackEntry, hash: string, account: string, source?: 'sponsor' | 'site' | 'broadcaster'): Promise<void>;
   };
 
 export class SendError extends Error {
@@ -352,7 +360,7 @@ export const createSend = ({
   };
 
   /** `source`: `local` (this service signed and broadcast it), `sponsor` (Ender's sponsor sent it) or `site` (a site's request). */
-  const record = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' | 'site' = 'local'): Promise<void> => {
+  const record = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' | 'site' | 'broadcaster' = 'local'): Promise<void> => {
     // One transaction: a row without its asset would show as a send of nothing.
     await s.db.transaction(async (tx) => {
       await tx.run(
@@ -552,7 +560,7 @@ export const createSend = ({
     send: (p) => {
       const s = session;
       if (!s) return Promise.reject(new Error('Unlock the wallet first.'));
-      if (p.from === 'sponsor' || p.fromAddress === null) return Promise.reject(new SendError('The sponsor sends this spend, not the wallet.', 'invalid'));
+      if (p.from === 'sponsor' || p.from === 'broadcaster' || p.fromAddress === null) return Promise.reject(new SendError('Another sends this spend (the sponsor or a broadcaster), not the wallet.', 'invalid'));
       const from = p.from;
       // The network of the preview, as the list has it now: its RPCs, and its chain ID for the signature.
       const n = networks.getState().networks.find((m) => m.key === p.network && m.chainId === p.chainId);

@@ -189,8 +189,8 @@ export default function App() {
   const proving = useStore(spend).proving;
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
-  /** A private spend's gas: Canon's sponsor, or index 0. */
-  const [sponsored, setSponsored] = useState(false);
+  /** A private spend's gas: index 0, Canon's sponsor, or a RAILGUN broadcaster (a fee from the private balance). */
+  const [gas, setGas] = useState<0 | 'sponsor' | 'broadcaster'>(0);
   // `network|token`: the asset gives the send its network.
   const [asset, setAsset] = useState('');
   const list = useStore(tokens);
@@ -600,8 +600,8 @@ export default function App() {
             >
               <Text style={styles.buttonText}>Preview make private from index 0</Text>
             </Pressable>
-            <Pressable testID="gas-sponsor" style={styles.button} onPress={() => setSponsored(!sponsored)}>
-              <Text style={styles.buttonText}>Private spends: gas from {sponsored ? 'the sponsor' : 'index 0'}</Text>
+            <Pressable testID="gas-sponsor" style={styles.button} onPress={() => setGas(gas === 0 ? 'sponsor' : gas === 'sponsor' ? 'broadcaster' : 0)}>
+              <Text style={styles.buttonText}>Private spends: gas from {gas === 0 ? 'index 0' : gas === 'sponsor' ? 'the sponsor' : 'a broadcaster'}</Text>
             </Pressable>
             {(['unshield', 'transfer'] as const).map((kind) => (
               <Pressable
@@ -615,7 +615,7 @@ export default function App() {
                   const id = ++requested.current;
                   const current = () => mine === generation.current && id === requested.current;
                   const [network = '', token = ''] = chosen.split('|');
-                  spend.preview({ kind, network, from: sponsored ? 'sponsor' : 0, token: token || null, amount, to }).then(
+                  spend.preview({ kind, network, from: gas, token: token || null, amount, to }).then(
                     (p) => {
                       console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
                       if (current()) setPreview(p);
@@ -640,7 +640,7 @@ export default function App() {
                 const id = ++requested.current;
                 const current = () => mine === generation.current && id === requested.current;
                 const [network = '', token = ''] = chosen.split('|');
-                spend.previewSwap({ network, from: sponsored ? 'sponsor' : 0, sell: token || null, amount }).then(
+                spend.previewSwap({ network, from: gas === 'sponsor' ? 'sponsor' : 0, sell: token || null, amount }).then(
                   (p) => {
                     console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
                     if (current()) setPreview(p);
@@ -674,7 +674,7 @@ export default function App() {
               {preview.kind === 'transfer' && `Send ${formatUnits(preview.amount, preview.decimals)} ${preview.token ? preview.symbol : `W${preview.symbol}`} privately to ${preview.to}`}
               {preview.kind === 'swap' && preview.spend?.swap &&
                 `Swap ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} privately for ${preview.spend.swap.buySymbol}: quote ${formatUnits(preview.spend.swap.quote, preview.spend.swap.buyDecimals)}, at least ${formatUnits(preview.spend.swap.minOut, preview.spend.swap.buyDecimals)} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)} ${preview.symbol}, and 0.25% of what comes back`}
-              {preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? preview.fromAddress ? ` · gas from ${preview.fromAddress}, which the chain links to this spend` : " · gas from Ender's sponsor: no address of yours sends it" : ''}
+              {preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? preview.fromAddress ? ` · gas from ${preview.fromAddress}, which the chain links to this spend` : preview.spend?.broadcaster ? ` · gas from a RAILGUN broadcaster: its fee ${formatEther(preview.spend.broadcaster.fee)} W${preview.token ? 'ETH' : preview.symbol} from the private balance` : " · gas from Ender's sponsor: no address of yours sends it" : ''}
               {` · fee at most ${formatEther(preview.maxFee)} · on ${preview.network}`}
               {preview.builtIn ? '' : ` · added token ${preview.token}`}
             </Text>

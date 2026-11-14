@@ -16,6 +16,7 @@ import {
   type Balance,
   type BalancesState,
   type Engine,
+  type Broadcaster,
   type EngineCommand,
   type EngineEvent,
   type ListedToken,
@@ -101,7 +102,7 @@ const row = (raw: string, bucket = 'Spendable', token = WETH): Balance => ({ net
  * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
  * cannot use). `hold`: the proof waits for `release`.
  */
-const setup = async (opts: { sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Pick<ReturnType<typeof createSend>, 'getState' | 'send'> } = {}) => {
+const setup = async (opts: { broadcaster?: Broadcaster | null; broadcast?: () => Promise<string>; sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Pick<ReturnType<typeof createSend>, 'getState' | 'send'> } = {}) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   const accounts = createAccounts();
@@ -121,8 +122,11 @@ const setup = async (opts: { sponsor?: SponsorOptions; networks?: NetworkInfo[];
       commands.push(c);
       if (c.type === 'estimateSpend') {
         await opts.estimate?.();
-        return { gasEstimate: 100_000n, feeBasisPoints: c.spend.kind === 'unshield' ? 25 : 0 } as T;
+        // With a broadcaster: its fee at this estimate, 0.003 of its token.
+        return { gasEstimate: 100_000n, feeBasisPoints: c.spend.kind === 'unshield' ? 25 : 0, ...(c.broadcaster ? { broadcasterFee: 3n * 10n ** 15n } : {}) } as T;
       }
+      if (c.type === 'findBroadcaster') return (opts.broadcaster ?? null) as T;
+      if (c.type === 'broadcast') return (opts.broadcast ? await opts.broadcast() : `0x${'b0'.repeat(32)}`) as T;
       if (c.type === 'railgunFees') return { shield: 25, unshield: opts.swapFee ?? 25 } as T;
       if (c.type === 'estimateSwap') {
         await opts.estimate?.();
@@ -486,7 +490,7 @@ it('spend: through the sponsor, the proof is in broadcaster mode, the sponsor se
     await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
     expect(await w.db.all<{ source: string; wallet_address: string }>('SELECT source, wallet_address FROM transactions')).toEqual([{ source: 'sponsor', wallet_address: '0zk-own' }]);
     // A sponsored preview is the spend service's to send.
-    expect(await refused(w.send.send(p))).toBe('The sponsor sends this spend, not the wallet.');
+    expect(await refused(w.send.send(p))).toBe('Another sends this spend (the sponsor or a broadcaster), not the wallet.');
   } finally {
     sponsor.stop();
   }
@@ -643,4 +647,42 @@ it('spend: a lock during the receiver check at the send sends nothing to the spo
     sponsor.stop();
     proxy.stop(true);
   }
+});
+
+const BROADCASTER: Broadcaster = { railgunAddress: '0zk-broadcaster', tokenAddress: WETH, feePerUnitGas: 10n ** 18n, feesID: 'fees-1' };
+
+it('spend: through a RAILGUN broadcaster: its fee in WETH, the proof for it, and the send over Waku', async () => {
+  const w = await setup({ broadcaster: BROADCASTER });
+  const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'broadcaster', token: WETH, amount: '0.25', to: OTHER_ZK });
+  expect(p).toMatchObject({
+    from: 'broadcaster',
+    fromAddress: null,
+    maxFee: '0',
+    maxFeePerGas: null,
+    spend: { token: WETH, broadcaster: { railgunAddress: '0zk-broadcaster', tokenAddress: WETH, feePerUnitGas: (10n ** 18n).toString(), feesID: 'fees-1', fee: (3n * 10n ** 15n).toString() } },
+  });
+  expect(w.commands.map((c) => c.type)).toEqual(['findBroadcaster', 'estimateSpend']);
+  expect(w.commands[0]).toMatchObject({ networkName: 'Ethereum_Sepolia', tokenAddress: WETH });
+  expect(w.commands[1]).toMatchObject({ broadcaster: BROADCASTER });
+  const hash = await w.spend.send(p);
+  expect(hash).toBe(`0x${'b0'.repeat(32)}`);
+  expect(w.commands.find((c) => c.type === 'proveSpend')).toMatchObject({ broadcaster: BROADCASTER, sponsored: false });
+  expect(w.commands.find((c) => c.type === 'broadcast')).toMatchObject({ networkName: 'Ethereum_Sepolia', broadcaster: BROADCASTER, call: { to: PROXY } });
+  expect(await w.db.all<{ source: string; wallet_address: string }>('SELECT source, wallet_address FROM transactions')).toEqual([{ source: 'broadcaster', wallet_address: '0zk-own' }]);
+  expect(await refused(w.send.send(p))).toBe('Another sends this spend (the sponsor or a broadcaster), not the wallet.');
+});
+
+it('spend: a broadcaster is refused for ETH made public, with none online, without enough for its fee, and when it refuses', async () => {
+  const draft = { kind: 'transfer' as const, network: 'sepolia', from: 'broadcaster' as const, token: WETH, amount: '0.25', to: OTHER_ZK };
+  let w = await setup({ broadcaster: null });
+  expect(await refused(w.spend.preview(draft))).toBe('No RAILGUN broadcaster takes its fee in WETH on this network now. Try again in a minute, or pay the gas another way.');
+  expect(await refused(w.spend.preview({ ...draft, kind: 'unshield', token: null, to: PROXY }))).toBe('A broadcaster cannot make public as ETH. Make it public as WETH, or pay the gas another way.');
+  w = await setup({ broadcaster: BROADCASTER, broadcast: async () => Promise.reject(new Error('Could not validate Proof of Innocence')) });
+  // 2 WETH are spendable: 1.999 and the fee of 0.003 is more.
+  expect(await refused(w.spend.preview({ ...draft, amount: '1.999' }))).toBe("There is not enough spendable WETH for the broadcaster's fee in the private balance.");
+  // A token's spend: the fee in WETH beside it.
+  expect((await w.spend.preview({ ...draft, token: USDC, amount: '10' })).spend?.broadcaster?.fee).toBe((3n * 10n ** 15n).toString());
+  const p = await w.spend.preview(draft);
+  expect(await refused(w.spend.send(p))).toBe('The broadcaster did not send the spend (Could not validate Proof of Innocence). Nothing was sent, or it shows in the private balance after the next scan.');
+  expect(await w.db.all('SELECT source FROM transactions')).toEqual([]);
 });
