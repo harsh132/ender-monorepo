@@ -155,6 +155,9 @@ let unlocks = 0;
  */
 export type SponsorOptions = { url: string; chainIds: readonly number[] };
 
+/** At the send, how long a broadcaster's fee quote must still hold (a proof on a phone takes up to a minute). */
+const QUOTE_MARGIN_MS = 60_000;
+
 /** The legacy gas price for a sponsored spend: the proof commits to it as the least, and the sponsor pays at least that. */
 const sponsorFees = async (provider: AbstractProvider) => {
   const f = await provider.getFeeData();
@@ -178,6 +181,7 @@ export const createSpend = ({
   balances,
   send,
   sponsor,
+  broadcasterMaxFeeRatio = 2,
   fetch: request = (url, init) => fetch(url, init),
 }: {
   engine: Engine;
@@ -188,6 +192,8 @@ export const createSpend = ({
   send: Pick<SendService, 'getState' | 'send' | 'track'>;
   /** Ender's sponsor. Without it, only a public address can pay the gas. */
   sponsor?: SponsorOptions;
+  /** The most that a RAILGUN broadcaster may ask, as a multiple of the gas's cost (default 2). */
+  broadcasterMaxFeeRatio?: number;
   /** How the sponsor is reached: the transport's `fetch` sends it through Nox, as the RPC requests. */
   fetch?: HttpFetch;
 }): SpendService => {
@@ -287,7 +293,7 @@ export const createSpend = ({
   /** The broadcaster of a preview (`from: 'broadcaster'`), as the engine takes it. */
   const broadcasterOf = (p: SendPreview): Broadcaster | null => {
     const b = p.spend?.broadcaster;
-    return p.from === 'broadcaster' && b ? { railgunAddress: b.railgunAddress, tokenAddress: b.tokenAddress, feePerUnitGas: BigInt(b.feePerUnitGas), feesID: b.feesID } : null;
+    return p.from === 'broadcaster' && b ? { railgunAddress: b.railgunAddress, tokenAddress: b.tokenAddress, feePerUnitGas: BigInt(b.feePerUnitGas), feesID: b.feesID, expiration: b.expiration } : null;
   };
 
   const feesOf = (p: Pick<SendPreview, 'gasPrice' | 'maxFeePerGas' | 'maxPriorityFeePerGas'>): SpendFees =>
@@ -370,6 +376,10 @@ export const createSpend = ({
           // RAILGUN's broadcaster network: one that takes its fee in the wrapped native token.
           broadcaster = await engine.send<Broadcaster | null>({ type: 'findBroadcaster', networkName, tokenAddress: RAILGUN_WRAPPED[n.key]! });
           if (!broadcaster) throw new SendError(`No RAILGUN broadcaster takes its fee in W${n.nativeCurrency.symbol} on this network now. Try again in a minute, or pay the gas another way.`, 'network');
+          // Its rate is its own: more than `broadcasterMaxFeeRatio` times the gas's cost is refused (on 2026-11-14 they asked 0.8 to 1.25).
+          if (broadcaster.feePerUnitGas * 1000n > BigInt(Math.round(broadcasterMaxFeeRatio * 1000)) * 10n ** 18n) {
+            throw new SendError(`The broadcasters ask more than ${broadcasterMaxFeeRatio} times the network's gas cost now. Try again later, or pay the gas another way.`, 'network');
+          }
           if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
         }
         const estimate = await engine.send<SpendEstimate>({ type: 'estimateSpend', spend, encryptionKey: key, fees: spendFees, sponsored, ...(broadcaster ? { broadcaster } : {}) });
@@ -415,7 +425,7 @@ export const createSpend = ({
             gasEstimate: estimate.gasEstimate.toString(),
             session: stamp,
             ...(broadcaster
-              ? { broadcaster: { railgunAddress: broadcaster.railgunAddress, tokenAddress: broadcaster.tokenAddress, feePerUnitGas: broadcaster.feePerUnitGas.toString(), feesID: broadcaster.feesID, fee: (estimate.broadcasterFee ?? 0n).toString() } }
+              ? { broadcaster: { railgunAddress: broadcaster.railgunAddress, tokenAddress: broadcaster.tokenAddress, feePerUnitGas: broadcaster.feePerUnitGas.toString(), feesID: broadcaster.feesID, fee: (estimate.broadcasterFee ?? 0n).toString(), expiration: broadcaster.expiration } }
               : {}),
           },
         };
@@ -576,6 +586,11 @@ export const createSpend = ({
       if (!n || !networkName) throw new SendError('The network of this preview is not in the list any more.', 'invalid');
       if (!settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
       if (p.from === 'sponsor') sponsors(p.from, n);
+      // The broadcaster's quote must outlive the proof: a quote that ends sooner needs a new preview.
+      const quote = p.spend.broadcaster;
+      if (p.from === 'broadcaster' && (!quote || quote.expiration - Date.now() < QUOTE_MARGIN_MS)) {
+        throw new SendError("The broadcaster's fee quote ends too soon. Preview it again.", 'invalid');
+      }
       sending = true;
       try {
         return await prove(p, n, networkName, walletId, k, mine);
@@ -629,6 +644,8 @@ export const createSpend = ({
         const account = balances.getState().railgunAddress;
         const b = broadcasterOf(p);
         if (!account || !b) throw new SendError('Unlock the wallet first.', 'invalid');
+        // The proof took long: an ended quote is refused by the broadcaster, so nothing is sent.
+        if (b.expiration <= Date.now()) throw new SendError("The broadcaster's fee quote ended during the proof. Nothing was sent. Preview it again.", 'invalid');
         let hash: string;
         try {
           // Over Waku, encrypted to the broadcaster: it checks the fee and the proof of innocence, then sends it.

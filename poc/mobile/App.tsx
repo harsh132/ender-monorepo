@@ -636,11 +636,16 @@ export default function App() {
               onPress={() => {
                 setPreview(null);
                 setSendError(null);
+                // A swap has no broadcaster route: never a silent change to index 0, which would link that address.
+                if (gas === 'broadcaster') {
+                  setSendError('A private swap does not go through a broadcaster. Choose index 0 or the sponsor for its gas.');
+                  return;
+                }
                 const mine = generation.current;
                 const id = ++requested.current;
                 const current = () => mine === generation.current && id === requested.current;
                 const [network = '', token = ''] = chosen.split('|');
-                spend.previewSwap({ network, from: gas === 'sponsor' ? 'sponsor' : 0, sell: token || null, amount }).then(
+                spend.previewSwap({ network, from: gas, sell: token || null, amount }).then(
                   (p) => {
                     console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}`);
                     if (current()) setPreview(p);

@@ -144,9 +144,9 @@ export type SpendEstimate = { gasEstimate: bigint; feeBasisPoints: number; broad
 /**
  * A RAILGUN broadcaster: a third party that sends a proved spend from its own address and takes its
  * fee as a note to its 0zk address, in `tokenAddress` at `feePerUnitGas` (per unit of gas, scaled by
- * 10^18). `feesID`: its signed fee list, which the request names.
+ * 10^18: 1 is the gas's cost in that token). `feesID`: its signed fee list, which the request names.
  */
-export type Broadcaster = { railgunAddress: string; tokenAddress: string; feePerUnitGas: bigint; feesID: string };
+export type Broadcaster = { railgunAddress: string; tokenAddress: string; feePerUnitGas: bigint; feesID: string; /** When its fee quote ends (ms since 1970). */ expiration: number };
 
 /** An EIP-7702 authorization, with its signature's parts. */
 export type SpendAuthorization = { address: string; nonce: bigint; chainId: bigint; r: string; s: string; yParity: number };

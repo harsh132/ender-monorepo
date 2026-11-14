@@ -53,7 +53,6 @@ import {
   type RailgunERC20AmountRecipient,
   type TransactionGasDetails,
 } from '@railgun-community/shared-models';
-import { BroadcasterTransaction, WakuBroadcasterClient } from '@railgun-community/waku-broadcaster-client-web';
 import localforage from 'localforage';
 import { groth16 } from 'snarkjs';
 import type { DeleteSql, OpenSql, Sql } from '@ender/sdk';
@@ -76,6 +75,10 @@ import type {
 import { CommitmentType, Database, POI, RailgunVersionedSmartContracts, WalletBalanceBucket, type SnarkJSGroth16 } from '@railgun-community/engine';
 
 import { createNox } from './nox';
+import { loadWaku, type WakuClient } from './waku';
+import * as railgunWallet from '@railgun-community/wallet';
+import * as railgunShared from '@railgun-community/shared-models';
+import * as ethersModule from 'ethers';
 import { SqlStore, installSqlFastPaths } from './sql-store';
 
 installSqlFastPaths(Database as never);
@@ -196,7 +199,13 @@ const deleteDatabase = (name: string): Promise<void> =>
  */
 export const createEngineHost = (
   emit: (event: EngineEvent) => void,
-  { openSql, deleteSql, noxFrame, noxBundle }: { openSql: OpenSql; deleteSql: DeleteSql; noxFrame?: string; noxBundle?: Promise<string> },
+  {
+    openSql,
+    deleteSql,
+    noxFrame,
+    noxBundle,
+    wakuBundle,
+  }: { openSql: OpenSql; deleteSql: DeleteSql; noxFrame?: string; noxBundle?: Promise<string>; wakuBundle?: Promise<string> },
 ): EngineHost => {
   // Before any engine code reads: every request of this document goes through it.
   const nox = createNox({ emit: (status) => emit({ event: 'nox', status }), iframeUrl: noxFrame, bundle: noxBundle });
@@ -310,7 +319,15 @@ export const createEngineHost = (
    * at no cost). A spend that does not use the relay contract has no fee note, so its estimate runs as
    * a public wallet's: in broadcaster mode the estimate would add a fee output that it does not have.
    */
-  /** RAILGUN's broadcaster network (Waku): started at the first ask, and the chain that it follows. */
+  /** RAILGUN's broadcaster network (Waku): the client, started at the first ask, and the chain that it follows. */
+  // The late client (the phone's) takes this document's modules: one RAILGUN wallet, with the loaded wallets.
+  (globalThis as { __enderModules?: unknown }).__enderModules = { '@railgun-community/wallet': railgunWallet, '@railgun-community/shared-models': railgunShared, ethers: ethersModule };
+  let client: Promise<WakuClient> | null = null;
+  const wakuClient = (): Promise<WakuClient> =>
+    (client ??= loadWaku(wakuBundle).catch((e: unknown) => {
+      client = null;
+      throw e;
+    }));
   let waku: Promise<void> | null = null;
   let wakuChain: number | null = null;
 
@@ -451,6 +468,7 @@ export const createEngineHost = (
         const network = command.networkName as NetworkName;
         const chain = NETWORK_CONFIG[network].chain;
         // Waku starts once (no wallet data: its peers see this device's IP), then follows the network asked for.
+        const { WakuBroadcasterClient } = await wakuClient();
         waku ??= WakuBroadcasterClient.start(chain, { trustedFeeSigner: '' }, () => {}).then(
           () => void (wakuChain = chain.id),
           (e: unknown) => {
@@ -466,7 +484,7 @@ export const createEngineHost = (
         const end = Date.now() + (command.waitMs ?? 60_000);
         for (;;) {
           const b = WakuBroadcasterClient.findBestBroadcaster(chain, command.tokenAddress, false);
-          if (b) return { railgunAddress: b.railgunAddress, tokenAddress: b.tokenAddress.toLowerCase(), feePerUnitGas: BigInt(b.tokenFee.feePerUnitGas), feesID: b.tokenFee.feesID } satisfies Broadcaster;
+          if (b) return { railgunAddress: b.railgunAddress, tokenAddress: b.tokenAddress.toLowerCase(), feePerUnitGas: BigInt(b.tokenFee.feePerUnitGas), feesID: b.tokenFee.feesID, expiration: b.tokenFee.expiration } satisfies Broadcaster;
           if (Date.now() > end) return null;
           await new Promise((r) => setTimeout(r, 2_000));
         }
@@ -475,6 +493,7 @@ export const createEngineHost = (
         const network = command.networkName as NetworkName;
         const { call, broadcaster } = command;
         if (!call.broadcast?.nullifiers.length) throw new Error('The proved spend has no nullifiers: a broadcaster finds its transaction by them.');
+        const { BroadcasterTransaction } = await wakuClient();
         const tx = await BroadcasterTransaction.create(
           V2,
           call.to,

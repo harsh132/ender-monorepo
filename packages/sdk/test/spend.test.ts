@@ -649,7 +649,7 @@ it('spend: a lock during the receiver check at the send sends nothing to the spo
   }
 });
 
-const BROADCASTER: Broadcaster = { railgunAddress: '0zk-broadcaster', tokenAddress: WETH, feePerUnitGas: 10n ** 18n, feesID: 'fees-1' };
+const BROADCASTER: Broadcaster = { railgunAddress: '0zk-broadcaster', tokenAddress: WETH, feePerUnitGas: 10n ** 18n, feesID: 'fees-1', expiration: Date.now() + 300_000 };
 
 it('spend: through a RAILGUN broadcaster: its fee in WETH, the proof for it, and the send over Waku', async () => {
   const w = await setup({ broadcaster: BROADCASTER });
@@ -659,7 +659,7 @@ it('spend: through a RAILGUN broadcaster: its fee in WETH, the proof for it, and
     fromAddress: null,
     maxFee: '0',
     maxFeePerGas: null,
-    spend: { token: WETH, broadcaster: { railgunAddress: '0zk-broadcaster', tokenAddress: WETH, feePerUnitGas: (10n ** 18n).toString(), feesID: 'fees-1', fee: (3n * 10n ** 15n).toString() } },
+    spend: { token: WETH, broadcaster: { railgunAddress: '0zk-broadcaster', tokenAddress: WETH, feePerUnitGas: (10n ** 18n).toString(), feesID: 'fees-1', fee: (3n * 10n ** 15n).toString(), expiration: BROADCASTER.expiration } },
   });
   expect(w.commands.map((c) => c.type)).toEqual(['findBroadcaster', 'estimateSpend']);
   expect(w.commands[0]).toMatchObject({ networkName: 'Ethereum_Sepolia', tokenAddress: WETH });
@@ -685,4 +685,16 @@ it('spend: a broadcaster is refused for ETH made public, with none online, witho
   const p = await w.spend.preview(draft);
   expect(await refused(w.spend.send(p))).toBe('The broadcaster did not send the spend (Could not validate Proof of Innocence). Nothing was sent, or it shows in the private balance after the next scan.');
   expect(await w.db.all('SELECT source FROM transactions')).toEqual([]);
+});
+
+it("spend: a broadcaster that asks too much is refused, and a quote that ends too soon needs a new preview", async () => {
+  const draft = { kind: 'transfer' as const, network: 'sepolia', from: 'broadcaster' as const, token: WETH, amount: '0.25', to: OTHER_ZK };
+  // 2.5 times the gas's cost: more than the default cap of 2.
+  let w = await setup({ broadcaster: { ...BROADCASTER, feePerUnitGas: 25n * 10n ** 17n } });
+  expect(await refused(w.spend.preview(draft))).toBe("The broadcasters ask more than 2 times the network's gas cost now. Try again later, or pay the gas another way.");
+  // 30 seconds left at the send: not enough for a proof on a phone.
+  w = await setup({ broadcaster: { ...BROADCASTER, expiration: Date.now() + 30_000 } });
+  const p = await w.spend.preview(draft);
+  expect(await refused(w.spend.send(p))).toBe("The broadcaster's fee quote ends too soon. Preview it again.");
+  expect(w.commands.filter((c) => c.type === 'proveSpend' || c.type === 'broadcast')).toEqual([]);
 });
