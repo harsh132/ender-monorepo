@@ -4,7 +4,7 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { Wallet } from 'ethers';
 
-import { ProviderError, createBrowser, hostRisk, isNavigable, openWalletDb, pageAnswer, parsePageMessage, providerScript, resolveInput, type OpenSql, type Sql } from '../src';
+import { ProviderError, createBrowser, hostRisk, isNavigable, openWalletDb, pageAnswer, parsePageMessage, providerScript, providerScriptFor, resolveInput, type OpenSql, type Sql } from '../src';
 
 test('browser: what the address bar loads', () => {
   expect(resolveInput('app.uniswap.org')).toEqual({ kind: 'url', url: 'https://app.uniswap.org' });
@@ -24,10 +24,22 @@ test('browser: what the address bar loads', () => {
 });
 
 test("browser: the page's messages", () => {
-  expect(parsePageMessage(JSON.stringify({ tag: 'ender:eip1193', id: 'a1', method: 'eth_chainId' }))).toEqual({ id: 'a1', method: 'eth_chainId', params: [] });
-  expect(parsePageMessage(JSON.stringify({ tag: 'ender:eip1193', id: 'a1', method: 'personal_sign', params: ['0x00', '0x1'] }))?.params).toEqual(['0x00', '0x1']);
-  for (const no of ['nope', '{}', JSON.stringify({ tag: 'other', id: 'a', method: 'm' }), JSON.stringify({ tag: 'ender:eip1193', id: 1, method: 'm' }), JSON.stringify({ tag: 'ender:eip1193', id: 'a', method: '' })])
-    expect(parsePageMessage(no)).toBeNull();
+  const t = 'secret';
+  expect(parsePageMessage(JSON.stringify({ tag: 'ender:eip1193', token: t, id: 'a1', method: 'eth_chainId' }), t)).toEqual({ id: 'a1', method: 'eth_chainId', params: [] });
+  expect(parsePageMessage(JSON.stringify({ tag: 'ender:eip1193', token: t, id: 'a1', method: 'personal_sign', params: ['0x00', '0x1'] }), t)?.params).toEqual(['0x00', '0x1']);
+  for (const no of [
+    'nope',
+    '{}',
+    JSON.stringify({ tag: 'other', token: t, id: 'a', method: 'm' }),
+    JSON.stringify({ tag: 'ender:eip1193', token: t, id: 1, method: 'm' }),
+    JSON.stringify({ tag: 'ender:eip1193', token: t, id: 'a', method: '' }),
+    // A frame of another origin: it cannot read the token.
+    JSON.stringify({ tag: 'ender:eip1193', id: 'a', method: 'personal_sign' }),
+    JSON.stringify({ tag: 'ender:eip1193', token: 'guess', id: 'a', method: 'personal_sign' }),
+  ])
+    expect(parsePageMessage(no, t)).toBeNull();
+  // No token on the host's side: nothing is the provider's.
+  expect(parsePageMessage(JSON.stringify({ tag: 'ender:eip1193', token: '', id: 'a', method: 'm' }), '')).toBeNull();
 });
 
 /** A page's window: the provider posts to `ReactNativeWebView`, and scripts run in it as the WebView runs them. */
@@ -36,6 +48,7 @@ const page = () => {
   const posted: string[] = [];
   win.ReactNativeWebView = { postMessage: (m: string) => posted.push(m) };
   win.crypto = crypto;
+  win.location = { origin: 'https://app.example.org' };
   const run = (script: string) => new Function('window', script)(win);
   return { win, posted, run };
 };
@@ -44,7 +57,7 @@ test('browser: the injected provider and its answers', async () => {
   const p = page();
   const announced: unknown[] = [];
   p.win.addEventListener('eip6963:announceProvider', (e) => announced.push((e as CustomEvent).detail.info.rdns));
-  p.run(providerScript({ chainId: '0xaa36a7', accounts: [] }));
+  p.run(providerScript({ chainId: '0xaa36a7', token: 'tok' }));
   const eth = p.win.ethereum as { request(a: { method: string; params?: unknown[] }): Promise<unknown>; on(e: string, h: (x: unknown) => void): void; chainId: string; selectedAddress: string | null; isMetaMask: boolean };
   expect([eth.chainId, eth.selectedAddress, eth.isMetaMask, announced]).toEqual(['0xaa36a7', null, false, ['money.ender.wallet']]);
 
@@ -63,7 +76,7 @@ test('browser: the injected provider and its answers', async () => {
       return 'a</script>\u2028b';
     },
   };
-  const answer = async () => p.run((await pageAnswer(requests, 'https://app.example.org/x', p.posted.shift()!))!);
+  const answer = async () => p.run((await pageAnswer(requests, 'https://app.example.org/x', p.posted.shift()!, 'tok'))!);
   const events: unknown[] = [];
   eth.on('accountsChanged', (a) => events.push(['accounts', a]));
   eth.on('chainChanged', (c) => events.push(['chain', c]));
@@ -98,10 +111,32 @@ test('browser: the injected provider and its answers', async () => {
   expect(seen.slice(0, 4).map((s) => s.url)).toEqual(Array(4).fill('https://app.example.org/x'));
   expect(seen[0]!.meta).toEqual({ verification: 'BROWSER' });
 
+  // The script for a page seeds its site's network only: no account of any site.
+  const seeded = await providerScriptFor({ request: async (_u: string, c: { method: string }) => (c.method === 'eth_chainId' ? '0x9' : ['0xabc']) }, 'https://app.example.org');
+  expect(seeded.script).toContain('chainId: "0x9", accounts: []');
+  expect(seeded.script).not.toContain('0xabc');
+  // A new token for each script, in its closure (not on window).
+  expect(seeded.token).toMatch(/^0x[0-9a-f]{32}$/);
+  expect(seeded.script).toContain(`var token = "${seeded.token}"`);
+  expect((await providerScriptFor({ request: async () => '0x1' }, 'https://a.org')).token).not.toBe(seeded.token);
+
+  // The page went to another site before the answer ran: the answer does nothing there.
+  const late = eth.request({ method: 'eth_chainId' }).then(() => 'answered');
+  const lateScript = (await pageAnswer(requests, 'https://app.example.org/x', p.posted.shift()!, 'tok'))!;
+  (p.win.location as { origin: string }).origin = 'https://evil.example';
+  p.run(lateScript);
+  expect(await Promise.race([late, Bun.sleep(50).then(() => 'not answered')])).toBe('not answered');
+  (p.win.location as { origin: string }).origin = 'https://app.example.org';
+
   // Not the provider's message: nothing to answer.
-  expect(await pageAnswer(requests, 'https://app.example.org/x', '{"hello":1}')).toBeNull();
+  expect(await pageAnswer(requests, 'https://app.example.org/x', '{"hello":1}', 'tok')).toBeNull();
+  // A message without the token (a frame of another origin): not answered, and not asked.
+  const asked = seen.length;
+  expect(await pageAnswer(requests, 'https://app.example.org/x', JSON.stringify({ tag: 'ender:eip1193', id: 'f', method: 'personal_sign', params: [] }), 'tok')).toBeNull();
+  expect(seen.length).toBe(asked);
+  expect(p.win.token).toBeUndefined();
   // A second injection does not replace the first provider.
-  p.run(providerScript({ chainId: '0x1', accounts: [] }));
+  p.run(providerScript({ chainId: '0x1', token: 'other' }));
   expect(p.win.ethereum).toBe(eth);
 });
 
