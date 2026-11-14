@@ -90,6 +90,9 @@ const ANVIL_NET: NetworkInfo = {
   builtIn: false,
 };
 
+/** A second network in the list, for a switch (its RPC is anvil's; nothing is sent on it). */
+const NINE: NetworkInfo = { ...ANVIL_NET, key: 'custom-9', chainId: 9, name: 'Nine', shortName: 'Nine' };
+
 const until = async (check: () => boolean, ms = 30_000) => {
   for (const end = Date.now() + ms; !check() && Date.now() < end; ) await Bun.sleep(20);
   expect(check()).toBe(true);
@@ -101,7 +104,7 @@ it(
     const words = Wallet.createRandom().mnemonic!.phrase;
     const db = await openWalletDb(memorySql(), words);
     const networks: Store<NetworksState> = {
-      getState: () => ({ phase: 'ready', networks: [ANVIL_NET], active: ANVIL_NET, showTestnets: true, error: null }),
+      getState: () => ({ phase: 'ready', networks: [ANVIL_NET, NINE], active: ANVIL_NET, showTestnets: true, error: null }),
       subscribe: () => () => {},
     };
     const tokens: Store<TokensState> = { getState: () => ({ phase: 'ready', tokens: [], error: null }), subscribe: () => () => {} };
@@ -134,7 +137,7 @@ it(
     });
     try {
       const { uri, approval } = await dapp.connect({
-        optionalNamespaces: { eip155: { chains: ['eip155:31337'], methods: ['personal_sign', 'eth_sendTransaction', 'eth_chainId'], events: ['chainChanged', 'accountsChanged'] } },
+        optionalNamespaces: { eip155: { chains: ['eip155:31337', 'eip155:9'], methods: ['personal_sign', 'eth_sendTransaction', 'eth_chainId', 'wallet_switchEthereumChain'], events: ['chainChanged', 'accountsChanged'] } },
       });
       await wallet.pair(uri!);
       expect(wallet.getState().phase).toBe('ready');
@@ -146,7 +149,7 @@ it(
       expect(ask).toMatchObject({ kind: 'connect', origin: 'app.example.org', address, name: 'Example' });
       await requests.approve(ask.id);
       const session = await approval();
-      expect(session.namespaces.eip155!.accounts).toEqual([`eip155:31337:${address}`]);
+      expect(session.namespaces.eip155!.accounts).toEqual([`eip155:31337:${address}`, `eip155:9:${address}`]);
       await until(() => wallet.getState().sessions.length === 1);
       expect(wallet.getState().sessions[0]).toMatchObject({ topic: session.topic, name: 'Example', address, origin: 'app.example.org' });
 
@@ -154,6 +157,15 @@ it(
 
       // A read with no question, on the request's network.
       expect(await call('eth_chainId', [])).toBe('0x7a69');
+
+      // A switch: the dapp hears `chainChanged` for a network of the session; another one is 4902.
+      const events: { name: string; data: unknown; chainId: string }[] = [];
+      dapp.on('session_event', (e) => events.push({ ...e.params.event, chainId: e.params.chainId }));
+      expect(await call('wallet_switchEthereumChain', [{ chainId: '0x9' }])).toBeNull();
+      await until(() => events.length === 1);
+      expect(events[0]).toEqual({ name: 'chainChanged', data: '0x9', chainId: 'eip155:9' });
+      expect(((await call('wallet_switchEthereumChain', [{ chainId: '0x1' }]).catch((e: { code?: number }) => e)) as { code?: number }).code).toBe(4902);
+      expect(requests.getState().requests).toEqual([]);
 
       // A signature waits, and recovers to the site's address.
       const signing = call('personal_sign', ['0x68656c6c6f', address]);
@@ -168,16 +180,21 @@ it(
       requests.reject(requests.getState().requests[0]!.id);
       expect(((await refused) as { code?: number }).code).toBe(4001);
 
-      // A request while Ender is locked waits for the next unlock.
+      // A request while Ender is locked waits for the next unlock, and for the services that it needs:
+      // the session opens them together, so here WalletConnect opens first and the sites last.
       await chain.send('anvil_setBalance', [address, `0x${parseEther('1').toString(16)}`]);
       const to = Wallet.createRandom().address;
       wallet.close();
       requests.close();
+      sites.close();
       const sending = call('eth_sendTransaction', [{ from: address, to, value: '0x2a' }]);
       await Bun.sleep(3_000);
       expect(requests.getState().requests).toEqual([]);
-      await requests.open(db, words);
       await wallet.open(db, words);
+      await requests.open(db, words);
+      await Bun.sleep(1_000);
+      expect(requests.getState().requests).toEqual([]);
+      await sites.open(db, words);
       await until(() => requests.getState().requests.length === 1);
       expect(requests.getState().requests[0]).toMatchObject({ kind: 'transaction', to: to.toLowerCase(), value: '42' });
       await requests.approve(requests.getState().requests[0]!.id);

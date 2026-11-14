@@ -40,7 +40,13 @@ export type SiteRequest = {
   /** The site's network when it asked: a later switch does not move the request. */
   chainId: number;
 } & (
-  | { kind: 'connect'; name: string | null; iconUri: string | null; verification: Verification }
+  /**
+   * `verification`: how the origin was checked (`UNKNOWN`: the origin is only what the page says of
+   * itself). `known`: the site already has an address (it connected before). An unchecked origin
+   * that is known can be another page that claims the site: a UI must show both, and make the user
+   * confirm such a connect plainly, as the approval gives that page the site's address and its funds.
+   */
+  | { kind: 'connect'; name: string | null; iconUri: string | null; verification: Verification; known: boolean }
   /** `message`: the text of a `personal_sign` (or its hex when it is no text), or the typed data's JSON. */
   | { kind: 'sign'; method: 'personal_sign' | 'eth_signTypedData_v4'; message: string }
   /** `value` in wei; `data` as the site gave it; `fee`: the most that the network fee can be, in wei (the gas limit × the most per gas). */
@@ -333,6 +339,7 @@ export const createSiteRequests = ({
               name: meta.name ?? null,
               iconUri: meta.iconUri ?? null,
               verification: meta.verification ?? 'UNKNOWN',
+              known: preview.known,
             })) as string[];
           }
           return call.method === 'eth_requestAccounts' ? got : [{ parentCapability: 'eth_accounts' }];

@@ -290,7 +290,7 @@ mkdirSync(profile, { recursive: true });
       await page.waitForFunction(() => [...document.querySelectorAll('.site-request')].some((e) => e.textContent.startsWith('connect wc.example.org')), { timeout: 60_000 });
       const wcAddress = WC_ROW.split(' ').pop();
       result.wcConnect = (await text(page, '.site-request'))?.replace(/Approve.*$/, '').trim();
-      check(result.wcConnect === `connect wc.example.org ${wcAddress}`, `the WalletConnect proposal is not a connect of its site: ${result.wcConnect}`);
+      check(result.wcConnect?.startsWith(`connect wc.example.org ${wcAddress} · `), `the WalletConnect proposal is not a connect of its site: ${result.wcConnect}`);
       await page.click('.site-approve');
       const session = await approval();
       check(session.namespaces.eip155?.accounts?.includes(`eip155:11155111:${wcAddress}`), `the session's account is not the site's: ${session.namespaces.eip155?.accounts}`);

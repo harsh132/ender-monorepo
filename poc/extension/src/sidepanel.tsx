@@ -270,7 +270,7 @@ const App = () => {
       )}
       {siteRequests.requests.map((r) => (
         <div key={r.id} className="mono site-request">
-          {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value} fee ${r.fee}` : r.address}{' '}
+          {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value} fee ${r.fee}` : `${r.address} · ${r.verification}${r.known ? ' · known' : ''}`}{' '}
           <button className="site-approve" onClick={() => core.send({ type: 'site-answer', id: r.id, yes: true })}>
             Approve
           </button>

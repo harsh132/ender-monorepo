@@ -51,8 +51,8 @@ export type WalletConnectOptions = {
   projectId: string;
   /** What a site sees of the wallet. */
   metadata: { name: string; description: string; url: string; icons: string[] };
-  sites: Pick<SitesService, 'getState' | 'preview'>;
-  siteRequests: Pick<SiteRequestsService, 'request'>;
+  sites: Pick<SitesService, 'getState' | 'subscribe' | 'preview'>;
+  siteRequests: Pick<SiteRequestsService, 'getState' | 'subscribe' | 'request'>;
   networks: Store<NetworksState>;
   /** WalletConnect's key-value store (its keys and sessions); else its default for the platform (IndexedDB in a page). */
   storage?: CoreOptions['storage'];
@@ -78,12 +78,21 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
   let kit: IWalletKit | null = null;
   let starting: Promise<void> | null = null;
   let unlocked = false;
-  /** What came while Ender was locked: handled at the next unlock, in order. */
+  /**
+   * What came while Ender was locked, or before the services that it needs were open (the session
+   * opens its services together): handled in order once they are.
+   */
   let held: Array<() => void> = [];
-  const whenUnlocked = (run: () => void): void => {
-    if (unlocked) run();
-    else held.push(run);
+  const ready = (): boolean => unlocked && o.sites.getState().phase === 'ready' && o.siteRequests.getState().phase === 'ready';
+  const drain = (): void => {
+    while (ready() && held.length) held.shift()!();
   };
+  const whenReady = (run: () => void): void => {
+    held.push(run);
+    drain();
+  };
+  o.sites.subscribe(drain);
+  o.siteRequests.subscribe(drain);
 
   const addressOf = (s: { namespaces: Record<string, { accounts: string[] }> }): string => s.namespaces.eip155?.accounts?.[0]?.split(':')[2]?.toLowerCase() ?? '';
   const siteOf = (address: string) => (address ? (o.sites.getState().sites.find((x) => x.address === address) ?? null) : null);
@@ -151,10 +160,29 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
       k.respondSessionRequest({ topic: r.topic, response: { id: r.id, jsonrpc: '2.0', ...response } as never }).catch((e: unknown) => log(`walletconnect: answer failed: ${String(e)}`));
     const session = k.getActiveSessions()[r.topic];
     const site = session ? siteOf(addressOf(session)) : null;
-    if (!site) return answer({ error: { code: 4100, message: 'That site is not connected.' } });
+    if (!session || !site) return answer({ error: { code: 4100, message: 'That site is not connected.' } });
     const chainId = Number(r.params.chainId.split(':')[1]);
+    const call = r.params.request as { method: string; params?: unknown[] };
+    if (call.method === 'wallet_switchEthereumChain' || call.method === 'wallet_addEthereumChain') {
+      // A WalletConnect request names its network, so the switch is the dapp's: Ender tells it with
+      // `chainChanged`, for a network of the session only (the site's own RPC is never used).
+      let want: number;
+      try {
+        want = Number(BigInt((call.params?.[0] as { chainId?: string } | undefined)?.chainId ?? ''));
+      } catch {
+        return answer({ error: { code: -32602, message: 'That is not a chain ID.' } });
+      }
+      const chains = new Set((session.namespaces.eip155?.accounts ?? []).map((a) => a.split(':').slice(0, 2).join(':')));
+      if (!want || !chains.has(`eip155:${want}`)) return answer({ error: { code: 4902, message: 'That network is not in this connection.' } });
+      try {
+        await k.emitSessionEvent({ topic: r.topic, event: { name: 'chainChanged', data: `0x${want.toString(16)}` }, chainId: `eip155:${want}` });
+      } catch (e) {
+        return answer({ error: { code: -32603, message: `The switch did not reach the site: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) } });
+      }
+      return answer({ result: null });
+    }
     try {
-      const result = await o.siteRequests.request(urlOf(site.origin), r.params.request as { method: string; params?: unknown[] }, { chainId });
+      const result = await o.siteRequests.request(urlOf(site.origin), call, { chainId });
       await answer({ result });
     } catch (e) {
       const p = e instanceof ProviderError ? e : new ProviderError(-32603, (e instanceof Error ? e.message : String(e)).slice(0, 200));
@@ -168,8 +196,8 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
       try {
         const core = new Core({ projectId: o.projectId, telemetryEnabled: false, ...(o.storage ? { storage: o.storage } : {}), ...(o.storagePrefix ? { customStoragePrefix: o.storagePrefix } : {}) });
         const k = await WalletKit.init({ core, metadata: o.metadata });
-        k.on('session_proposal', (p) => whenUnlocked(() => void onProposal(k, p)));
-        k.on('session_request', (r) => whenUnlocked(() => void onRequest(k, r)));
+        k.on('session_proposal', (p) => whenReady(() => void onProposal(k, p)));
+        k.on('session_request', (r) => whenReady(() => void onRequest(k, r)));
         k.on('session_delete', () => refresh());
         kit = k;
         set({ phase: 'ready' });
@@ -194,9 +222,7 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
     },
     open: async () => {
       unlocked = true;
-      const waiting = held;
-      held = [];
-      for (const run of waiting) run();
+      drain();
       // Not awaited: the unlock does not wait for the relay.
       void start().then(refresh);
     },
