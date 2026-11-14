@@ -7,6 +7,7 @@ import type { PrivateSpend, PrivateSwap, SpendCall, SpendEstimate, SpendFees } f
 import { engineKey, normaliseMnemonic } from './keys';
 import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, type NetworkInfo, type NetworksState } from './networks';
 import type { Engine, Store } from './ports';
+import { RAILGUN_ADDRESS } from './recipients';
 import { providerFor } from './rpc';
 import { SendError, authorization, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails } from './send';
 import type { WalletService } from './session';
@@ -157,9 +158,6 @@ const sponsorFees = async (provider: AbstractProvider) => {
   if (gasPrice == null) throw new SendError('The network did not give a gas price.', 'network');
   return { maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice };
 };
-
-/** A RAILGUN address: `0zk1` and bech32m characters. The engine checks it in full. */
-const RAILGUN_ADDRESS = /^0zk1[02-9ac-hj-np-z]{90,}$/;
 
 /**
  * Make public and private send, with the gas paid by a public address of the wallet (Canon's

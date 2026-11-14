@@ -51,8 +51,8 @@ export type WalletConnectOptions = {
   projectId: string;
   /** What a site sees of the wallet. */
   metadata: { name: string; description: string; url: string; icons: string[] };
-  sites: Pick<SitesService, 'getState' | 'preview'>;
-  siteRequests: Pick<SiteRequestsService, 'request'>;
+  sites: Pick<SitesService, 'getState' | 'subscribe' | 'preview'>;
+  siteRequests: Pick<SiteRequestsService, 'getState' | 'subscribe' | 'request'>;
   networks: Store<NetworksState>;
   /** WalletConnect's key-value store (its keys and sessions); else its default for the platform (IndexedDB in a page). */
   storage?: CoreOptions['storage'];
@@ -78,12 +78,36 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
   let kit: IWalletKit | null = null;
   let starting: Promise<void> | null = null;
   let unlocked = false;
-  /** What came while Ender was locked: handled at the next unlock, in order. */
-  let held: Array<() => void> = [];
-  const whenUnlocked = (run: () => void): void => {
-    if (unlocked) run();
-    else held.push(run);
+  /**
+   * What came while Ender was locked, or before the services that it needs were open (the session
+   * opens its services together): handled in order once they are.
+   */
+  let held: Array<{ id: number; run: (signal: AbortSignal) => void }> = [];
+  /** By WalletConnect's ID: each live proposal and request, ended when WalletConnect says it expired. */
+  const live = new Map<number, AbortController>();
+  const ready = (): boolean =>
+    unlocked && o.networks.getState().phase === 'ready' && o.sites.getState().phase === 'ready' && o.siteRequests.getState().phase === 'ready';
+  const drain = (): void => {
+    while (ready() && held.length) {
+      const h = held.shift()!;
+      const c = live.get(h.id);
+      if (c && !c.signal.aborted) h.run(c.signal);
+    }
   };
+  const whenReady = (id: number, run: (signal: AbortSignal) => void): void => {
+    live.set(id, new AbortController());
+    held.push({ id, run });
+    drain();
+  };
+  /** An expired proposal or request: it is not handled, and its question goes from the list. */
+  const expire = (id: number): void => {
+    live.get(id)?.abort();
+    live.delete(id);
+    held = held.filter((h) => h.id !== id);
+  };
+  o.networks.subscribe(drain);
+  o.sites.subscribe(drain);
+  o.siteRequests.subscribe(drain);
 
   const addressOf = (s: { namespaces: Record<string, { accounts: string[] }> }): string => s.namespaces.eip155?.accounts?.[0]?.split(':')[2]?.toLowerCase() ?? '';
   const siteOf = (address: string) => (address ? (o.sites.getState().sites.find((x) => x.address === address) ?? null) : null);
@@ -101,7 +125,7 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
   /** The networks that the wallet shows, as CAIP-2. */
   const chains = (): string[] => shownNetworks(o.networks.getState()).map((n) => `eip155:${n.chainId}`);
 
-  const onProposal = async (k: IWalletKit, p: WalletKitTypes.SessionProposal): Promise<void> => {
+  const onProposal = async (k: IWalletKit, p: WalletKitTypes.SessionProposal, signal: AbortSignal): Promise<void> => {
     const reject = (reason: ReturnType<typeof getSdkError>, why: string) => {
       log(`walletconnect: proposal ${p.id} refused: ${why}`);
       return k.rejectSession({ id: p.id, reason }).catch(() => {});
@@ -130,7 +154,7 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
     }
     let address: string;
     try {
-      const got = (await o.siteRequests.request(url, { method: 'eth_requestAccounts' }, { name: meta?.name || null, iconUri: meta?.icons?.[0] ?? null, verification, fresh: true })) as string[];
+      const got = (await o.siteRequests.request(url, { method: 'eth_requestAccounts' }, { name: meta?.name || null, iconUri: meta?.icons?.[0] ?? null, verification, fresh: true, signal })) as string[];
       address = got[0]!;
     } catch (e) {
       return reject(getSdkError('USER_REJECTED'), e instanceof Error ? e.message : String(e));
@@ -146,15 +170,34 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
     refresh();
   };
 
-  const onRequest = async (k: IWalletKit, r: WalletKitTypes.SessionRequest): Promise<void> => {
+  const onRequest = async (k: IWalletKit, r: WalletKitTypes.SessionRequest, signal: AbortSignal): Promise<void> => {
     const answer = (response: { result: unknown } | { error: { code: number; message: string; data?: unknown } }) =>
       k.respondSessionRequest({ topic: r.topic, response: { id: r.id, jsonrpc: '2.0', ...response } as never }).catch((e: unknown) => log(`walletconnect: answer failed: ${String(e)}`));
     const session = k.getActiveSessions()[r.topic];
     const site = session ? siteOf(addressOf(session)) : null;
-    if (!site) return answer({ error: { code: 4100, message: 'That site is not connected.' } });
+    if (!session || !site) return answer({ error: { code: 4100, message: 'That site is not connected.' } });
     const chainId = Number(r.params.chainId.split(':')[1]);
+    const call = r.params.request as { method: string; params?: unknown[] };
+    if (call.method === 'wallet_switchEthereumChain' || call.method === 'wallet_addEthereumChain') {
+      // A WalletConnect request names its network, so the switch is the dapp's: Ender tells it with
+      // `chainChanged`, for a network of the session only (the site's own RPC is never used).
+      let want: number;
+      try {
+        want = Number(BigInt((call.params?.[0] as { chainId?: string } | undefined)?.chainId ?? ''));
+      } catch {
+        return answer({ error: { code: -32602, message: 'That is not a chain ID.' } });
+      }
+      const chains = new Set((session.namespaces.eip155?.accounts ?? []).map((a) => a.split(':').slice(0, 2).join(':')));
+      if (!want || !chains.has(`eip155:${want}`)) return answer({ error: { code: 4902, message: 'That network is not in this connection.' } });
+      try {
+        await k.emitSessionEvent({ topic: r.topic, event: { name: 'chainChanged', data: `0x${want.toString(16)}` }, chainId: `eip155:${want}` });
+      } catch (e) {
+        return answer({ error: { code: -32603, message: `The switch did not reach the site: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) } });
+      }
+      return answer({ result: null });
+    }
     try {
-      const result = await o.siteRequests.request(urlOf(site.origin), r.params.request as { method: string; params?: unknown[] }, { chainId });
+      const result = await o.siteRequests.request(urlOf(site.origin), call, { chainId, signal });
       await answer({ result });
     } catch (e) {
       const p = e instanceof ProviderError ? e : new ProviderError(-32603, (e instanceof Error ? e.message : String(e)).slice(0, 200));
@@ -168,8 +211,11 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
       try {
         const core = new Core({ projectId: o.projectId, telemetryEnabled: false, ...(o.storage ? { storage: o.storage } : {}), ...(o.storagePrefix ? { customStoragePrefix: o.storagePrefix } : {}) });
         const k = await WalletKit.init({ core, metadata: o.metadata });
-        k.on('session_proposal', (p) => whenUnlocked(() => void onProposal(k, p)));
-        k.on('session_request', (r) => whenUnlocked(() => void onRequest(k, r)));
+        k.on('session_proposal', (p) => whenReady(p.id, (signal) => void onProposal(k, p, signal).finally(() => live.delete(p.id))));
+        k.on('session_request', (r) => whenReady(r.id, (signal) => void onRequest(k, r, signal).finally(() => live.delete(r.id))));
+        // An expired one is not handled, and its question goes (a dapp that has stopped waiting gets no answer).
+        k.on('proposal_expire', ({ id }) => expire(id));
+        k.on('session_request_expire', ({ id }) => expire(id));
         k.on('session_delete', () => refresh());
         kit = k;
         set({ phase: 'ready' });
@@ -194,9 +240,7 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
     },
     open: async () => {
       unlocked = true;
-      const waiting = held;
-      held = [];
-      for (const run of waiting) run();
+      drain();
       // Not awaited: the unlock does not wait for the relay.
       void start().then(refresh);
     },
@@ -208,7 +252,7 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
       // The sessions are the reset wallet's: each one ends.
       if (!kit) return;
       for (const topic of Object.keys(kit.getActiveSessions())) await kit.disconnectSession({ topic, reason: getSdkError('USER_DISCONNECTED') }).catch(() => {});
-      held = [];
+      for (const id of [...live.keys()]) expire(id);
       refresh();
     },
     pair: async (uri) => {

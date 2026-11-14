@@ -122,7 +122,7 @@ it('site requests: a connect waits for the user, then the site has its address',
   const asking = w.requests.request(SITE, { method: 'eth_requestAccounts' }, { name: 'Example', iconUri: null, verification: 'BROWSER' });
   await until(() => w.requests.getState().requests.length === 1);
   const r = w.requests.getState().requests[0]!;
-  expect(r).toMatchObject({ kind: 'connect', origin: ORIGIN, address, chainId: 31337, name: 'Example', verification: 'BROWSER' });
+  expect(r).toMatchObject({ kind: 'connect', origin: ORIGIN, address, chainId: 31337, name: 'Example', verification: 'BROWSER', known: false });
   await w.requests.approve(r.id);
   expect(await asking).toEqual([address]);
   expect(w.requests.getState().requests).toEqual([]);
@@ -133,7 +133,8 @@ it('site requests: a connect waits for the user, then the site has its address',
   // A new WalletConnect session (`fresh`): a question though the site is connected.
   const fresh = w.requests.request(SITE, { method: 'eth_requestAccounts' }, { fresh: true });
   await until(() => w.requests.getState().requests.length === 1);
-  expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'connect', origin: ORIGIN, address });
+  // `known`: the site has an address already, so a UI must show that, with how its origin was checked.
+  expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'connect', origin: ORIGIN, address, verification: 'UNKNOWN', known: true });
   await w.requests.approve(w.requests.getState().requests[0]!.id);
   expect(await fresh).toEqual([address]);
   // The network that the request names (WalletConnect's), in place of the site's.
@@ -307,6 +308,17 @@ it('site requests: refusals, a network switch, and a lock', async () => {
   expect((await refused(w.requests.request(SITE, { method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] })))?.code).toBe(4902);
   // Another site stays on the active network.
   expect(await w.requests.request('https://b.example', { method: 'eth_chainId' })).toBe('0x7a69');
+
+  // The request's end (WalletConnect's expiry): the waiting question goes, and the request fails.
+  const ending = new AbortController();
+  const expiring = w.requests.request(SITE, { method: 'personal_sign', params: ['0x00', site.address] }, { signal: ending.signal });
+  await until(() => w.requests.getState().requests.length === 1);
+  ending.abort();
+  expect(await refused(expiring)).toEqual({ code: -32603, message: 'The request expired.' });
+  expect(w.requests.getState().requests).toEqual([]);
+  // Already ended: no question.
+  expect(await refused(w.requests.request(SITE, { method: 'personal_sign', params: ['0x00', site.address] }, { signal: ending.signal }))).toEqual({ code: -32603, message: 'The request expired.' });
+  expect(w.requests.getState().requests).toEqual([]);
 
   // A lock ends every waiting request, and a locked wallet asks for an unlock.
   const waiting = w.requests.request(SITE, { method: 'personal_sign', params: ['0x00', site.address] });
