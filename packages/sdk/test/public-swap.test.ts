@@ -115,6 +115,11 @@ const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.mess
     await sent(buy);
     const got = await usdcOf();
     expect(got >= BigInt(buy.swap!.minOut)).toBe(true);
+    // A larger amount approved first, then a smaller swap: each allowance is set again to the amount,
+    // so that nothing stays approved after the swap.
+    const big = await w.swap.preview({ network: 'sepolia', from: 0, sell: USDC, amount: (Number(got) / 1e6).toFixed(6) });
+    expect(big.kind).toBe('approve');
+    await sent(big);
     // USDC back: approve Permit2, then Permit2's approve of the router, then the swap.
     const half = got / 2n;
     const amount = (Number(half) / 1e6).toFixed(6);
@@ -129,15 +134,20 @@ const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.mess
     await Bun.sleep(1_500);
     const sell = await w.swap.preview({ network: 'sepolia', from: 0, sell: USDC, amount });
     expect(sell).toMatchObject({ kind: 'public-swap', token: USDC, symbol: 'USDC', call: { value: '0' } });
+    // The swap's deadline is no later than Permit2's allowance (set by step 2's preview, a moment before).
+    const [, expiry] = new Interface(['function allowance(address,address,address) view returns (uint160,uint48,uint48)']).decodeFunctionResult('allowance', await w.chain.call({ to: '0x000000000022D473030F116dDEE9F6B43aC78BA3', data: new Interface(['function allowance(address,address,address)']).encodeFunctionData('allowance', [w.address, USDC, SWAPS.sepolia!.router]) }));
+    expect(sell.swap!.deadline).toBe(Number(expiry));
     const ethBefore = await w.chain.getBalance(w.address);
     await sent(sell);
     expect(await usdcOf()).toBe(got - BigInt(sell.amount));
+    // Nothing stays approved: Permit2 used both allowances whole.
+    expect(BigInt(await w.chain.call({ to: USDC, data: new Interface(['function allowance(address,address)']).encodeFunctionData('allowance', [w.address, '0x000000000022D473030F116dDEE9F6B43aC78BA3']) }))).toBe(0n);
     // The ETH that came: at least the least, less the gas that the swap paid.
     expect((await w.chain.getBalance(w.address)) > ethBefore).toBe(true);
     console.log(`fork: 0.01 ETH gave ${got} USDC units (quote ${buy.swap!.quote}, least ${buy.swap!.minOut}); ${sell.amount} back (quote ${sell.swap!.quote} wei)`);
     // Recorded, each with its kind; none of them is a private spend.
     await new Promise((r) => setTimeout(r, 300));
-    expect(w.send.getState().transactions.map((t) => t.kind).sort()).toEqual(['approve', 'approve', 'public-swap', 'public-swap']);
+    expect(w.send.getState().transactions.map((t) => t.kind).sort()).toEqual(['approve', 'approve', 'approve', 'public-swap', 'public-swap']);
   },
   180_000,
 );

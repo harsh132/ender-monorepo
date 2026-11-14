@@ -72,7 +72,7 @@ export const createPublicSwap = ({
 
     const provider = providerFor(n);
     try {
-      const deadline = Math.floor(Date.now() / 1000) + DEADLINE_S;
+      let deadline = Math.floor(Date.now() / 1000) + DEADLINE_S;
       let kind: 'approve' | 'public-swap' = 'public-swap';
       let spender = getAddress(venue.router);
       let tx: { to: string; data: string; value: bigint };
@@ -84,16 +84,22 @@ export const createPublicSwap = ({
         if (held < amount) throw new SendError(`There is not enough ${usdc.symbol} at this address.`, 'insufficient-funds');
         const permit = await provider.call({ to: PERMIT2, data: PERMIT2_ALLOWANCE.encodeFunctionData('allowance', [fromAddress, venue.usdc, venue.router]) });
         const [allowed, expiration] = permit === '0x' ? [0n, 0n] : (PERMIT2_ALLOWANCE.decodeFunctionResult('allowance', permit) as unknown as [bigint, bigint]);
-        if (toPermit2 < amount) {
+        // Exactly the amount, each: a larger one (an earlier, bigger swap's) is set again to the amount,
+        // so that nothing stays approved after this swap.
+        if (toPermit2 !== amount) {
           kind = 'approve';
           spender = getAddress(PERMIT2);
           tx = { to: getAddress(venue.usdc), data: ERC20.encodeFunctionData('approve', [PERMIT2, amount]), value: 0n };
-        } else if (allowed < amount || Number(expiration) < Math.floor(Date.now() / 1000) + FRESH_S) {
+        } else if (allowed !== amount || Number(expiration) < Math.floor(Date.now() / 1000) + FRESH_S) {
           // Permit2's allowance for the router, until this preview's deadline: none stays after it. An
           // earlier one serves while it outlasts the time in which a swap's preview may be sent (an
           // earlier preview's deadline is a little before this one's).
           kind = 'approve';
           tx = { to: getAddress(PERMIT2), data: PERMIT.encodeFunctionData('approve', [venue.usdc, venue.router, amount, deadline]), value: 0n };
+        } else {
+          // Permit2 refuses the swap after its allowance ends: the swap's deadline is no later, so the
+          // send's freshness check keeps its margin before the allowance's end too.
+          deadline = Math.min(deadline, Number(expiration));
         }
       }
       if (kind === 'public-swap') {
