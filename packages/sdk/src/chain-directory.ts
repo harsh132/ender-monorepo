@@ -93,7 +93,8 @@ const getJson = async (url: string): Promise<unknown> => {
   return res.bodyJson as unknown;
 };
 
-const chainsOf = (v: unknown): RawChain[] => (Array.isArray(v) ? (v as RawChain[]) : []);
+/** The entries that are objects: one malformed entry does not break the list. */
+const chainsOf = (v: unknown): RawChain[] => (Array.isArray(v) ? v.filter((c): c is RawChain => typeof c === 'object' && c !== null && !Array.isArray(c)) : []);
 
 /** Both lists, merged and sorted by name. Deprecated chains, and chains with no usable RPC or currency, are left out. */
 export const mergeChainDirectory = (chains: unknown, rpcs: unknown): DirectoryChain[] => {

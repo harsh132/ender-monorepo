@@ -377,3 +377,59 @@ test('chain directory: the two lists merged, cleaned, and searched', () => {
   expect(searchChainDirectory(merged, 'APE').map((c) => c.chainId)).toEqual([33139]);
   expect(searchChainDirectory(merged, '', 1).map((c) => c.chainId)).toEqual([33139]);
 });
+
+test('networks: a lock during the RPC check saves nothing in the next wallet; the network saved is the one checked', async () => {
+  // A check that waits until the test lets it go.
+  const waiting: Array<() => void> = [];
+  const probe = () => new Promise<void>((r) => waiting.push(r));
+  const openSql = memorySql();
+  const networks = createNetworks({ probe });
+  await networks.open(await openAppDb(openSql, KEY));
+  const adding = networks.add(draft());
+  await Bun.sleep(5);
+  expect(waiting.length).toBe(1);
+  // Locked, and another wallet's database opened, while the check waits.
+  await networks.close();
+  await networks.open(await openAppDb(openSql, 'bb'.repeat(32)));
+  waiting.shift()!();
+  await expect(adding).rejects.toThrow('not open');
+  expect(networks.getState().networks.some((n) => n.chainId === 84532)).toBe(false);
+  // The caller's draft changes during the check: what is saved is what was checked.
+  const d = draft({ rpcUrls: ['https://checked.example'] });
+  const second = networks.add(d);
+  await Bun.sleep(5);
+  d.rpcUrls[0] = 'https://never-checked.example';
+  d.name = 'Changed';
+  waiting.shift()!();
+  expect(await second).toMatchObject({ name: 'Base Sepolia', rpcUrls: ['https://checked.example'] });
+  expect(networks.getState().networks.find((n) => n.chainId === 84532)?.rpcUrls).toEqual(['https://checked.example']);
+});
+
+test('networks: the RPC check has one deadline, one try, and reads no large answer', async () => {
+  let hits = 0;
+  const slow = Bun.serve({ port: 0, fetch: async () => (await Bun.sleep(2_000), Response.json({ jsonrpc: '2.0', id: 1, result: '0x14a34' })) });
+  const limited = Bun.serve({ port: 0, fetch: () => (hits++, new Response('slow down', { status: 429 })) });
+  const huge = Bun.serve({ port: 0, fetch: () => Response.json({ jsonrpc: '2.0', id: 1, result: `0x${'f'.repeat(100_000)}` }) });
+  const long = Bun.serve({ port: 0, fetch: () => Response.json({ jsonrpc: '2.0', id: 1, result: `0x${'1'.repeat(17)}` }) });
+  const url = (s: { port: number | undefined }) => `http://127.0.0.1:${s.port}`;
+  try {
+    const t = Date.now();
+    await expect(probeRpc(url(slow), 84532, 100)).rejects.toThrow('did not answer: no answer in 0.1 s');
+    expect(Date.now() - t).toBeLessThan(1_000);
+    await expect(probeRpc(url(limited), 84532, 2_000)).rejects.toThrow(/HTTP 429|did not answer/);
+    expect(hits).toBe(1);
+    for (const s of [huge, long]) {
+      const e = (await probeRpc(url(s), 84532).catch((x: Error) => x)) as Error;
+      expect(e.message.length).toBeLessThan(200);
+      expect(e.message).toMatch(/did not answer with JSON-RPC|gave no chain ID/);
+    }
+  } finally {
+    for (const s of [slow, limited, huge, long]) s.stop(true);
+  }
+});
+
+test('chain directory: an entry that is not an object is left out, and the rest stays', () => {
+  const good = { name: 'Base Sepolia', chainId: 84532, nativeCurrency: { symbol: 'ETH', decimals: 18 }, rpc: [null, 5, 'https://sepolia.base.org'], explorers: [null, { url: 7 }] };
+  const merged = mergeChainDirectory([null, 5, 'x', [1], { chainId: 9, nativeCurrency: null, rpc: ['https://a.io'] }, good], [null, 'y', { chainId: 84532, rpc: [null, { url: null }, { url: 'https://base.publicnode.com', tracking: 'none' }] }]);
+  expect(merged.map((c) => [c.chainId, c.rpcs.map((r) => r.url), c.blockExplorer])).toEqual([[84532, ['https://base.publicnode.com', 'https://sepolia.base.org'], null]]);
+});

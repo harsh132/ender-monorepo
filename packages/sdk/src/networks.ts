@@ -195,22 +195,38 @@ export type NetworksService = Store<NetworksState> & {
   remove(key: string): Promise<void>;
 };
 
+/** The most of a probe's answer that is read: an `eth_chainId` answer is under 100 bytes. */
+const PROBE_MAX_BYTES = 4_096;
+
 /**
  * `eth_chainId` on an RPC: it must be `chainId`. An RPC of another chain would show that chain's
- * balances, with no error. Throws a message for the user.
+ * balances, with no error. Throws a message for the user. One try (no ethers retry), and one
+ * deadline for all of it: the transport's request has none of its own.
  */
 export const probeRpc = async (url: string, chainId: number, timeoutMs = 8_000): Promise<void> => {
   const req = new FetchRequest(url);
   req.timeout = timeoutMs;
+  req.setThrottleParams({ maxAttempts: 1 });
   req.setHeader('content-type', 'application/json');
   req.body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] });
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let res: Awaited<ReturnType<FetchRequest['send']>>;
   try {
-    res = await req.send();
+    const sent = req.send();
+    sent.catch(() => {});
+    res = await Promise.race([
+      sent,
+      new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`no answer in ${timeoutMs / 1000} s`)), timeoutMs))),
+    ]);
   } catch (e) {
-    throw new Error(`${url} did not answer: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`${url} did not answer: ${(e instanceof Error ? e.message : String(e)).slice(0, 120)}`);
+  } finally {
+    clearTimeout(timer);
   }
+  // 599: ethers' own status for a request that it gave up (a 429 with no try left).
+  if (res.statusCode === 599) throw new Error(`${url} did not answer: ${res.statusMessage.slice(0, 80)}`);
   if (res.statusCode < 200 || res.statusCode > 299) throw new Error(`${url} answered HTTP ${res.statusCode}.`);
+  if ((res.body?.length ?? 0) > PROBE_MAX_BYTES) throw new Error(`${url} did not answer with JSON-RPC.`);
   let body: { result?: unknown; error?: { message?: unknown } };
   try {
     body = res.bodyJson as typeof body;
@@ -218,12 +234,10 @@ export const probeRpc = async (url: string, chainId: number, timeoutMs = 8_000):
     throw new Error(`${url} did not answer with JSON-RPC.`);
   }
   if (body?.error) throw new Error(`${url}: ${typeof body.error.message === 'string' ? body.error.message.slice(0, 120) : 'an RPC error'}`);
-  let actual: bigint;
-  try {
-    actual = BigInt(String(body?.result));
-  } catch {
-    throw new Error(`${url} gave no chain ID.`);
-  }
+  // A chain ID is a hex quantity of at most 64 bits: nothing else is read as a number.
+  const result = body?.result;
+  if (typeof result !== 'string' || !/^0x[0-9a-f]{1,16}$/i.test(result)) throw new Error(`${url} gave no chain ID.`);
+  const actual = BigInt(result);
   if (actual !== BigInt(chainId)) throw new Error(`${url} is an RPC of chain ID ${actual}, not ${chainId}.`);
 };
 
@@ -354,8 +368,9 @@ export const createNetworks = ({
   let queue: Promise<unknown> = Promise.resolve();
 
   /** Runs a change on the database that is open now, after the changes before it. */
-  const change = <T>(job: (s: Session) => Promise<T>): Promise<T> => {
-    const s = session;
+  /** One change at a time, on the session `at` (by default the one open now); none if it closed. */
+  const change = <T>(job: (s: Session) => Promise<T>, at: Session | null = session): Promise<T> => {
+    const s = at;
     if (!s) return Promise.reject(new Error('The network list is not open.'));
     const done = queue.then(() => {
       if (session !== s || state.phase !== 'ready') throw new Error('The network list is not open.');
@@ -429,11 +444,14 @@ export const createNetworks = ({
         if (session === s) set({ showTestnets: on });
       }),
     add: async (draft) => {
+      // The session and the network as they are now: a lock, or a change to the caller's draft,
+      // during the checks must not save what was not checked, or save it in another wallet.
+      const at = session;
+      const n = checked(draft);
+      if (!at) throw new Error('The network list is not open.');
       // Each RPC must answer for the chain ID, one at a time, before the change (a dead one is slow).
-      const draftChecked = checked(draft);
-      for (const url of draftChecked.rpcUrls) await probe(url, draftChecked.chainId);
+      for (const url of n.rpcUrls) await probe(url, n.chainId);
       return change(async (s) => {
-        const n = checked(draft);
         const taken = state.networks.find((m) => m.chainId === n.chainId);
         if (taken) throw new Error(`Chain ID ${n.chainId} is already in the list: ${taken.name}.`);
         await s.db.run(
@@ -457,7 +475,7 @@ export const createNetworks = ({
         );
         show(s, [...state.networks, n], state.active.key);
         return n;
-      });
+      }, at);
     },
     remove: (key) =>
       change(async (s) => {
