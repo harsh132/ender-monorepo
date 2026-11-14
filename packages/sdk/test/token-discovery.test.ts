@@ -111,6 +111,9 @@ it('token discovery: a token sent to the wallet is learned; an ad, an NFT and a 
   await pay(second);
   await discovery.scan();
   expect(found()).toEqual([['GOOD', 'Good Coin', false], ['SEC', 'Second Coin', false]]);
+  // The ad is kept as refused: it does not wait again when its blocks are read again.
+  expect(JSON.parse((await getMeta(db, 'tokenDiscovery.refused.31337')) ?? '[]')).toContain(ad);
+  expect(JSON.parse((await getMeta(db, 'tokenDiscovery.waiting.31337')) ?? '[]')).toEqual([]);
   // After a lock: no scan.
   await discovery.close();
   expect(discovery.getState().phase).toBe('locked');
@@ -244,3 +247,61 @@ it('token discovery: a read that fails is tried again, at most 5 new tokens a sc
   off();
 });
 
+
+it("token discovery: an RPC's rate limit (a real -32005 answer) keeps the token waiting; a full list does not mark the range read", async () => {
+  const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);
+  const deploy = async (name: string, symbol: string) => (await (await deployer.sendTransaction({ data: NAMED_CODE + AbiCoder.defaultAbiCoder().encode(['string', 'string'], [name, symbol]).slice(2) })).wait())!.contractAddress!.toLowerCase();
+  const words = Wallet.createRandom().mnemonic!.phrase;
+  const db = await openWalletDb(memorySql(), words);
+  const accounts = createAccounts();
+  await accounts.open(db, words);
+  const me = accounts.signer(0).address;
+  const pay = async (token: string) => void (await (await deployer.sendTransaction({ to: token, data: ERC20.encodeFunctionData('transfer', [me, 1n]) })).wait());
+  // Four tokens to the address, after block `before`.
+  const before = await chain.getBlockNumber();
+  const four: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    four.push(await deploy(`Rate ${i}`, `R${i}`));
+    await pay(four[i]!);
+  }
+  // An RPC that answers eth_call with a rate limit while `limited` holds.
+  type Call = { id: number; method: string };
+  let limited = true;
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      // A batch too (the token reads go in batches of 3).
+      const body = (await req.json()) as Call | Call[];
+      const one = async (call: Call): Promise<unknown> =>
+        limited && call.method === 'eth_call'
+          ? { jsonrpc: '2.0', id: call.id, error: { code: -32005, message: 'Rate limit exceeded' } }
+          : (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) })).json();
+      return Response.json(Array.isArray(body) ? await Promise.all(body.map(one)) : await one(body));
+    },
+  });
+  try {
+    const net = { ...LOCAL, rpcUrls: [`http://127.0.0.1:${proxy.port}`] };
+    const networks = store<NetworksState>({ phase: 'ready', networks: [net], active: net, showTestnets: true, error: null });
+    const tokens = createTokens({ networks });
+    await tokens.open(db, words);
+    const found = () => tokens.getState().tokens.filter((t) => t.chainId === 31337 && !t.builtIn).map((t) => t.address);
+    // Room for three, one learned a scan.
+    const discovery = createTokenDiscovery({ networks, accounts, tokens, windowBlocks: 50, maxWaiting: 3, learnPerScan: 1 });
+    await discovery.open(db, words);
+    await discovery.scan();
+    // The rate limit: nothing learned, and nothing dropped.
+    expect(found()).toEqual([]);
+    const waiting = () => getMeta(db, 'tokenDiscovery.waiting.31337').then((v) => JSON.parse(v ?? '[]') as string[]);
+    expect((await waiting()).length).toBe(3);
+    // The list was full: the range is not marked read (at most the block before it, so that it stays in the window).
+    expect(Number((await getMeta(db, `tokenDiscovery.31337.${me.toLowerCase()}`)) ?? -1)).toBeLessThanOrEqual(before);
+    // The RPC answers again: one a scan, and the fourth joins once the list has room.
+    limited = false;
+    // Six scans: the known ones do not fill the list again (four would be enough).
+    for (let i = 0; i < 6 && found().length < 4; i++) await discovery.scan();
+    expect(new Set(found())).toEqual(new Set(four));
+    expect(Number(await getMeta(db, `tokenDiscovery.31337.${me.toLowerCase()}`))).toBe(await chain.getBlockNumber());
+  } finally {
+    proxy.stop(true);
+  }
+});

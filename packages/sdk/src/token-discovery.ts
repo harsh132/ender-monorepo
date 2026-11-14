@@ -17,8 +17,11 @@ import type { TokensService } from './tokens';
  * last `reorgBlocks` again, for a reorg or an RPC that was behind. A contract that logs a transfer to
  * an address waits in a list, saved with the blocks read in one write, until `tokens.learn` takes
  * it or refuses it (not a token, a name that is an ad); a read that fails leaves it for the next
- * scan. At most `learnPerScan` new tokens for each network in one scan, and `maxWaiting` waiting:
- * a flood of fake tokens cannot make each scan read hundreds of contracts.
+ * scan. A refused contract is kept (the last `MAX_REFUSED`), and does not wait again. At most
+ * `learnPerScan` new tokens for each network in one scan, and `maxWaiting` waiting: a flood of fake
+ * tokens cannot make each scan read hundreds of contracts. A range with more contracts than the
+ * list has room for is not marked read, and is read again once the list has room: a flood can
+ * delay a real token, not hide it.
  *
  * It scans at each unlock, when a network starts to show, and at each `scan()`; a lock stops it.
  */
@@ -39,6 +42,10 @@ export type TokenDiscoveryService = Store<TokenDiscoveryState> &
 const TRANSFER = id('Transfer(address,address,uint256)');
 const cursorKey = (chainId: number, address: string): string => `tokenDiscovery.${chainId}.${address}`;
 const waitingKey = (chainId: number): string => `tokenDiscovery.waiting.${chainId}`;
+const refusedKey = (chainId: number): string => `tokenDiscovery.refused.${chainId}`;
+// ponytail: a flood of more refused contracts than this in the blocks read again costs learn
+// reads at each scan (they wait again), not a token; a set in its own table if that happens.
+const MAX_REFUSED = 1_000;
 
 export const createTokenDiscovery = ({
   networks,
@@ -100,9 +107,10 @@ export const createTokenDiscovery = ({
     }
   };
 
-  const readWaiting = async (d: SharedSql, chainId: number): Promise<string[]> => {
+  /** A list of addresses in `meta`; one that is not a list is empty. */
+  const readList = async (d: Parameters<typeof getMeta>[0], key: string): Promise<string[]> => {
     try {
-      const v = JSON.parse((await getMeta(d, waitingKey(chainId))) ?? '[]') as unknown;
+      const v = JSON.parse((await getMeta(d, key)) ?? '[]') as unknown;
       return Array.isArray(v) ? v.filter((a): a is string => typeof a === 'string') : [];
     } catch {
       return [];
@@ -137,12 +145,25 @@ export const createTokenDiscovery = ({
           // An ERC-20's Transfer has 3 topics; an NFT's has 4 (its ID is indexed).
           const found = new Set(logs.filter((l) => l.topics.length === 3).map((l) => l.address.toLowerCase()));
           if (mine !== generation) return;
-          const waiting = await readWaiting(d, n.chainId);
-          for (const a of found) if (!waiting.includes(a) && waiting.length < maxWaiting) waiting.push(a);
+          const waiting = await readList(d, waitingKey(n.chainId));
+          const refused = new Set(await readList(d, refusedKey(n.chainId)));
+          const known = new Set(tokens.getState().tokens.filter((t) => t.chainId === n.chainId).map((t) => t.address.toLowerCase()));
+          // Not what waits, was refused, or is in the list already: those would fill the list again at each read.
+          const fresh = [...found].filter((a) => !waiting.includes(a) && !refused.has(a) && !known.has(a));
+          const room = Math.max(0, maxWaiting - waiting.length);
+          waiting.push(...fresh.slice(0, room));
+          // A full list: the blocks are not marked read, so that this range is read again once the list has room.
+          const full = fresh.length > room;
           await d.transaction(async (tx) => {
             await setMeta(tx, waitingKey(n.chainId), JSON.stringify(waiting));
-            for (const a of to) await setMeta(tx, cursorKey(n.chainId, a), String(end));
+            for (const a of to) {
+              if (!full) await setMeta(tx, cursorKey(n.chainId, a), String(end));
+              // An address with no block yet: the block before this range, so that the range does
+              // not move on with the window while the list is full.
+              else if (from > 0 && (await getMeta(tx, cursorKey(n.chainId, a))) === null) await setMeta(tx, cursorKey(n.chainId, a), String(from - 1));
+            }
           });
+          if (full) return;
           from = end + 1;
         }
         return;
@@ -157,8 +178,9 @@ export const createTokenDiscovery = ({
 
   /** Up to `learnPerScan` of the network's waiting contracts to the token list; a read that fails stays waiting. */
   const learnWaiting = async (d: SharedSql, n: NetworkInfo, mine: number): Promise<void> => {
-    const waiting = await readWaiting(d, n.chainId);
+    const waiting = await readList(d, waitingKey(n.chainId));
     const done = new Set<string>();
+    const refused: string[] = [];
     let tried = 0;
     for (const address of waiting) {
       if (mine !== generation) return;
@@ -172,12 +194,20 @@ export const createTokenDiscovery = ({
         await tokens.learn(n.chainId, address);
         done.add(address);
       } catch (e) {
-        // The network did not answer: again at the next scan. Anything else (not a token, an ad): no more.
-        if (!/did not answer/.test(e instanceof Error ? e.message : String(e))) done.add(address);
+        // Only a known refusal (not a token, an ad) drops it; anything else (the network, the database) waits for the next scan.
+        const m = e instanceof Error ? e.message : String(e);
+        if (/already in the list/.test(m)) done.add(address);
+        else if (/not an ERC-20 token|looks like an ad/.test(m)) {
+          done.add(address);
+          refused.push(address);
+        }
       }
     }
     if (mine !== generation || !done.size) return;
-    await setMeta(d, waitingKey(n.chainId), JSON.stringify((await readWaiting(d, n.chainId)).filter((a) => !done.has(a))));
+    await d.transaction(async (tx) => {
+      await setMeta(tx, waitingKey(n.chainId), JSON.stringify((await readList(tx, waitingKey(n.chainId))).filter((a) => !done.has(a))));
+      if (refused.length) await setMeta(tx, refusedKey(n.chainId), JSON.stringify([...(await readList(tx, refusedKey(n.chainId))), ...refused].slice(-MAX_REFUSED)));
+    });
   };
 
   const scanAll = async (): Promise<void> => {
