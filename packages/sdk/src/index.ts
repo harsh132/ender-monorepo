@@ -68,3 +68,5 @@ export type { WalletNameService, WalletNameState } from './wallet-name';
 export { createTokenDiscovery } from './token-discovery';
 export type { TokenDiscoveryService, TokenDiscoveryState } from './token-discovery';
 export { looksLikeAd } from './tokens';
+export { SIMPLE_7702_ACCOUNT, createBatch, delegationOf } from './batch';
+export type { BatchCall, BatchDraft, BatchService, Delegation } from './batch';
