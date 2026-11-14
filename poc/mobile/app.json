@@ -16,7 +16,8 @@
         }
       ],
       "expo-secure-store",
-      "./plugins/with-openssl-dedupe"
+      "./plugins/with-openssl-dedupe",
+      "expo-status-bar"
     ]
   }
 }
