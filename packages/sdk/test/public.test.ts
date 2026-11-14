@@ -557,6 +557,29 @@ it('send: with two RPCs, one refusal does not delete what the other accepts', as
   }
 });
 
+it('send: a transaction that the node cannot decode is refused, with no record, not shown as pending', async () => {
+  // anvil's and reth's words, and geth's (an RLP integer with a leading zero byte).
+  const anvil = rpcProxy(async (b) => (b.method === 'eth_sendRawTransaction' ? rpcError(b, -32602, 'Failed to decode transaction') : null));
+  const geth = rpcProxy(async (b) => (b.method === 'eth_sendRawTransaction' ? rpcError(b, -32000, 'rlp: non-canonical integer (leading zero bytes) for *big.Int, decoding into (types.SetCodeTx).AuthList') : null));
+  try {
+    const w = await wallet();
+    await fund(w.address, '1');
+    const send = createSend({ networks: networksStore(network([`http://127.0.0.1:${anvil.port}`, `http://127.0.0.1:${geth.port}`])), accounts: w.accounts, tokens: tokensStore() });
+    await send.open(w.db, w.words);
+    const failed = await send.send(await send.preview({ network: 'custom-31337', from: 0, to: Wallet.createRandom().address, token: null, amount: '0.1' })).then(
+      () => null,
+      (e: Error) => e.message,
+    );
+    expect(failed).not.toBeNull();
+    expect(failed).not.toContain('did not answer');
+    expect(send.getState().transactions).toEqual([]);
+    expect(await (w.db as SharedSql).all('SELECT hash FROM transactions')).toEqual([]);
+  } finally {
+    anvil.stop(true);
+    geth.stop(true);
+  }
+});
+
 it('send: an accepted broadcast keeps its record when another call to the RPC fails', async () => {
   // A proxy to anvil that fails every eth_blockNumber with an internal error.
   const proxy = rpcProxy(async (b) => (b.method === 'eth_blockNumber' ? rpcError(b, -32603, 'internal error') : null));

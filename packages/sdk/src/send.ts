@@ -211,9 +211,9 @@ export const mapError = (e: unknown): SendError => {
   return Object.assign(new SendError((e instanceof Error ? e.message : String(e)).slice(0, 120)), { cause: e });
 };
 
-/** What a node says when it refuses a transaction for a reason in the transaction itself. */
+/** What a node says when it refuses a transaction for a reason in the transaction itself (a transaction that it cannot decode too: anvil's and reth's words, and geth's `rlp: …`). */
 const REFUSALS =
-  /nonce too (low|high)|insufficient funds|intrinsic gas too low|gas limit|underpriced|fee cap|max fee per gas less than|less than (the )?block base fee|tip (is )?higher than|invalid sender|(tx|transaction) type not supported|invalid chain ?id/i;
+  /nonce too (low|high)|insufficient funds|intrinsic gas too low|gas limit|underpriced|fee cap|max fee per gas less than|less than (the )?block base fee|tip (is )?higher than|invalid sender|(tx|transaction) type not supported|invalid chain ?id|failed to decode|rlp: /i;
 
 /**
  * The broadcast's own answer refused the transaction for a reason in it (a used nonce, too little

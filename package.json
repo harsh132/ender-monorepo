@@ -20,6 +20,7 @@
     "typescript": "^6.0.0"
   },
   "patchedDependencies": {
-    "@journeyapps/wa-sqlite@2.0.10": "patches/@journeyapps%2Fwa-sqlite@2.0.10.patch"
+    "@journeyapps/wa-sqlite@2.0.10": "patches/@journeyapps%2Fwa-sqlite@2.0.10.patch",
+    "ethers@6.14.3": "patches/ethers@6.14.3.patch"
   }
 }
