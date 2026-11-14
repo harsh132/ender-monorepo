@@ -1,4 +1,4 @@
-import { JsonRpcProvider, VoidSigner, getAddress, getBytes, isHexString, toUtf8String, type TransactionRequest } from 'ethers';
+import { JsonRpcProvider, TypedDataEncoder, VoidSigner, getAddress, getBytes, isHexString, toUtf8String, type TransactionRequest } from 'ethers';
 
 import type { SharedSql } from './db';
 import type { NetworkInfo, NetworksState } from './networks';
@@ -139,7 +139,36 @@ const typedData = (params: unknown[], chainId: number): TypedData => {
   const d = parsed as TypedData;
   // As MetaMask: a signature for another network is not what the site's network shows.
   if (d.domain?.chainId != null && qty(d.domain.chainId, 'typed data’s chain ID') !== BigInt(chainId)) throw new ProviderError(-32602, 'The typed data is for another network.');
-  return d;
+  const types = signedTypes(d);
+  // Checked now, so that data that cannot be signed is refused with no question.
+  try {
+    TypedDataEncoder.hash((d.domain ?? {}) as never, types, d.message);
+  } catch (e) {
+    throw new ProviderError(-32602, `The typed data cannot be signed: ${(e instanceof Error ? e.message : String(e)).slice(0, 120)}`);
+  }
+  return { ...d, types };
+};
+
+/**
+ * The types that EIP-712 v4 encodes: `primaryType` and the types that it reaches, with no
+ * `EIP712Domain` (ethers builds the domain's). ethers takes the primary type as the one type that no
+ * other names, and refuses data with an unused type; MetaMask (eth-sig-util) uses `primaryType` and
+ * leaves the others out of the hash, so do the same.
+ */
+const signedTypes = (d: TypedData): TypedData['types'] => {
+  // Own properties only: a type may be named `constructor` or `toString`.
+  const all = new Map(Object.entries(d.types).filter(([name]) => name !== 'EIP712Domain'));
+  if (typeof d.primaryType !== 'string') return Object.fromEntries(all);
+  if (!all.has(d.primaryType)) throw new ProviderError(-32602, `The typed data has no type ${d.primaryType}.`);
+  const kept = new Map<string, TypedData['types'][string]>();
+  const visit = (name: string): void => {
+    const fields = all.get(name);
+    if (kept.has(name) || !fields) return;
+    kept.set(name, fields);
+    for (const field of fields) visit(String(field?.type ?? '').replace(/(\[\d*\])+$/, ''));
+  };
+  visit(d.primaryType);
+  return Object.fromEntries(kept);
 };
 
 type RpcErrorBody = { code?: unknown; message?: unknown; data?: unknown };
@@ -423,10 +452,9 @@ export const createSiteRequests = ({
           let signature: string;
           if (request.method === 'personal_sign') signature = await signer.signMessage(p.payload as string | Uint8Array);
           else {
+            // The types that `typedData` kept (`signedTypes`).
             const d = p.payload as TypedData;
-            const types = { ...d.types };
-            delete types.EIP712Domain;
-            signature = await signer.signTypedData(d.domain as never, types, d.message);
+            signature = await signer.signTypedData(d.domain as never, d.types, d.message);
           }
           live();
           p.resolve(signature);

@@ -2,7 +2,7 @@
 // Without anvil (Foundry) on the PATH, these tests are skipped.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { JsonRpcProvider, Wallet, parseEther, verifyMessage, verifyTypedData } from 'ethers';
+import { JsonRpcProvider, TypedDataEncoder, Wallet, parseEther, recoverAddress, verifyMessage, verifyTypedData } from 'ethers';
 
 import {
   ProviderError,
@@ -179,6 +179,37 @@ it('site requests: messages and typed data are signed by the site address, after
   await w.requests.approve(w.requests.getState().requests[0]!.id);
   const signature = (await typing) as string;
   expect(verifyTypedData(typed.domain, { Mail: typed.types.Mail }, typed.message, signature).toLowerCase()).toBe(site.address);
+
+  // EIP-712's own example, with a type that it does not use (as MetaMask's test dapp sends):
+  // signed as v4 does it, from \`primaryType\`, so the digest is the spec's.
+  const spec = {
+    types: {
+      EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+      Person: [{ name: 'name', type: 'string' }, { name: 'wallet', type: 'address' }],
+      Mail: [{ name: 'from', type: 'Person' }, { name: 'to', type: 'Person' }, { name: 'contents', type: 'string' }],
+      Group: [{ name: 'name', type: 'string' }, { name: 'members', type: 'Person[]' }],
+    },
+    primaryType: 'Mail',
+    domain: { name: 'Ether Mail', version: '1', chainId: 1, verifyingContract: '0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC' },
+    message: { from: { name: 'Cow', wallet: '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826' }, to: { name: 'Bob', wallet: '0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB' }, contents: 'Hello, Bob!' },
+  };
+  const specSigning = w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(spec)] }, { chainId: 1 });
+  await until(() => w.requests.getState().requests.length === 1);
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  const digest = TypedDataEncoder.hash(spec.domain, { Person: spec.types.Person, Mail: spec.types.Mail }, spec.message);
+  expect(digest).toBe('0xbe609aee343fb3c4b28e1df9e632fca64fcfaede20f02e86244efddf30957bd2');
+  expect(recoverAddress(digest, (await specSigning) as string).toLowerCase()).toBe(site.address);
+  // A type may be named as a property of every object (`constructor`).
+  const odd = { types: { constructor: [{ name: 'note', type: 'string' }] }, primaryType: 'constructor', domain: { name: 'Odd', chainId: 1 }, message: { note: 'hi' } };
+  const oddSigning = w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(odd)] }, { chainId: 1 });
+  await until(() => w.requests.getState().requests.length === 1);
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  expect(verifyTypedData(odd.domain, odd.types, odd.message, (await oddSigning) as string).toLowerCase()).toBe(site.address);
+
+  // With no primaryType, an unused type leaves it ambiguous: refused before any question.
+  const { primaryType: _, ...ambiguous } = spec;
+  expect((await refused(w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(ambiguous)] }, { chainId: 1 })))?.code).toBe(-32602);
+  expect(w.requests.getState().requests).toEqual([]);
 
   // Typed data for another network: refused, with no question.
   const elsewhere = { ...typed, domain: { name: 'Example', chainId: '0x1' } };
