@@ -265,6 +265,38 @@ check(new RegExp(`^Send 0\\.003 ${W} privately to ${OTHER_ZK} · gas from `).tes
 Object.assign(result.transfer, await grows(-parseUnits('0.003', 18)));
 check(result.transfer.ok, `the private send did not leave the private balance: ${result.transfer.now}`);
 
+// A private send with the gas from a RAILGUN broadcaster (BROADCASTER=0 skips it). The broadcasters
+// on Waku are Sepolia's real ones: the preview finds one and its fee, the proof is in broadcaster mode
+// for its fee, and the request goes to it over Waku. It simulates on the real network, where the
+// fork's notes are not, so it refuses: then the wallet must record nothing, and the balance must stay.
+if (process.env.BROADCASTER !== '0' && NET === 'sepolia') {
+  await page.click('#gas-broadcaster');
+  await page.select('#send-asset', `${NET}|${WETH}`);
+  await fill('#send-amount', '0.001');
+  await fill('#send-to', OTHER_ZK);
+  const weth = BigInt(await privateWeth());
+  const earlier = await text('.tx');
+  const t0 = Date.now();
+  await page.click('#transfer-preview');
+  await until(async () => (await text('#send-review')) != null || (await text('#send-error')) != null, 180_000);
+  result.broadcaster = { review: await text('#send-review'), previewError: await text('#send-error'), previewSeconds: (Date.now() - t0) / 1000 };
+  console.log(at(), 'broadcaster preview:', result.broadcaster);
+  if (result.broadcaster.review) {
+    check(/gas from a RAILGUN broadcaster: its fee [\d.]+ from the private balance/.test(result.broadcaster.review), `the broadcaster review is not right: ${result.broadcaster.review}`);
+    const t1 = Date.now();
+    await page.click('#send-confirm');
+    // The broadcaster's answer: an error (it cannot see the fork's notes), or, if it ever sends, a pending row.
+    await until(async () => (await text('#send-error')) != null || ((await text('.tx')) ?? '') !== (earlier ?? ''), 10 * 60_000);
+    Object.assign(result.broadcaster, { sendError: await text('#send-error'), row: await text('.tx'), sendSeconds: (Date.now() - t1) / 1000 });
+    console.log(at(), 'broadcaster send:', result.broadcaster);
+    // The broadcaster's own answer (the request went out over Waku and came back refused): not a proof, quote or Waku error of the wallet's side.
+    check(/^The broadcaster did not send the spend \(Received response error from broadcaster\.\)/.test(result.broadcaster.sendError ?? ''), `the broadcaster did not answer with a refusal: ${result.broadcaster.sendError ?? result.broadcaster.row}`);
+    check(((await text('.tx')) ?? '') === (earlier ?? ''), `a refused broadcaster spend was recorded: ${await text('.tx')}`);
+    check(BigInt(await privateWeth()) === weth, `a refused broadcaster spend changed the private balance: ${formatUnits(BigInt(await privateWeth()), 18)}`);
+  } else check(false, `the broadcaster preview failed: ${result.broadcaster.previewError}`);
+  await page.click('#gas-broadcaster');
+}
+
 const r2 = Wallet.createRandom().address;
 result.unshieldWeth = await spendStep('#unshield-preview', `${NET}|${WETH}`, '0.002', r2, 'unshield');
 result.unshieldWeth.received = formatUnits(await wethOf(r2), 18);
