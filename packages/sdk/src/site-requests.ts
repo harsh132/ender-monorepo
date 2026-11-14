@@ -312,9 +312,14 @@ export const createSiteRequests = ({
    */
   // ponytail: never pruned (one number for each site transaction while the app runs); prune below a confirmed count if that grows.
   const used = new Map<string, Map<number, number>>();
-  /** By ID: a site's calls (`wallet_sendCalls`) and their transaction, for `wallet_getCallsStatus`. */
+  /**
+   * By `bundleKey(origin, id)`: a site's calls (`wallet_sendCalls`) and their transaction, for
+   * `wallet_getCallsStatus`. Each site has its own IDs: another site cannot learn of them (5720).
+   */
   // ponytail: for the unlock only (after a lock, 5730); keep them in the database if sites ask for an old one.
-  let bundles = new Map<string, { origin: string; chainId: number; hash: string | null }>();
+  let bundles = new Map<string, { chainId: number; hash: string | null }>();
+  // An origin has no space: the first one ends it.
+  const bundleKey = (origin: string, id: string): string => `${origin} ${id}`;
 
   const network = (chainId: number): NetworkInfo | undefined => networks.getState().networks.find((n) => n.chainId === chainId);
   /** The site's network: the active one when the site first asks, kept when the active one changes. */
@@ -538,7 +543,7 @@ export const createSiteRequests = ({
           const asked = callsOf(params[0], site.address, chainId);
           const n = network(chainId);
           if (!n) throw new ProviderError(5710, 'Ender does not have the site’s network.');
-          if (asked.id !== null && (bundles.has(asked.id) || [...pending.values()].some((p) => (p.payload as { id?: string } | null)?.id === asked.id))) throw new ProviderError(5720, 'Those calls’ ID is taken.');
+          if (asked.id !== null && (bundles.has(bundleKey(origin, asked.id)) || [...pending.values()].some((p) => p.request.origin === origin && (p.payload as { id?: string } | null)?.id === asked.id))) throw new ProviderError(5720, 'Those calls’ ID is taken.');
           // One transaction or none: a network or an address that cannot batch refuses the calls (EIP-5792's 5760).
           // ponytail: no calls one after another when the site allows it (`atomicRequired: false`); add them if a site needs them on a network with no batch.
           let priced: PricedBatch;
@@ -568,9 +573,9 @@ export const createSiteRequests = ({
         }
         case 'wallet_getCallsStatus': {
           const id = params[0];
-          const b = typeof id === 'string' ? bundles.get(id) : undefined;
-          // Another site's calls are not this one's to see.
-          if (!b || b.origin !== origin) throw new ProviderError(5730, 'Ender does not know those calls.');
+          // Only this site's own calls.
+          const b = typeof id === 'string' ? bundles.get(bundleKey(origin, id)) : undefined;
+          if (!b) throw new ProviderError(5730, 'Ender does not know those calls.');
           const n = network(b.chainId);
           if (!n) throw new ProviderError(4902, 'Ender does not have the network of those calls.');
           // No hash yet: the approval is still signing or sending it.
@@ -630,12 +635,16 @@ export const createSiteRequests = ({
         try {
           const wallet = signer.connect(provider);
           const batch = request.kind === 'calls' ? (p.payload as { id: string; priced: PricedBatch }) : null;
-          if (batch && bundles.has(batch.id)) throw new ProviderError(5720, 'Those calls’ ID is taken.');
+          // This unlock's list, and this approval's own entry in it: a later unlock's is not this one's to change.
+          const book = bundles;
+          const slot = batch ? bundleKey(request.origin, batch.id) : '';
+          const reserved = { chainId: request.chainId, hash: null as string | null };
+          if (batch && book.has(slot)) throw new ProviderError(5720, 'Those calls’ ID is taken.');
           // The calls: one type 4 transaction to the address itself, with the gas and fees that the user saw.
           const given: TransactionRequest = batch
             ? { to: request.address, data: batch.priced.data, value: 0n, gasLimit: batch.priced.gasLimit, maxFeePerGas: batch.priced.maxFeePerGas, maxPriorityFeePerGas: batch.priced.maxPriorityFeePerGas, type: 4 }
             : (p.payload as TransactionRequest);
-          if (batch) bundles.set(batch.id, { origin: request.origin, chainId: request.chainId, hash: null });
+          if (batch) book.set(slot, reserved);
           const key = `${request.chainId}:${request.address}`;
           const queue = sending;
           const run = (queue.get(key) ?? Promise.resolve()).then(async () => {
@@ -646,13 +655,16 @@ export const createSiteRequests = ({
             used.set(key, taken);
             if (given.nonce == null) {
               let next = Number(tx.nonce);
-              while (taken.has(next)) next++;
+              // A batch takes two nonces: its own, and its authorization's (the next one).
+              while (taken.has(next) || (batch && taken.has(next + 1))) next++;
               tx.nonce = next;
             }
             if (batch) {
               // The address's code now: an authorization would replace a delegation that other software set after the question.
               const now = delegationOf(await provider.getCode(request.address));
               if (now !== 'none' && now !== 'ours') throw new ProviderError(5760, 'The site address’s code changed (another delegation, or a contract). Nothing was sent.');
+              // A delegation that the question did not show (it was cleared since): not without a new question.
+              if (now === 'none' && request.kind === 'calls' && !request.delegates) throw new ProviderError(5760, 'The site address’s delegation was cleared since the question, and this batch would set it again. Nothing was sent: ask again.');
               // The address is the authority and the sender: the chain takes the transaction's nonce first.
               tx.authorizationList = [await wallet.authorize({ address: SIMPLE_7702_ACCOUNT, nonce: BigInt(tx.nonce!) + 1n, chainId: BigInt(request.chainId) })];
             }
@@ -660,15 +672,17 @@ export const createSiteRequests = ({
             const signed = await wallet.signTransaction(tx);
             live();
             // Taken before the broadcast, with no wait after the check: a lock now cannot let another unlock take it.
-            const nonce = Number(tx.nonce);
-            taken.set(nonce, (taken.get(nonce) ?? 0) + 1);
+            const nonces = batch ? [Number(tx.nonce), Number(tx.nonce) + 1] : [Number(tx.nonce)];
+            for (const nonce of nonces) taken.set(nonce, (taken.get(nonce) ?? 0) + 1);
             try {
               return await provider.broadcastTransaction(signed);
             } catch (e) {
               // The RPC refused it: this broadcast's count only (another broadcast of the nonce keeps it).
-              const left = taken.get(nonce)! - 1;
-              if (left > 0) taken.set(nonce, left);
-              else taken.delete(nonce);
+              for (const nonce of nonces) {
+                const left = taken.get(nonce)! - 1;
+                if (left > 0) taken.set(nonce, left);
+                else taken.delete(nonce);
+              }
               throw e;
             }
           });
@@ -678,11 +692,10 @@ export const createSiteRequests = ({
             sent = await run;
           } catch (e) {
             // Not sent: the ID is free again.
-            if (batch) bundles.delete(batch.id);
+            if (batch && book.get(slot) === reserved) book.delete(slot);
             throw e;
           }
-          // After a lock, the list is the next unlock's: not this one's to write.
-          if (batch && generation === mine) bundles.set(batch.id, { origin: request.origin, chainId: request.chainId, hash: sent.hash });
+          reserved.hash = sent.hash;
           // In the history, with the site as the kind's detail: the wallet signed it for a site.
           // ponytail: a lock during the broadcast leaves it out of the history (the next wallet's database); keep a queue for the next unlock of this wallet if that matters.
           if (generation === mine)

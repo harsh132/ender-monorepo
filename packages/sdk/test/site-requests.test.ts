@@ -431,6 +431,26 @@ it("site requests: a site's calls (EIP-5792) in one transaction through its addr
   expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'calls', delegates: false });
   await w.requests.approve(w.requests.getState().requests[0]!.id);
   expect(await again).toEqual({ id: 'mine-1' });
+  // A question with no delegation, then the delegation cleared (other software): the approval does
+  // not set it again with no warning. Nothing is sent.
+  const cleared = w.requests.request(SITE, { method: 'wallet_sendCalls', params: [body([{ to: a, value: '0x1' }])] });
+  await until(() => w.requests.getState().requests.length === 1);
+  expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'calls', delegates: false });
+  await chain.send('anvil_setCode', [site.address, '0x']);
+  const before = await chain.getTransactionCount(site.address);
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  expect((await refused(cleared))?.code).toBe(5760);
+  expect(await chain.getTransactionCount(site.address)).toBe(before);
+  expect(await chain.getCode(site.address)).toBe('0x');
+  // Each site has its own IDs: another one may use 'mine-1', and does not see this site's.
+  const other = await w.sites.connect('https://other.example', { verification: 'BROWSER' });
+  await chain.send('anvil_setBalance', [other.address, `0x${parseEther('1').toString(16)}`]);
+  const theirs = w.requests.request('https://other.example', { method: 'wallet_sendCalls', params: [{ ...body([{ to: a, value: '0x1' }], { id: 'mine-1' }), from: other.address }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'calls', origin: 'other.example' });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  expect((await refused(theirs))?.code).toBe(4001);
+  expect((await refused(w.requests.request('https://other.example', { method: 'wallet_getCallsStatus', params: ['mine-1'] })))?.code).toBe(5730);
   const no = w.requests.request(SITE, { method: 'wallet_sendCalls', params: [body([{ to: a, value: '0x1' }])] });
   await until(() => w.requests.getState().requests.length === 1);
   w.requests.reject(w.requests.getState().requests[0]!.id);
@@ -592,10 +612,77 @@ it("site requests: an RPC whose pending count is late does not give a nonce that
     count = '0x0';
     expect(await sendOne({ value: '0x6' })).toBe(5);
     expect(await chain.getBalance(to)).toBe(21n);
+    // A batch takes two nonces, 6 and its authorization's 7: the next transaction is 8, though the RPC says 0.
+    const calls = w.requests.request(SITE, { method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: '0x7a69', from: site.address, atomicRequired: true, calls: [{ to, value: '0x1' }] }] });
+    await until(() => w.requests.getState().requests.length === 1);
+    await w.requests.approve(w.requests.getState().requests[0]!.id);
+    await calls;
+    expect(await chain.getTransactionCount(site.address)).toBe(8);
+    expect(await sendOne({ value: '0x7' })).toBe(8);
+    expect(await chain.getBalance(to)).toBe(29n);
   } finally {
     late.stop(true);
   }
 });
+
+it("site requests: an approval of calls that fails after a lock does not remove the next unlock's calls of the same ID", async () => {
+  // A proxy that holds the first broadcast until `release`, then sends it and answers with an error (as an RPC that timed out after it sent).
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let held = false;
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      // A batch too (ethers sends up to 3 calls in one).
+      type Call = { id: number; method: string };
+      const body = (await req.json()) as Call | Call[];
+      const one = async (call: Call): Promise<unknown> => {
+        const forward = async () => (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) })).json();
+        if (call.method === 'eth_sendRawTransaction' && !held) {
+          held = true;
+          await gate;
+          await forward();
+          return { jsonrpc: '2.0', id: call.id, error: { code: -32000, message: 'request timed out' } };
+        }
+        return forward();
+      };
+      return Response.json(Array.isArray(body) ? await Promise.all(body.map(one)) : await one(body));
+    },
+  });
+  try {
+    const w = await setup([{ ...ANVIL_NET, key: 'gated', rpcUrls: [`http://127.0.0.1:${proxy.port}`] }]);
+    const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+    await chain.send('anvil_setBalance', [site.address, `0x${parseEther('1').toString(16)}`]);
+    const to = Wallet.createRandom().address;
+    const calls = () => w.requests.request(SITE, { method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: '0x7a69', from: site.address, atomicRequired: true, id: 'same', calls: [{ to, value: '0x1' }] }] });
+    const old = calls();
+    await until(() => w.requests.getState().requests.length === 1);
+    const approving = w.requests.approve(w.requests.getState().requests[0]!.id);
+    await until(() => held);
+    // A lock and an unlock while the old one waits on its broadcast; the same ID in the new unlock.
+    w.requests.close();
+    await w.requests.open(w.db, w.words);
+    const fresh = calls();
+    await until(() => w.requests.getState().requests.length === 1);
+    await w.requests.approve(w.requests.getState().requests[0]!.id);
+    expect(await fresh).toEqual({ id: 'same' });
+    // The old one fails now: the new unlock still knows its own calls.
+    release();
+    await approving;
+    const failed = await refused(old);
+    expect(failed?.code).toBe(-32603);
+    expect(failed?.message).toContain('request timed out');
+    // The old one was sent (nonce 0, its authorization 1): the new one took 2, which anvil's pool
+    // keeps waiting for a 1 that the authorization used (a node reads the account's nonce again).
+    expect(await chain.getTransactionCount(site.address)).toBe(2);
+    expect(await chain.getBalance(to)).toBe(1n);
+    const status = (await w.requests.request(SITE, { method: 'wallet_getCallsStatus', params: ['same'] })) as { status: number };
+    expect(status.status).toBe(100);
+  } finally {
+    release();
+    proxy.stop(true);
+  }
+}, 60_000);
 
 it('preview: every run on one block, reads that change nothing, and an NFT that leaves or burns', async () => {
   const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);

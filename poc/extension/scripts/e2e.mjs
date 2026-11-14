@@ -432,7 +432,8 @@ mkdirSync(profile, { recursive: true });
     const answer = await ask('wallet_sendCalls', [{ version: '2.0.0', chainId: '0x7a69', from: siteAddress, atomicRequired: true, calls: [{ to: a, value: '0x1' }, { to: b, value: '0x2' }] }]);
     await page.waitForFunction(() => [...document.querySelectorAll('.site-request')].some((e) => e.textContent.startsWith('calls app.uniswap.org') && !e.textContent.includes('simulating')), { timeout: 30_000, polling: 200 });
     result.siteCalls = (await text(page, '.site-request'))?.replace(/Approve.*$/, '').trim();
-    check(result.siteCalls?.startsWith('calls app.uniswap.org 2 calls in one transaction (the address delegates to Simple7702Account, for good) fee '), `the site's calls are not the question: ${result.siteCalls}`);
+    // Each call, with its recipient, value and data, whether or not the simulation has ended.
+    check(result.siteCalls?.startsWith(`calls app.uniswap.org 2 calls in one transaction (the address delegates to Simple7702Account, for good): ${a.toLowerCase()} 1 0x, ${b.toLowerCase()} 2 0x fee `), `the site's calls are not the question: ${result.siteCalls}`);
     await page.click('.site-approve');
     const sentLine = await answer();
     const callsId = /-> \{"id":"(0x[0-9a-f]{64})"\}$/.exec(sentLine ?? '')?.[1];

@@ -286,7 +286,7 @@ const App = () => {
       {siteRequests.requests.map((r) => (
         <div key={r.id} className="mono site-request">
           {r.kind === 'connect' && r.iconUri && icons.icons[r.iconUri] ? <img className="site-icon" src={icons.icons[r.iconUri]} width={16} height={16} alt="" /> : null}
-          {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' || r.kind === 'calls' ? `${r.kind === 'calls' ? `${r.calls.length} calls in one transaction${r.delegates ? ' (the address delegates to Simple7702Account, for good)' : ''}` : `${r.to} ${r.value}`} fee ${r.fee} · ${r.preview.status === 'pending' ? 'simulating' : [...r.preview.calls, ...r.preview.changes.map((c) => c.text), ...r.preview.warnings.map((w) => w.text)].join(' · ')}` : `${r.address} · ${r.verification}${r.known ? ' · known' : ''}`}{' '}
+          {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' || r.kind === 'calls' ? `${r.kind === 'calls' ? `${r.calls.length} calls in one transaction${r.delegates ? ' (the address delegates to Simple7702Account, for good)' : ''}: ${r.calls.map((c) => `${c.to} ${c.value} ${c.data}`).join(', ')}` : `${r.to} ${r.value}`} fee ${r.fee} · ${r.preview.status === 'pending' ? 'simulating' : [...r.preview.calls, ...r.preview.changes.map((c) => c.text), ...r.preview.warnings.map((w) => w.text)].join(' · ')}` : `${r.address} · ${r.verification}${r.known ? ' · known' : ''}`}{' '}
           <button className="site-approve" onClick={() => core.send({ type: 'site-answer', id: r.id, yes: true })}>
             Approve
           </button>
