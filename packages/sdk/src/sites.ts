@@ -208,8 +208,8 @@ export const createSites = (): SitesService => {
             lastSeenAt: r.last_seen_at,
           });
         }
-        set({ phase: 'ready' });
-        show(s, sites);
+        // One change: a subscriber must not see `ready` with no sites (WalletConnect's held requests run then).
+        set({ phase: 'ready', sites: [...sites].sort((a, b) => b.lastSeenAt - a.lastSeenAt) });
       } catch (e) {
         if (session === s) set({ phase: 'error', error: `The sites did not open: ${e instanceof Error ? e.message : String(e)}` });
       }
