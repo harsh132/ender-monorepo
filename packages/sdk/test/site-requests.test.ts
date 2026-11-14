@@ -230,6 +230,8 @@ it("site requests: a transaction is signed by the site address on the site's net
   await previewing.catch(() => {});
   // A token's transfer: its line, and the token that leaves.
   const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);
+  // Not at the deployer's first address: public.test.ts lists its token there, for chain 31337, for the whole run.
+  await (await deployer.sendTransaction({ to: deployer.address })).wait();
   const token = (await (await deployer.sendTransaction({ data: TOKEN_CODE })).wait())!.contractAddress!;
   await (await deployer.sendTransaction({ to: token, data: new Interface(['function transfer(address,uint256)']).encodeFunctionData('transfer', [site.address, 5_000_000n]) })).wait();
   const tokenCall = new Interface(['function transfer(address,uint256)']).encodeFunctionData('transfer', [to, 1_500_000n]);
