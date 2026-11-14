@@ -30,6 +30,8 @@ export { createTransport } from './transport';
 export type { HttpFetch, TransportService, TransportState } from './transport';
 export type { ListedToken, TokensService, TokensState } from './tokens';
 export { createSession } from './session';
+export { createWallet } from './wallet';
+export type { Wallet, WalletOptions } from './wallet';
 export type { AppService, SessionOptions, SessionService, SessionState, WalletService } from './session';
 export { createVault, IncorrectPasswordError, QUICK_UNLOCK_KEY, VAULT_KEY } from './vault';
 export type { VaultService, VaultState } from './vault';

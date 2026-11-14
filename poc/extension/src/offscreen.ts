@@ -3,54 +3,37 @@
  * when the side panel closes, so the scan and the state continue.
  */
 import {
-  appDbKeyFromPhrase,
-  createAccounts,
-  createBalances,
-  createEngineChannel,
-  createNetworks,
-  createPublicBalances,
-  fetchChainDirectory,
-  searchChainDirectory,
-  verifyRpcs,
-  createSend,
-  createPrivateHistory,
-  createSession,
-  createWalletName,
-  createShield,
-  createIcons,
-  createSiteRequests,
-  createWalletConnect,
-  createSites,
-  createSpend,
-  createTokenDiscovery,
-  createTokens,
-  createTransport,
-  createVault,
   type AccountsState,
+  appDbKeyFromPhrase,
   type BalancesState,
+  createEngineChannel,
+  createWallet,
+  fetchChainDirectory,
+  type IconsState,
   type NetworkDraft,
   type NetworksState,
-  type TokenDiscoveryState,
-  type PrivateHistoryState,
-  type WalletNameState,
   type PasswordGate,
+  type PrivateHistoryState,
   type PublicBalancesState,
+  searchChainDirectory,
   type SecretStore,
   type SendDraft,
   type SendPreview,
   type SendState,
   type SessionState,
   type ShieldDraft,
-  type SpendDraft,
-  type IconsState,
   type SiteRequestsState,
-  type WalletConnectState,
   type SitesState,
+  type SpendDraft,
   type SpendState,
-  type TransportState,
   type SwapDraft,
+  type TokenDiscoveryState,
   type TokensState,
+  type TransportState,
   type VaultState,
+  verifyRpcs,
+  type WalletConnectState,
+  type WalletNameState,
 } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
@@ -104,8 +87,6 @@ const loadEngine = (doc: number): void => {
 const channel = createEngineChannel((json) => frame?.contentWindow?.postMessage(json, location.origin), loadEngine);
 loadEngine(0);
 const engine = channel.engine;
-// Before any service reads: every ethers request of this document goes through it.
-const transport = createTransport({ engine });
 // For the e2e: each engine document says when it is ready.
 engine.onEvent((e) => {
   if (e.event === 'ready') console.log('[poc]', 'engine ready');
@@ -188,14 +169,6 @@ const gate: PasswordGate = {
   delete: async () => localStorage.removeItem(SEALED_KEY),
 };
 
-const vault = createVault({ secrets, gate });
-vault.load().catch(() => {});
-
-// At each unlock the session opens the wallet database and gives it to the address book and the
-// balances; at each lock it closes them. The extension has no secure store that opens before an
-// unlock, so the session opens the app database (the network list) at the unlock too.
-const accounts = createAccounts();
-const sites = createSites();
 /**
  * Keyed RPCs from the build (`.env`), by network key. The free ones cannot serve the RAILGUN scan's
  * 499-block `eth_getLogs`: a network with none scans with its free RPCs, and its scan can fail.
@@ -207,53 +180,39 @@ const keyed: Record<string, string> = {
   sepolia: process.env.SEPOLIA_RPC ?? '',
 };
 const rpcOverrides = Object.fromEntries(Object.entries(keyed).filter(([, url]) => url).map(([key, url]) => [key, [url]]));
-// A test host: the testnets show until the user hides them.
-const networks = createNetworks({ rpcOverrides, showTestnets: true });
-const tokens = createTokens({ networks });
-const balances = createBalances({
-  engine,
-  networks,
-  tokens,
-  log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
-});
-const privateHistory = createPrivateHistory({ engine, balances, tokens, networks });
-const publicBalances = createPublicBalances({ networks, accounts, tokens });
-const tokenDiscovery = createTokenDiscovery({ networks, accounts, tokens });
-const send = createSend({ networks, accounts, tokens });
-// The sample site's provider requests (a host would take them from its injected provider).
-const siteRequests = createSiteRequests({ sites, networks, send });
-// WalletConnect, when the build has a project ID: its sessions' requests are the site requests.
-// Sites' icons, fetched through the transport (Nox): the side panel shows them as data: URLs.
-const icons = createIcons({ transport });
-siteRequests.subscribe(() => {
-  for (const r of siteRequests.getState().requests) if (r.kind === 'connect') icons.icon(r.iconUri);
-});
-const walletConnect = process.env.WC_PROJECT_ID
-  ? createWalletConnect({
-      projectId: process.env.WC_PROJECT_ID,
-      metadata: { name: 'Ender (test host)', description: 'The SDK in a test extension', url: 'https://ender.money', icons: [] },
-      sites,
-      siteRequests,
-      networks,
-      log: (line) => console.log('[poc]', line),
-    })
-  : null;
-const shield = createShield({ engine, networks, tokens, accounts, balances });
 /** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
-// The sponsor through Nox too: it sees the calldata, which goes on chain anyway, but not the device's IP.
-const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
-// The wallet's name, in the app database (here it opens at each unlock).
-const walletName = createWalletName();
-const session = createSession({
-  vault,
+// Every service, wired by the SDK. The extension has no secure store that opens before an unlock, so
+// the session opens the app database (the network list, the wallet's name) at each unlock too.
+const wallet = createWallet({
+  engine,
+  secrets,
+  gate,
   openSql,
   deleteSql: async (name) => {
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, sites, balances, privateHistory, tokens, tokenDiscovery, publicBalances, send, spend, siteRequests, icons, ...(walletConnect ? [walletConnect] : [])],
-  app: { key: appDbKeyFromPhrase, services: [networks, transport, walletName] },
+  appKey: appDbKeyFromPhrase,
+  rpcOverrides,
+  // A test host: the testnets show until the user hides them.
+  showTestnets: true,
+  sponsor: SPONSOR,
+  // WalletConnect, when the build has a project ID: its sessions' requests are the site requests.
+  walletConnect: process.env.WC_PROJECT_ID
+    ? {
+        projectId: process.env.WC_PROJECT_ID,
+        metadata: { name: 'Ender (test host)', description: 'The SDK in a test extension', url: 'https://ender.money', icons: [] },
+        log: (line) => console.log('[poc]', line),
+      }
+    : undefined,
+  engineLog: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
+});
+const { vault, session, transport, accounts, sites, networks, tokens, balances, privateHistory, publicBalances, tokenDiscovery, send, siteRequests, icons, walletConnect, shield, spend, walletName } = wallet;
+vault.load().catch(() => {});
+// Sites' icons, fetched through the transport (Nox): the side panel shows them as data: URLs.
+siteRequests.subscribe(() => {
+  for (const r of siteRequests.getState().requests) if (r.kind === 'connect') icons.icon(r.iconUri);
 });
 
 /** The e2e's added network. */
