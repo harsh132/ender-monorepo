@@ -38,13 +38,13 @@ export const Settings = () => {
   const sites = useStore(wallet.sites).connected;
   const vault = useStore(wallet.vault);
   const theme = useTheme();
-  const [asked, setAsked] = useState<string | null>(null);
-  const [reset, setReset] = useState(false);
+  // What the last action of the developer rows did.
+  const [note, setNote] = useState<string | null>(null);
 
   // The service worker sends the request after some seconds: time to close the side panel and see the request's own window.
   const ask = (kind: MockRequest['kind']): void => {
     void chrome.runtime.sendMessage({ type: 'mock-request', kind } satisfies MockRequest);
-    setAsked(kind);
+    setNote("The site's request comes in 5 seconds.");
   };
 
   return (
@@ -70,12 +70,11 @@ export const Settings = () => {
             meta="The connected sites too"
             onClick={() => {
               wallet.mock?.reset();
-              setReset(true);
+              setNote('The balances and the activity are reset.');
             }}
           />
           <div style={{ padding: '6px 14px 0' }} aria-live="polite">
-            {asked && <Notice>The site's request comes in 5 seconds.</Notice>}
-            {reset && !asked && <Notice>The balances and the activity are reset.</Notice>}
+            {note && <Notice>{note}</Notice>}
           </div>
         </>
       )}
