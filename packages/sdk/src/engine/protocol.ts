@@ -81,7 +81,8 @@ export type EngineCommand =
    */
   | { type: 'transport'; mode: RpcMode }
   /** One HTTP request of the SDK's, always through Nox (a local URL goes direct). Bodies are text (JSON-RPC). Any time. */
-  | { type: 'rpcFetch'; url: string; method: string; headers: Record<string, string>; body: string | null }
+  /** `base64`: the answer's body as base64 (an image), not as text; `maxBytes`: a larger body is refused while it comes. */
+  | { type: 'rpcFetch'; url: string; method: string; headers: Record<string, string>; body: string | null; base64?: boolean; maxBytes?: number }
   /**
    * The wallet's notes on the network that wait on proof of innocence (`PendingNote[]`). A shield
    * with no time of its own gets its block's. The network must be loaded.

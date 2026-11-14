@@ -75,6 +75,13 @@ import { CommitmentType, Database, POI, RailgunVersionedSmartContracts, WalletBa
 import { createNox } from './nox';
 import { SqlStore, installSqlFastPaths } from './sql-store';
 
+/** Bytes as base64, in parts (a spread of a large array overflows the call stack). */
+const base64 = (bytes: Uint8Array): string => {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
 installSqlFastPaths(Database as never);
 
 const V2 = TXIDVersion.V2_PoseidonMerkle;
@@ -326,11 +333,23 @@ export const createEngineHost = (
     if (command.type === 'stop') return stop().then(() => null);
     if (command.type === 'transport') return nox.setMode(command.mode);
     if (command.type === 'rpcFetch') {
-      // Through the worker whatever this document's mode: the SDK asks only in its `nox` mode.
-      const res = await nox.private(command.url, { method: command.method, headers: command.headers, body: command.body ?? undefined });
+      // Through the worker whatever this document's mode: the SDK's own requests in its `nox` mode, and
+      // bytes of a site's choice (an icon) in both. Those never go direct, a local address neither.
+      if (command.base64 && /^https?:\/\/(127\.|localhost|\[::1\])/i.test(command.url)) throw new Error('A local address is not fetched for a site.');
+      // A site's bytes follow no redirect: its https address could send the request on to another.
+      const res = await nox.private(command.url, { method: command.method, headers: command.headers, body: command.body ?? undefined, ...(command.base64 ? { redirect: 'error' as const } : {}) });
       const headers: Record<string, string> = {};
       res.headers.forEach((v, k) => (headers[k] = v));
-      return { status: res.status, statusText: res.statusText, headers, body: await res.text() } satisfies RpcResponse;
+      // An image comes as base64 (text would change its bytes), up to its limit.
+      // ponytail: the Nox worker takes the whole reply first, up to its one limit for every call (8 MiB:
+      // RPC replies need it); a per-call limit in the worker would stop an icon at 256 KB as it comes.
+      let body: string;
+      if (command.base64) {
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.length > (command.maxBytes ?? 8_000_000)) throw new Error(`The answer is larger than ${command.maxBytes} bytes.`);
+        body = base64(bytes);
+      } else body = await res.text();
+      return { status: res.status, statusText: res.statusText, headers, body } satisfies RpcResponse;
     }
     if (spent) throw spent;
     if (stopped) throw stopped;
