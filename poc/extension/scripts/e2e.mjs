@@ -22,6 +22,8 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { HDNodeWallet, JsonRpcProvider, Wallet, keccak256, parseEther, toUtf8Bytes, verifyMessage } from 'ethers';
 import { SignClient } from '@walletconnect/sign-client';
+import { SIMPLE_7702_ACCOUNT } from '../../../packages/sdk/src/eip7702.ts';
+import { ACCOUNT_CODE } from '../../../packages/sdk/test/simple-7702.ts';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, 'dist');
@@ -372,7 +374,7 @@ mkdirSync(profile, { recursive: true });
   check(options.includes(`LINK · sepolia · added ${LINK}`) && options.includes('USDC · sepolia'), `the asset list does not mark the added token: ${options}`);
 
   // A public send on a local anvil chain: a real signature and broadcast, with no real funds.
-  const anvil = spawn(process.env.ANVIL ?? 'anvil', ['--port', '18545', '--silent'], { stdio: 'ignore' });
+  const anvil = spawn(process.env.ANVIL ?? 'anvil', ['--port', '18545', '--silent', '--hardfork', 'prague'], { stdio: 'ignore' });
   process.on('exit', () => anvil.kill());
   const local = new JsonRpcProvider('http://127.0.0.1:18545', 31337, { staticNetwork: true, cacheTimeout: -1 });
   for (let i = 0; ; i++) {
@@ -408,6 +410,48 @@ mkdirSync(profile, { recursive: true });
   // 3 ETH, less 0.5 and the fee.
   await page.click('#public-refresh');
   check(await publicRow(page, `^custom-31337 ${index0} ETH 2\\.49\\d+$`), `the balance after the send is not 3 ETH less 0.5 and the fee: ${await publicRows(page)}`);
+
+  // A site's calls (EIP-5792) on the local chain, through the injected provider's path: one
+  // transaction from the site's address through its EIP-7702 account, after the user's yes.
+  {
+    const siteAddress = SITE_ROW.split(' ').pop();
+    await local.send('anvil_setCode', [SIMPLE_7702_ACCOUNT, ACCOUNT_CODE]);
+    await local.send('anvil_setBalance', [siteAddress, `0x${parseEther('1').toString(16)}`]);
+    // The site's own port to the core, as the side panel's buttons use.
+    const ask = async (method, params) => {
+      const from = coreLog.length;
+      await page.evaluate((m) => chrome.runtime.connect({ name: 'ender-poc' }).postMessage({ type: 'site-ask', url: 'https://app.uniswap.org', ...m }), { method, params });
+      return async (timeout = 30_000) => {
+        let line = null;
+        for (const end = Date.now() + timeout; !line && Date.now() < end; await new Promise((r) => setTimeout(r, 100))) line = coreLog.slice(from).find((l) => l.text.startsWith(`[poc] site-request ${method} `))?.text ?? null;
+        return line;
+      };
+    };
+    check(/-> null$/.test((await (await ask('wallet_switchEthereumChain', [{ chainId: '0x7a69' }]))()) ?? ''), 'the site did not switch to the local chain');
+    const [a, b] = [Wallet.createRandom().address, Wallet.createRandom().address];
+    const answer = await ask('wallet_sendCalls', [{ version: '2.0.0', chainId: '0x7a69', from: siteAddress, atomicRequired: true, calls: [{ to: a, value: '0x1' }, { to: b, value: '0x2' }] }]);
+    await page.waitForFunction(() => [...document.querySelectorAll('.site-request')].some((e) => e.textContent.startsWith('calls app.uniswap.org') && !e.textContent.includes('simulating')), { timeout: 30_000, polling: 200 });
+    result.siteCalls = (await text(page, '.site-request'))?.replace(/Approve.*$/, '').trim();
+    // Each call, with its recipient, value and data, whether or not the simulation has ended.
+    check(result.siteCalls?.startsWith(`calls app.uniswap.org 2 calls in one transaction (the address delegates to Simple7702Account, for good): ${a.toLowerCase()} 1 0x, ${b.toLowerCase()} 2 0x fee `), `the site's calls are not the question: ${result.siteCalls}`);
+    await page.click('.site-approve');
+    const sentLine = await answer();
+    const callsId = /-> \{"id":"(0x[0-9a-f]{64})"\}$/.exec(sentLine ?? '')?.[1];
+    check(!!callsId, `the site's calls got no ID: ${sentLine}`);
+    const statusLine = await (await ask('wallet_getCallsStatus', [callsId]))();
+    result.siteCallsStatus = /"status":(\d+)/.exec(statusLine ?? '')?.[1] ?? statusLine;
+    check(result.siteCallsStatus === '200', `the site's calls are not confirmed: ${statusLine?.slice(0, 200)}`);
+    result.siteCallsHash = /"transactionHash":"(0x[0-9a-f]{64})"/.exec(statusLine ?? '')?.[1] ?? null;
+    // In the history as the site's, with both amounts (3 wei), once the watcher sees its receipt.
+    const row = `site confirmed 0.000000000000000003 ETH ${result.siteCallsHash}`;
+    const recorded = await page.waitForFunction((r) => [...document.querySelectorAll('.tx')].some((e) => e.textContent === r), { timeout: 30_000, polling: 200 }, row).then(() => true, () => false);
+    check(recorded, `the site's calls are not in the history as confirmed: ${await page.$$eval('.tx', (els) => els.map((e) => e.textContent))}`);
+    check((await local.getBalance(a)) === 1n && (await local.getBalance(b)) === 2n, 'the calls did not pay both addresses');
+    check((await local.getCode(siteAddress)).toLowerCase() === `0xef0100${SIMPLE_7702_ACCOUNT.slice(2).toLowerCase()}`, "the site's address does not delegate to Simple7702Account");
+    console.log(at(), 'site calls:', result.siteCalls?.slice(0, 120), 'status', result.siteCallsStatus);
+    // Back to Sepolia for the site, before the local chain goes.
+    check(/-> null$/.test((await (await ask('wallet_switchEthereumChain', [{ chainId: '0xaa36a7' }]))()) ?? ''), 'the site did not switch back to Sepolia');
+  }
   await page.click('#network-remove');
   check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `the anvil network was not removed: ${await text(page, '#network')}`);
   local.destroy();
@@ -653,7 +697,7 @@ result.disk = scanDisk('after run A');
   const siteBook = await siteRows(page);
   check(JSON.stringify(siteBook) === JSON.stringify(SITE_ROWS()), `the sites are not the same after the restart: ${siteBook}`);
   const txs = await page.$$eval('.tx', (els) => els.map((e) => e.textContent));
-  check(JSON.stringify(txs) === JSON.stringify([`confirmed 0.5 ETH ${result.sentHash}`]), `the record of the send is not the same after the restart: ${txs}`);
+  check(JSON.stringify(txs) === JSON.stringify([`site confirmed 0.000000000000000003 ETH ${result.siteCallsHash}`, `confirmed 0.5 ETH ${result.sentHash}`]), `the records are not the same after the restart: ${txs}`);
   // The added token is in the wallet database; a remove takes it and its rows away.
   const index0 = ACCOUNT_ROW.split(' ').at(-1);
   check(await publicRow(page, `^sepolia ${index0} LINK [\\d.]+ · added ${LINK}$`), `the added token is not there after the restart: ${await text(page, '.token')}`);

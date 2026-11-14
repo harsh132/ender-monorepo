@@ -115,6 +115,68 @@ const estimateAsDelegated = async (n: NetworkInfo, tx: { from: string; to: strin
   throw last;
 };
 
+/** A batch as one transaction to the address itself, priced: what the preview shows and the send signs. */
+export type PricedBatch = {
+  calls: { to: string; value: bigint; data: string }[];
+  /** `executeBatch(calls)`. */
+  data: string;
+  /** What the calls send in all, from the address's balance (the transaction itself sends none). */
+  value: bigint;
+  gasLimit: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  maxFee: bigint;
+  /** The address's code before: `none` (this batch delegates it) or `ours`. */
+  delegation: 'none' | 'ours';
+};
+
+/**
+ * The calls of `signer`'s address on `n` as one batch, checked and priced (the signer signs the estimate's authorization). Throws a `SendError` for a
+ * refusal (a bad call, no Simple7702Account, other code at the address, not enough funds), and the
+ * RPC's own error for a call that fails in the estimate.
+ */
+export const priceBatch = async (n: NetworkInfo, signer: Authorizer, given: BatchCall[]): Promise<PricedBatch> => {
+  const fromAddress = signer.address;
+  if (!given.length) throw new SendError('A batch needs at least one call.', 'invalid');
+  const calls = given.map((c) => {
+    let to: string;
+    try {
+      to = getAddress(c.to);
+    } catch {
+      throw new SendError(`Not an address: ${String(c.to).slice(0, 60)}`, 'invalid');
+    }
+    const value = BigInt(c.value ?? 0);
+    if (value < 0n) throw new SendError('A call cannot send less than nothing.', 'invalid');
+    return { to, value, data: c.data ?? '0x' };
+  });
+  const data = ACCOUNT.encodeFunctionData('executeBatch', [calls.map((c) => [c.to, c.value, c.data])]);
+  const value = calls.reduce((sum, c) => sum + c.value, 0n);
+  const provider = providerFor(n);
+  try {
+    const [account, own] = await Promise.all([provider.getCode(SIMPLE_7702_ACCOUNT), provider.getCode(fromAddress)]);
+    // An address with no code, or other code, there: a delegation to it would do nothing, or something else.
+    if (keccak256(account) !== SIMPLE_7702_ACCOUNT_CODE_HASH) throw new SendError(`Simple7702Account is not on ${n.shortName}: no batch runs there.`, 'invalid');
+    const delegation = delegationOf(own);
+    if (delegation === 'foreign') throw new SendError('This address delegates to a contract that this wallet did not set. Clear that delegation first.', 'invalid');
+    if (delegation === 'contract') throw new SendError('This address has contract code: nothing can be signed for it safely.', 'invalid');
+    const [f, balance] = await Promise.all([fees(provider), provider.getBalance(fromAddress)]);
+    if (f.maxFeePerGas == null) throw new SendError('This network has no EIP-1559 fees: a batch needs EIP-7702.', 'invalid');
+    // Before the estimate: calls that send more than the balance fail there with a vaguer message.
+    const short = new SendError(`There is not enough ${n.nativeCurrency.symbol} for the calls and the network fee.`, 'insufficient-funds');
+    if (balance < value) throw short;
+    // The account's own calls, as if the address delegated already; the values leave the
+    // address's balance, so the transaction itself sends none.
+    const estimate = await estimateAsDelegated(n, { from: fromAddress, to: fromAddress, data, value: '0x0' }, signer);
+    // 20% more, as for a payment.
+    const gasLimit = (estimate * 120n) / 100n;
+    const maxFee = gasLimit * f.maxFeePerGas;
+    if (balance < value + maxFee) throw short;
+    return { calls, data, value, gasLimit, maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas!, maxFee, delegation };
+  } finally {
+    provider.destroy();
+  }
+};
+
 export const createBatch = ({ networks, accounts }: { networks: Store<NetworksState>; accounts: Pick<AccountsService, 'signer'> }): BatchService => {
   const network = (key: string) => {
     if (networks.getState().phase !== 'ready') throw new SendError('The network list is not open yet.', 'invalid');
@@ -134,41 +196,9 @@ export const createBatch = ({ networks, accounts }: { networks: Store<NetworksSt
     },
     preview: async (draft) => {
       const n = network(draft.network);
-      if (!draft.calls.length) throw new SendError('A batch needs at least one call.', 'invalid');
-      const calls = draft.calls.map((c) => {
-        let to: string;
-        try {
-          to = getAddress(c.to);
-        } catch {
-          throw new SendError(`Not an address: ${String(c.to).slice(0, 60)}`, 'invalid');
-        }
-        const value = BigInt(c.value ?? 0);
-        if (value < 0n) throw new SendError('A call cannot send less than nothing.', 'invalid');
-        return { to, value, data: c.data ?? '0x' };
-      });
       const fromAddress = accounts.signer(draft.from).address;
-      const data = ACCOUNT.encodeFunctionData('executeBatch', [calls.map((c) => [c.to, c.value, c.data])]);
-      const value = calls.reduce((sum, c) => sum + c.value, 0n);
-      const provider = providerFor(n);
       try {
-        const [account, own] = await Promise.all([provider.getCode(SIMPLE_7702_ACCOUNT), provider.getCode(fromAddress)]);
-        // An address with no code, or other code, there: a delegation to it would do nothing, or something else.
-        if (keccak256(account) !== SIMPLE_7702_ACCOUNT_CODE_HASH) throw new SendError(`Simple7702Account is not on ${n.shortName}: no batch runs there.`, 'invalid');
-        const state = delegationOf(own);
-        if (state === 'foreign') throw new SendError('This address delegates to a contract that this wallet did not set. Clear that delegation first.', 'invalid');
-        if (state === 'contract') throw new SendError('This address has contract code: nothing can be signed for it safely.', 'invalid');
-        const [f, balance] = await Promise.all([fees(provider), provider.getBalance(fromAddress)]);
-        if (f.maxFeePerGas == null) throw new SendError('This network has no EIP-1559 fees: a batch needs EIP-7702.', 'invalid');
-        // Before the estimate: calls that send more than the balance fail there with a vaguer message.
-        const short = new SendError(`There is not enough ${n.nativeCurrency.symbol} for the calls and the network fee.`, 'insufficient-funds');
-        if (balance < value) throw short;
-        // The account's own calls, as if the address delegated already; the values leave the
-        // address's balance, so the transaction itself sends none.
-        const estimate = await estimateAsDelegated(n, { from: fromAddress, to: fromAddress, data, value: '0x0' }, accounts.signer(draft.from));
-        // 20% more, as for a payment.
-        const gasLimit = (estimate * 120n) / 100n;
-        const maxFee = gasLimit * f.maxFeePerGas;
-        if (balance < value + maxFee) throw short;
+        const b = await priceBatch(n, accounts.signer(draft.from), draft.calls);
         return {
           kind: 'batch',
           network: n.key,
@@ -180,20 +210,18 @@ export const createBatch = ({ networks, accounts }: { networks: Store<NetworksSt
           symbol: n.nativeCurrency.symbol,
           builtIn: true,
           decimals: n.nativeCurrency.decimals,
-          amount: value.toString(),
-          gasLimit: gasLimit.toString(),
-          maxFeePerGas: f.maxFeePerGas.toString(),
-          maxPriorityFeePerGas: f.maxPriorityFeePerGas!.toString(),
+          amount: b.value.toString(),
+          gasLimit: b.gasLimit.toString(),
+          maxFeePerGas: b.maxFeePerGas.toString(),
+          maxPriorityFeePerGas: b.maxPriorityFeePerGas.toString(),
           gasPrice: null,
-          maxFee: maxFee.toString(),
-          call: { to: fromAddress, data, value: '0', delegateTo: SIMPLE_7702_ACCOUNT },
+          maxFee: b.maxFee.toString(),
+          call: { to: fromAddress, data: b.data, value: '0', delegateTo: SIMPLE_7702_ACCOUNT },
           railgunFee: null,
           spend: null,
         };
       } catch (e) {
         throw mapError(e);
-      } finally {
-        provider.destroy();
       }
     },
   };
