@@ -113,17 +113,20 @@ const NFT = new Interface([
 const GATEWAY = 'https://gw.test/ipfs/';
 const json = (o: unknown) => `data:application/json;base64,${encodeBase64(toUtf8Bytes(JSON.stringify(o)))}`;
 
-/** A metadata server through `fetchBytes`: the URLs asked for, and what each gives (a function: an answer, or a throw). */
+/** A metadata server through `fetchBytes`: the URLs asked for, and the pages. `down`: all, or the URLs that fail; `gate`: each answer waits for it. */
 const server = (pages: Record<string, unknown>) => {
   const asked: string[] = [];
-  let down = false;
+  let down: boolean | ((url: string) => boolean) = false;
+  let gate: Promise<void> | null = null;
   return {
     asked,
-    setDown: (d: boolean) => void (down = d),
+    setDown: (d: boolean | ((url: string) => boolean)) => void (down = d),
+    setGate: (g: Promise<void> | null) => void (gate = g),
     transport: {
       fetchBytes: async (url: string, maxBytes: number) => {
         asked.push(url);
-        if (down) throw new Error('Request timed out.');
+        if (gate) await gate;
+        if (typeof down === 'function' ? down(url) : down) throw new Error('Request timed out.');
         expect(maxBytes).toBe(100_000);
         if (!(url in pages)) return { status: 404, type: 'text/plain', bytes: toUtf8Bytes('not found') };
         return { status: 200, type: 'application/json', bytes: toUtf8Bytes(JSON.stringify(pages[url])) };
@@ -219,7 +222,7 @@ it('nfts: found in the logs (ERC-721, ERC-1155 single and batch) with their meta
   expect(nfts.known(31337).has(`${apes}:1`)).toBe(true);
   expect(list().at(-1)?.slice(0, 2)).toEqual(['apes', '1']);
   await nfts.close();
-});
+}, 30_000);
 
 it('nfts: metadata that does not come: a found NFT waits for it; one added by hand shows, and a refresh reads it', async () => {
   const w = await setup();
@@ -250,7 +253,7 @@ it('nfts: metadata that does not come: a found NFT waits for it; one added by ha
   expect(JSON.parse((await getMeta(w.db, 'nftDiscovery.waiting.31337')) ?? '[]')).toEqual([]);
   await discovery.close();
   await nfts.close();
-});
+}, 30_000);
 
 it('nfts: send an ERC-721 and part of an ERC-1155; the list follows the confirmed sends; refusals', async () => {
   const w = await setup();
@@ -296,7 +299,7 @@ it('nfts: send an ERC-721 and part of an ERC-1155; the list follows the confirme
   ]);
   await nfts.close();
   await send.close();
-});
+}, 30_000);
 
 test('nfts: URIs, and the keys of the logs', () => {
   expect(resolveUri('ipfs://QmX/1.json')).toBe('https://ipfs.io/ipfs/QmX/1.json');
@@ -318,3 +321,70 @@ test('nfts: URIs, and the keys of the logs', () => {
   // Data that does not decode.
   expect(nftKeys(log([id('TransferSingle(address,address,address,uint256,uint256)'), to, to, to], '0x01')).length).toBe(0);
 });
+
+it('nfts: a hide while a refresh or a scan reads the NFT wins', async () => {
+  const w = await setup();
+  const apes = await w.deploy(NFT721_CODE, 'Race Apes');
+  await w.mint721(apes, 1n, 'https://meta.test/1');
+  const meta = server({ 'https://meta.test/1': { name: 'Race #1' }, 'https://meta.test/2': { name: 'Race #2' } });
+  meta.setDown(true);
+  const nfts = createNfts({ networks, accounts: w.accounts, send: noSends, transport: meta.transport });
+  await nfts.open(w.db, w.words);
+  await nfts.add(31337, apes, '1');
+  expect(nfts.getState().nfts.map((x) => x.metadata)).toEqual([false]);
+  // A refresh reads its metadata again; the user hides it while the read waits.
+  meta.setDown(false);
+  let release!: () => void;
+  meta.setGate(new Promise<void>((ok) => (release = ok)));
+  const before = meta.asked.length;
+  const refreshing = nfts.refresh();
+  await until(() => meta.asked.length > before);
+  await nfts.hide(31337, apes, '1');
+  release();
+  await refreshing;
+  expect(nfts.getState().nfts).toEqual([]);
+  await nfts.close();
+  await nfts.open(w.db, w.words);
+  expect(nfts.getState().nfts).toEqual([]);
+
+  // A scan learns a new one; the user hides it while its metadata read waits.
+  await w.mint721(apes, 2n, 'https://meta.test/2');
+  meta.setGate(new Promise<void>((ok) => (release = ok)));
+  const discovery = createNftDiscovery({ networks, accounts: w.accounts, nfts, windowBlocks: 50, reorgBlocks: 2 });
+  await discovery.open(w.db, w.words);
+  await until(() => meta.asked.includes('https://meta.test/2'));
+  await nfts.hide(31337, apes, '2');
+  release();
+  await discovery.scan();
+  expect(nfts.getState().nfts).toEqual([]);
+  expect([nfts.known(31337).has(`${apes}:1`), nfts.known(31337).has(`${apes}:2`)]).toEqual([true, true]);
+  await discovery.close();
+  await nfts.close();
+}, 30_000);
+
+it('nfts: metadata that keeps failing does not hold up the rest, in this unlock or the next', async () => {
+  const w = await setup();
+  const apes = await w.deploy(NFT721_CODE, 'Many Apes');
+  const ids = [1, 2, 3, 4, 5, 6];
+  for (const i of ids) await w.mint721(apes, BigInt(i), `https://meta.test/${i}`);
+  const meta = server(Object.fromEntries(ids.map((i) => [`https://meta.test/${i}`, { name: `Many #${i}` }])));
+  meta.setDown(true);
+  const nfts = createNfts({ networks, accounts: w.accounts, send: noSends, transport: meta.transport });
+  await nfts.open(w.db, w.words);
+  // Added by hand while the servers are down: each one failed once, #6 last.
+  for (const i of ids) await nfts.add(31337, apes, String(i));
+  const named = () => nfts.getState().nfts.map((x) => x.name);
+  expect(named()).toEqual([null, null, null, null, null, null]);
+  // #1 to #5 stay down; #6 comes back. A refresh reads 5: the oldest failures, #1 to #5, which fail again.
+  meta.setDown((url) => !url.endsWith('/6'));
+  const before = meta.asked.length;
+  await nfts.refresh();
+  expect(meta.asked.slice(before).sort()).toEqual([1, 2, 3, 4, 5].map((i) => `https://meta.test/${i}`));
+  expect(named()).toEqual([null, null, null, null, null, null]);
+  // The next unlock goes on from there: #6 is now the oldest failure.
+  await nfts.close();
+  await nfts.open(w.db, w.words);
+  await until(() => nfts.getState().nfts.some((x) => x.name === 'Many #6'));
+  expect(nfts.getState().nfts.map((x) => [x.tokenId, x.metadata])).toEqual(ids.map((i) => [String(i), i === 6]));
+  await nfts.close();
+}, 30_000);

@@ -237,8 +237,22 @@ export const createNfts = ({
     for (const l of listeners) l();
   };
 
-  /** `refreshed`: the refresh of this unlock ran; `confirmed`: the NFT sends seen confirmed; `sendSeen`: the send list was read once. */
-  type Session = { db: SharedSql; hidden: Set<string>; refreshed: boolean; confirmed: Set<string>; sendSeen: boolean; offs: Array<() => void> };
+  /**
+   * `refreshed`: the refresh of this unlock ran; `confirmed`: the NFT sends seen confirmed; `sendSeen`:
+   * the send list was read once. By NFT (`chainId:contract:id`): `rev`, its writes and hides so far (a
+   * read that a newer write or a hide passed is not written); `tried`, when its metadata last failed
+   * (0: never; in the database as a negative `fetched_at`).
+   */
+  type Session = {
+    db: SharedSql;
+    hidden: Set<string>;
+    refreshed: boolean;
+    confirmed: Set<string>;
+    sendSeen: boolean;
+    offs: Array<() => void>;
+    rev: Map<string, number>;
+    tried: Map<string, number>;
+  };
   let session: Session | null = null;
   let queue: Promise<unknown> = Promise.resolve();
   let refreshing: Promise<void> | null = null;
@@ -306,13 +320,22 @@ export const createNfts = ({
     }
   };
 
-  /** Writes who holds the NFT now (none: it goes); `meta` null keeps the rows' metadata, or marks it as not come for a new row. */
+  /**
+   * Writes who holds the NFT now (none: it goes); `meta` null keeps the rows' metadata, or marks it as
+   * not come for a new row. In the queue. `rev`: the NFT's revision when the read started; a write or a
+   * hide since then, or a hide before it, drops this one (none: the user's `add`, which always writes).
+   * `tried`: its metadata failed now.
+   */
   const save = async (
     s: Session,
     x: { chainId: number; contract: string; tokenId: string; standard: Standard; collection: string | null },
     holdings: Holding[],
     meta: Meta | null,
+    o: { rev?: number; tried?: number } = {},
   ): Promise<void> => {
+    const k = key(x);
+    if (o.rev !== undefined && ((s.rev.get(k) ?? 0) !== o.rev || s.hidden.has(k))) return;
+    s.rev.set(k, (s.rev.get(k) ?? 0) + 1);
     const old = state.nfts.filter((y) => key(y) === key(x));
     const kept = meta ?? (old[0]?.metadata ? { name: old[0].name, image: old[0].image } : null);
     const rows: Nft[] = holdings.map((h) => ({
@@ -327,6 +350,7 @@ export const createNfts = ({
       image: kept ? kept.image : (old[0]?.image ?? null),
       metadata: kept !== null,
     }));
+    const tried = o.tried ?? s.tried.get(k) ?? 0;
     await s.db.transaction(async (tx) => {
       const owners = holdings.map((h) => h.owner);
       await tx.run(
@@ -341,10 +365,12 @@ export const createNfts = ({
            ON CONFLICT (chain_id, contract, token_id, wallet_address) DO UPDATE SET
              standard = excluded.standard, name = excluded.name, image_url = excluded.image_url,
              collection = excluded.collection, balance = excluded.balance, fetched_at = excluded.fetched_at`,
-          [r.chainId, r.contract, r.tokenId, r.owner, r.standard, r.name, r.image, r.collection, r.balance, r.metadata ? Date.now() : 0],
+          [r.chainId, r.contract, r.tokenId, r.owner, r.standard, r.name, r.image, r.collection, r.balance, r.metadata ? Date.now() : tried ? -tried : 0],
         );
       }
     });
+    if (rows[0]?.metadata) s.tried.delete(k);
+    else s.tried.set(k, tried);
     if (session !== s) return;
     // At the place of its first entry; a new one at the end.
     const before = state.nfts;
@@ -358,8 +384,16 @@ export const createNfts = ({
     set({ refreshing: true });
     const groups = new Map<string, Nft>();
     for (const x of state.nfts) if (!groups.has(key(x))) groups.set(key(x), x);
-    let metadataLeft = metadataPerRefresh;
     const list = [...groups.values()];
+    // The metadata to read again: the oldest failures first (never tried: first of all), so that a
+    // server that is always down does not hold up the rest, in this unlock or the next.
+    const retry = new Set(
+      list
+        .filter((x) => !x.metadata)
+        .sort((a, b) => (s.tried.get(key(a)) ?? 0) - (s.tried.get(key(b)) ?? 0))
+        .slice(0, metadataPerRefresh)
+        .map(key),
+    );
     // ponytail: 5 at a time, every NFT at each refresh; read only the ones that show if a long list is slow.
     for (let i = 0; i < list.length; i += 5) {
       if (session !== s) return;
@@ -368,16 +402,19 @@ export const createNfts = ({
           const n = networks.getState().networks.find((m) => m.chainId === x.chainId);
           if (!n) return;
           const p = providerFor(n);
+          const rev = s.rev.get(key(x)) ?? 0;
           try {
             const holdings = await holdingsOf(p, x.contract, x.standard, BigInt(x.tokenId), walletAddresses(accounts));
             // A contract that stopped answering as an NFT: its entries stay as they were.
             if (!holdings) return;
             let meta: Meta | null = null;
-            if (holdings.length && !x.metadata && metadataLeft-- > 0) {
+            let tried: number | undefined;
+            if (holdings.length && retry.has(key(x))) {
               const uri = await uriOf(p, x.contract, x.standard, BigInt(x.tokenId));
               meta = uri ? await metadataAt(uri) : NONE;
+              if (!meta) tried = Date.now();
             }
-            await change(s, () => save(s, x, holdings, meta));
+            await change(s, () => save(s, x, holdings, meta, { rev, tried }));
           } catch {
             // The network: the entries stay, and the next refresh asks again.
           } finally {
@@ -436,7 +473,7 @@ export const createNfts = ({
       return () => listeners.delete(l);
     },
     open: (db) => {
-      const s: Session = { db, hidden: new Set(), refreshed: false, confirmed: new Set(), sendSeen: false, offs: [] };
+      const s: Session = { db, hidden: new Set(), refreshed: false, confirmed: new Set(), sendSeen: false, offs: [], rev: new Map(), tried: new Map() };
       session = s;
       set({ phase: 'opening', nfts: [], refreshing: false, error: null });
       const done = queue.then(async () => {
@@ -462,6 +499,7 @@ export const createNfts = ({
           }
           if (session !== s) return;
           s.hidden = new Set(Array.isArray(hidden) ? hidden.filter((h): h is string => typeof h === 'string') : []);
+          for (const r of rows) if (r.fetched_at <= 0) s.tried.set(`${r.chain_id}:${r.contract}:${r.token_id}`, -r.fetched_at);
           set({
             phase: 'ready',
             nfts: rows.map((r) => ({
@@ -506,6 +544,7 @@ export const createNfts = ({
       if (!s || state.phase !== 'ready') return 'retry';
       const [contract, idText] = k.split(':');
       if (s.hidden.has(`${n.chainId}:${k}`)) return 'done';
+      const rev = s.rev.get(`${n.chainId}:${k}`) ?? 0;
       let r: Awaited<ReturnType<typeof readNft>>;
       try {
         r = await readNft(n, contract!, BigInt(idText!));
@@ -521,7 +560,7 @@ export const createNfts = ({
       // A found NFT (no one chose it) whose name is an ad: the scam airdrop's way to a user's eyes.
       if (looksLikeAd(`${collection ?? ''} ${meta.name ?? ''}`)) return 'refused';
       try {
-        await change(s, () => save(s, { chainId: n.chainId, contract: contract!, tokenId: idText!, standard, collection }, holdings, meta));
+        await change(s, () => save(s, { chainId: n.chainId, contract: contract!, tokenId: idText!, standard, collection }, holdings, meta, { rev }));
         return 'done';
       } catch {
         return 'retry';
@@ -553,7 +592,7 @@ export const createNfts = ({
       if (!holdings.length) throw new Error("None of the wallet's addresses holds that NFT.");
       const x = { chainId, contract, tokenId, standard, collection };
       await change(s, async () => {
-        await save(s, x, holdings, meta);
+        await save(s, x, holdings, meta, meta ? {} : { tried: Date.now() });
         const hidden = new Set(s.hidden);
         if (hidden.delete(key(x))) {
           await saveHidden(s.db, hidden);
@@ -569,6 +608,8 @@ export const createNfts = ({
       return change(s, async () => {
         const x = { chainId, contract: input.trim().toLowerCase(), tokenId: tokenId.trim() };
         const hidden = new Set(s.hidden).add(key(x));
+        // A read that started before the hide is not written.
+        s.rev.set(key(x), (s.rev.get(key(x)) ?? 0) + 1);
         await s.db.transaction(async (tx) => {
           await tx.run('DELETE FROM nfts WHERE chain_id = ? AND contract = ? AND token_id = ?', [x.chainId, x.contract, x.tokenId]);
           await saveHidden(tx, hidden);
