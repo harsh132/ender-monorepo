@@ -36,3 +36,19 @@ export { unclosedOf, withUnclosed } from './ports';
 export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';
 export { createWalletConnect } from './walletconnect';
 export type { WalletConnectOptions, WalletConnectService, WalletConnectSession, WalletConnectState } from './walletconnect';
+export {
+  BRIDGE_TAG,
+  createBrowser,
+  emitScript,
+  hostOf,
+  hostRisk,
+  isNavigable,
+  pageAnswer,
+  parsePageMessage,
+  providerScript,
+  providerScriptFor,
+  rejectScript,
+  resolveInput,
+  resolveScript,
+} from './browser';
+export type { Bookmark, BrowserService, BrowserState, Destination, HistoryEntry, HostRisk, PageRequest } from './browser';
