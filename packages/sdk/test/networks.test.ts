@@ -432,4 +432,10 @@ test('chain directory: an entry that is not an object is left out, and the rest 
   const good = { name: 'Base Sepolia', chainId: 84532, nativeCurrency: { symbol: 'ETH', decimals: 18 }, rpc: [null, 5, 'https://sepolia.base.org'], explorers: [null, { url: 7 }] };
   const merged = mergeChainDirectory([null, 5, 'x', [1], { chainId: 9, nativeCurrency: null, rpc: ['https://a.io'] }, good], [null, 'y', { chainId: 84532, rpc: [null, { url: null }, { url: 'https://base.publicnode.com', tracking: 'none' }] }]);
   expect(merged.map((c) => [c.chainId, c.rpcs.map((r) => r.url), c.blockExplorer])).toEqual([[84532, ['https://base.publicnode.com', 'https://sepolia.base.org'], null]]);
+  // Fields that are objects with no usable toString (a JSON object can be anything): no text, and the rest stays.
+  const odd = { chainId: 33139, name: { toString: null }, title: { toString: null }, nativeCurrency: { symbol: 'APE', decimals: 18 }, rpc: ['https://rpc.apechain.com'] };
+  expect(mergeChainDirectory([odd, good], []).map((c) => [c.chainId, c.name, c.isTestnet])).toEqual([
+    [84532, 'Base Sepolia', true],
+    [33139, 'Chain 33139', false],
+  ]);
 });

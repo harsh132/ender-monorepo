@@ -76,7 +76,7 @@ const rpcsFrom = (raw: unknown[]): DirectoryRpc[] => {
 
 /** chains.json has no testnet flag: chainlist's `isTestnet`, else faucets (a mainnet gives no free currency), else the name. */
 const looksLikeTestnet = (c: RawChain): boolean =>
-  (Array.isArray(c.faucets) && c.faucets.length > 0) || /\b(testnet|devnet|sepolia|holesky|goerli|hoodi|ropsten|rinkeby|kovan)\b/i.test(`${String(c.name ?? '')} ${String(c.title ?? '')}`);
+  (Array.isArray(c.faucets) && c.faucets.length > 0) || /\b(testnet|devnet|sepolia|holesky|goerli|hoodi|ropsten|rinkeby|kovan)\b/i.test(`${typeof c.name === 'string' ? c.name : ''} ${typeof c.title === 'string' ? c.title : ''}`);
 
 /** An EIP-3091 explorer first: it has the `/tx/<hash>` path. */
 const explorerFrom = (explorers: RawExplorer[] | undefined): string | null => {
