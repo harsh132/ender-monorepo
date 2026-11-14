@@ -5,6 +5,8 @@ export type { Balance, BalancesOptions, BalancesService, BalancesState, NetworkS
 export { createEngineChannel } from './engine/channel';
 export { createPublicBalances } from './public-balances';
 export type { AssetBalance, PublicBalancesService, PublicBalancesState } from './public-balances';
+export { RAILGUN_ADDRESS, checkAddress, isName, nameLookups, normalizeName, parseScan, resolveName, routeForName } from './recipients';
+export type { AddressCheck, EnsProvider, NameLookups, NameRoute, ScanResult } from './recipients';
 export { providerFor } from './rpc';
 export { SendError, createSend } from './send';
 export { createShield } from './shield';
