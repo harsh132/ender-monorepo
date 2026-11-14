@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { formatEther, formatUnits } from 'ethers';
 import {
@@ -63,7 +63,7 @@ const wallet = createWallet({
   },
   engineLog: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
-const { vault, session, transport, accounts, sites, networks, tokens, balances, privateHistory, publicBalances, tokenDiscovery, send, siteRequests, shield, publicSwap, spend, browser, walletName } = wallet;
+const { vault, session, transport, accounts, sites, networks, tokens, balances, privateHistory, publicBalances, tokenDiscovery, send, siteRequests, shield, publicSwap, spend, browser, walletName, nfts, nftDiscovery, nftImages } = wallet;
 // Given above, so never null here.
 const walletConnect = wallet.walletConnect!;
 vault.load().catch(() => {});
@@ -163,6 +163,10 @@ export default function App() {
   const s = useBalances(balances);
   const activity = useStore(privateHistory);
   const discovery = useStore(tokenDiscovery);
+  const nftList = useStore(nfts);
+  const nftScan = useStore(nftDiscovery);
+  // The images come through Nox: a new one re-renders.
+  useStore(nftImages);
   const v = useStore(vault);
   const sess = useStore(session);
   const book = useStore(accounts);
@@ -750,6 +754,7 @@ export default function App() {
           <>
             <Text style={styles.mono} testID="send-review">
               {preview.kind === 'send' && `${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} to ${preview.to}`}
+              {preview.kind === 'nft' && `Send ${preview.amount} of ${preview.symbol} #${preview.tokenId} (${preview.token}) to ${preview.to}`}
               {preview.kind === 'approve' && `Approve ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} for ${preview.to}`}
               {preview.kind === 'public-swap' && preview.swap &&
                 `Swap ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} from ${preview.fromAddress} for ${preview.swap.buySymbol}: quote ${formatUnits(preview.swap.quote, preview.swap.buyDecimals)}, at least ${formatUnits(preview.swap.minOut, preview.swap.buyDecimals)}`}
@@ -788,7 +793,7 @@ export default function App() {
         {txs.transactions.map((t) => (
           <Text key={t.id} style={styles.mono}>
             {t.kind === 'send' ? '' : `${t.kind} `}
-            {t.status} {formatUnits(t.amount, t.decimals)} {t.symbol} {t.hash.slice(0, 12)}…
+            {t.status} {formatUnits(t.amount, t.decimals)} {t.symbol}{t.tokenId ? ` #${t.tokenId}` : ''} {t.hash.slice(0, 12)}…
           </Text>
         ))}
 
@@ -822,6 +827,58 @@ export default function App() {
           Token discovery: {discovery.phase}
           {Object.entries(discovery.errors).map(([n, e]) => ` · ${n}: ${e.slice(0, 80)}`).join('')}
         </Text>
+        <Text testID="nft-discovery" style={styles.line}>
+          NFTs: {nftList.phase} · {nftList.nfts.length}
+          {nftList.refreshing ? ' · refreshing' : ''} · discovery {nftScan.phase}
+          {Object.entries(nftScan.errors).map(([n, e]) => ` · ${n}: ${e.slice(0, 80)}`).join('')}
+        </Text>
+        {nftList.phase === 'ready' && (
+          <Pressable testID="nft-scan" style={styles.button} onPress={() => void Promise.all([nftDiscovery.scan(), nfts.refresh()]).catch(() => {})}>
+            <Text style={styles.buttonText}>Look for NFTs</Text>
+          </Pressable>
+        )}
+        {nftList.nfts.map((x) => {
+          const image = nftImages.icon(x.image);
+          const network = nets.networks.find((n) => n.chainId === x.chainId);
+          return (
+            <View key={`${x.chainId}:${x.contract}:${x.tokenId}:${x.owner}`} style={styles.wrap}>
+              {image && !image.startsWith('data:image/svg') ? <Image testID={`nft-image-${x.tokenId}`} source={{ uri: image }} style={{ width: 48, height: 48 }} /> : null}
+              <Text testID={`nft-${x.tokenId}`} style={styles.mono}>
+                {x.collection ?? 'No name'} #{x.tokenId} · {x.name ?? 'no name'}
+                {x.metadata ? '' : ' · metadata did not come'} · {x.standard} ×{x.balance} · {network?.shortName ?? x.chainId} · {x.owner.slice(0, 8)}…{image ? ' · image' : ''}
+              </Text>
+              {network && (
+                <Pressable
+                  testID={`nft-send-${x.tokenId}`}
+                  style={styles.chip}
+                  onPress={() => {
+                    setPreview(null);
+                    setSendError(null);
+                    const mine = generation.current;
+                    const id = ++requested.current;
+                    const current = () => mine === generation.current && id === requested.current;
+                    // To the send form's address; an ERC-1155's count is its amount.
+                    nfts.preview({ network: network.key, from: 0, to, contract: x.contract, tokenId: x.tokenId, amount: amount || '1' }).then(
+                      (p) => {
+                        console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} #${p.tokenId} fee<=${p.maxFee}`);
+                        if (current()) setPreview(p);
+                      },
+                      (e) => {
+                        console.log('[poc]', `preview failed: ${message(e)}`);
+                        if (current()) setSendError(message(e));
+                      },
+                    );
+                  }}
+                >
+                  <Text style={styles.mono}>Send to the address</Text>
+                </Pressable>
+              )}
+              <Pressable testID={`nft-hide-${x.tokenId}`} style={styles.chip} onPress={() => void nfts.hide(x.chainId, x.contract, x.tokenId).catch(() => {})}>
+                <Text style={styles.mono}>Hide</Text>
+              </Pressable>
+            </View>
+          );
+        })}
         <Text testID="private-activity" style={styles.line}>
           Private activity: {activity.items.length}
           {Object.entries(activity.errors).map(([n, e]) => ` · ${n}: ${e}`).join('')}

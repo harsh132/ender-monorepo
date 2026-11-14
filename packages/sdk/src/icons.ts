@@ -8,8 +8,8 @@ import type { TransportService } from './transport';
  * Sites' icons (a WalletConnect site's metadata, a connect's `iconUri`): Canon's `core/icons.ts`. The
  * URL is the site's choice, so a UI that loads it tells that server the device's IP. The SDK fetches
  * it once through the transport (Nox in `nox` mode) and gives the UI a `data:` URL. Only an https or
- * a `data:` image, at most `MAX_BYTES`. Forgotten at each lock: the icons are of the sites that the
- * user opened.
+ * a `data:` image, at most `maxBytes` (256 KB; NFTs' images: more). Forgotten at each lock: the icons are
+ * of the sites that the user opened.
  */
 
 export type IconsState = {
@@ -29,7 +29,7 @@ const MAX_BYTES = 256_000;
  * A host on this device or its network (localhost, a loopback, a private or link-local address): a
  * site's icon URL must not make the device ask it.
  */
-const isLocalHost = (host: string): boolean => {
+export const isLocalHost = (host: string): boolean => {
   // `localhost.` is `localhost`: a DNS name may end in a dot.
   const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '0.0.0.0' || h === '::' || h === '::1') return true;
@@ -55,7 +55,7 @@ const dataBytes = (url: string): number | null => {
   }
 };
 
-export const createIcons = ({ transport }: { transport: Pick<TransportService, 'fetchBytes'> }): IconsService => {
+export const createIcons = ({ transport, maxBytes = MAX_BYTES }: { transport: Pick<TransportService, 'fetchBytes'>; maxBytes?: number }): IconsService => {
   let state: IconsState = { icons: {} };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<IconsState>): void => {
@@ -80,14 +80,14 @@ export const createIcons = ({ transport }: { transport: Pick<TransportService, '
     if (u.protocol === 'data:') {
       // Its own size, decoded (the URL's length is not: base64 is longer, and text shorter).
       const size = /^data:image\/[a-z0-9.+-]+(;base64)?,/i.test(url) ? dataBytes(url) : null;
-      if (size !== null && size > 0 && size <= MAX_BYTES) show(url, url, mine);
+      if (size !== null && size > 0 && size <= maxBytes) show(url, url, mine);
       return;
     }
     if (u.protocol !== 'https:' || isLocalHost(u.hostname)) return;
-    const res = await transport.fetchBytes(url, MAX_BYTES);
+    const res = await transport.fetchBytes(url, maxBytes);
     const type = res.type.split(';')[0]!.trim().toLowerCase();
     if (res.status < 200 || res.status > 299 || !/^image\/[a-z0-9.+-]+$/.test(type)) return;
-    if (res.bytes.length === 0 || res.bytes.length > MAX_BYTES) return;
+    if (res.bytes.length === 0 || res.bytes.length > maxBytes) return;
     show(url, `data:${type};base64,${encodeBase64(res.bytes)}`, mine);
   };
 
