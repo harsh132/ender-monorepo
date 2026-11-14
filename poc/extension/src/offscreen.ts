@@ -12,6 +12,7 @@ import {
   createSend,
   createSession,
   createShield,
+  createSiteRequests,
   createSites,
   createSpend,
   createTokens,
@@ -30,6 +31,7 @@ import {
   type SessionState,
   type ShieldDraft,
   type SpendDraft,
+  type SiteRequestsState,
   type SitesState,
   type SpendState,
   type TransportState,
@@ -203,6 +205,8 @@ const balances = createBalances({
 });
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
+// The sample site's provider requests (a host would take them from its injected provider).
+const siteRequests = createSiteRequests({ sites, networks, send });
 const shield = createShield({ engine, networks, tokens, accounts, balances });
 /** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
@@ -215,7 +219,7 @@ const session = createSession({
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, sites, balances, tokens, publicBalances, send, spend],
+  services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests],
   app: { key: appDbKeyFromPhrase, services: [networks, transport] },
 });
 
@@ -299,6 +303,7 @@ export type CoreState = {
   session: SessionState;
   accounts: AccountsState;
   sites: SitesState;
+  siteRequests: SiteRequestsState;
   networks: NetworksState;
   transport: TransportState;
   tokens: TokensState;
@@ -321,6 +326,9 @@ export type Action =
   | { type: 'new-account'; label: string }
   /** A sample site connects, as an injected provider's would. */
   | { type: 'site-connect'; url: string }
+  /** The sample site asks something of its provider; the answer goes to the log. */
+  | { type: 'site-ask'; url: string; method: string; params: unknown[] }
+  | { type: 'site-answer'; id: string; yes: boolean }
   /** Adds Base Sepolia and makes it active. */
   | { type: 'network-add' }
   | { type: 'network-remove'; key: string }
@@ -354,6 +362,7 @@ chrome.runtime.onConnect.addListener((port) => {
       session: session.getState(),
       accounts: accounts.getState(),
       sites: sites.getState(),
+      siteRequests: siteRequests.getState(),
       networks: networks.getState(),
       transport: transport.getState(),
       tokens: tokens.getState(),
@@ -372,7 +381,7 @@ chrome.runtime.onConnect.addListener((port) => {
     draft = next;
     push();
   };
-  const offs = [balances, vault, session, accounts, sites, networks, transport, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
+  const offs = [balances, vault, session, accounts, sites, siteRequests, networks, transport, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
   offs.push(
     vault.subscribe(() => {
       if (vault.getState().status === 'unlocked') return;
@@ -461,6 +470,16 @@ chrome.runtime.onConnect.addListener((port) => {
           if (mine === generation) setDraft({ ...NO_DRAFT, error: message(e) });
         },
       );
+    }
+    else if (msg?.type === 'site-ask') {
+      siteRequests.request(msg.url, { method: msg.method, params: msg.params }, { verification: 'BROWSER' }).then(
+        (r) => console.log('[poc]', `site-request ${msg.method} -> ${JSON.stringify(r)}`),
+        (e) => console.log('[poc]', `site-request ${msg.method} failed ${(e as { code?: number }).code} ${e instanceof Error ? e.message : String(e)}`),
+      );
+    }
+    else if (msg?.type === 'site-answer') {
+      if (msg.yes) void siteRequests.approve(msg.id).catch(() => {});
+      else siteRequests.reject(msg.id);
     }
     else if (msg?.type === 'site-connect') {
       sites.connect(msg.url, { verification: 'BROWSER' }).then(

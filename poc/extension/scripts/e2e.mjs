@@ -20,7 +20,7 @@ import { readFileSync, readdirSync, rmSync, statSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
-import { HDNodeWallet, JsonRpcProvider, Wallet, keccak256, parseEther, toUtf8Bytes } from 'ethers';
+import { HDNodeWallet, JsonRpcProvider, Wallet, keccak256, parseEther, toUtf8Bytes, verifyMessage } from 'ethers';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, 'dist');
@@ -200,7 +200,7 @@ const waitSepolia = async (page, timeout) => {
 rmSync(profile, { recursive: true, force: true });
 mkdirSync(profile, { recursive: true });
 {
-  const { browser, id, core } = await launch();
+  const { browser, id, core, coreLog } = await launch();
   let page = await ui(browser, id);
   // An older build kept the engine's store in IndexedDB, in plaintext. Plant one: the first open
   // must delete it.
@@ -251,6 +251,22 @@ mkdirSync(profile, { recursive: true });
   result.sites = await siteRows(page);
   check(JSON.stringify(result.sites) === JSON.stringify([SITE_ROW]), `the site's address is not Canon's: ${result.sites}`);
   check((await accountRows(page)).length === 1, 'the site address is in the address book');
+
+  // The site asks to sign: the request waits for the user, then the site's address signs.
+  const asked = coreLog.length;
+  await page.click('#site-ask-sign');
+  await page.waitForSelector('.site-request', { timeout: 10_000 });
+  result.siteRequest = (await text(page, '.site-request'))?.replace(/Approve.*$/, '').trim();
+  check(result.siteRequest === 'sign app.uniswap.org hello', `the site's request is not right: ${result.siteRequest}`);
+  await page.click('.site-approve');
+  let signedLine = null;
+  for (const end = Date.now() + 10_000; !signedLine && Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
+    signedLine = coreLog.slice(asked).find((l) => l.text.startsWith('[poc] site-request personal_sign'))?.text ?? null;
+  }
+  const signature = /-> "(0x[0-9a-f]+)"/.exec(signedLine ?? '')?.[1];
+  result.siteSigner = signature ? verifyMessage('hello', signature).toLowerCase() : null;
+  check(result.siteSigner === SITE_ROW.split(' ').pop(), `the site's signature is not from its address: ${signedLine}`);
+  check((await page.$$('.site-request')).length === 0, 'the site request stays after its answer');
 
   // The network list is in the app database, which the session opens at the unlock.
   check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `the network list did not open: ${await text(page, '#network')}`);

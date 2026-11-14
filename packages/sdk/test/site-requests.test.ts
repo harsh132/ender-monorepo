@@ -1,0 +1,213 @@
+// `bun test` in packages/sdk: a site's provider requests on its own address, on a local anvil chain.
+// Without anvil (Foundry) on the PATH, these tests are skipped.
+import { Database } from 'bun:sqlite';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { JsonRpcProvider, Wallet, parseEther, verifyMessage, verifyTypedData } from 'ethers';
+
+import {
+  ProviderError,
+  createAccounts,
+  createSend,
+  createSiteRequests,
+  createSites,
+  openWalletDb,
+  type NetworkInfo,
+  type NetworksState,
+  type OpenSql,
+  type Sql,
+  type Store,
+  type TokensState,
+} from '../src';
+
+const ANVIL = Bun.which('anvil');
+const PORT = 24_545 + Math.floor(Math.random() * 1000);
+const RPC = `http://127.0.0.1:${PORT}`;
+const SITE = 'https://app.example.org/swap';
+const ORIGIN = 'app.example.org';
+let anvil: ReturnType<typeof Bun.spawn> | null = null;
+let chain: JsonRpcProvider;
+
+beforeAll(async () => {
+  if (!ANVIL) return;
+  anvil = Bun.spawn([ANVIL, '--port', String(PORT), '--silent'], { stdout: 'ignore', stderr: 'ignore' });
+  chain = new JsonRpcProvider(RPC, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  for (let i = 0; ; i++) {
+    try {
+      await chain.getBlockNumber();
+      break;
+    } catch (e) {
+      if (i > 100) throw e;
+      await Bun.sleep(100);
+    }
+  }
+});
+
+afterAll(() => {
+  chain?.destroy();
+  anvil?.kill();
+});
+
+const memorySql = (): OpenSql => {
+  const files = new Map<string, Database>();
+  return async (name, key) => {
+    if (!files.has(`${name}:${key}`)) files.set(`${name}:${key}`, new Database(':memory:'));
+    const db = files.get(`${name}:${key}`)!;
+    const sql: Sql = {
+      exec: async (s) => void db.exec(s),
+      run: async (s, p = []) => void db.query(s).run(...(p as never[])),
+      all: async (s, p = []) => db.query(s).all(...(p as never[])) as never,
+      close: async () => {},
+    };
+    return sql;
+  };
+};
+
+const network = (key: string, chainId: number): NetworkInfo => ({
+  key,
+  chainId,
+  name: key,
+  shortName: key,
+  nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 },
+  rpcUrls: [RPC],
+  blockExplorer: '',
+  color: '#000',
+  isTestnet: true,
+  builtIn: false,
+});
+const ANVIL_NET = network('custom-31337', 31337);
+const OTHER = network('custom-9', 9);
+
+const setup = async () => {
+  const words = Wallet.createRandom().mnemonic!.phrase;
+  const db = await openWalletDb(memorySql(), words);
+  const networks: Store<NetworksState> = {
+    getState: () => ({ phase: 'ready', networks: [ANVIL_NET, OTHER], active: ANVIL_NET, showTestnets: true, error: null }),
+    subscribe: () => () => {},
+  };
+  const tokens: Store<TokensState> = { getState: () => ({ phase: 'ready', tokens: [], error: null }), subscribe: () => () => {} };
+  const accounts = createAccounts();
+  await accounts.open(db, words);
+  const sites = createSites();
+  await sites.open(db, words);
+  const send = createSend({ networks, accounts, tokens, pollMs: 50 });
+  await send.open(db, words);
+  const requests = createSiteRequests({ sites, networks, send });
+  await requests.open(db, words);
+  return { words, db, sites, send, requests };
+};
+
+const it = ANVIL ? test : test.skip;
+/** The code and message of a request that must fail. */
+const refused = (p: Promise<unknown>) =>
+  p.then(
+    () => null,
+    (e: ProviderError) => ({ code: e.code, message: e.message }),
+  );
+const until = async (check: () => boolean) => {
+  for (let i = 0; i < 2000 && !check(); i++) await Bun.sleep(5);
+  expect(check()).toBe(true);
+};
+
+it('site requests: a connect waits for the user, then the site has its address', async () => {
+  const w = await setup();
+  expect(await w.requests.request(SITE, { method: 'eth_chainId' })).toBe('0x7a69');
+  expect(await w.requests.request(SITE, { method: 'net_version' })).toBe('31337');
+  expect(await w.requests.request(SITE, { method: 'eth_accounts' })).toEqual([]);
+  const address = w.sites.preview(SITE)!.address;
+
+  const asking = w.requests.request(SITE, { method: 'eth_requestAccounts' }, { name: 'Example', iconUri: null, verification: 'BROWSER' });
+  await until(() => w.requests.getState().requests.length === 1);
+  const r = w.requests.getState().requests[0]!;
+  expect(r).toMatchObject({ kind: 'connect', origin: ORIGIN, address, chainId: 31337, name: 'Example', verification: 'BROWSER' });
+  await w.requests.approve(r.id);
+  expect(await asking).toEqual([address]);
+  expect(w.requests.getState().requests).toEqual([]);
+  expect(await w.requests.request(SITE, { method: 'eth_accounts' })).toEqual([address]);
+  expect(await w.requests.request(SITE, { method: 'wallet_getPermissions' })).toEqual([{ parentCapability: 'eth_accounts' }]);
+  // Connected: no question.
+  expect(await w.requests.request(SITE, { method: 'eth_requestAccounts' })).toEqual([address]);
+
+  // A refusal, for another site.
+  const other = w.requests.request('https://other.example', { method: 'eth_requestAccounts' });
+  await until(() => w.requests.getState().requests.length === 1);
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  expect(await refused(other)).toEqual({ code: 4001, message: 'The user refused the request.' });
+
+  // A revoke disconnects: the site sees no account, and keeps its address for the next connect.
+  await w.requests.request(SITE, { method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] });
+  expect(await w.requests.request(SITE, { method: 'eth_accounts' })).toEqual([]);
+  expect(w.sites.preview(SITE)).toEqual({ origin: ORIGIN, address, known: true });
+});
+
+it('site requests: messages and typed data are signed by the site address, after the user says yes', async () => {
+  const w = await setup();
+  expect(await refused(w.requests.request(SITE, { method: 'personal_sign', params: ['0x68656c6c6f', '0x0'] }))).toEqual({ code: 4100, message: 'Connect first.' });
+  const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+
+  const signing = w.requests.request(SITE, { method: 'personal_sign', params: ['0x68656c6c6f', site.address] });
+  await until(() => w.requests.getState().requests.length === 1);
+  expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'sign', method: 'personal_sign', message: 'hello', address: site.address });
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  expect(verifyMessage('hello', (await signing) as string).toLowerCase()).toBe(site.address);
+
+  const typed = {
+    types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }], Mail: [{ name: 'contents', type: 'string' }] },
+    primaryType: 'Mail',
+    domain: { name: 'Example', chainId: 31337 },
+    message: { contents: 'Hi' },
+  };
+  const typing = w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(typed)] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  const signature = (await typing) as string;
+  expect(verifyTypedData(typed.domain, { Mail: typed.types.Mail }, typed.message, signature).toLowerCase()).toBe(site.address);
+});
+
+it("site requests: a transaction is signed by the site address on the site's network, and recorded", async () => {
+  const w = await setup();
+  const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+  await chain.send('anvil_setBalance', [site.address, `0x${parseEther('1').toString(16)}`]);
+  const to = Wallet.createRandom().address;
+  const sending = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ from: site.address, to, value: '0x2386f26fc10000' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'transaction', chainId: 31337, to: to.toLowerCase(), value: '10000000000000000', data: '0x' });
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  const hash = (await sending) as string;
+  expect((await chain.getTransaction(hash))!.from.toLowerCase()).toBe(site.address);
+  expect(await chain.getBalance(to)).toBe(parseEther('0.01'));
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+  expect(w.send.getState().transactions[0]).toMatchObject({ hash, kind: 'site', account: site.address, amount: '10000000000000000' });
+  expect(await w.db.all<{ source: string }>('SELECT source FROM transactions')).toEqual([{ source: 'site' }]);
+  // A read goes to the site's network.
+  expect(await w.requests.request(SITE, { method: 'eth_getBalance', params: [to, 'latest'] })).toBe('0x2386f26fc10000');
+});
+
+it('site requests: refusals, a network switch, and a lock', async () => {
+  const w = await setup();
+  const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+  // Never: a blind digest, an account delegation, a transaction from another address or network, an unknown method.
+  expect((await refused(w.requests.request(SITE, { method: 'eth_sign', params: [site.address, '0x00'] })))?.code).toBe(4200);
+  expect((await refused(w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: site.address, authorizationList: [] }] })))?.code).toBe(4001);
+  expect((await refused(w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ from: Wallet.createRandom().address, to: site.address }] })))?.code).toBe(-32602);
+  expect((await refused(w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: site.address, chainId: '0x1' }] })))?.code).toBe(-32602);
+  expect((await refused(w.requests.request(SITE, { method: 'wallet_fooBar' })))?.code).toBe(4200);
+  expect((await refused(w.requests.request('not a url', { method: 'eth_chainId' })))?.code).toBe(-32602);
+  expect(w.requests.getState().requests).toEqual([]);
+
+  // A switch to a network in the list: no question. Another: 4902.
+  expect(await w.requests.request(SITE, { method: 'wallet_switchEthereumChain', params: [{ chainId: '0x9' }] })).toBeNull();
+  expect(await w.requests.request(SITE, { method: 'eth_chainId' })).toBe('0x9');
+  expect(w.requests.chainOf(SITE)).toBe(9);
+  expect((await refused(w.requests.request(SITE, { method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] })))?.code).toBe(4902);
+  // Another site stays on the active network.
+  expect(await w.requests.request('https://b.example', { method: 'eth_chainId' })).toBe('0x7a69');
+
+  // A lock ends every waiting request, and a locked wallet asks for an unlock.
+  const waiting = w.requests.request(SITE, { method: 'personal_sign', params: ['0x00', site.address] });
+  await until(() => w.requests.getState().requests.length === 1);
+  w.requests.close();
+  expect(await refused(waiting)).toEqual({ code: 4100, message: 'Ender locked.' });
+  expect(w.requests.getState()).toEqual({ phase: 'locked', requests: [] });
+  expect((await refused(w.requests.request('https://c.example', { method: 'eth_requestAccounts' })))?.code).toBe(4100);
+  expect(await w.requests.request(SITE, { method: 'eth_accounts' })).toEqual([]);
+});

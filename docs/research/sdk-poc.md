@@ -415,3 +415,9 @@ The first Arbitrum runs failed, for the upstream, not for the wallet:
 | `scripts/split-rpc.mjs`: logs and blocks from arb1.arbitrum.io (1 s for 499 blocks), state from Blast | Passed |
 
 For Polygon the proxy took logs from PublicNode and state from dRPC. While the fork waited for Ethereum's scan (8 minutes with a free RPC), RAILGUN's history passed the fork's block; the fork build now gives the other mainnets a closed port, so the forked network scans right after Sepolia.
+
+## A site's provider requests (2026-11-14)
+
+`bun test` in `packages/sdk` adds four tests on `anvil`: a connect waits for the user, then the site has its address (and a refusal gives 4001, a revoke disconnects and keeps the address); a `personal_sign` and an `eth_signTypedData_v4` wait, and their signatures recover to the site's address; an `eth_sendTransaction` waits, is signed by the site's address on its network, and is recorded with `source = 'site'`; the refusals (`eth_sign`, a delegation, another address or network, an unknown method, no site), a switch to a network in the list and to an unknown one (4902), and a lock that ends a waiting request (4100).
+
+Extension e2e on the real Sepolia (`bun scripts/e2e.mjs`): the sample site's `personal_sign` of "hello" showed as "sign app.uniswap.org hello", waited, and after the approval its signature recovered to the site's address; every other check passed.
