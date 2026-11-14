@@ -156,18 +156,19 @@ const typedData = (params: unknown[], chainId: number): TypedData => {
  * leaves the others out of the hash, so do the same.
  */
 const signedTypes = (d: TypedData): TypedData['types'] => {
-  const all = { ...d.types };
-  delete all.EIP712Domain;
-  if (typeof d.primaryType !== 'string') return all;
-  if (!all[d.primaryType]) throw new ProviderError(-32602, `The typed data has no type ${d.primaryType}.`);
-  const kept: TypedData['types'] = {};
+  // Own properties only: a type may be named `constructor` or `toString`.
+  const all = new Map(Object.entries(d.types).filter(([name]) => name !== 'EIP712Domain'));
+  if (typeof d.primaryType !== 'string') return Object.fromEntries(all);
+  if (!all.has(d.primaryType)) throw new ProviderError(-32602, `The typed data has no type ${d.primaryType}.`);
+  const kept = new Map<string, TypedData['types'][string]>();
   const visit = (name: string): void => {
-    if (kept[name] || !all[name]) return;
-    kept[name] = all[name]!;
-    for (const field of all[name]!) visit(String(field?.type ?? '').replace(/(\[\d*\])+$/, ''));
+    const fields = all.get(name);
+    if (kept.has(name) || !fields) return;
+    kept.set(name, fields);
+    for (const field of fields) visit(String(field?.type ?? '').replace(/(\[\d*\])+$/, ''));
   };
   visit(d.primaryType);
-  return kept;
+  return Object.fromEntries(kept);
 };
 
 type RpcErrorBody = { code?: unknown; message?: unknown; data?: unknown };

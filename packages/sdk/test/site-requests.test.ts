@@ -199,6 +199,13 @@ it('site requests: messages and typed data are signed by the site address, after
   const digest = TypedDataEncoder.hash(spec.domain, { Person: spec.types.Person, Mail: spec.types.Mail }, spec.message);
   expect(digest).toBe('0xbe609aee343fb3c4b28e1df9e632fca64fcfaede20f02e86244efddf30957bd2');
   expect(recoverAddress(digest, (await specSigning) as string).toLowerCase()).toBe(site.address);
+  // A type may be named as a property of every object (`constructor`).
+  const odd = { types: { constructor: [{ name: 'note', type: 'string' }] }, primaryType: 'constructor', domain: { name: 'Odd', chainId: 1 }, message: { note: 'hi' } };
+  const oddSigning = w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(odd)] }, { chainId: 1 });
+  await until(() => w.requests.getState().requests.length === 1);
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  expect(verifyTypedData(odd.domain, odd.types, odd.message, (await oddSigning) as string).toLowerCase()).toBe(site.address);
+
   // With no primaryType, an unused type leaves it ambiguous: refused before any question.
   const { primaryType: _, ...ambiguous } = spec;
   expect((await refused(w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(ambiguous)] }, { chainId: 1 })))?.code).toBe(-32602);

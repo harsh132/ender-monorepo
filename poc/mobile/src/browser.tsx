@@ -1,29 +1,43 @@
 import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import WebView from 'react-native-webview';
-import { hostOf, hostRisk, isNavigable, pageAnswer, providerScriptFor, resolveInput, type BrowserService, type SiteRequestsService } from '@ender/sdk';
+import { hostOf, hostRisk, isNavigable, pageAnswer, providerScriptFor, resolveInput, siteKey, type BrowserService, type SiteRequestsService } from '@ender/sdk';
 import { useStore } from '@ender/react';
+
+/** One WebView mount: one site, with its own provider script and token. */
+type Page = { url: string; site: string; script: string; token: string };
 
 /**
  * The test host's dapp browser: a WebView with the SDK's provider (`providerScript`, main frame only,
  * before the content), each page message answered by `pageAnswer` with the URL that the WebView
  * reports, https only, and each loaded page in the history. The questions show in the site requests'
  * rows above.
+ *
+ * One WebView for each site: a top-level page of another site gets a new WebView, with a new script
+ * and token (a page that learned its own token must not use it under the next site's name), and an
+ * answer goes only to the WebView and the site that asked.
  */
 export function DappBrowser({ requests, browser }: { requests: SiteRequestsService; browser: BrowserService }) {
   const view = useRef<WebView>(null);
   const [text, setText] = useState('');
-  /** The page that was asked for, with the provider for this WebView and its token. */
-  const [page, setPage] = useState<{ url: string; script: string; token: string } | null>(null);
+  const [page, setPage] = useState<Page | null>(null);
+  /** The page of the mounted WebView, for answers that come after a change of site. */
+  const live = useRef<Page | null>(null);
   const [current, setCurrent] = useState('');
   const history = useStore(browser);
 
-  const go = async () => {
+  const open = async (url: string) => {
+    const site = siteKey(url);
+    if (!site || !isNavigable(url)) return;
+    const { script, token } = await providerScriptFor(requests, url);
+    const next = { url, site, script, token };
+    live.current = next;
+    setCurrent(url);
+    setPage(next);
+  };
+  const go = () => {
     const to = resolveInput(text);
-    if (!to) return;
-    const { script, token } = await providerScriptFor(requests, to.url);
-    setCurrent(to.url);
-    setPage({ url: to.url, script, token });
+    if (to) void open(to.url);
   };
   const risk = current ? hostRisk(current) : null;
 
@@ -40,7 +54,7 @@ export function DappBrowser({ requests, browser }: { requests: SiteRequestsServi
         autoCorrect={false}
         keyboardType="url"
       />
-      <Pressable testID="browser-go" style={styles.button} onPress={() => void go()}>
+      <Pressable testID="browser-go" style={styles.button} onPress={go}>
         <Text style={styles.buttonText}>Open</Text>
       </Pressable>
       <Text testID="browser-host" style={styles.line}>
@@ -59,16 +73,34 @@ export function DappBrowser({ requests, browser }: { requests: SiteRequestsServi
             injectedJavaScriptBeforeContentLoaded={page.script}
             injectedJavaScriptBeforeContentLoadedForMainFrameOnly
             injectedJavaScriptForMainFrameOnly
+            // Every scheme to the check below: with the default list, the WebView opens another app's scheme before it.
+            originWhitelist={['*']}
             // In the screen's ScrollView: without it, Android gives the page's swipes to the ScrollView.
             nestedScrollEnabled
             setSupportMultipleWindows={false}
             javaScriptCanOpenWindowsAutomatically={false}
-            onShouldStartLoadWithRequest={(r) => isNavigable(r.url)}
+            onShouldStartLoadWithRequest={(r) => {
+              if (!isNavigable(r.url)) return false;
+              // A top-level page of another site: a new WebView, with a new token.
+              if (r.isTopFrame !== false && siteKey(r.url) !== page.site) {
+                void open(r.url);
+                return false;
+              }
+              return true;
+            }}
+            onLoadStart={(e) => {
+              // A load that the check above did not see (a back or forward): another site, a new WebView.
+              if (siteKey(e.nativeEvent.url) !== page.site) void open(e.nativeEvent.url);
+            }}
             onNavigationStateChange={(n) => setCurrent(n.url)}
             onMessage={(e) => {
               const { url, data } = e.nativeEvent;
-              void pageAnswer(requests, url, data, page.token).then((js) => {
-                if (js) view.current?.injectJavaScript(js);
+              // The token is this site's only.
+              if (siteKey(url) !== page.site) return;
+              const asked = page;
+              void pageAnswer(requests, url, data, asked.token).then((js) => {
+                // To the WebView and the site that asked only: after a change of site, nothing.
+                if (js && live.current === asked) view.current?.injectJavaScript(js);
               });
             }}
             onLoadEnd={(e) => void browser.visit(e.nativeEvent.url, e.nativeEvent.title || null).catch(() => {})}
