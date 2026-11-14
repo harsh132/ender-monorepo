@@ -115,6 +115,9 @@ button { cursor: pointer; }
    `--screen` is that height, for what must sit on the screen's edge (a sheet). */
 :root { --screen: min(200vw, 960px, 100vh); }
 .app { width: 100%; max-width: 480px; min-height: var(--screen); max-height: 100vh; margin: 0 auto; display: flex; flex-direction: column; anchor-name: --screen; }
+/* A screen of the stack. Its bar, content and actions are the app's own flex items. A hidden one is below the top screen. */
+.layer { display: contents; }
+.layer[hidden] { display: none; }
 .bar { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); flex: none; }
 .bar h1 { flex: 1; min-width: 0; font: 600 15px/20px var(--font-ui); }
 /* The content of a screen fills the height that the bar and the actions leave, and scrolls when it is longer. */
