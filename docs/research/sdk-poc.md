@@ -437,3 +437,9 @@ On the phone (release build, Hermes, `nox` mode), with AsyncStorage and a global
 ## The dapp browser's engine (2026-11-14)
 
 `bun test` in `packages/sdk` adds five tests: the address bar (a host becomes https, `http:` becomes `https:`, another scheme and words become a search, a homograph host is `confusable`); the page's messages (only the bridge's tag, a string ID and a method); the injected provider, run in a window of the test (EIP-6963's announcement, a connect that sets `selectedAddress` and sends `accountsChanged`, an answer with `</script>` and U+2028 that stays one expression, a revert with its code and data, a switch that sends `chainChanged`, the WebView's URL and `BROWSER` for each request, a second injection that keeps the first provider, a connect through permissions that also sends the accounts); the history and bookmarks on SQLite (a visit within a minute updates its row, a page that is not https is not kept, a site's history cleared, bookmarks in the user's order, two visits of a page at once make one row, two bookmarks at once take two positions, all gone at a lock and back at the next unlock); and a lock during a slow visit, which waits for it before the database closes.
+
+## Sites' icons (2026-11-14)
+
+`bun test` in `packages/sdk` adds three tests: an https image becomes a `data:` URL, fetched once, and nothing else does (another type, more than 256 KB, a 404, `http:`, `javascript:`, `data:text/html`); a lock forgets the icons, and an answer that comes after it is not shown; and the transport's `fetchBytes` asks the engine for a base64 body in `nox` mode.
+
+Extension e2e on the real Sepolia (`nox` mode, WalletConnect): the dapp's icon (`https://avatars.githubusercontent.com/u/37784886`, a PNG) came through Nox and showed on the connect row as `data:image/png;base64,…`; every other check passed.

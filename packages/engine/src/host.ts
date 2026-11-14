@@ -75,6 +75,13 @@ import { CommitmentType, Database, POI, RailgunVersionedSmartContracts, WalletBa
 import { createNox } from './nox';
 import { SqlStore, installSqlFastPaths } from './sql-store';
 
+/** Bytes as base64, in parts (a spread of a large array overflows the call stack). */
+const base64 = (bytes: Uint8Array): string => {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
 installSqlFastPaths(Database as never);
 
 const V2 = TXIDVersion.V2_PoseidonMerkle;
@@ -330,7 +337,9 @@ export const createEngineHost = (
       const res = await nox.private(command.url, { method: command.method, headers: command.headers, body: command.body ?? undefined });
       const headers: Record<string, string> = {};
       res.headers.forEach((v, k) => (headers[k] = v));
-      return { status: res.status, statusText: res.statusText, headers, body: await res.text() } satisfies RpcResponse;
+      // An image comes as base64: text would change its bytes.
+      const body = command.base64 ? base64(new Uint8Array(await res.arrayBuffer())) : await res.text();
+      return { status: res.status, statusText: res.statusText, headers, body } satisfies RpcResponse;
     }
     if (spent) throw spent;
     if (stopped) throw stopped;

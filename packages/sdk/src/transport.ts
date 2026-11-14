@@ -1,4 +1,4 @@
-import { FetchRequest, toUtf8Bytes, toUtf8String } from 'ethers';
+import { FetchRequest, decodeBase64, toUtf8Bytes, toUtf8String } from 'ethers';
 
 import { SETTING, readSetting, writeSetting } from './db/settings';
 import type { NoxStatus, RpcMode, RpcResponse } from './engine/protocol';
@@ -36,6 +36,8 @@ export type TransportService = Store<TransportState> &
      * requests are: through Nox in `nox` mode. Text bodies.
      */
     fetch: HttpFetch;
+    /** A GET for bytes (an image), through Nox in `nox` mode as `fetch`. */
+    fetchBytes(url: string): Promise<{ status: number; type: string; bytes: Uint8Array }>;
   };
 
 /** The part of `fetch` that the SDK uses for a service of its own (Ender's sponsor). */
@@ -119,6 +121,17 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
       // A status that has no body (204, 304, …) takes none: the constructor throws on any, also an empty one.
       const noBody = [101, 103, 204, 205, 304].includes(res.status);
       return new Response(noBody ? null : res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    },
+    fetchBytes: async (url) => {
+      if (state.mode === 'direct' || LOCAL.test(url)) {
+        set({ clear: state.clear + 1 });
+        const res = await fetch(url);
+        return { status: res.status, type: res.headers.get('content-type') ?? '', bytes: new Uint8Array(await res.arrayBuffer()) };
+      }
+      set({ mixed: state.mixed + 1 });
+      const res = await engine.send<RpcResponse>({ type: 'rpcFetch', url, method: 'GET', headers: {}, body: null, base64: true });
+      const type = Object.entries(res.headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
+      return { status: res.status, type, bytes: decodeBase64(res.body) };
     },
     // The new mode at once, here and in the engine document; then it is saved. A failed save rejects:
     // the mode holds for this session, and the next one starts from the saved one.
