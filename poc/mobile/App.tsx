@@ -10,6 +10,7 @@ import {
   createPublicBalances,
   createSend,
   createSession,
+  createBrowser,
   createSiteRequests,
   createWalletConnect,
   createSites,
@@ -25,6 +26,7 @@ import {
 } from '@ender/sdk';
 import { useBalances, useStore } from '@ender/react';
 
+import { DappBrowser } from './src/browser';
 import { EngineHost, channel } from './src/engine';
 import { canQuickUnlock, gate } from './src/gate';
 import { secrets } from './src/secrets';
@@ -85,7 +87,9 @@ const shield = createShield({ engine: channel.engine, networks, tokens, accounts
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
 // The sponsor through Nox too: it sees the calldata, which goes on chain anyway, but not the device's IP.
 const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests, walletConnect] });
+// The dapp browser's history and bookmarks (the WebView is `src/browser.tsx`).
+const browser = createBrowser();
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests, walletConnect, browser] });
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
@@ -478,6 +482,7 @@ export default function App() {
             wc {x.origin} {x.address}
           </Text>
         ))}
+        {siteList.phase === 'ready' && <DappBrowser requests={siteRequests} browser={browser} />}
 
         <Text style={styles.line} testID="public">
           Public: {pub.phase}

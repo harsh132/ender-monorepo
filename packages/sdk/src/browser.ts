@@ -1,3 +1,5 @@
+import { hexlify, randomBytes } from 'ethers';
+
 import type { SharedSql } from './db';
 import type { Sql, Store } from './ports';
 import type { WalletService } from './session';
@@ -92,8 +94,13 @@ export const BRIDGE_TAG = 'ender:eip1193';
 
 export type PageRequest = { id: string; method: string; params: unknown[] };
 
-/** A message of the page, parsed and narrowed (the page wrote it), or null when it is not one of ours. */
-export const parsePageMessage = (raw: string): PageRequest | null => {
+/**
+ * A message of the page's provider, parsed and narrowed (the page wrote it), or null when it is not
+ * one of ours. `token`: the one in the page's `providerScript`. On Android every frame can post to
+ * the WebView, and the message has the main page's URL; a frame of another origin cannot read the
+ * provider's token, so it cannot send a request in the page's name.
+ */
+export const parsePageMessage = (raw: string, token: string): PageRequest | null => {
   let value: unknown;
   try {
     value = JSON.parse(raw);
@@ -102,7 +109,7 @@ export const parsePageMessage = (raw: string): PageRequest | null => {
   }
   if (!value || typeof value !== 'object') return null;
   const m = value as Record<string, unknown>;
-  if (m.tag !== BRIDGE_TAG || typeof m.id !== 'string' || !m.id || m.id.length > 100 || typeof m.method !== 'string' || !m.method) return null;
+  if (m.tag !== BRIDGE_TAG || !token || m.token !== token || typeof m.id !== 'string' || !m.id || m.id.length > 100 || typeof m.method !== 'string' || !m.method) return null;
   return { id: m.id, method: m.method, params: Array.isArray(m.params) ? m.params : [] };
 };
 
@@ -127,9 +134,17 @@ export const emitScript = (event: 'chainChanged' | 'accountsChanged', payload: u
  * the provider's. `pageUrl`: the URL that the WebView reports for the main frame. A connect, a switch
  * and a revoke also tell the page the event that follows, as a wallet does.
  */
-export const pageAnswer = async (requests: Pick<SiteRequestsService, 'request' | 'chainOf'>, pageUrl: string, raw: string): Promise<string | null> => {
-  const m = parsePageMessage(raw);
+export const pageAnswer = async (requests: Pick<SiteRequestsService, 'request' | 'chainOf'>, pageUrl: string, raw: string, token: string): Promise<string | null> => {
+  const m = parsePageMessage(raw, token);
   if (!m) return null;
+  // Run only in a page of the origin that asked: the WebView may have gone to another site since.
+  let origin: string;
+  try {
+    origin = new URL(pageUrl).origin;
+  } catch {
+    return null;
+  }
+  const only = (script: string) => `if (window.location.origin === ${js(origin)}) { ${script} } true;`;
   try {
     const result = await requests.request(pageUrl, { method: m.method, params: m.params }, { verification: 'BROWSER' });
     let then = '';
@@ -144,10 +159,10 @@ export const pageAnswer = async (requests: Pick<SiteRequestsService, 'request' |
       const chainId = requests.chainOf(pageUrl);
       if (chainId) then = emitScript('chainChanged', `0x${chainId.toString(16)}`);
     }
-    return resolveScript(m.id, result) + then;
+    return only(resolveScript(m.id, result) + then);
   } catch (e) {
     const err = e as { code?: unknown; message?: unknown; data?: unknown };
-    return rejectScript(m.id, typeof err.code === 'number' ? err.code : -32603, String(err.message ?? e).slice(0, 300), err.data);
+    return only(rejectScript(m.id, typeof err.code === 'number' ? err.code : -32603, String(err.message ?? e).slice(0, 300), err.data));
   }
 };
 
@@ -160,26 +175,32 @@ const ICON =
  * `window.ReactNativeWebView.postMessage`). It runs in the site's own context, so it is a transport
  * and holds no secret: every decision is `siteRequests`'s, on the URL that the WebView reports. It is
  * not MetaMask (`isMetaMask: false`); dapps find it through EIP-6963 or `window.ethereum`.
- * `chainId` (hex) and `accounts` seed the old synchronous fields (`chainId`, `selectedAddress`).
+ * `chainId` (hex) seeds the old synchronous `chainId`. No account is seeded: the WebView keeps one
+ * script for each page that it loads, so a seed for one site would show its address to the next
+ * one; a page gets its accounts from `eth_accounts` or a connect. `token`: in the provider's closure,
+ * and in each message (`parsePageMessage`).
  */
-export const providerScript = (init: { chainId: string; accounts: readonly string[] }): string =>
+export const providerScript = (init: { chainId: string; token: string }): string =>
   PROVIDER.replace('__CHAIN_ID__', () => js(init.chainId))
-    .replace('__ACCOUNTS__', () => js([...init.accounts]))
+    .replace('__TOKEN__', () => js(init.token))
+    .replace('__ACCOUNTS__', () => '[]')
     .replace('__ICON__', () => js(ICON));
 
-/** `providerScript` for a page, with its site's network and the accounts that it may see now. */
-export const providerScriptFor = async (requests: Pick<SiteRequestsService, 'request'>, pageUrl: string): Promise<string> => {
-  const [chainId, accounts] = await Promise.all([
-    requests.request(pageUrl, { method: 'eth_chainId' }).catch(() => '0x1'),
-    requests.request(pageUrl, { method: 'eth_accounts' }).catch(() => []),
-  ]);
-  return providerScript({ chainId: String(chainId), accounts: Array.isArray(accounts) ? (accounts as string[]) : [] });
+/**
+ * `providerScript` for a WebView, with a new token (16 random bytes) and the network of the first
+ * page's site (the old `chainId` field of the next sites can be its). Give the token to `pageAnswer`.
+ */
+export const providerScriptFor = async (requests: Pick<SiteRequestsService, 'request'>, pageUrl: string): Promise<{ script: string; token: string }> => {
+  const chainId = await requests.request(pageUrl, { method: 'eth_chainId' }).catch(() => '0x1');
+  const token = hexlify(randomBytes(16));
+  return { script: providerScript({ chainId: String(chainId), token }), token };
 };
 
 const PROVIDER = `(function () {
   if (window.__enderBridge) return;
   var pending = {};
   var listeners = {};
+  var token = __TOKEN__;
   var state = { chainId: __CHAIN_ID__, accounts: __ACCOUNTS__ };
   function nextId() { return 'r' + Math.random().toString(36).slice(2) + Date.now().toString(36); }
   function fire(event, payload) {
@@ -203,7 +224,7 @@ const PROVIDER = `(function () {
       var id = nextId();
       pending[id] = { resolve: resolve, reject: reject };
       try {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ tag: 'ender:eip1193', id: id, method: method, params: params || [] }));
+        window.ReactNativeWebView.postMessage(JSON.stringify({ tag: 'ender:eip1193', token: token, id: id, method: method, params: params || [] }));
       } catch (e) { delete pending[id]; reject(e); }
     });
   }
