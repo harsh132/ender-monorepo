@@ -146,6 +146,24 @@ it('batch: no Simple7702Account on the chain, and an RPC that ignores the state 
     // The estimate of the account's calls (more than a call to an address with no code, 21,000 + calldata).
     expect(BigInt(p.gasLimit) > ((21_000n + 25_000n) * 120n) / 100n + 5_000n).toBe(true);
     expect(await refused(batch.preview({ ...draft, network: 'alone' }))).toBe('No RPC of this network takes a state override, which a batch needs for its estimate.');
+    // One that takes it for a call but drops it for an estimate: skipped too (its estimate would be for an empty address).
+    const half = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        const call = (await req.json()) as { method: string; params: unknown[] };
+        if (call.method === 'eth_estimateGas') call.params = call.params.slice(0, 2);
+        return fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) });
+      },
+    });
+    try {
+      const both2: NetworkInfo = { ...LOCAL, key: 'both2', rpcUrls: [`http://127.0.0.1:${half.port}`, RPC] };
+      const alone2: NetworkInfo = { ...LOCAL, key: 'alone2', rpcUrls: [`http://127.0.0.1:${half.port}`] };
+      const batch2 = createBatch({ networks: store<NetworksState>({ phase: 'ready', networks: [both2, alone2], active: both2, showTestnets: true, error: null }), accounts: { signer: () => ({ address: w.address }) as never } });
+      expect((await batch2.preview({ ...draft, network: 'both2' })).gasLimit).toBe(p.gasLimit);
+      expect(await refused(batch2.preview({ ...draft, network: 'alone2' }))).toBe('No RPC of this network takes a state override, which a batch needs for its estimate.');
+    } finally {
+      half.stop(true);
+    }
   } finally {
     strip.stop(true);
   }

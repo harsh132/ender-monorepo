@@ -39,14 +39,17 @@ export type BatchService = {
 };
 
 const ACCOUNT = new Interface(['function executeBatch((address target, uint256 value, bytes data)[] calls)', 'function entryPoint() view returns (address)']);
+/** Code that reverts (PUSH1 0, PUSH1 0, REVERT): an estimate that applies it as an override fails. */
+const REVERTS = '0x60006000fd';
 /** The gas of one authorization (EIP-7702's PER_EMPTY_ACCOUNT_COST): the estimate below does not have it. */
 const AUTHORIZATION_GAS = 25_000n;
 
 /**
  * `eth_estimateGas` with the address's code set to the delegation (a state override), on the
- * network's RPCs in turn. An RPC must show first that it applies the override: `entryPoint()` on the
- * address answers EntryPoint v0.9 only on the account's code. One that ignores it would estimate a
- * call to an address with no code, far too little for the batch.
+ * network's RPCs in turn. An RPC must show first that it applies the override, for a call (`entryPoint()`
+ * on the address answers EntryPoint v0.9 only on the account's code) and for an estimate (code that
+ * reverts makes it fail). One that ignores it would estimate a call to an address with no code, far
+ * too little for the batch.
  */
 const estimateAsDelegated = async (n: NetworkInfo, tx: { from: string; to: string; data: string; value: string }): Promise<bigint> => {
   const override = { [tx.from]: { code: designator(SIMPLE_7702_ACCOUNT) } };
@@ -57,6 +60,13 @@ const estimateAsDelegated = async (n: NetworkInfo, tx: { from: string; to: strin
       const probe = (await p.send('eth_call', [{ from: tx.from, to: tx.from, data: ACCOUNT.encodeFunctionData('entryPoint') }, 'latest', override])) as string;
       const entry = probe.length === 66 ? (AbiCoder.defaultAbiCoder().decode(['address'], probe)[0] as string) : null;
       if (entry !== ENTRY_POINT_V09) continue;
+      // And for an estimate (an RPC can take the override for a call and not for an estimate): with
+      // code that always reverts, the estimate must fail.
+      const ignores = await p.send('eth_estimateGas', [{ from: tx.from, to: tx.from, data: '0x' }, 'latest', { [tx.from]: { code: REVERTS } }]).then(
+        () => true,
+        () => false,
+      );
+      if (ignores) continue;
       return BigInt((await p.send('eth_estimateGas', [tx, 'latest', override])) as string);
     } catch (e) {
       last = e;
