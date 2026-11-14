@@ -235,6 +235,33 @@ it('site requests: a lock stops an approval that has not sent, and a site keeps 
   expect(await chain.getTransactionCount(site.address)).toBe(0);
   expect(w.send.getState().transactions).toEqual([]);
 
+  // A lock while a signature is made: the site does not get it.
+  await w.requests.open(w.db, w.words);
+  const typed = { types: { Mail: [{ name: 'contents', type: 'string' }] }, primaryType: 'Mail', domain: { name: 'Example' }, message: { contents: 'Hi' } };
+  const signing = w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(typed)] });
+  await until(() => w.requests.getState().requests.length === 1);
+  const approved = w.requests.approve(w.requests.getState().requests[0]!.id);
+  w.requests.close();
+  await approved;
+  expect(await refused(signing)).toEqual({ code: 4100, message: 'Ender locked.' });
+
+  // A lock and a new unlock while a transaction is priced: it does not wait in the new unlock.
+  await w.requests.open(w.db, w.words);
+  const priced = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, value: '0x1' }] });
+  w.requests.close();
+  await w.requests.open(w.db, w.words);
+  expect(await refused(priced)).toEqual({ code: 4100, message: 'Ender locked.' });
+  expect(w.requests.getState().requests).toEqual([]);
+
+  // Two approvals at once: one nonce each, and both are mined.
+  const both = [1, 2].map((v) => w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, value: `0x${v}` }] }));
+  await until(() => w.requests.getState().requests.length === 2);
+  await Promise.all(w.requests.getState().requests.map((r) => w.requests.approve(r.id)));
+  const hashes = (await Promise.all(both)) as string[];
+  const nonces = await Promise.all(hashes.map(async (h) => (await chain.getTransaction(h))!.nonce));
+  expect(nonces.sort()).toEqual([0, 1]);
+  expect(await chain.getBalance(to)).toBe(3n);
+
   // The site's network is the active one when it first asks, and stays when the active one changes.
   await w.requests.open(w.db, w.words);
   expect(await w.requests.request(SITE, { method: 'eth_chainId' })).toBe('0x7a69');

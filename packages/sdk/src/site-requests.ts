@@ -191,6 +191,10 @@ export const createSiteRequests = ({
   let chains = new Map<string, number>();
   /** One for each unlock and lock: work that started before a lock does not go on after it. */
   let generation = 0;
+  /** A site's transactions go one at a time, from the nonce to the broadcast, so that two approvals do not take the same nonce. */
+  let sending: Promise<unknown> = Promise.resolve();
+  /** By `chainId:address`: the nonce after this unlock's last broadcast (an RPC's pending count can be late). */
+  let nonces = new Map<string, number>();
 
   const network = (chainId: number): NetworkInfo | undefined => networks.getState().networks.find((n) => n.chainId === chainId);
   /** The site's network: the active one when the site first asks, kept when the active one changes. */
@@ -201,11 +205,11 @@ export const createSiteRequests = ({
   };
   const connected = (origin: string) => sites.getState().sites.find((x) => x.origin === origin && x.connected) ?? null;
 
-  /** Waits for the user. */
-  const ask = (url: string, request: NewRequest, payload: unknown = null): Promise<unknown> =>
+  /** Waits for the user. `since`: the generation when the site asked. */
+  const ask = (url: string, since: number, request: NewRequest, payload: unknown = null): Promise<unknown> =>
     new Promise((resolve, reject) => {
-      // A lock while the request was being made (a transaction's estimate).
-      if (state.phase !== 'ready') return reject(new ProviderError(4100, 'Ender locked.'));
+      // A lock (and maybe a new unlock) while the request was being made (a transaction's estimate).
+      if (state.phase !== 'ready' || generation !== since) return reject(new ProviderError(4100, 'Ender locked.'));
       const id = `${Date.now().toString(36)}-${++counter}`;
       const full = { ...request, id } as SiteRequest;
       pending.set(id, { request: full, url, payload, resolve, reject });
@@ -261,6 +265,7 @@ export const createSiteRequests = ({
     open: async (_db: SharedSql) => {
       generation++;
       chains = new Map();
+      nonces = new Map();
       set({ phase: 'ready', requests: [] });
     },
     close: () => {
@@ -269,6 +274,7 @@ export const createSiteRequests = ({
       for (const p of pending.values()) p.reject(new ProviderError(4100, 'Ender locked.'));
       pending.clear();
       chains = new Map();
+      nonces = new Map();
       set({ phase: 'locked', requests: [] });
     },
     chainOf: (url) => {
@@ -280,6 +286,7 @@ export const createSiteRequests = ({
       const origin = siteKey(url);
       if (!origin) throw new ProviderError(-32602, 'That is not a site.');
       const params = Array.isArray(call.params) ? call.params : [];
+      const since = generation;
       const chainId = chainFor(origin);
       const site = state.phase === 'ready' ? connected(origin) : null;
       const accounts = site ? [site.address] : [];
@@ -299,7 +306,7 @@ export const createSiteRequests = ({
             if (state.phase !== 'ready') throw new ProviderError(4100, 'Unlock Ender first.');
             const preview = sites.preview(url);
             if (!preview) throw new ProviderError(4100, 'Unlock Ender first.');
-            got = (await ask(url, {
+            got = (await ask(url, since, {
               kind: 'connect',
               origin,
               address: preview.address,
@@ -336,10 +343,10 @@ export const createSiteRequests = ({
           const request = { kind: 'sign', method: call.method, origin, address: site.address, chainId } as const;
           if (call.method === 'personal_sign') {
             const m = message(params[0]);
-            return ask(url, { ...request, message: m.text }, m.signed);
+            return ask(url, since, { ...request, message: m.text }, m.signed);
           }
           const d = typedData(params, chainId);
-          return ask(url, { ...request, message: JSON.stringify(d) }, d);
+          return ask(url, since, { ...request, message: JSON.stringify(d) }, d);
         }
         case 'eth_sendTransaction': {
           if (!site) throw new ProviderError(4100, 'Connect first.');
@@ -350,7 +357,7 @@ export const createSiteRequests = ({
           // The gas and the fees now, so that the user sees the most that the fee can be, and that is what is signed.
           const full = await priced(n, site.address, tx);
           const fee = BigInt(full.gasLimit ?? 0) * BigInt(full.maxFeePerGas ?? full.gasPrice ?? 0);
-          return ask(url, { kind: 'transaction', origin, address: site.address, chainId, to: (tx.to as string | null) ?? null, value: String(tx.value), data: String(tx.data), fee: fee.toString() }, full);
+          return ask(url, since, { kind: 'transaction', origin, address: site.address, chainId, to: (tx.to as string | null) ?? null, value: String(tx.value), data: String(tx.data), fee: fee.toString() }, full);
         }
       }
       if (READ_METHODS.has(call.method)) {
@@ -372,6 +379,7 @@ export const createSiteRequests = ({
       try {
         if (request.kind === 'connect') {
           const site = await sites.connect(p.url, { name: request.name, iconUri: request.iconUri, verification: request.verification });
+          live();
           p.resolve([site.address]);
           return;
         }
@@ -379,13 +387,16 @@ export const createSiteRequests = ({
         const signer = sites.signer(request.origin);
         if (signer.address.toLowerCase() !== request.address) throw new ProviderError(4100, 'The site’s address changed. Ask again.');
         if (request.kind === 'sign') {
-          if (request.method === 'personal_sign') p.resolve(await signer.signMessage(p.payload as string | Uint8Array));
+          let signature: string;
+          if (request.method === 'personal_sign') signature = await signer.signMessage(p.payload as string | Uint8Array);
           else {
             const d = p.payload as TypedData;
             const types = { ...d.types };
             delete types.EIP712Domain;
-            p.resolve(await signer.signTypedData(d.domain as never, types, d.message));
+            signature = await signer.signTypedData(d.domain as never, types, d.message);
           }
+          live();
+          p.resolve(signature);
           return;
         }
         const n = network(request.chainId);
@@ -393,12 +404,22 @@ export const createSiteRequests = ({
         const provider = providerFor(n);
         try {
           const wallet = signer.connect(provider);
-          // The nonce only: the gas and the fees are the ones that the user saw.
-          const tx = await wallet.populateTransaction(p.payload as TransactionRequest);
-          live();
-          const signed = await wallet.signTransaction(tx);
-          live();
-          const sent = await provider.broadcastTransaction(signed);
+          const given = p.payload as TransactionRequest;
+          const key = `${request.chainId}:${request.address}`;
+          const run = sending.then(async () => {
+            live();
+            // The nonce only: the gas and the fees are the ones that the user saw.
+            const tx = await wallet.populateTransaction(given);
+            if (given.nonce == null) tx.nonce = Math.max(Number(tx.nonce), nonces.get(key) ?? 0);
+            live();
+            const signed = await wallet.signTransaction(tx);
+            live();
+            const out = await provider.broadcastTransaction(signed);
+            if (generation === mine) nonces.set(key, Math.max(nonces.get(key) ?? 0, Number(tx.nonce) + 1));
+            return out;
+          });
+          sending = run.catch(() => {});
+          const sent = await run;
           // In the history, with the site as the kind's detail: the wallet signed it for a site.
           // ponytail: a lock during the broadcast leaves it out of the history (the next wallet's database); keep a queue for the next unlock of this wallet if that matters.
           if (generation === mine)
