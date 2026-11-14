@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import WebView from 'react-native-webview';
+
+// react-native-webview 14 declares `WebView<P = undefined>`, whose props are then `never`: `object` gives the props as 13.x typed them.
 import { createEngineChannel } from '@ender/sdk';
 
 import { ENGINE_HTML } from './engine-html.generated';
 import { NOX_BUNDLE } from './nox-bundle.generated';
 import { WAKU_BUNDLE } from './waku-bundle.generated';
 
-let webview: WebView | null = null;
+let webview: WebView<object> | null = null;
 
 /**
  * The SDK's engine port on mobile: the engine host in a hidden WebView. Hermes has no WebAssembly.
@@ -45,7 +47,7 @@ export const EngineHost = () => {
   }, []);
   return (
   <View style={styles.offscreen} pointerEvents="none">
-    <WebView
+    <WebView<object>
       key={doc}
       ref={(w) => {
         webview = w;

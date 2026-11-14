@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import WebView from 'react-native-webview';
+
+// react-native-webview 14 declares `WebView<P = undefined>`, whose props are then `never`: `object` gives the props as 13.x typed them.
 import { hostOf, hostRisk, isNavigable, pageAnswer, providerScriptFor, resolveInput, siteKey, type BrowserService, type SiteRequestsService } from '@ender/sdk';
 import { useStore } from '@ender/react';
 
@@ -18,7 +20,7 @@ type Page = { url: string; site: string; script: string; token: string };
  * answer goes only to the WebView and the site that asked.
  */
 export function DappBrowser({ requests, browser }: { requests: SiteRequestsService; browser: BrowserService }) {
-  const view = useRef<WebView>(null);
+  const view = useRef<WebView<object>>(null);
   const [text, setText] = useState('');
   const [page, setPage] = useState<Page | null>(null);
   /** The page of the mounted WebView, for answers that come after a change of site. */
@@ -65,7 +67,7 @@ export function DappBrowser({ requests, browser }: { requests: SiteRequestsServi
       </Text>
       {page && (
         <View style={styles.page}>
-          <WebView
+          <WebView<object>
             key={page.token}
             ref={view}
             testID="browser-view"
