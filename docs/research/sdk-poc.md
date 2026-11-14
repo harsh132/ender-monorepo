@@ -538,3 +538,5 @@ On the phone (an Android 14 phone, release build of 52124e6), over WalletConnect
 
 `expo prebuild --platform android --clean` (the OpenSSL plugin still applies), then the release build: 719 s for this first native build, and the engine document is 13.50 MB (under the WebView's limit of about 14). Installed over the SDK 57 build (the same signature; the app's data stays). On an Android 14 phone: the unlock with the password worked; the session opened with the wallet's name from the app database; WalletConnect was ready; the four RAILGUN networks scanned (33 private activity items); every request went through Nox (the SDK's 30, the engine's 66, none direct); Poseidon took 0.19 ms a hash.
 
+The dapp browser on `react-native-webview` 14.0.1 (the release build of 221a6ea): MetaMask's test dapp (`metamask.github.io/test-dapp/`) opened, and its injected provider gave chain `0xaa36a7` and the site's address (`0x233f…805f`, connected before the upgrade). Its `personal_sign` showed in the app as a `sign` request; after Approve, the dapp got a signature that recovers to that address.
+
