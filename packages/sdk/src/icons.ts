@@ -1,4 +1,4 @@
-import { encodeBase64 } from 'ethers';
+import { decodeBase64, encodeBase64, toUtf8Bytes } from 'ethers';
 
 import type { Store } from './ports';
 import type { WalletService } from './session';
@@ -25,6 +25,35 @@ export type IconsService = Store<IconsState> &
 
 const MAX_BYTES = 256_000;
 
+/**
+ * A host on this device or its network (localhost, a loopback, a private or link-local address): a
+ * site's icon URL must not make the device ask it.
+ */
+const isLocalHost = (host: string): boolean => {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '0.0.0.0' || h === '::' || h === '::1') return true;
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  // An IPv6 literal: unique-local (fc00::/7), link-local (fe80::/10), or an IPv4 inside one (::ffff:a.b.c.d).
+  if (!h.includes(':')) return false;
+  return /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || /^::ffff:/.test(h);
+};
+
+/** The bytes of a `data:` URL's payload (base64, or percent-encoded text), or null when it cannot be read. */
+const dataBytes = (url: string): number | null => {
+  const comma = url.indexOf(',');
+  if (comma < 0) return null;
+  const payload = url.slice(comma + 1);
+  try {
+    return /;base64$/i.test(url.slice(0, comma)) ? decodeBase64(payload).length : toUtf8Bytes(decodeURIComponent(payload)).length;
+  } catch {
+    return null;
+  }
+};
+
 export const createIcons = ({ transport }: { transport: Pick<TransportService, 'fetchBytes'> }): IconsService => {
   let state: IconsState = { icons: {} };
   const listeners = new Set<() => void>();
@@ -48,11 +77,13 @@ export const createIcons = ({ transport }: { transport: Pick<TransportService, '
       return;
     }
     if (u.protocol === 'data:') {
-      if (/^data:image\/[a-z0-9.+-]+(;base64)?,/i.test(url) && url.length <= MAX_BYTES * 1.4) show(url, url, mine);
+      // Its own size, decoded (the URL's length is not: base64 is longer, and text shorter).
+      const size = /^data:image\/[a-z0-9.+-]+(;base64)?,/i.test(url) ? dataBytes(url) : null;
+      if (size !== null && size > 0 && size <= MAX_BYTES) show(url, url, mine);
       return;
     }
-    if (u.protocol !== 'https:') return;
-    const res = await transport.fetchBytes(url);
+    if (u.protocol !== 'https:' || isLocalHost(u.hostname)) return;
+    const res = await transport.fetchBytes(url, MAX_BYTES);
     const type = res.type.split(';')[0]!.trim().toLowerCase();
     if (res.status < 200 || res.status > 299 || !/^image\/[a-z0-9.+-]+$/.test(type)) return;
     if (res.bytes.length === 0 || res.bytes.length > MAX_BYTES) return;

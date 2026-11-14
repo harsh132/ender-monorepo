@@ -36,12 +36,52 @@ export type TransportService = Store<TransportState> &
      * requests are: through Nox in `nox` mode. Text bodies.
      */
     fetch: HttpFetch;
-    /** A GET for bytes (an image), through Nox in `nox` mode as `fetch`. */
-    fetchBytes(url: string): Promise<{ status: number; type: string; bytes: Uint8Array }>;
+    /**
+     * A GET for bytes (an image) of a site's choice: through Nox in `nox` mode, a local address too;
+     * no redirect in `direct` mode; a body above `maxBytes` is refused while it comes.
+     */
+    fetchBytes(url: string, maxBytes: number): Promise<{ status: number; type: string; bytes: Uint8Array }>;
   };
 
 /** The part of `fetch` that the SDK uses for a service of its own (Ender's sponsor). */
 export type HttpFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<Response>;
+
+/**
+ * A body of at most `max` bytes, read as it comes (a larger one is cancelled). React Native's fetch has
+ * no stream: there the whole body is read, then checked.
+ */
+export const readLimited = async (res: Response, max: number): Promise<Uint8Array> => {
+  const tooLarge = () => new Error(`The answer is larger than ${max} bytes.`);
+  if (Number(res.headers.get('content-length') ?? 0) > max) {
+    await res.body?.cancel().catch(() => {});
+    throw tooLarge();
+  }
+  if (!res.body?.getReader) {
+    const all = new Uint8Array(await res.arrayBuffer());
+    if (all.length > max) throw tooLarge();
+    return all;
+  }
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+};
 
 /** An RPC on this device. */
 const LOCAL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
@@ -122,14 +162,15 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
       const noBody = [101, 103, 204, 205, 304].includes(res.status);
       return new Response(noBody ? null : res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
     },
-    fetchBytes: async (url) => {
-      if (state.mode === 'direct' || LOCAL.test(url)) {
+    fetchBytes: async (url, maxBytes) => {
+      if (state.mode === 'direct') {
         set({ clear: state.clear + 1 });
-        const res = await fetch(url);
-        return { status: res.status, type: res.headers.get('content-type') ?? '', bytes: new Uint8Array(await res.arrayBuffer()) };
+        // No redirect: the site's https address could send the device to an http or a local one.
+        const res = await fetch(url, { redirect: 'error' });
+        return { status: res.status, type: res.headers.get('content-type') ?? '', bytes: await readLimited(res, maxBytes) };
       }
       set({ mixed: state.mixed + 1 });
-      const res = await engine.send<RpcResponse>({ type: 'rpcFetch', url, method: 'GET', headers: {}, body: null, base64: true });
+      const res = await engine.send<RpcResponse>({ type: 'rpcFetch', url, method: 'GET', headers: {}, body: null, base64: true, maxBytes });
       const type = Object.entries(res.headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
       return { status: res.status, type, bytes: decodeBase64(res.body) };
     },
