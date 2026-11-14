@@ -27,9 +27,12 @@ const wasm = Uint8Array.from(atob(__SQL_WASM_B64__), (c) => c.charCodeAt(0)).buf
 // 14 MB. The host still checks its keccak against the specifier contract.
 let giveNox: (code: string) => void = () => {};
 const noxBundle = new Promise<string>((resolve) => (giveNox = resolve));
+// RAILGUN's broadcaster client too (about 2 MB), for the same reason (`loadWaku`).
+let giveWaku: (code: string) => void = () => {};
+const wakuBundle = new Promise<string>((resolve) => (giveWaku = resolve));
 
 const send = (msg: EngineMessage): void => window.ReactNativeWebView?.postMessage(encode(msg));
-const host = createEngineHost(send, { ...createWebSqlite(worker, wasm), noxBundle });
+const host = createEngineHost(send, { ...createWebSqlite(worker, wasm), noxBundle, wakuBundle });
 
 const onMessage = (event: MessageEvent): void => {
   // The app only: its bridge's events have no source. A frame of this document (Nox's sandbox) posts
@@ -38,6 +41,10 @@ const onMessage = (event: MessageEvent): void => {
   const raw = String(event.data);
   if (raw.startsWith('{"noxBundle":')) {
     giveNox((JSON.parse(raw) as { noxBundle: string }).noxBundle);
+    return;
+  }
+  if (raw.startsWith('{"wakuBundle":')) {
+    giveWaku((JSON.parse(raw) as { wakuBundle: string }).wakuBundle);
     return;
   }
   let request: EngineRequest;

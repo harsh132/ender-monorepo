@@ -109,7 +109,28 @@ export const noxBundlePath = () => join(pkg('@hisoka-io/anon-rpc-worker'), 'dist
  * the Nox worker's code in the bundle (1.8 MB). The mobile WebView loads no document above about
  * 14 MB, so there the app sends the code after the load (`createEngineHost`'s `noxBundle`).
  */
-export const engineBuildOptions = ({ dev = false, noxInline = true } = {}) => ({
+/** The modules that the late Waku bundle takes from the engine document, as the host exposes them (`__enderModules`). */
+const HOST_MODULES = ['@railgun-community/wallet', '@railgun-community/shared-models', 'ethers'];
+
+/**
+ * esbuild options for the late bundle of RAILGUN's broadcaster client (`src/waku-bundle.ts`), for a
+ * host whose engine document has no room for it (`engineBuildOptions({ wakuInline: false })`). The
+ * RAILGUN wallet, its shared models and ethers come from the engine document: a second copy would
+ * have no wallet loaded.
+ */
+export const wakuBundleOptions = ({ dev = false } = {}) => {
+  const base = engineBuildOptions({ dev });
+  const hostModules = {
+    name: 'host-modules',
+    setup(b) {
+      b.onResolve({ filter: new RegExp(`^(${HOST_MODULES.map(reEscape).join('|')})$`) }, (a) => ({ path: a.path, namespace: 'host-module' }));
+      b.onLoad({ filter: /.*/, namespace: 'host-module' }, (a) => ({ contents: `module.exports = globalThis.__enderModules[${JSON.stringify(a.path)}];`, loader: 'js' }));
+    },
+  };
+  return { ...base, entryPoints: [join(here, 'src', 'waku-bundle.ts')], plugins: [hostModules, ...base.plugins] };
+};
+
+export const engineBuildOptions = ({ dev = false, noxInline = true, wakuInline = true } = {}) => ({
   bundle: true,
   platform: 'browser',
   format: 'iife',
@@ -120,6 +141,8 @@ export const engineBuildOptions = ({ dev = false, noxInline = true } = {}) => ({
     'process.env.ENDER_FORK': JSON.stringify(process.env.ENDER_FORK === '1' ? '1' : ''),
     // Nox's worker, packaged: its keccak must equal the specifier's `workerHash()` (`src/nox.ts`).
     __NOX_BUNDLE__: noxInline ? JSON.stringify(readFileSync(noxBundlePath(), 'utf8')) : 'null',
+    // RAILGUN's broadcaster client in the bundle (about 2 MB), or sent after the load (`src/waku.ts`).
+    __WAKU_INLINE__: JSON.stringify(wakuInline),
     global: 'globalThis',
     // An IIFE has no import.meta. Only the wasm-bindgen branch that the wrapper bypasses reads it.
     'import.meta.url': '"about:blank"',

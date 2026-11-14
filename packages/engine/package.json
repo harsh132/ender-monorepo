@@ -22,6 +22,7 @@
     "@railgun-community/engine": "9.9.1",
     "@railgun-community/poseidon-hash-wasm": "1.0.3",
     "@railgun-community/shared-models": "8.2.1",
+    "@railgun-community/waku-broadcaster-client-web": "10.0.1",
     "@railgun-community/wallet": "11.3.0",
     "abstract-leveldown": "7.2.0",
     "buffer": "^6.0.3",
