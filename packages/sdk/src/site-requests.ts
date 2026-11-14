@@ -69,12 +69,13 @@ export type SiteRequestsService = Store<SiteRequestsState> &
      * or WalletConnect's verified one). `meta`: the site's name and icon, and how its origin was
      * checked, for a connect; `chainId`, the network that the request names (WalletConnect's), in
      * place of the site's; `fresh`, a connect that asks the user though the site is connected (a new
-     * WalletConnect session). Throws a `ProviderError`.
+     * WalletConnect session); `signal`, the end of the request (WalletConnect's expiry): a question
+     * that still waits then goes from the list, and the request fails. Throws a `ProviderError`.
      */
     request(
       url: string,
       call: { method: string; params?: unknown[] },
-      meta?: { name?: string | null; iconUri?: string | null; verification?: Verification; chainId?: number; fresh?: boolean },
+      meta?: { name?: string | null; iconUri?: string | null; verification?: Verification; chainId?: number; fresh?: boolean; signal?: AbortSignal },
     ): Promise<unknown>;
     /** The user's yes: the connect binds, the signature or the transaction is made. */
     approve(id: string): Promise<void>;
@@ -230,15 +231,21 @@ export const createSiteRequests = ({
   };
   const connected = (origin: string) => sites.getState().sites.find((x) => x.origin === origin && x.connected) ?? null;
 
-  /** Waits for the user. `since`: the generation when the site asked. */
-  const ask = (url: string, since: number, request: NewRequest, payload: unknown = null): Promise<unknown> =>
+  /** Waits for the user. `since`: the generation when the site asked. `signal`: the request's end. */
+  const ask = (url: string, since: number, request: NewRequest, payload: unknown = null, signal?: AbortSignal): Promise<unknown> =>
     new Promise((resolve, reject) => {
       // A lock (and maybe a new unlock) while the request was being made (a transaction's estimate).
       if (state.phase !== 'ready' || generation !== since) return reject(new ProviderError(4100, 'Ender locked.'));
+      const expired = () => new ProviderError(-32603, 'The request expired.');
+      if (signal?.aborted) return reject(expired());
       const id = `${Date.now().toString(36)}-${++counter}`;
       const full = { ...request, id } as SiteRequest;
       pending.set(id, { request: full, url, payload, resolve, reject });
       set({ requests: [...state.requests, full] });
+      // Still waiting at the end: it goes from the list. After an approval it is no longer here.
+      signal?.addEventListener('abort', () => {
+        if (pending.has(id)) take(id).reject(expired());
+      });
     });
 
   const take = (id: string): Pending => {
@@ -340,7 +347,7 @@ export const createSiteRequests = ({
               iconUri: meta.iconUri ?? null,
               verification: meta.verification ?? 'UNKNOWN',
               known: preview.known,
-            })) as string[];
+            }, null, meta.signal)) as string[];
           }
           return call.method === 'eth_requestAccounts' ? got : [{ parentCapability: 'eth_accounts' }];
         }
@@ -369,10 +376,10 @@ export const createSiteRequests = ({
           const request = { kind: 'sign', method: call.method, origin, address: site.address, chainId } as const;
           if (call.method === 'personal_sign') {
             const m = message(params[0]);
-            return ask(url, since, { ...request, message: m.text }, m.signed);
+            return ask(url, since, { ...request, message: m.text }, m.signed, meta.signal);
           }
           const d = typedData(params, chainId);
-          return ask(url, since, { ...request, message: JSON.stringify(d) }, d);
+          return ask(url, since, { ...request, message: JSON.stringify(d) }, d, meta.signal);
         }
         case 'eth_sendTransaction': {
           if (!site) throw new ProviderError(4100, 'Connect first.');
@@ -383,7 +390,7 @@ export const createSiteRequests = ({
           // The gas and the fees now, so that the user sees the most that the fee can be, and that is what is signed.
           const full = await priced(n, site.address, tx);
           const fee = BigInt(full.gasLimit ?? 0) * BigInt(full.maxFeePerGas ?? full.gasPrice ?? 0);
-          return ask(url, since, { kind: 'transaction', origin, address: site.address, chainId, to: (tx.to as string | null) ?? null, value: String(tx.value), data: String(tx.data), fee: fee.toString() }, full);
+          return ask(url, since, { kind: 'transaction', origin, address: site.address, chainId, to: (tx.to as string | null) ?? null, value: String(tx.value), data: String(tx.data), fee: fee.toString() }, full, meta.signal);
         }
       }
       if (READ_METHODS.has(call.method)) {

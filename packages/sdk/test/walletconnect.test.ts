@@ -103,9 +103,16 @@ it(
   async () => {
     const words = Wallet.createRandom().mnemonic!.phrase;
     const db = await openWalletDb(memorySql(), words);
+    // The network list: its phase changes, as the app database opens.
+    let netPhase: NetworksState['phase'] = 'ready';
+    const netListeners = new Set<() => void>();
     const networks: Store<NetworksState> = {
-      getState: () => ({ phase: 'ready', networks: [ANVIL_NET, NINE], active: ANVIL_NET, showTestnets: true, error: null }),
-      subscribe: () => () => {},
+      getState: () => ({ phase: netPhase, networks: [ANVIL_NET, NINE], active: ANVIL_NET, showTestnets: true, error: null }),
+      subscribe: (l) => (netListeners.add(l), () => netListeners.delete(l)),
+    };
+    const setNetPhase = (p: NetworksState['phase']) => {
+      netPhase = p;
+      for (const l of netListeners) l();
     };
     const tokens: Store<TokensState> = { getState: () => ({ phase: 'ready', tokens: [], error: null }), subscribe: () => () => {} };
     const accounts = createAccounts();
@@ -187,6 +194,7 @@ it(
       wallet.close();
       requests.close();
       sites.close();
+      setNetPhase('opening');
       const sending = call('eth_sendTransaction', [{ from: address, to, value: '0x2a' }]);
       await Bun.sleep(3_000);
       expect(requests.getState().requests).toEqual([]);
@@ -195,6 +203,10 @@ it(
       await Bun.sleep(1_000);
       expect(requests.getState().requests).toEqual([]);
       await sites.open(db, words);
+      // Still held: the network list is not open yet.
+      await Bun.sleep(500);
+      expect(requests.getState().requests).toEqual([]);
+      setNetPhase('ready');
       await until(() => requests.getState().requests.length === 1);
       expect(requests.getState().requests[0]).toMatchObject({ kind: 'transaction', to: to.toLowerCase(), value: '42' });
       await requests.approve(requests.getState().requests[0]!.id);

@@ -309,6 +309,17 @@ it('site requests: refusals, a network switch, and a lock', async () => {
   // Another site stays on the active network.
   expect(await w.requests.request('https://b.example', { method: 'eth_chainId' })).toBe('0x7a69');
 
+  // The request's end (WalletConnect's expiry): the waiting question goes, and the request fails.
+  const ending = new AbortController();
+  const expiring = w.requests.request(SITE, { method: 'personal_sign', params: ['0x00', site.address] }, { signal: ending.signal });
+  await until(() => w.requests.getState().requests.length === 1);
+  ending.abort();
+  expect(await refused(expiring)).toEqual({ code: -32603, message: 'The request expired.' });
+  expect(w.requests.getState().requests).toEqual([]);
+  // Already ended: no question.
+  expect(await refused(w.requests.request(SITE, { method: 'personal_sign', params: ['0x00', site.address] }, { signal: ending.signal }))).toEqual({ code: -32603, message: 'The request expired.' });
+  expect(w.requests.getState().requests).toEqual([]);
+
   // A lock ends every waiting request, and a locked wallet asks for an unlock.
   const waiting = w.requests.request(SITE, { method: 'personal_sign', params: ['0x00', site.address] });
   await until(() => w.requests.getState().requests.length === 1);
