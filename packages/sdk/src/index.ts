@@ -5,11 +5,13 @@ export type { Balance, BalancesOptions, BalancesService, BalancesState, NetworkS
 export { createEngineChannel } from './engine/channel';
 export { createPublicBalances } from './public-balances';
 export type { AssetBalance, PublicBalancesService, PublicBalancesState } from './public-balances';
+export { RAILGUN_ADDRESS, checkAddress, isName, nameLookups, normalizeName, parseScan, resolveName, routeForName } from './recipients';
+export type { AddressCheck, EnsProvider, NameLookups, NameRoute, ScanResult } from './recipients';
 export { providerFor } from './rpc';
 export { SendError, createSend } from './send';
 export { createShield } from './shield';
 export { createSites, siteKey } from './sites';
-export { ProviderError, createSiteRequests } from './site-requests';
+export { ProviderError, SITE_METHODS, createSiteRequests } from './site-requests';
 export type { SiteRequest, SiteRequestsService, SiteRequestsState } from './site-requests';
 export type { Site, SitesService, SitesState, Verification } from './sites';
 export { SWAPS, createSpend } from './spend';
@@ -32,6 +34,8 @@ export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWOR
 export type { NetworkDraft, NetworkInfo, NetworksService, NetworksState, TokenInfo } from './networks';
 export { unclosedOf, withUnclosed } from './ports';
 export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';
+export { createWalletConnect } from './walletconnect';
+export type { WalletConnectOptions, WalletConnectService, WalletConnectSession, WalletConnectState } from './walletconnect';
 export {
   BRIDGE_TAG,
   createBrowser,
