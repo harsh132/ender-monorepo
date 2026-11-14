@@ -7,6 +7,7 @@ import {
   createAccounts,
   createBalances,
   createNetworks,
+  createWalletName,
   createPublicBalances,
   createSend,
   createPrivateHistory,
@@ -94,11 +95,13 @@ const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chain
 const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
 // The dapp browser's history and bookmarks (the WebView is `src/browser.tsx`).
 const browser = createBrowser();
+// The wallet's name: in the app database, which opens at start, so the lock screen can show it.
+const walletName = createWalletName();
 const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, privateHistory, tokens, publicBalances, send, spend, siteRequests, walletConnect, browser] });
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
-  .then((db) => Promise.all([networks.open(db), transport.open(db)]))
+  .then((db) => Promise.all([networks.open(db), transport.open(db), walletName.open(db)]))
   .catch((e) => console.log('[poc]', `app database failed: ${e instanceof Error ? e.message : String(e)}`));
 networks.subscribe(() => {
   const n = networks.getState();
@@ -197,6 +200,8 @@ export default function App() {
   const asked = useStore(siteRequests);
   const wc = useStore(walletConnect);
   const [wcUri, setWcUri] = useState('');
+  const name = useStore(walletName);
+  const [nameDraft, setNameDraft] = useState('');
   /** Why the last pairing failed (a code that expired or is not WalletConnect's), until the next try. */
   const [wcError, setWcError] = useState('');
   const nets = useStore(networks);
@@ -259,6 +264,13 @@ export default function App() {
         </Pressable>
         {!RPC && <Text style={styles.error}>EXPO_PUBLIC_SEPOLIA_RPC is not set.</Text>}
 
+        <Text style={styles.line} testID="wallet-name">
+          Wallet: {name.name ?? 'Account 1'}
+        </Text>
+        <TextInput testID="wallet-name-input" style={styles.input} value={nameDraft} onChangeText={setNameDraft} placeholder="Wallet name" placeholderTextColor="#5b6b66" autoCorrect={false} />
+        <Pressable testID="wallet-rename" style={styles.button} onPress={() => void walletName.rename(nameDraft).then(() => setNameDraft(''), () => {})}>
+          <Text style={styles.buttonText}>Rename the wallet</Text>
+        </Pressable>
         <Text style={styles.line} testID="vault">
           Vault: {v.status}
           {v.quickUnlock ? ' · quick unlock on' : ''}
@@ -270,7 +282,12 @@ export default function App() {
             testID="reset"
             style={styles.button}
             onPress={() =>
-              session.reset().then(
+              // The name goes with the wallet, first: the app database stays (it has preferences), and
+              // after the reset the vault is gone, and this button with it. A failure stops both.
+              walletName
+                .clear()
+                .then(() => session.reset())
+                .then(
                 () => console.log('[poc]', 'reset done'),
                 (e) => console.log('[poc]', `reset failed: ${e instanceof Error ? e.message : String(e)}`),
               )

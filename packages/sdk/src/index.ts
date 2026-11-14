@@ -58,3 +58,5 @@ export { createIcons } from './icons';
 export type { IconsService, IconsState } from './icons';
 export { previewCalls } from './tx-preview';
 export type { PreviewCall, TxPreview } from './tx-preview';
+export { MAX_WALLET_NAME, createWalletName, normalizeWalletName } from './wallet-name';
+export type { WalletNameService, WalletNameState } from './wallet-name';
