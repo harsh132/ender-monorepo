@@ -30,14 +30,15 @@ const result = await build({
 });
 const js = result.outputFiles[0].text;
 
-// The engine talks to RPC endpoints, the squid and the POI node, so connect-src allows https.
+// The engine talks to RPC endpoints, the squid and the POI node, so connect-src allows https; and to
+// RAILGUN's Waku peers for the broadcasters, which are WebSocket servers (wss://…:8000).
 // Nothing else: no scripts from elsewhere, no frames, no images, no navigation.
 const CSP = [
   "default-src 'none'",
   "script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:",
   'worker-src blob:',
   'child-src blob:',
-  'connect-src https: data: blob:',
+  'connect-src https: wss: data: blob:',
 ].join('; ');
 
 // An error while the document loads (before the host can send anything) goes to the app's log as

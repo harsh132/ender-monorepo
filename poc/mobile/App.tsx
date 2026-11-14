@@ -20,6 +20,8 @@ import {
   createVault,
   etaText,
   openAppDb,
+  RAILGUN_NETWORKS,
+  RAILGUN_WRAPPED,
   type NetworkDraft,
   type SendPreview,
 } from '@ender/sdk';
@@ -191,6 +193,7 @@ export default function App() {
   const [amount, setAmount] = useState('');
   /** A private spend's gas: index 0, Canon's sponsor, or a RAILGUN broadcaster (a fee from the private balance). */
   const [gas, setGas] = useState<0 | 'sponsor' | 'broadcaster'>(0);
+  const [found, setFound] = useState('');
   // `network|token`: the asset gives the send its network.
   const [asset, setAsset] = useState('');
   const list = useStore(tokens);
@@ -603,6 +606,28 @@ export default function App() {
             <Pressable testID="gas-sponsor" style={styles.button} onPress={() => setGas(gas === 0 ? 'sponsor' : gas === 'sponsor' ? 'broadcaster' : 0)}>
               <Text style={styles.buttonText}>Private spends: gas from {gas === 0 ? 'index 0' : gas === 'sponsor' ? 'the sponsor' : 'a broadcaster'}</Text>
             </Pressable>
+            {/* A check of the engine's Waku client on the phone: a broadcaster for Sepolia's WETH, no transaction. */}
+            <Pressable
+              testID="broadcaster-find"
+              style={styles.button}
+              onPress={() => {
+                const t = Date.now();
+                setFound('Looking…');
+                channel.engine
+                  .send<{ railgunAddress: string; feePerUnitGas: bigint; expiration: number } | null>({ type: 'findBroadcaster', networkName: RAILGUN_NETWORKS.sepolia!, tokenAddress: RAILGUN_WRAPPED.sepolia! })
+                  .then(
+                    (b) => {
+                      const line = b ? `${b.railgunAddress.slice(0, 14)}… rate ${(Number(b.feePerUnitGas) / 1e18).toFixed(2)}, quote ${Math.round((b.expiration - Date.now()) / 1000)} s` : 'none';
+                      console.log('[poc]', `broadcaster ${line} after ${Date.now() - t} ms`);
+                      setFound(`${line} · ${((Date.now() - t) / 1000).toFixed(1)} s`);
+                    },
+                    (e) => setFound(message(e)),
+                  );
+              }}
+            >
+              <Text style={styles.buttonText}>Find a Sepolia broadcaster</Text>
+            </Pressable>
+            {found ? <Text testID="broadcaster-found" style={styles.line}>Broadcaster: {found}</Text> : null}
             {(['unshield', 'transfer'] as const).map((kind) => (
               <Pressable
                 key={kind}

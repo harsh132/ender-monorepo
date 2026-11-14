@@ -473,7 +473,9 @@ export const createEngineHost = (
           () => void (wakuChain = chain.id),
           (e: unknown) => {
             waku = null;
-            throw e;
+            // The client's message ("Cannot connect to Broadcaster network.") hides why: its cause says it.
+            const cause = e instanceof Error && e.cause instanceof Error ? ` (${e.cause.message})` : '';
+            throw new Error(`${e instanceof Error ? e.message : String(e)}${cause}`);
           },
         );
         await waku;
