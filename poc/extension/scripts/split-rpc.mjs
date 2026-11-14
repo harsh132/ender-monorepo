@@ -9,17 +9,25 @@ if (!port || !fast || !archive) throw new Error('bun scripts/split-rpc.mjs <port
 const FAST = new Set(['eth_getLogs', 'eth_getBlockByNumber', 'eth_getBlockByHash', 'eth_blockNumber', 'eth_chainId', 'net_version', 'eth_getTransactionReceipt', 'eth_getTransactionByHash', 'eth_getBlockReceipts']);
 const counts = { fast: 0, archive: 0 };
 
+/** How long one upstream request may take, its answer's body too. */
+const DEADLINE_MS = 60_000;
+
+/** One call, from its upstream; a failure (a deadline, an answer that is no JSON) is a JSON-RPC error with the call's ID. */
 const one = async (call) => {
   const url = FAST.has(call.method) ? fast : archive;
   counts[url === fast ? 'fast' : 'archive'] += 1;
-  for (let i = 0; ; i++) {
-    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) });
-    // A free RPC's rate limit: wait and ask again, a few times.
-    if (res.status === 429 && i < 5) {
-      await Bun.sleep(1000 * (i + 1));
-      continue;
+  try {
+    for (let i = 0; ; i++) {
+      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call), signal: AbortSignal.timeout(DEADLINE_MS) });
+      // A free RPC's rate limit: wait and ask again, a few times.
+      if (res.status === 429 && i < 5) {
+        await Bun.sleep(1000 * (i + 1));
+        continue;
+      }
+      return await res.json();
     }
-    return res.json();
+  } catch (e) {
+    return { jsonrpc: '2.0', id: call?.id ?? null, error: { code: -32603, message: `split-rpc: ${e?.message ?? e}` } };
   }
 };
 
