@@ -254,6 +254,25 @@ it("batch: the authorization's gas is the network's own: the transaction is esti
   }
 });
 
+it("batch: an authorization whose signature starts with a zero byte is sent in its minimal form (ethers 6.14.3 sent it whole, and a node refused the transaction)", async () => {
+  const w = await setup();
+  // The nonce at which the address's authorization (signed for the next nonce, as the send does) has an r or s that starts with 0x00.
+  const leadingZero = (hex: string) => hex.startsWith('0x00');
+  let nonce = 0;
+  for (; nonce < 5_000; nonce++) {
+    const a = await w.accounts.signer(0).authorize({ address: SIMPLE_7702_ACCOUNT, nonce: BigInt(nonce) + 1n, chainId: 31337n });
+    if (leadingZero(a.signature.r) || leadingZero(a.signature.s)) break;
+  }
+  expect(nonce).toBeLessThan(5_000);
+  await chain.send('anvil_setNonce', [w.address, `0x${nonce.toString(16)}`]);
+  const to = Wallet.createRandom().address;
+  const p = await w.batch.preview({ network: 'custom-31337', from: 0, calls: [{ to, value: 1n }] });
+  const hash = await w.send.send(p);
+  expect((await chain.waitForTransaction(hash))!.status).toBe(1);
+  expect(await chain.getBalance(to)).toBe(1n);
+  expect(delegationOf(await chain.getCode(w.address))).toBe('ours');
+});
+
 it('batch: all or none, and the refusals', async () => {
   const w = await setup();
   const bad = Wallet.createRandom().address;

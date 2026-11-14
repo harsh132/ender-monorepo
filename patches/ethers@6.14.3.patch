@@ -1,0 +1,60 @@
+diff --git a/dist/ethers.js b/dist/ethers.js
+index bf3759d11cf7425c4f9b69239813c8d0fa854065..378e62770b80b1c956f79fcb30e30a3fa7168fa0 100644
+--- a/dist/ethers.js
++++ b/dist/ethers.js
+@@ -8655,8 +8655,8 @@ function formatAuthorizationList(value) {
+             a.address,
+             formatNumber(a.nonce, "nonce"),
+             formatNumber(a.signature.yParity, "yParity"),
+-            a.signature.r,
+-            a.signature.s
++            toBeArray(a.signature.r),
++            toBeArray(a.signature.s)
+         ];
+     });
+ }
+diff --git a/dist/ethers.umd.js b/dist/ethers.umd.js
+index 4ef4c478e66eb953527cd09ece11317944bd940d..10323763663167d2087166ab576ee186160fcb30 100644
+--- a/dist/ethers.umd.js
++++ b/dist/ethers.umd.js
+@@ -8661,8 +8661,8 @@ const __$G = (typeof globalThis !== 'undefined' ? globalThis: typeof window !==
+                 a.address,
+                 formatNumber(a.nonce, "nonce"),
+                 formatNumber(a.signature.yParity, "yParity"),
+-                a.signature.r,
+-                a.signature.s
++                toBeArray(a.signature.r),
++                toBeArray(a.signature.s)
+             ];
+         });
+     }
+diff --git a/lib.commonjs/transaction/transaction.js b/lib.commonjs/transaction/transaction.js
+index 42645127ce0420ee0120351912474acc48bcb1ef..d9ee3eebd8add4423cdfdbc53380137446773dde 100644
+--- a/lib.commonjs/transaction/transaction.js
++++ b/lib.commonjs/transaction/transaction.js
+@@ -137,8 +137,8 @@ function formatAuthorizationList(value) {
+             a.address,
+             formatNumber(a.nonce, "nonce"),
+             formatNumber(a.signature.yParity, "yParity"),
+-            a.signature.r,
+-            a.signature.s
++            (0, index_js_3.toBeArray)(a.signature.r),
++            (0, index_js_3.toBeArray)(a.signature.s)
+         ];
+     });
+ }
+diff --git a/lib.esm/transaction/transaction.js b/lib.esm/transaction/transaction.js
+index 4fccadfdbf5c8291fe4915186955a61c072598e4..66d0f92205147cc1b20cfa01ebb5043a08424232 100644
+--- a/lib.esm/transaction/transaction.js
++++ b/lib.esm/transaction/transaction.js
+@@ -134,8 +134,8 @@ function formatAuthorizationList(value) {
+             a.address,
+             formatNumber(a.nonce, "nonce"),
+             formatNumber(a.signature.yParity, "yParity"),
+-            a.signature.r,
+-            a.signature.s
++            toBeArray(a.signature.r),
++            toBeArray(a.signature.s)
+         ];
+     });
+ }
