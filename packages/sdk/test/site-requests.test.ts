@@ -288,6 +288,14 @@ it('site requests: a lock stops an approval that has not sent, and a site keeps 
 it('site requests: refusals, a network switch, and a lock', async () => {
   const w = await setup();
   const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+  // EIP-5792: no atomic batches, for each network that the wallet shows; another address or no site: 4100.
+  expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address] })).toEqual({ '0x7a69': { atomic: { status: 'unsupported' } }, '0x9': { atomic: { status: 'unsupported' } } });
+  expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address, ['0x7A69', '0x1', 'junk']] })).toEqual({ '0x7a69': { atomic: { status: 'unsupported' } } });
+  expect((await refused(w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [Wallet.createRandom().address] })))?.code).toBe(4100);
+  expect((await refused(w.requests.request(SITE, { method: 'wallet_getCapabilities', params: ['0x12'] })))?.code).toBe(-32602);
+  expect((await refused(w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address, '0x1'] })))?.code).toBe(-32602);
+  expect((await refused(w.requests.request('https://other.example', { method: 'wallet_getCapabilities', params: [site.address] })))?.code).toBe(4100);
+
   // Never: a blind digest, an account delegation, a transaction from another address or network, an unknown method.
   expect((await refused(w.requests.request(SITE, { method: 'eth_sign', params: [site.address, '0x00'] })))?.code).toBe(4200);
   expect((await refused(w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: site.address, authorizationList: [] }] })))?.code).toBe(4001);

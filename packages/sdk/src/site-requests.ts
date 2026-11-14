@@ -1,7 +1,7 @@
 import { JsonRpcProvider, VoidSigner, getAddress, getBytes, isHexString, toUtf8String, type TransactionRequest } from 'ethers';
 
 import type { SharedSql } from './db';
-import type { NetworkInfo, NetworksState } from './networks';
+import { shownNetworks, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import type { SendService } from './send';
@@ -96,7 +96,7 @@ const READ_METHODS = new Set([
 export const SITE_METHODS: readonly string[] = [
   'eth_chainId', 'net_version', 'eth_accounts', 'eth_requestAccounts', 'wallet_requestPermissions', 'wallet_getPermissions',
   'wallet_revokePermissions', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'personal_sign', 'eth_signTypedData_v4',
-  'eth_sendTransaction', ...READ_METHODS,
+  'eth_sendTransaction', 'wallet_getCapabilities', ...READ_METHODS,
 ];
 
 /** A quantity of the site's: a number, or a decimal or hex string, not negative. Anything else is -32602. */
@@ -353,6 +353,30 @@ export const createSiteRequests = ({
         }
         case 'wallet_getPermissions':
           return site ? [{ parentCapability: 'eth_accounts' }] : [];
+        case 'wallet_getCapabilities': {
+          // EIP-5792: a site's address is an EOA, so no atomic batches; one answer for each network
+          // that the wallet shows (a network asked for that it does not show is left out, not refused).
+          if (!site) throw new ProviderError(4100, 'Connect first.');
+          const [address, asked] = params;
+          if (typeof address !== 'string') throw new ProviderError(-32602, 'wallet_getCapabilities takes an address.');
+          try {
+            getAddress(address);
+          } catch {
+            throw new ProviderError(-32602, 'That is not a valid address.');
+          }
+          if (address.toLowerCase() !== site.address) throw new ProviderError(4100, 'That address is not connected to this site.');
+          if (asked !== undefined && !Array.isArray(asked)) throw new ProviderError(-32602, 'wallet_getCapabilities takes a list of chain IDs.');
+          const shown = shownNetworks(networks.getState()).map((x) => `0x${x.chainId.toString(16)}`);
+          const hex = (c: unknown): string | null => {
+            try {
+              return typeof c === 'string' ? `0x${BigInt(c).toString(16)}` : null;
+            } catch {
+              return null;
+            }
+          };
+          const ids = Array.isArray(asked) ? asked.map(hex).filter((c): c is string => c !== null && shown.includes(c)) : shown;
+          return Object.fromEntries(ids.map((id) => [id, { atomic: { status: 'unsupported' } }]));
+        }
         case 'wallet_revokePermissions':
           if (site) await sites.disconnect(origin);
           return null;
