@@ -22,6 +22,9 @@ import {
   createTransport,
   createVault,
   etaText,
+  fetchChainDirectory,
+  searchChainDirectory,
+  verifyRpcs,
   openAppDb,
   RAILGUN_NETWORKS,
   RAILGUN_WRAPPED,
@@ -200,6 +203,7 @@ export default function App() {
   const asked = useStore(siteRequests);
   const wc = useStore(walletConnect);
   const [wcUri, setWcUri] = useState('');
+  const [directory, setDirectory] = useState('');
   const name = useStore(walletName);
   const [nameDraft, setNameDraft] = useState('');
   /** Why the last pairing failed (a code that expired or is not WalletConnect's), until the next try. */
@@ -392,6 +396,27 @@ export default function App() {
             <Text style={styles.buttonText}>{custom ? `Remove ${custom.name}` : 'Add Base Sepolia'}</Text>
           </Pressable>
         )}
+        {/* The chain directory through the transport, and Base Sepolia's RPCs that answer for chain ID 84532. */}
+        <Pressable
+          testID="directory"
+          style={styles.button}
+          onPress={() => {
+            const t = Date.now();
+            setDirectory('Reading…');
+            fetchChainDirectory()
+              .then(async (all) => {
+                const hit = searchChainDirectory(all, '84532')[0];
+                const ok = hit ? await verifyRpcs(hit.rpcs, hit.chainId) : { healthy: [] };
+                const line = `${all.length} chains in ${Date.now() - t} ms; ${hit?.name ?? 'no 84532'}: ${ok.healthy.length} RPCs answer`;
+                console.log('[poc]', `directory ${line}`);
+                setDirectory(line);
+              })
+              .catch((e: unknown) => setDirectory(message(e)));
+          }}
+        >
+          <Text style={styles.buttonText}>Read the chain directory</Text>
+        </Pressable>
+        {directory ? <Text testID="directory-result" style={styles.line}>Directory: {directory}</Text> : null}
         {nets.phase === 'ready' && (
           <Pressable testID="testnets" style={styles.button} onPress={() => networkAction(networks.setShowTestnets(!nets.showTestnets))}>
             <Text style={styles.buttonText}>{nets.showTestnets ? 'Hide testnets' : 'Show testnets'}</Text>

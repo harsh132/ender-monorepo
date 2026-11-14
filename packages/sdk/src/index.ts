@@ -3,6 +3,8 @@ export type { Account, AccountsService, AccountsState } from './accounts';
 export { createBalances, etaText } from './balances';
 export type { Balance, BalancesOptions, BalancesService, BalancesState, NetworkScan } from './balances';
 export { createEngineChannel } from './engine/channel';
+export { fetchChainDirectory, mergeChainDirectory, searchChainDirectory, verifyRpcs } from './chain-directory';
+export type { DirectoryChain, DirectoryRpc, RpcTracking } from './chain-directory';
 export { createPrivateHistory } from './private-history';
 export type { PrivateActivity, PrivateHistoryService, PrivateHistoryState, PrivateMove } from './private-history';
 export { createPublicBalances } from './public-balances';
@@ -32,7 +34,7 @@ export { MIN_PASSWORD_LENGTH, isAcceptablePassword, scorePassword, type Password
 export { accountPath, appDbKeyFromPhrase, deriveAccount, generateMnemonic, normaliseMnemonic } from './keys';
 export * from './db';
 export type * from './engine/protocol';
-export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWORKS, RAILGUN_WRAPPED, colorForChainId, createNetworks, shownNetworks } from './networks';
+export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWORKS, RAILGUN_WRAPPED, colorForChainId, createNetworks, probeRpc, shownNetworks } from './networks';
 export type { NetworkDraft, NetworkInfo, NetworksService, NetworksState, TokenInfo } from './networks';
 export { unclosedOf, withUnclosed } from './ports';
 export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';
