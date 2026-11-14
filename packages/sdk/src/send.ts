@@ -32,9 +32,10 @@ export type SendPreview = {
    * private. `unshield`: make public, to `to`. `transfer`: a private send, to the 0zk address `to`.
    * `swap`: a private swap through RAILGUN's relay contract `to`. `public-swap`: a swap on Uniswap's
    * router `to`, from the public address (`swap` has its quote). `batch`: calls that the address
-   * makes at once, through its own EIP-7702 account (`to` is the address).
+   * makes at once, through its own EIP-7702 account (`to` is the address). `nft`: an NFT's send
+   * (`token` is its contract, `tokenId` its ID, `amount` how many; `decimals` 0).
    */
-  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap' | 'public-swap' | 'batch';
+  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap' | 'public-swap' | 'batch' | 'nft';
   network: string;
   chainId: number;
   /** The HD index of the public address that pays the gas; `sponsor` or `broadcaster`: another sends a private spend and pays its gas. */
@@ -95,6 +96,8 @@ export type SendPreview = {
   } | null;
   /** A public swap (`public-swap`): its quote, the least that it may give, its deadline and its call. */
   swap?: SwapDetails;
+  /** An NFT's send (`nft`): its ID, in decimal. */
+  tokenId?: string;
 };
 
 /** A private swap's quote and calls. Amounts are base units; a call's `value` is in wei. */
@@ -140,6 +143,8 @@ export type TxRecord = {
   submittedAt: number;
   confirmedAt: number | null;
   blockNumber: number | null;
+  /** An NFT's send (`nft`): its ID; `token` is its contract. */
+  tokenId?: string;
 };
 
 export type SendState = {
@@ -181,6 +186,16 @@ const ERC20 = new Interface(['function transfer(address to, uint256 amount) retu
 
 /** RAILGUN's relay contract: `CallError(uint256 callIndex, bytes revertReason)`, logged when one of its calls fails. */
 const CALL_ERROR = '0xb8d4413b1c94556140ea4dc9a1208b4ca5a780b4057e9dcaca7046449881c392';
+
+/** An NFT send's ID, from `transactions.metadata`; none for any other row. */
+const tokenIdOf = (metadata: string): { tokenId?: string } => {
+  try {
+    const t = (JSON.parse(metadata) as { tokenId?: unknown }).tokenId;
+    return typeof t === 'string' ? { tokenId: t } : {};
+  } catch {
+    return {};
+  }
+};
 
 /** `transaction_assets.token_address` for the native currency, as in `tokens`. */
 const NATIVE = 'native';
@@ -378,8 +393,8 @@ export const createSend = ({
     await s.db.transaction(async (tx) => {
       await tx.run(
         `INSERT INTO transactions (id, chain_id, hash, wallet_address, kind, status, to_address, submitted_at, source, metadata)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, '{}') ON CONFLICT (id) DO NOTHING`,
-        [r.id, r.chainId, r.hash, r.account, r.kind, r.to, r.submittedAt, source],
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+        [r.id, r.chainId, r.hash, r.account, r.kind, r.to, r.submittedAt, source, r.tokenId ? JSON.stringify({ tokenId: r.tokenId }) : '{}'],
       );
       await tx.run(
         `INSERT INTO transaction_assets (tx_id, leg, direction, chain_id, token_address, symbol, decimals, amount)
@@ -435,9 +450,10 @@ export const createSend = ({
           symbol: string | null;
           decimals: number | null;
           amount: string | null;
+          metadata: string;
         }>(
           `SELECT t.id, t.chain_id, t.hash, t.wallet_address, t.kind, t.status, t.to_address, t.submitted_at,
-                  t.confirmed_at, t.block_number, a.token_address, a.symbol, a.decimals, a.amount
+                  t.confirmed_at, t.block_number, t.metadata, a.token_address, a.symbol, a.decimals, a.amount
              FROM transactions t LEFT JOIN transaction_assets a ON a.tx_id = t.id AND a.leg = 0
             ORDER BY t.submitted_at DESC`,
         );
@@ -458,6 +474,7 @@ export const createSend = ({
             submittedAt: r.submitted_at,
             confirmedAt: r.confirmed_at,
             blockNumber: r.block_number,
+            ...tokenIdOf(r.metadata),
           }),
         );
         set({ phase: 'ready', transactions });
@@ -625,6 +642,7 @@ export const createSend = ({
               submittedAt: Date.now(),
               confirmedAt: null,
               blockNumber: null,
+              ...(p.tokenId ? { tokenId: p.tokenId } : {}),
             };
             // The record before the broadcast: a transaction on the network that the wallet does not
             // know is the one result that must not happen. If the record fails, nothing is sent.

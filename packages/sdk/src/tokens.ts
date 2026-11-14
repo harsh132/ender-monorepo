@@ -56,7 +56,7 @@ export const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f-\u116
 export const looksLikeAd = (text: string): boolean => /:\/\/|www\.|\.(com|io|xyz|org|net|app|finance|site|top|live|me|vip|claims?)\b|\b(claim|visit|reward|airdrop|bonus|voucher)/i.test(text);
 
 /** A call that the contract reverted (it has revert data, or the node said so); not an RPC's own refusal. */
-const isRevert = (e: unknown): boolean => {
+export const isRevert = (e: unknown): boolean => {
   if (!isError(e, 'CALL_EXCEPTION')) return false;
   const x = e as { data?: unknown; info?: { error?: { code?: unknown; message?: unknown } } };
   if (typeof x.data === 'string') return true;

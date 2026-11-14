@@ -1,4 +1,4 @@
-import { JsonRpcProvider, id, zeroPadValue } from 'ethers';
+import { JsonRpcProvider, id, zeroPadValue, type Log } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import { getMeta, setMeta, type SharedSql } from './db';
@@ -8,21 +8,22 @@ import type { WalletService } from './session';
 import type { TokensService } from './tokens';
 
 /**
- * The tokens that came to the wallet's public addresses, found in the networks' own ERC-20 Transfer
- * logs (`eth_getLogs`, through the transport): Ender's backend gave them from its feed of the
- * user's transfers.
+ * What came to the wallet's public addresses, found in the networks' own logs (`eth_getLogs`,
+ * through the transport): the tokens here (ERC-20 Transfer logs), the NFTs in `nfts.ts`. Ender's
+ * backend gave them from its feed of the user's transfers.
  *
  * Each address keeps, for each network, the last block read (wallet database, `meta`): a scan reads
  * from the oldest of the addresses' blocks (a first one, the last `windowBlocks`), and reads the
- * last `reorgBlocks` again, for a reorg or an RPC that was behind. A contract that logs a transfer to
- * an address waits in a list, saved with the blocks read in one write, until `tokens.learn` takes
- * it or refuses it (not a token, a name that is an ad); a read that fails leaves it for the next
- * scan. A refused contract is kept with the block where it was seen, while the scans still read that
- * block (the blocks read again, a range that is not done), and does not wait again. At most
- * `learnPerScan` new tokens for each network in one scan, and `maxWaiting` waiting: a flood of fake
- * tokens cannot make each scan read hundreds of contracts. A range with more contracts than the
- * list has room for is marked read up to the block before the first one that did not fit, and read
- * from there once the list has room: a flood can delay a real token, not hide it.
+ * last `reorgBlocks` again, for a reorg or an RPC that was behind. What a log names (a contract, an
+ * NFT) waits in a list, saved with the blocks read in one write, until the list learns it or refuses
+ * it (not a token, a name that is an ad); a read that fails leaves it for a later scan, at the end of
+ * the list, so that what always fails does not hold up the rest. A refused one is kept with the
+ * block where it was seen, while the scans still read that block (the blocks read again, a range that
+ * is not done), and does not wait again. At most `learnPerScan` new ones for each network in one
+ * scan, and `maxWaiting` waiting: a flood of fake tokens cannot make each scan read hundreds of
+ * contracts. A range with more than the list has room for is marked read up to the block before the
+ * first one that did not fit, and read from there once the list has room: a flood can delay a real
+ * token, not hide it.
  *
  * It scans at each unlock, when a network starts to show, and at each `scan()`; a lock stops it.
  */
@@ -36,32 +37,29 @@ export type TokenDiscoveryState = {
 
 export type TokenDiscoveryService = Store<TokenDiscoveryState> &
   WalletService & {
-    /** Reads the new blocks of each network that shows; the tokens found are learned. */
+    /** Reads the new blocks of each network that shows; what they name is learned. */
     scan(): Promise<void>;
   };
 
-const TRANSFER = id('Transfer(address,address,uint256)');
-const cursorKey = (chainId: number, address: string): string => `tokenDiscovery.${chainId}.${address}`;
-const waitingKey = (chainId: number): string => `tokenDiscovery.waiting.${chainId}`;
-const refusedKey = (chainId: number): string => `tokenDiscovery.refused.${chainId}`;
+/** What one discovery finds in the logs, and how its list learns it. */
+export type DiscoverySpec = {
+  /** The `meta` keys' prefix: each discovery keeps its own blocks and lists. */
+  name: string;
+  /** The topics of each `eth_getLogs` of a range, for the addresses (zero-padded to 32 bytes). */
+  filters(to: string[]): Array<Array<string | string[] | null>>;
+  /** What a log names, lower case (a token's contract; an NFT's `contract:id`). None: not for this list. */
+  keys(log: Log): string[];
+  /** On the network's list already, or not to be learned (hidden): such a key does not wait. */
+  known(chainId: number): Set<string>;
+  /** `done`: learned, or nothing to learn; `refused`: not again while the scans read its block; `retry`: a later scan. */
+  learn(n: NetworkInfo, key: string): Promise<'done' | 'refused' | 'retry'>;
+  /** The list is open: a scan waits for it. */
+  ready(): boolean;
+  /** The list's changes: one can start a scan. */
+  subscribe(l: () => void): () => void;
+};
 
-/** A contract that logged a transfer to an address, and the first block where the scan saw it. */
-type Seen = { a: string; b: number };
-
-export const createTokenDiscovery = ({
-  networks,
-  accounts,
-  tokens,
-  windowBlocks = 10_000,
-  chunkBlocks = 2_000,
-  maxChunks = 25,
-  reorgBlocks = 64,
-  learnPerScan = 5,
-  maxWaiting = 100,
-}: {
-  networks: Store<NetworksState>;
-  accounts: Pick<AccountsService, 'getState' | 'signer'>;
-  tokens: Pick<TokensService, 'getState' | 'subscribe' | 'learn'>;
+export type DiscoveryOptions = {
   /** A first scan of an address reads this many blocks back. */
   windowBlocks?: number;
   /** One `eth_getLogs` reads at most this many blocks (free RPCs refuse a larger range). */
@@ -70,11 +68,47 @@ export const createTokenDiscovery = ({
   maxChunks?: number;
   /** Read again at each scan: a reorg's blocks, or an RPC's that was behind. */
   reorgBlocks?: number;
-  /** New tokens learned in one scan, for each network. */
+  /** New ones learned in one scan, for each network. */
   learnPerScan?: number;
-  /** Contracts that wait to be learned, for each network; more are not kept. */
+  /** What waits to be learned, for each network; more is not kept. */
   maxWaiting?: number;
+};
+
+const TRANSFER = id('Transfer(address,address,uint256)');
+
+/** The book's live addresses, lower case, and index 0 when the book does not list it (as the public balances). */
+export const walletAddresses = (accounts: Pick<AccountsService, 'getState' | 'signer'>): string[] => {
+  const book = accounts.getState().accounts;
+  const live = book.filter((a) => !a.archived).map((a) => a.address.toLowerCase());
+  if (book.some((a) => a.index === 0)) return live;
+  try {
+    return [accounts.signer(0).address.toLowerCase(), ...live];
+  } catch {
+    return live;
+  }
+};
+
+/** A key that a log named, and the first block where the scan saw it. */
+type Seen = { a: string; b: number };
+
+export const createLogDiscovery = ({
+  networks,
+  accounts,
+  spec,
+  windowBlocks = 10_000,
+  chunkBlocks = 2_000,
+  maxChunks = 25,
+  reorgBlocks = 64,
+  learnPerScan = 5,
+  maxWaiting = 100,
+}: DiscoveryOptions & {
+  networks: Store<NetworksState>;
+  accounts: Pick<AccountsService, 'getState' | 'signer'>;
+  spec: DiscoverySpec;
 }): TokenDiscoveryService => {
+  const cursorKey = (chainId: number, address: string): string => `${spec.name}.${chainId}.${address}`;
+  const waitingKey = (chainId: number): string => `${spec.name}.waiting.${chainId}`;
+  const refusedKey = (chainId: number): string => `${spec.name}.refused.${chainId}`;
   let state: TokenDiscoveryState = { phase: 'locked', errors: {} };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<TokenDiscoveryState>): void => {
@@ -90,25 +124,13 @@ export const createTokenDiscovery = ({
   let scanned = new Set<string>();
   let offs: Array<() => void> = [];
   const start = (): void => {
-    if (!db || networks.getState().phase !== 'ready' || tokens.getState().phase !== 'ready') return;
+    if (!db || networks.getState().phase !== 'ready' || !spec.ready()) return;
     if (shownNetworks(networks.getState()).every((n) => scanned.has(n.key))) return;
     // In the background: the unlock does not wait for the networks' logs.
     void scan().catch(() => {});
   };
 
-  /** The book's live addresses, and index 0 when the book does not list it (as the public balances). */
-  const addresses = (): string[] => {
-    const book = accounts.getState().accounts;
-    const live = book.filter((a) => !a.archived).map((a) => a.address.toLowerCase());
-    if (book.some((a) => a.index === 0)) return live;
-    try {
-      return [accounts.signer(0).address.toLowerCase(), ...live];
-    } catch {
-      return live;
-    }
-  };
-
-  /** A list of contracts in `meta`; one that is not a list is empty. */
+  /** A list in `meta`; one that is not a list is empty. */
   const readList = async (d: Parameters<typeof getMeta>[0], key: string): Promise<Seen[]> => {
     try {
       const v = JSON.parse((await getMeta(d, key)) ?? '[]') as unknown;
@@ -119,13 +141,13 @@ export const createTokenDiscovery = ({
   };
 
   /**
-   * Reads the new blocks of `n` for `to`; each range's contracts join the waiting list, saved with
+   * Reads the new blocks of `n` for `to`; what each range names joins the waiting list, saved with
    * the addresses' blocks in one write. The network's RPCs in turn (many free ones refuse a log
    * query with no contract in it, or a long range): the next one goes on from the blocks saved.
    * None that answers: the last one's error.
    */
   const scanNetwork = async (d: SharedSql, n: NetworkInfo, to: string[], mine: number): Promise<void> => {
-    const topics = [TRANSFER, null, to.map((a) => zeroPadValue(a, 32))];
+    const filters = spec.filters(to.map((a) => zeroPadValue(a, 32)));
     let last: unknown = new Error('The network has no RPC.');
     for (const url of n.rpcUrls) {
       const provider = new JsonRpcProvider(url, n.chainId, { staticNetwork: true, batchMaxCount: 1 });
@@ -143,21 +165,24 @@ export const createTokenDiscovery = ({
         while (from <= latest) {
           if (mine !== generation) return;
           const end = Math.min(latest, from + chunkBlocks - 1);
-          const logs = await provider.getLogs({ fromBlock: from, toBlock: end, topics });
-          // Each contract's first block, in the order of the logs. An ERC-20's Transfer has 3 topics; an NFT's has 4 (its ID is indexed).
+          // One query for each filter, in turn (batches of one), then in the chain's order.
+          const logs: Log[] = [];
+          for (const topics of filters) logs.push(...(await provider.getLogs({ fromBlock: from, toBlock: end, topics })));
+          logs.sort((x, y) => x.blockNumber - y.blockNumber || x.index - y.index);
+          // Each key's first block, in the order of the logs.
           const first = new Map<string, number>();
-          for (const l of logs) if (l.topics.length === 3 && !first.has(l.address.toLowerCase())) first.set(l.address.toLowerCase(), l.blockNumber);
+          for (const l of logs) for (const k of spec.keys(l)) if (!first.has(k)) first.set(k, l.blockNumber);
           if (mine !== generation) return;
           const waiting = await readList(d, waitingKey(n.chainId));
           // Below the scan's first block, a refusal is not seen again (the blocks are read): it goes.
           const refused = (await readList(d, refusedKey(n.chainId))).filter((r) => r.b >= start);
-          const skip = new Set([...waiting, ...refused].map((x) => x.a));
-          for (const t of tokens.getState().tokens) if (t.chainId === n.chainId) skip.add(t.address.toLowerCase());
+          const skip = spec.known(n.chainId);
+          for (const x of [...waiting, ...refused]) skip.add(x.a);
           // Not what waits, was refused, or is in the list already: those would fill the list again at each read.
           const fresh = [...first.keys()].filter((a) => !skip.has(a));
           const room = Math.max(0, maxWaiting - waiting.length);
           waiting.push(...fresh.slice(0, room).map((a) => ({ a, b: first.get(a)! })));
-          // A full list: read up to the block before the first contract that did not fit, and from there once the list has room.
+          // A full list: read up to the block before the first one that did not fit, and from there once the list has room.
           const unfit = fresh[room];
           const done = unfit === undefined ? end : first.get(unfit)! - 1;
           await d.transaction(async (tx) => {
@@ -182,36 +207,34 @@ export const createTokenDiscovery = ({
     throw last;
   };
 
-  /** Up to `learnPerScan` of the network's waiting contracts to the token list; a read that fails stays waiting. */
+  /** Up to `learnPerScan` of the network's waiting keys to the list; one to retry goes to the end of the list. */
   const learnWaiting = async (d: SharedSql, n: NetworkInfo, mine: number): Promise<void> => {
     const waiting = await readList(d, waitingKey(n.chainId));
+    const known = spec.known(n.chainId);
     const done = new Set<string>();
+    const retry = new Set<string>();
     const refused: Seen[] = [];
     let tried = 0;
-    for (const { a: address, b } of waiting) {
+    for (const { a, b } of waiting) {
       if (mine !== generation) return;
-      if (tokens.getState().tokens.some((t) => t.chainId === n.chainId && t.address === address)) {
-        done.add(address);
+      if (known.has(a)) {
+        done.add(a);
         continue;
       }
       if (tried >= learnPerScan) break;
       tried++;
-      try {
-        await tokens.learn(n.chainId, address);
-        done.add(address);
-      } catch (e) {
-        // Only a known refusal (not a token, an ad) drops it; anything else (the network, the database) waits for the next scan.
-        const m = e instanceof Error ? e.message : String(e);
-        if (/already in the list/.test(m)) done.add(address);
-        else if (/not an ERC-20 token|looks like an ad/.test(m)) {
-          done.add(address);
-          refused.push({ a: address, b });
-        }
+      // Only a known refusal (not a token, an ad) drops it; anything else (the network, the database) waits for a later scan.
+      const r = await spec.learn(n, a).catch(() => 'retry' as const);
+      if (r === 'retry') retry.add(a);
+      else {
+        done.add(a);
+        if (r === 'refused') refused.push({ a, b });
       }
     }
-    if (mine !== generation || !done.size) return;
+    if (mine !== generation || (!done.size && !retry.size)) return;
     await d.transaction(async (tx) => {
-      await setMeta(tx, waitingKey(n.chainId), JSON.stringify((await readList(tx, waitingKey(n.chainId))).filter((x) => !done.has(x.a))));
+      const now = (await readList(tx, waitingKey(n.chainId))).filter((x) => !done.has(x.a));
+      await setMeta(tx, waitingKey(n.chainId), JSON.stringify([...now.filter((x) => !retry.has(x.a)), ...now.filter((x) => retry.has(x.a))]));
       // ponytail: no cap; only the blocks that the scans still read keep refusals, and each one cost its sender a contract.
       if (refused.length) await setMeta(tx, refusedKey(n.chainId), JSON.stringify([...(await readList(tx, refusedKey(n.chainId))), ...refused]));
     });
@@ -221,8 +244,8 @@ export const createTokenDiscovery = ({
     const d = db;
     const mine = generation;
     if (!d) return;
-    const to = addresses();
-    if (!to.length || networks.getState().phase !== 'ready' || tokens.getState().phase !== 'ready') return;
+    const to = walletAddresses(accounts);
+    if (!to.length || networks.getState().phase !== 'ready' || !spec.ready()) return;
     set({ phase: 'scanning' });
     const errors: Record<string, string> = {};
     await Promise.all(
@@ -231,7 +254,7 @@ export const createTokenDiscovery = ({
         try {
           await scanNetwork(d, n, to, mine);
         } catch (e) {
-          // Many free RPCs refuse such a query: the user can add one that answers, or add the token by its address.
+          // Many free RPCs refuse such a query: the user can add one that answers, or add the asset by its address.
           errors[n.key] = `No RPC of ${n.shortName} answered a log query for the wallet's addresses: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`;
         }
         // What waits from earlier scans too: a failed range keeps what the ranges before it found.
@@ -271,7 +294,7 @@ export const createTokenDiscovery = ({
       generation++;
       scanned = new Set();
       set({ phase: 'idle', errors: {} });
-      offs = [networks.subscribe(start), tokens.subscribe(start)];
+      offs = [networks.subscribe(start), spec.subscribe(start)];
       start();
     },
     close: () => {
@@ -288,3 +311,38 @@ export const createTokenDiscovery = ({
     scan,
   };
 };
+
+/** The tokens: ERC-20 Transfer logs to the addresses. An ERC-20's Transfer has 3 topics; an NFT's has 4 (its ID is indexed). */
+export const createTokenDiscovery = ({
+  networks,
+  accounts,
+  tokens,
+  ...options
+}: DiscoveryOptions & {
+  networks: Store<NetworksState>;
+  accounts: Pick<AccountsService, 'getState' | 'signer'>;
+  tokens: Pick<TokensService, 'getState' | 'subscribe' | 'learn'>;
+}): TokenDiscoveryService =>
+  createLogDiscovery({
+    networks,
+    accounts,
+    ...options,
+    spec: {
+      name: 'tokenDiscovery',
+      filters: (to) => [[TRANSFER, null, to]],
+      keys: (l) => (l.topics.length === 3 ? [l.address.toLowerCase()] : []),
+      known: (chainId) => new Set(tokens.getState().tokens.filter((t) => t.chainId === chainId).map((t) => t.address.toLowerCase())),
+      learn: async (n, address) => {
+        try {
+          await tokens.learn(n.chainId, address);
+          return 'done';
+        } catch (e) {
+          const m = e instanceof Error ? e.message : String(e);
+          if (/already in the list/.test(m)) return 'done';
+          return /not an ERC-20 token|looks like an ad/.test(m) ? 'refused' : 'retry';
+        }
+      },
+      ready: () => tokens.getState().phase === 'ready',
+      subscribe: (l) => tokens.subscribe(l),
+    },
+  });
