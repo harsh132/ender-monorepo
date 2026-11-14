@@ -175,6 +175,8 @@ export default function App() {
   const asked = useStore(siteRequests);
   const wc = useStore(walletConnect);
   const [wcUri, setWcUri] = useState('');
+  /** Why the last pairing failed (a code that expired or is not WalletConnect's), until the next try. */
+  const [wcError, setWcError] = useState('');
   const nets = useStore(networks);
   const rt = useStore(transport);
   const custom = nets.networks.find((n) => !n.builtIn);
@@ -451,14 +453,24 @@ export default function App() {
               testID="wc-pair"
               style={styles.button}
               onPress={() =>
+                (setWcError(''),
                 walletConnect.pair(wcUri).then(
                   () => console.log('[poc]', 'wc-pair ok'),
-                  (e) => console.log('[poc]', `wc-pair failed: ${e instanceof Error ? e.message : String(e)}`),
-                )
+                  (e) => {
+                    const why = e instanceof Error ? e.message : String(e);
+                    setWcError(why);
+                    console.log('[poc]', `wc-pair failed: ${why}`);
+                  },
+                ))
               }
             >
               <Text style={styles.buttonText}>Pair</Text>
             </Pressable>
+            {wcError ? (
+              <Text style={styles.line} testID="wc-error">
+                Pairing failed: {wcError}
+              </Text>
+            ) : null}
           </>
         )}
         {wc.sessions.map((x) => (

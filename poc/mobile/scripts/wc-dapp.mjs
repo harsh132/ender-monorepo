@@ -23,7 +23,12 @@ const session = await approval();
 const address = session.namespaces.eip155.accounts[0].split(':')[2];
 console.log(`SESSION ${session.topic} ${session.namespaces.eip155.accounts.join(',')}`);
 const signature = await dapp.request({ topic: session.topic, chainId: 'eip155:11155111', request: { method: 'personal_sign', params: ['0x68656c6c6f', address] } });
-console.log(`SIGNED ${signature} recovers to ${verifyMessage('hello', signature).toLowerCase()} (session ${address})`);
+const signer = verifyMessage('hello', signature).toLowerCase();
+console.log(`SIGNED ${signature} recovers to ${signer} (session ${address})`);
+if (signer !== address.toLowerCase()) {
+  console.log("FAIL: the signature is not from the session's address");
+  process.exitCode = 1;
+}
 await dapp.disconnect({ topic: session.topic, reason: { code: 6000, message: 'check done' } }).catch(() => {});
 await dapp.core.relayer.transportClose().catch(() => {});
-process.exit(0);
+process.exit(process.exitCode ?? 0);
