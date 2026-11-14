@@ -19,10 +19,11 @@ export type Route =
   | { name: 'security' };
 
 export type Nav = {
-  /** Opens a screen on top of the present one. */
+  /** Opens a new screen on top of the present one, which keeps its state below. */
   go(route: Route): void;
+  /** Closes the present screen. The one below shows as the user left it. */
   back(): void;
-  /** Leaves every screen: home, or home with one screen on it. */
+  /** Leaves every screen: a new home, or a new home with one screen on it. */
   home(then?: Route): void;
 };
 

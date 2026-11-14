@@ -84,7 +84,7 @@ export const ActivityDetail = ({ id }: { id: string }) => {
     >
       <div className="body">
         <div className="center" style={{ padding: '14px 0 4px' }}>
-          <Amount className="balance">{`${d.incoming ? '+' : ''}${usd(item.usd)}`}</Amount>
+          <Amount className="balance">{`${d.incoming ? '+' : item.kind === 'send' ? '−' : ''}${usd(item.usd)}`}</Amount>
           <div className="caption" style={{ marginTop: 4 }}>
             {new Date(item.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}
           </div>
