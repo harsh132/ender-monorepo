@@ -500,7 +500,7 @@ export default function App() {
         {asked.requests.map((r) => (
           <View key={r.id}>
             <Text style={styles.mono} testID="site-request">
-              {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value} fee ${r.fee} · ${r.preview.status === 'pending' ? 'simulating' : [...r.preview.calls, ...r.preview.changes.map((c) => c.text), ...r.preview.warnings.map((w) => w.text)].join(' · ')}` : `${r.address} · ${r.verification}${r.known ? ' · known' : ''}`}
+              {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' || r.kind === 'calls' ? `${r.kind === 'calls' ? `${r.calls.length} calls in one transaction${r.delegates ? ' (the address delegates to Simple7702Account, for good)' : ''}` : `${r.to} ${r.value}`} fee ${r.fee} · ${r.preview.status === 'pending' ? 'simulating' : [...r.preview.calls, ...r.preview.changes.map((c) => c.text), ...r.preview.warnings.map((w) => w.text)].join(' · ')}` : `${r.address} · ${r.verification}${r.known ? ' · known' : ''}`}
             </Text>
             <Pressable testID="site-approve" style={styles.button} onPress={() => void siteRequests.approve(r.id).catch(() => {})}>
               <Text style={styles.buttonText}>Approve</Text>

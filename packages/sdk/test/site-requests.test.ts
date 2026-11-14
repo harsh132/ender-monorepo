@@ -6,7 +6,9 @@ import { AbiCoder, Interface, JsonRpcProvider, TypedDataEncoder, Wallet, parseEt
 
 import {
   ProviderError,
+  SIMPLE_7702_ACCOUNT,
   createAccounts,
+  delegationOf,
   previewCalls,
   createSend,
   createSiteRequests,
@@ -18,7 +20,9 @@ import {
   type Sql,
   type Store,
   type TokensState,
+  type TxPreview,
 } from '../src';
+import { ACCOUNT_CODE } from './simple-7702';
 
 const ANVIL = Bun.which('anvil');
 const PORT = 24_545 + Math.floor(Math.random() * 1000);
@@ -30,7 +34,7 @@ let chain: JsonRpcProvider;
 
 beforeAll(async () => {
   if (!ANVIL) return;
-  anvil = Bun.spawn([ANVIL, '--port', String(PORT), '--silent'], { stdout: 'ignore', stderr: 'ignore' });
+  anvil = Bun.spawn([ANVIL, '--port', String(PORT), '--silent', '--hardfork', 'prague'], { stdout: 'ignore', stderr: 'ignore' });
   chain = new JsonRpcProvider(RPC, 31337, { staticNetwork: true, cacheTimeout: -1 });
   for (let i = 0; ; i++) {
     try {
@@ -41,6 +45,7 @@ beforeAll(async () => {
       await Bun.sleep(100);
     }
   }
+  await chain.send('anvil_setCode', [SIMPLE_7702_ACCOUNT, ACCOUNT_CODE]);
 });
 
 afterAll(() => {
@@ -371,6 +376,79 @@ it("site requests: a transaction is signed by the site address on the site's net
   expect(typeof odd.code).toBe('number');
 });
 
+it("site requests: a site's calls (EIP-5792) in one transaction through its address's EIP-7702 account, and their status", async () => {
+  const w = await setup();
+  const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+  await chain.send('anvil_setBalance', [site.address, `0x${parseEther('1').toString(16)}`]);
+  const a = Wallet.createRandom().address;
+  const b = Wallet.createRandom().address;
+  const body = (calls: unknown[], extra: Record<string, unknown> = {}) => ({ version: '2.0.0', chainId: '0x7a69', from: site.address, atomicRequired: true, calls, ...extra });
+  // 0.01 and 0.02 ETH.
+  const two = [{ to: a, value: '0x2386f26fc10000' }, { to: b, value: '0x470de4df820000' }];
+  const ask = (params: unknown[], url = SITE) => refused(w.requests.request(url, { method: 'wallet_sendCalls', params }));
+  // Refused with no question: another version, another network, a capability that is not optional
+  // (on the request or a call), too many calls, none, a new contract, a call to the address itself,
+  // another sender, a site that is not connected.
+  expect((await ask([body(two, { version: '1.0' })]))?.code).toBe(-32602);
+  expect((await ask([body(two, { chainId: '0x9' })]))?.code).toBe(5710);
+  expect((await ask([body(two, { capabilities: { paymasterService: { url: 'https://pay.example' } } })]))?.code).toBe(5700);
+  expect((await ask([body([{ to: a, capabilities: { auxiliaryFunds: {} } }])]))?.code).toBe(5700);
+  expect((await ask([body(Array.from({ length: 21 }, () => ({ to: a })))]))?.code).toBe(5740);
+  expect((await ask([body([])]))?.code).toBe(-32602);
+  expect((await ask([body([{ data: '0x00' }])]))?.code).toBe(-32602);
+  expect((await ask([body([{ to: site.address, data: '0x' }])]))?.code).toBe(-32602);
+  expect((await ask([body(two, { from: a })]))?.code).toBe(-32602);
+  expect((await ask([body(two)], 'https://other.example'))?.code).toBe(4100);
+  expect(w.requests.getState().requests).toEqual([]);
+  // Two payments in one transaction (an optional capability is left out): the question, its preview, the user's yes.
+  const sending = w.requests.request(SITE, { method: 'wallet_sendCalls', params: [body(two, { capabilities: { extra: { optional: true } } })] });
+  await until(() => w.requests.getState().requests.length === 1);
+  const shown = w.requests.getState().requests[0]!;
+  expect(shown).toMatchObject({ kind: 'calls', chainId: 31337, address: site.address, delegates: true, calls: [{ to: a.toLowerCase(), value: '10000000000000000', data: '0x' }, { to: b.toLowerCase(), value: '20000000000000000', data: '0x' }] });
+  await until(() => (w.requests.getState().requests[0] as { preview: TxPreview }).preview.status === 'done');
+  await w.requests.approve(shown.id);
+  const { id } = (await sending) as { id: string };
+  expect(id).toMatch(/^0x[0-9a-f]{64}$/);
+  const status = (await w.requests.request(SITE, { method: 'wallet_getCallsStatus', params: [id] })) as { receipts: Array<{ transactionHash: string; status: string }> };
+  expect(status).toMatchObject({ version: '2.0.0', id, chainId: '0x7a69', atomic: true, status: 200, receipts: [{ status: '0x1' }] });
+  const hash = status.receipts[0]!.transactionHash;
+  const tx = (await chain.getTransaction(hash))!;
+  expect(tx.type).toBe(4);
+  expect(tx.to!.toLowerCase()).toBe(site.address);
+  expect(await chain.getBalance(a)).toBe(parseEther('0.01'));
+  expect(await chain.getBalance(b)).toBe(parseEther('0.02'));
+  expect(delegationOf(await chain.getCode(site.address))).toBe('ours');
+  // In the history as the site's.
+  await until(() => w.send.getState().transactions.some((t) => t.hash === hash && t.status === 'confirmed'));
+  expect(w.send.getState().transactions.find((t) => t.hash === hash)).toMatchObject({ kind: 'site', account: site.address, amount: '30000000000000000' });
+  // Another site does not see them; an unknown ID is 5730; a taken ID is 5720.
+  expect((await refused(w.requests.request('https://other.example', { method: 'wallet_getCallsStatus', params: [id] })))?.code).toBe(5730);
+  expect((await refused(w.requests.request(SITE, { method: 'wallet_getCallsStatus', params: ['0x01'] })))?.code).toBe(5730);
+  expect((await ask([body(two, { id })]))?.code).toBe(5720);
+  // The next calls, with the site's own ID: the address delegates already. The user's no: 4001.
+  const again = w.requests.request(SITE, { method: 'wallet_sendCalls', params: [body([{ to: a, value: '0x1' }], { id: 'mine-1' })] });
+  await until(() => w.requests.getState().requests.length === 1);
+  expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'calls', delegates: false });
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  expect(await again).toEqual({ id: 'mine-1' });
+  const no = w.requests.request(SITE, { method: 'wallet_sendCalls', params: [body([{ to: a, value: '0x1' }])] });
+  await until(() => w.requests.getState().requests.length === 1);
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  expect((await refused(no))?.code).toBe(4001);
+  // A call that reverts: no question, and the RPC's own error.
+  const bad = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [bad, REVERTS]);
+  expect((await ask([body([{ to: a, value: '0x1' }, { to: bad }])]))?.code).toBe(3);
+  expect(await chain.getBalance(a)).toBe(parseEther('0.01') + 1n);
+  // Another delegation at the address: no batch (5760).
+  await chain.send('anvil_setCode', [site.address, `0xef0100${Wallet.createRandom().address.slice(2)}`]);
+  expect((await ask([body(two)]))?.code).toBe(5760);
+  // After a lock and an unlock, the calls are not known (for the unlock only).
+  w.requests.close();
+  await w.requests.open(w.db, w.words);
+  expect((await refused(w.requests.request(SITE, { method: 'wallet_getCallsStatus', params: [id] })))?.code).toBe(5730);
+});
+
 it('site requests: a lock stops an approval that has not sent, and a site keeps its network', async () => {
   const w = await setup();
   const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
@@ -423,11 +501,12 @@ it('site requests: a lock stops an approval that has not sent, and a site keeps 
 it('site requests: refusals, a network switch, and a lock', async () => {
   const w = await setup();
   const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
-  // EIP-5792: no atomic batches, for the built-in networks and the site's own (31337), the same for
-  // every user: not the user's other network (0x9). Another address or no site: 4100.
+  // EIP-5792: atomic batches `ready` on the built-in networks, not on the site's own (31337), the
+  // same for every user: not the user's other network (0x9). Another address or no site: 4100.
   const none = { atomic: { status: 'unsupported' } };
-  expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address] })).toEqual({ '0x1': none, '0xa4b1': none, '0x89': none, '0xaa36a7': none, '0x7a69': none });
-  expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address, ['0x7A69', '0x1', '0x9', '0x7a69']] })).toEqual({ '0x7a69': none, '0x1': none });
+  const ready = { atomic: { status: 'ready' } };
+  expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address] })).toEqual({ '0x1': ready, '0xa4b1': ready, '0x89': ready, '0xaa36a7': ready, '0x7a69': none });
+  expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address, ['0x7A69', '0x1', '0x9', '0x7a69']] })).toEqual({ '0x7a69': none, '0x1': ready });
   // A chain ID that is not hex with 0x and no leading zero: -32602.
   for (const bad of ['junk', '1', '0x01', '0x', 1]) expect((await refused(w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address, [bad]] })))?.code).toBe(-32602);
   expect((await refused(w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [Wallet.createRandom().address] })))?.code).toBe(4100);

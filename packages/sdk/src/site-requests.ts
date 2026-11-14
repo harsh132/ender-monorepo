@@ -1,10 +1,12 @@
-import { JsonRpcProvider, TypedDataEncoder, VoidSigner, getAddress, getBytes, isHexString, toUtf8String, type TransactionRequest } from 'ethers';
+import { JsonRpcProvider, TypedDataEncoder, VoidSigner, getAddress, getBytes, hexlify, isHexString, randomBytes, toUtf8String, type TransactionRequest } from 'ethers';
+
+import { SIMPLE_7702_ACCOUNT, delegationOf, priceBatch, type PricedBatch } from './batch';
 
 import type { SharedSql } from './db';
 import { BUILT_IN_NETWORKS, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
-import type { SendService } from './send';
+import { SendError, type SendService } from './send';
 import type { WalletService } from './session';
 import { siteKey, type SitesService, type Verification } from './sites';
 import { previewCalls, type TxPreview } from './tx-preview';
@@ -17,6 +19,10 @@ import { previewCalls, type TxPreview } from './tx-preview';
  *
  * Each site has its own network, the active one at first; a switch to a network in the list is
  * taken with no question, and the site's own RPC is never used.
+ *
+ * A site's calls (EIP-5792 `wallet_sendCalls`) are one batch (`priceBatch`): one transaction from
+ * the site's address to itself, all or none, through its EIP-7702 account (Simple7702Account),
+ * which the address delegates to with the first batch and keeps. The address pays its gas.
  */
 
 /** An EIP-1193 error: 4001 the user refused, 4100 not connected (or locked), 4200 not supported, 4902 an unknown network. */
@@ -56,6 +62,12 @@ export type SiteRequest = {
    * its simulation ends; advice only.
    */
   | { kind: 'transaction'; to: string | null; value: string; data: string; fee: string; preview: TxPreview }
+  /**
+   * A site's calls (`wallet_sendCalls`), in one transaction, all or none: each call's `value` in wei
+   * and `data` as the site gave it; `fee` as for a transaction. `delegates`: the address has no code
+   * yet, and delegates to Simple7702Account with this transaction, for good (a UI must say so).
+   */
+  | { kind: 'calls'; calls: Array<{ to: string; value: string; data: string }>; fee: string; delegates: boolean; preview: TxPreview }
 );
 
 /** A request before it has its ID: `Omit` on each kind, not on the union (which keeps only the shared keys). */
@@ -101,8 +113,53 @@ const READ_METHODS = new Set([
 export const SITE_METHODS: readonly string[] = [
   'eth_chainId', 'net_version', 'eth_accounts', 'eth_requestAccounts', 'wallet_requestPermissions', 'wallet_getPermissions',
   'wallet_revokePermissions', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'personal_sign', 'eth_signTypedData_v4',
-  'eth_sendTransaction', 'wallet_getCapabilities', ...READ_METHODS,
+  'eth_sendTransaction', 'wallet_getCapabilities', 'wallet_sendCalls', 'wallet_getCallsStatus', ...READ_METHODS,
 ];
+
+/** The most calls in one batch (EIP-5792's 5740 above it). */
+const MAX_CALLS = 20;
+
+/** EIP-5792's capabilities: none is supported, so one that is not `optional` is 5700. */
+const noCapabilities = (caps: unknown): void => {
+  if (caps == null) return;
+  if (typeof caps !== 'object' || Array.isArray(caps)) throw new ProviderError(-32602, 'The capabilities are not an object.');
+  for (const [name, c] of Object.entries(caps)) {
+    if (!c || typeof c !== 'object' || (c as { optional?: unknown }).optional !== true) throw new ProviderError(5700, `Ender does not support the capability ${name}.`);
+  }
+};
+
+/** `wallet_sendCalls`'s request (version 2.0.0), checked: the site's address and network, and each call. */
+const callsOf = (given: unknown, address: string, chainId: number): { id: string | null; calls: Array<{ to: string; value: bigint; data: string }> } => {
+  if (!given || typeof given !== 'object' || Array.isArray(given)) throw new ProviderError(-32602, 'wallet_sendCalls takes an object.');
+  const raw = given as Record<string, unknown>;
+  if (raw.version !== '2.0.0') throw new ProviderError(-32602, `Ender supports version 2.0.0 of wallet_sendCalls, not ${JSON.stringify(raw.version)?.slice(0, 20)}.`);
+  if (raw.from != null && String(raw.from).toLowerCase() !== address) throw new ProviderError(-32602, 'The calls are not from this site’s address.');
+  if (typeof raw.chainId !== 'string' || !isHexString(raw.chainId) || BigInt(raw.chainId) !== BigInt(chainId)) throw new ProviderError(5710, 'The calls are not for the site’s network.');
+  if (raw.id != null && (typeof raw.id !== 'string' || !raw.id || raw.id.length > 256)) throw new ProviderError(-32602, 'The ID of the calls is not a string.');
+  noCapabilities(raw.capabilities);
+  if (!Array.isArray(raw.calls) || !raw.calls.length) throw new ProviderError(-32602, 'There are no calls.');
+  if (raw.calls.length > MAX_CALLS) throw new ProviderError(5740, `Ender sends at most ${MAX_CALLS} calls together.`);
+  const calls = raw.calls.map((c: unknown) => {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) throw new ProviderError(-32602, 'A call is not an object.');
+    const x = c as Record<string, unknown>;
+    noCapabilities(x.capabilities);
+    if (x.to == null) throw new ProviderError(-32602, 'A call with no `to` (a new contract) cannot be in a batch.');
+    let to: string;
+    try {
+      to = getAddress(String(x.to)).toLowerCase();
+    } catch {
+      throw new ProviderError(-32602, 'A call’s `to` is not an address.');
+    }
+    // A call to the account itself would act on the account (its own `execute`): not a site's to make.
+    if (to === address) throw new ProviderError(-32602, 'A call to the site’s own address cannot be in a batch.');
+    const data = x.data ?? '0x';
+    if (!isHexString(data, true)) throw new ProviderError(-32602, 'A call’s data is not hex.');
+    return { to, value: x.value == null ? 0n : qty(x.value, 'value'), data };
+  });
+  return { id: (raw.id as string | undefined) ?? null, calls };
+};
+
+type RpcReceipt = { status: string; blockHash: string; blockNumber: string; gasUsed: string; transactionHash: string; logs: Array<{ address: string; data: string; topics: string[] }> };
 
 /** A quantity of the site's: a number, or a decimal or hex string, not negative. Anything else is -32602. */
 const qty = (v: unknown, what: string): bigint => {
@@ -255,6 +312,9 @@ export const createSiteRequests = ({
    */
   // ponytail: never pruned (one number for each site transaction while the app runs); prune below a confirmed count if that grows.
   const used = new Map<string, Map<number, number>>();
+  /** By ID: a site's calls (`wallet_sendCalls`) and their transaction, for `wallet_getCallsStatus`. */
+  // ponytail: for the unlock only (after a lock, 5730); keep them in the database if sites ask for an old one.
+  let bundles = new Map<string, { origin: string; chainId: number; hash: string | null }>();
 
   const network = (chainId: number): NetworkInfo | undefined => networks.getState().networks.find((n) => n.chainId === chainId);
   /** The site's network: the active one when the site first asks, kept when the active one changes. */
@@ -342,6 +402,7 @@ export const createSiteRequests = ({
       generation++;
       chains = new Map();
       sending = new Map();
+      bundles = new Map();
       set({ phase: 'ready', requests: [] });
     },
     close: () => {
@@ -351,6 +412,7 @@ export const createSiteRequests = ({
       pending.clear();
       chains = new Map();
       sending = new Map();
+      bundles = new Map();
       set({ phase: 'locked', requests: [] });
     },
     chainOf: (url) => {
@@ -398,10 +460,12 @@ export const createSiteRequests = ({
         case 'wallet_getPermissions':
           return site ? [{ parentCapability: 'eth_accounts' }] : [];
         case 'wallet_getCapabilities': {
-          // EIP-5792: a site's address is an EOA, so no atomic batches. The networks are the built-in
-          // ones and the site's own: the same list for every user (the user's own networks and the
-          // testnet setting would let sites tell users apart). A network asked for that is not in it
-          // is left out; a chain ID that is not one is -32602.
+          // EIP-5792: atomic batches are `ready` (the address delegates with its first batch) on the
+          // built-in networks, which all have Simple7702Account, and `unsupported` on the site's own
+          // network when it is not one of them. The networks are the built-in ones and the site's
+          // own: the same list for every user (the user's own networks and the testnet setting would
+          // let sites tell users apart). A network asked for that is not in it is left out; a chain ID
+          // that is not one is -32602.
           if (!site) throw new ProviderError(4100, 'Connect first.');
           const [address, asked] = params;
           if (typeof address !== 'string') throw new ProviderError(-32602, 'wallet_getCapabilities takes an address.');
@@ -416,7 +480,8 @@ export const createSiteRequests = ({
           // A chain ID is hex with 0x and no leading zero (EIP-5792).
           for (const c of asked ?? []) if (typeof c !== 'string' || !/^0x(0|[1-9a-f][0-9a-f]*)$/i.test(c)) throw new ProviderError(-32602, `${JSON.stringify(c)} is not a chain ID.`);
           const ids = Array.isArray(asked) ? [...new Set((asked as string[]).map((c) => c.toLowerCase()))].filter((c) => known.includes(c)) : known;
-          return Object.fromEntries(ids.map((id) => [id, { atomic: { status: 'unsupported' } }]));
+          const ready = new Set(BUILT_IN_NETWORKS.map((x) => `0x${x.chainId.toString(16)}`));
+          return Object.fromEntries(ids.map((id) => [id, { atomic: { status: ready.has(id) ? 'ready' : 'unsupported' } }]));
         }
         case 'wallet_revokePermissions':
           if (site) await sites.disconnect(origin);
@@ -467,6 +532,59 @@ export const createSiteRequests = ({
               .then((preview) => update(id, { preview } as Partial<SiteRequest>));
           });
         }
+        case 'wallet_sendCalls': {
+          if (!site) throw new ProviderError(4100, 'Connect first.');
+          // Checked now, so that a refusal needs no question.
+          const asked = callsOf(params[0], site.address, chainId);
+          const n = network(chainId);
+          if (!n) throw new ProviderError(5710, 'Ender does not have the site’s network.');
+          if (asked.id !== null && (bundles.has(asked.id) || [...pending.values()].some((p) => (p.payload as { id?: string } | null)?.id === asked.id))) throw new ProviderError(5720, 'Those calls’ ID is taken.');
+          // One transaction or none: a network or an address that cannot batch refuses the calls (EIP-5792's 5760).
+          // ponytail: no calls one after another when the site allows it (`atomicRequired: false`); add them if a site needs them on a network with no batch.
+          let priced: PricedBatch;
+          try {
+            priced = await priceBatch(n, sites.signer(origin), asked.calls);
+          } catch (e) {
+            if (e instanceof SendError) throw new ProviderError(e.kind === 'insufficient-funds' ? -32603 : 5760, e.message);
+            throw rpcError(e) ?? new ProviderError(-32603, `The network could not price the calls: ${(e instanceof Error ? e.message : String(e)).slice(0, 120)}`);
+          }
+          const shown = {
+            kind: 'calls',
+            origin,
+            address: site.address,
+            chainId,
+            calls: priced.calls.map((c) => ({ to: c.to.toLowerCase(), value: c.value.toString(), data: c.data })),
+            fee: priced.maxFee.toString(),
+            delegates: priced.delegation === 'none',
+            preview: { status: 'pending' },
+          } as const;
+          const id = asked.id ?? hexlify(randomBytes(32));
+          return ask(url, since, shown, { id, priced }, meta.signal, (qid) => {
+            // Each call from the address, in turn: what the batch's calls do, as the account makes them with the address as the sender.
+            void previewCalls(n, site.address, priced.calls.map((c) => ({ to: c.to, value: c.value, data: c.data })))
+              .catch((e): TxPreview => ({ status: 'done', simulated: false, ok: null, calls: [], changes: [], warnings: [{ text: `Could not simulate: ${e instanceof Error ? e.message : String(e)}`, danger: false }] }))
+              .then((preview) => update(qid, { preview } as Partial<SiteRequest>));
+          });
+        }
+        case 'wallet_getCallsStatus': {
+          const id = params[0];
+          const b = typeof id === 'string' ? bundles.get(id) : undefined;
+          // Another site's calls are not this one's to see.
+          if (!b || b.origin !== origin) throw new ProviderError(5730, 'Ender does not know those calls.');
+          const n = network(b.chainId);
+          if (!n) throw new ProviderError(4902, 'Ender does not have the network of those calls.');
+          // No hash yet: the approval is still signing or sending it.
+          const r = b.hash ? ((await read(n, 'eth_getTransactionReceipt', [b.hash])) as RpcReceipt | null) : null;
+          // 100: pending; 200: confirmed; 500: the transaction reverted, and with it every call.
+          return {
+            version: '2.0.0',
+            id,
+            chainId: `0x${b.chainId.toString(16)}`,
+            atomic: true,
+            status: !r ? 100 : r.status === '0x1' ? 200 : 500,
+            ...(r ? { receipts: [{ logs: r.logs.map((l) => ({ address: l.address, data: l.data, topics: l.topics })), status: r.status, blockHash: r.blockHash, blockNumber: r.blockNumber, gasUsed: r.gasUsed, transactionHash: r.transactionHash }] } : {}),
+          };
+        }
       }
       if (READ_METHODS.has(call.method)) {
         const n = network(chainId);
@@ -511,7 +629,13 @@ export const createSiteRequests = ({
         const provider = providerFor(n);
         try {
           const wallet = signer.connect(provider);
-          const given = p.payload as TransactionRequest;
+          const batch = request.kind === 'calls' ? (p.payload as { id: string; priced: PricedBatch }) : null;
+          if (batch && bundles.has(batch.id)) throw new ProviderError(5720, 'Those calls’ ID is taken.');
+          // The calls: one type 4 transaction to the address itself, with the gas and fees that the user saw.
+          const given: TransactionRequest = batch
+            ? { to: request.address, data: batch.priced.data, value: 0n, gasLimit: batch.priced.gasLimit, maxFeePerGas: batch.priced.maxFeePerGas, maxPriorityFeePerGas: batch.priced.maxPriorityFeePerGas, type: 4 }
+            : (p.payload as TransactionRequest);
+          if (batch) bundles.set(batch.id, { origin: request.origin, chainId: request.chainId, hash: null });
           const key = `${request.chainId}:${request.address}`;
           const queue = sending;
           const run = (queue.get(key) ?? Promise.resolve()).then(async () => {
@@ -524,6 +648,13 @@ export const createSiteRequests = ({
               let next = Number(tx.nonce);
               while (taken.has(next)) next++;
               tx.nonce = next;
+            }
+            if (batch) {
+              // The address's code now: an authorization would replace a delegation that other software set after the question.
+              const now = delegationOf(await provider.getCode(request.address));
+              if (now !== 'none' && now !== 'ours') throw new ProviderError(5760, 'The site address’s code changed (another delegation, or a contract). Nothing was sent.');
+              // The address is the authority and the sender: the chain takes the transaction's nonce first.
+              tx.authorizationList = [await wallet.authorize({ address: SIMPLE_7702_ACCOUNT, nonce: BigInt(tx.nonce!) + 1n, chainId: BigInt(request.chainId) })];
             }
             live();
             const signed = await wallet.signTransaction(tx);
@@ -542,14 +673,28 @@ export const createSiteRequests = ({
             }
           });
           queue.set(key, run.catch(() => {}));
-          const sent = await run;
+          let sent: Awaited<typeof run>;
+          try {
+            sent = await run;
+          } catch (e) {
+            // Not sent: the ID is free again.
+            if (batch) bundles.delete(batch.id);
+            throw e;
+          }
+          // After a lock, the list is the next unlock's: not this one's to write.
+          if (batch && generation === mine) bundles.set(batch.id, { origin: request.origin, chainId: request.chainId, hash: sent.hash });
           // In the history, with the site as the kind's detail: the wallet signed it for a site.
           // ponytail: a lock during the broadcast leaves it out of the history (the next wallet's database); keep a queue for the next unlock of this wallet if that matters.
           if (generation === mine)
             await send
-              .track({ chainId: request.chainId, kind: 'site', to: request.to, token: null, symbol: n.nativeCurrency.symbol, decimals: n.nativeCurrency.decimals, amount: request.value }, sent.hash, request.address, 'site')
+              .track(
+                { chainId: request.chainId, kind: 'site', to: batch ? request.address : (request as { to: string | null }).to, token: null, symbol: n.nativeCurrency.symbol, decimals: n.nativeCurrency.decimals, amount: batch ? batch.priced.value.toString() : (request as { value: string }).value },
+                sent.hash,
+                request.address,
+                'site',
+              )
               .catch(() => {});
-          p.resolve(sent.hash);
+          p.resolve(batch ? { id: batch.id } : sent.hash);
         } finally {
           provider.destroy();
         }
