@@ -1,12 +1,13 @@
 import { JsonRpcProvider, TypedDataEncoder, VoidSigner, getAddress, getBytes, isHexString, toUtf8String, type TransactionRequest } from 'ethers';
 
 import type { SharedSql } from './db';
-import type { NetworkInfo, NetworksState } from './networks';
+import { BUILT_IN_NETWORKS, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import type { SendService } from './send';
 import type { WalletService } from './session';
 import { siteKey, type SitesService, type Verification } from './sites';
+import { previewCalls, type TxPreview } from './tx-preview';
 
 /**
  * A site's provider requests (EIP-1193), on the site's own address (`createSites`): Canon's
@@ -49,8 +50,12 @@ export type SiteRequest = {
   | { kind: 'connect'; name: string | null; iconUri: string | null; verification: Verification; known: boolean }
   /** `message`: the text of a `personal_sign` (or its hex when it is no text), or the typed data's JSON. */
   | { kind: 'sign'; method: 'personal_sign' | 'eth_signTypedData_v4'; message: string }
-  /** `value` in wei; `data` as the site gave it; `fee`: the most that the network fee can be, in wei (the gas limit × the most per gas). */
-  | { kind: 'transaction'; to: string | null; value: string; data: string; fee: string }
+  /**
+   * `value` in wei; `data` as the site gave it; `fee`: the most that the network fee can be, in wei
+   * (the gas limit × the most per gas). `preview`: what it would do (`previewCalls`), `pending` until
+   * its simulation ends; advice only.
+   */
+  | { kind: 'transaction'; to: string | null; value: string; data: string; fee: string; preview: TxPreview }
 );
 
 /** A request before it has its ID: `Omit` on each kind, not on the union (which keeps only the shared keys). */
@@ -96,7 +101,7 @@ const READ_METHODS = new Set([
 export const SITE_METHODS: readonly string[] = [
   'eth_chainId', 'net_version', 'eth_accounts', 'eth_requestAccounts', 'wallet_requestPermissions', 'wallet_getPermissions',
   'wallet_revokePermissions', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'personal_sign', 'eth_signTypedData_v4',
-  'eth_sendTransaction', ...READ_METHODS,
+  'eth_sendTransaction', 'wallet_getCapabilities', ...READ_METHODS,
 ];
 
 /** A quantity of the site's: a number, or a decimal or hex string, not negative. Anything else is -32602. */
@@ -261,7 +266,16 @@ export const createSiteRequests = ({
   const connected = (origin: string) => sites.getState().sites.find((x) => x.origin === origin && x.connected) ?? null;
 
   /** Waits for the user. `since`: the generation when the site asked. `signal`: the request's end. */
-  const ask = (url: string, since: number, request: NewRequest, payload: unknown = null, signal?: AbortSignal): Promise<unknown> =>
+  /** A change to a question that still waits (its preview), in the list and in its pending entry. */
+  const update = (id: string, patch: Partial<SiteRequest>): void => {
+    const p = pending.get(id);
+    if (!p) return;
+    p.request = { ...p.request, ...patch } as SiteRequest;
+    set({ requests: state.requests.map((r) => (r.id === id ? p.request : r)) });
+  };
+
+  /** Waits for the user. `since`: the generation when the site asked. `signal`: the request's end. `asked`: after the question shows, with its ID. */
+  const ask = (url: string, since: number, request: NewRequest, payload: unknown = null, signal?: AbortSignal, asked?: (id: string) => void): Promise<unknown> =>
     new Promise((resolve, reject) => {
       // A lock (and maybe a new unlock) while the request was being made (a transaction's estimate).
       if (state.phase !== 'ready' || generation !== since) return reject(new ProviderError(4100, 'Ender locked.'));
@@ -271,6 +285,7 @@ export const createSiteRequests = ({
       const full = { ...request, id } as SiteRequest;
       pending.set(id, { request: full, url, payload, resolve, reject });
       set({ requests: [...state.requests, full] });
+      asked?.(id);
       // Still waiting at the end: it goes from the list. After an approval it is no longer here.
       signal?.addEventListener('abort', () => {
         if (pending.has(id)) take(id).reject(expired());
@@ -382,6 +397,27 @@ export const createSiteRequests = ({
         }
         case 'wallet_getPermissions':
           return site ? [{ parentCapability: 'eth_accounts' }] : [];
+        case 'wallet_getCapabilities': {
+          // EIP-5792: a site's address is an EOA, so no atomic batches. The networks are the built-in
+          // ones and the site's own: the same list for every user (the user's own networks and the
+          // testnet setting would let sites tell users apart). A network asked for that is not in it
+          // is left out; a chain ID that is not one is -32602.
+          if (!site) throw new ProviderError(4100, 'Connect first.');
+          const [address, asked] = params;
+          if (typeof address !== 'string') throw new ProviderError(-32602, 'wallet_getCapabilities takes an address.');
+          try {
+            getAddress(address);
+          } catch {
+            throw new ProviderError(-32602, 'That is not a valid address.');
+          }
+          if (address.toLowerCase() !== site.address) throw new ProviderError(4100, 'That address is not connected to this site.');
+          if (asked !== undefined && !Array.isArray(asked)) throw new ProviderError(-32602, 'wallet_getCapabilities takes a list of chain IDs.');
+          const known = [...new Set([...BUILT_IN_NETWORKS.map((x) => x.chainId), chainId])].map((c) => `0x${c.toString(16)}`);
+          // A chain ID is hex with 0x and no leading zero (EIP-5792).
+          for (const c of asked ?? []) if (typeof c !== 'string' || !/^0x(0|[1-9a-f][0-9a-f]*)$/i.test(c)) throw new ProviderError(-32602, `${JSON.stringify(c)} is not a chain ID.`);
+          const ids = Array.isArray(asked) ? [...new Set((asked as string[]).map((c) => c.toLowerCase()))].filter((c) => known.includes(c)) : known;
+          return Object.fromEntries(ids.map((id) => [id, { atomic: { status: 'unsupported' } }]));
+        }
         case 'wallet_revokePermissions':
           if (site) await sites.disconnect(origin);
           return null;
@@ -419,7 +455,17 @@ export const createSiteRequests = ({
           // The gas and the fees now, so that the user sees the most that the fee can be, and that is what is signed.
           const full = await priced(n, site.address, tx);
           const fee = BigInt(full.gasLimit ?? 0) * BigInt(full.maxFeePerGas ?? full.gasPrice ?? 0);
-          return ask(url, since, { kind: 'transaction', origin, address: site.address, chainId, to: (tx.to as string | null) ?? null, value: String(tx.value), data: String(tx.data), fee: fee.toString() }, full, meta.signal);
+          const shown = { kind: 'transaction', origin, address: site.address, chainId, to: (tx.to as string | null) ?? null, value: String(tx.value), data: String(tx.data), fee: fee.toString(), preview: { status: 'pending' } } as const;
+          // The simulation runs while the question waits, and fills its preview.
+          return ask(url, since, shown, full, meta.signal, (id) => {
+            // With the gas, fees and nonce that will be signed: a contract can act otherwise with others.
+            const f = full as { gasLimit?: bigint; gasPrice?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint; nonce?: number };
+            void previewCalls(n, site.address, [
+              { to: shown.to, value: tx.value as bigint, data: shown.data, gasLimit: f.gasLimit, gasPrice: f.gasPrice, maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas, nonce: f.nonce },
+            ])
+              .catch((e): TxPreview => ({ status: 'done', simulated: false, ok: null, calls: [], changes: [], warnings: [{ text: `Could not simulate: ${e instanceof Error ? e.message : String(e)}`, danger: false }] }))
+              .then((preview) => update(id, { preview } as Partial<SiteRequest>));
+          });
         }
       }
       if (READ_METHODS.has(call.method)) {

@@ -13,6 +13,7 @@ import {
   createPrivateHistory,
   createSession,
   createShield,
+  createIcons,
   createSiteRequests,
   createWalletConnect,
   createSites,
@@ -34,6 +35,7 @@ import {
   type SessionState,
   type ShieldDraft,
   type SpendDraft,
+  type IconsState,
   type SiteRequestsState,
   type WalletConnectState,
   type SitesState,
@@ -213,6 +215,11 @@ const send = createSend({ networks, accounts, tokens });
 // The sample site's provider requests (a host would take them from its injected provider).
 const siteRequests = createSiteRequests({ sites, networks, send });
 // WalletConnect, when the build has a project ID: its sessions' requests are the site requests.
+// Sites' icons, fetched through the transport (Nox): the side panel shows them as data: URLs.
+const icons = createIcons({ transport });
+siteRequests.subscribe(() => {
+  for (const r of siteRequests.getState().requests) if (r.kind === 'connect') icons.icon(r.iconUri);
+});
 const walletConnect = process.env.WC_PROJECT_ID
   ? createWalletConnect({
       projectId: process.env.WC_PROJECT_ID,
@@ -235,7 +242,7 @@ const session = createSession({
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, sites, balances, privateHistory, tokens, publicBalances, send, spend, siteRequests, ...(walletConnect ? [walletConnect] : [])],
+  services: [accounts, sites, balances, privateHistory, tokens, publicBalances, send, spend, siteRequests, icons, ...(walletConnect ? [walletConnect] : [])],
   app: { key: appDbKeyFromPhrase, services: [networks, transport] },
 });
 
@@ -321,6 +328,7 @@ export type CoreState = {
   sites: SitesState;
   siteRequests: SiteRequestsState;
   walletConnect: WalletConnectState | null;
+  icons: IconsState;
   networks: NetworksState;
   transport: TransportState;
   tokens: TokensState;
@@ -383,6 +391,7 @@ chrome.runtime.onConnect.addListener((port) => {
       sites: sites.getState(),
       siteRequests: siteRequests.getState(),
       walletConnect: walletConnect?.getState() ?? null,
+      icons: icons.getState(),
       networks: networks.getState(),
       transport: transport.getState(),
       tokens: tokens.getState(),
@@ -402,7 +411,7 @@ chrome.runtime.onConnect.addListener((port) => {
     draft = next;
     push();
   };
-  const offs = [balances, privateHistory, vault, session, accounts, sites, siteRequests, ...(walletConnect ? [walletConnect] : []), networks, transport, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
+  const offs = [balances, privateHistory, vault, session, accounts, sites, siteRequests, icons, ...(walletConnect ? [walletConnect] : []), networks, transport, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
   offs.push(
     vault.subscribe(() => {
       if (vault.getState().status === 'unlocked') return;

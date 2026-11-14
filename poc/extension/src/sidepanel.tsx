@@ -135,7 +135,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, sites, siteRequests, walletConnect: wc, transport: rt, networks, tokens, balances: s, privateHistory: ph, publicBalances: pb, send, spend, draft } = state;
+  const { vault: v, session, accounts, sites, siteRequests, icons, walletConnect: wc, transport: rt, networks, tokens, balances: s, privateHistory: ph, publicBalances: pb, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -270,7 +270,8 @@ const App = () => {
       )}
       {siteRequests.requests.map((r) => (
         <div key={r.id} className="mono site-request">
-          {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value} fee ${r.fee}` : `${r.address} · ${r.verification}${r.known ? ' · known' : ''}`}{' '}
+          {r.kind === 'connect' && r.iconUri && icons.icons[r.iconUri] ? <img className="site-icon" src={icons.icons[r.iconUri]} width={16} height={16} alt="" /> : null}
+          {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value} fee ${r.fee} · ${r.preview.status === 'pending' ? 'simulating' : [...r.preview.calls, ...r.preview.changes.map((c) => c.text), ...r.preview.warnings.map((w) => w.text)].join(' · ')}` : `${r.address} · ${r.verification}${r.known ? ' · known' : ''}`}{' '}
           <button className="site-approve" onClick={() => core.send({ type: 'site-answer', id: r.id, yes: true })}>
             Approve
           </button>

@@ -143,6 +143,8 @@ const SITE_ROW = `site app.uniswap.org ${HDNodeWallet.fromPhrase(phrase, undefin
 const siteRows = (page) => page.$$eval('.site', (els) => els.map((e) => e.textContent));
 /** A dapp's WalletConnect client in this script; its site's row in the wallet, on Canon's path for wc.example.org. */
 const WC_PROJECT_ID = process.env.WC_PROJECT_ID ?? '';
+/** The dapp's icon: a public image that the core must fetch through Nox, and show as a data: URL. */
+const WC_ICON = 'https://avatars.githubusercontent.com/u/37784886';
 const WC_PURPOSE = Number.parseInt(keccak256(toUtf8Bytes('wc.example.org')).slice(2, 10), 16) & 0x7fffffff;
 const WC_ROW = `site wc.example.org ${HDNodeWallet.fromPhrase(phrase, undefined, `m/44'/60'/1984'/7702'/0'/${WC_PURPOSE}'/0'`).address.toLowerCase()}`;
 /** The sites that the wallet has at the end: the WalletConnect one first (the newest contact), when it ran. */
@@ -287,7 +289,7 @@ mkdirSync(profile, { recursive: true });
       const m = new Map();
       return { getKeys: async () => [...m.keys()], getEntries: async () => [...m.entries()], getItem: async (k) => m.get(k), setItem: async (k, v) => void m.set(k, v), removeItem: async (k) => void m.delete(k) };
     };
-    const dapp = await SignClient.init({ projectId: WC_PROJECT_ID, metadata: { name: 'WC Example', description: 'e2e', url: 'https://wc.example.org', icons: [] }, storage: kv() });
+    const dapp = await SignClient.init({ projectId: WC_PROJECT_ID, metadata: { name: 'WC Example', description: 'e2e', url: 'https://wc.example.org', icons: [WC_ICON] }, storage: kv() });
     try {
       const { uri, approval } = await dapp.connect({ optionalNamespaces: { eip155: { chains: ['eip155:11155111'], methods: ['personal_sign', 'eth_sendTransaction'], events: ['chainChanged', 'accountsChanged'] } } });
       await fill(page, '#wc-uri', uri);
@@ -296,6 +298,10 @@ mkdirSync(profile, { recursive: true });
       const wcAddress = WC_ROW.split(' ').pop();
       result.wcConnect = (await text(page, '.site-request'))?.replace(/Approve.*$/, '').trim();
       check(result.wcConnect?.startsWith(`connect wc.example.org ${wcAddress} · `), `the WalletConnect proposal is not a connect of its site: ${result.wcConnect}`);
+      // Its icon, fetched by the core (Nox in nox mode), shows as a data: image.
+      await page.waitForSelector('.site-request .site-icon', { timeout: 60_000 });
+      result.wcIcon = (await page.$eval('.site-request .site-icon', (el) => el.getAttribute('src'))).slice(0, 22);
+      check(result.wcIcon.startsWith('data:image/'), `the dapp's icon is not a data: image: ${result.wcIcon}`);
       await page.click('.site-approve');
       const session = await approval();
       check(session.namespaces.eip155?.accounts?.includes(`eip155:11155111:${wcAddress}`), `the session's account is not the site's: ${session.namespaces.eip155?.accounts}`);

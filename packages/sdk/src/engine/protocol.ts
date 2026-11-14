@@ -63,12 +63,20 @@ export type EngineCommand =
       amount: bigint;
     }
   /** RAILGUN's gas estimate for a spend, before any proof. Gives a `SpendEstimate`. */
-  | { type: 'estimateSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees; sponsored?: boolean }
+  | { type: 'estimateSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees; sponsored?: boolean; broadcaster?: Broadcaster }
   /**
    * Proves a spend (seconds to minutes; `proof` events give the progress), then gives its call
    * (`SpendCall`). The SDK signs it with the gas limit and fees of the preview.
    */
-  | { type: 'proveSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees; gasEstimate: bigint; sponsored?: boolean }
+  | { type: 'proveSpend'; spend: PrivateSpend; encryptionKey: string; fees: SpendFees; gasEstimate: bigint; sponsored?: boolean; broadcaster?: Broadcaster }
+  /**
+   * A RAILGUN broadcaster that takes its fee in `tokenAddress` (`Broadcaster`), from RAILGUN's
+   * broadcaster network (Waku, which starts at the first ask), or null when none answers within
+   * `waitMs` (default 60 s).
+   */
+  | { type: 'findBroadcaster'; networkName: string; tokenAddress: string; waitMs?: number }
+  /** Sends a spend proved for a broadcaster (`proveSpend` with `broadcaster`) through it, over Waku. Gives the transaction's hash. */
+  | { type: 'broadcast'; networkName: string; call: SpendCall; broadcaster: Broadcaster }
   /** RAILGUN's fees on the network, in basis points, from its contract: `{ shield, unshield }`. The network must be loaded. */
   | { type: 'railgunFees'; networkName: string }
   /** RAILGUN's gas estimate for a swap, before any proof. Gives a `SpendEstimate` (its fee: the unshield fee). */
@@ -81,7 +89,8 @@ export type EngineCommand =
    */
   | { type: 'transport'; mode: RpcMode }
   /** One HTTP request of the SDK's, always through Nox (a local URL goes direct). Bodies are text (JSON-RPC). Any time. */
-  | { type: 'rpcFetch'; url: string; method: string; headers: Record<string, string>; body: string | null }
+  /** `base64`: the answer's body as base64 (an image), not as text; `maxBytes`: a larger body is refused while it comes. */
+  | { type: 'rpcFetch'; url: string; method: string; headers: Record<string, string>; body: string | null; base64?: boolean; maxBytes?: number }
   /**
    * The wallet's notes on the network that wait on proof of innocence (`PendingNote[]`). A shield
    * with no time of its own gets its block's. The network must be loaded.
@@ -135,7 +144,15 @@ export type PrivateSpend = {
 export type SpendFees = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } | { gasPrice: bigint };
 
 /** RAILGUN's gas estimate for a spend (with a dummy proof), and its fee: the unshield fee in basis points, 0 for a transfer. */
-export type SpendEstimate = { gasEstimate: bigint; feeBasisPoints: number };
+/** `broadcasterFee`: with a broadcaster, its fee at that estimate, in its token. */
+export type SpendEstimate = { gasEstimate: bigint; feeBasisPoints: number; broadcasterFee?: bigint };
+
+/**
+ * A RAILGUN broadcaster: a third party that sends a proved spend from its own address and takes its
+ * fee as a note to its 0zk address, in `tokenAddress` at `feePerUnitGas` (per unit of gas, scaled by
+ * 10^18: 1 is the gas's cost in that token). `feesID`: its signed fee list, which the request names.
+ */
+export type Broadcaster = { railgunAddress: string; tokenAddress: string; feePerUnitGas: bigint; feesID: string; /** When its fee quote ends (ms since 1970). */ expiration: number };
 
 /** An EIP-7702 authorization, with its signature's parts. */
 export type SpendAuthorization = { address: string; nonce: bigint; chainId: bigint; r: string; s: string; yParity: number };
@@ -145,7 +162,17 @@ export type SpendAuthorization = { address: string; nonce: bigint; chainId: bigi
  * runs a native unshield from an ephemeral account that delegates to its relay contract. Without
  * the authorization that account has no code, and the transaction would do nothing.
  */
-export type SpendCall = { to: string; data: string; value: bigint; authorizationList?: SpendAuthorization[] };
+/**
+ * `broadcast`: for a broadcaster, what its request carries: the spent notes' nullifiers, their proofs
+ * of innocence (RAILGUN's `preTransactionPOIsPerTxidLeafPerList`) and the proof's least gas price.
+ */
+export type SpendCall = {
+  to: string;
+  data: string;
+  value: bigint;
+  authorizationList?: SpendAuthorization[];
+  broadcast?: { nullifiers: string[]; pois: unknown; minGasPrice: bigint };
+};
 
 /**
  * A private swap: one RAILGUN cross-contract call, with the gas paid by a public address. The proof

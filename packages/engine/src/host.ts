@@ -8,6 +8,7 @@
  * From Ender's `engine-webview/worker-entry.ts`, cut to the proof-of-concept commands.
  */
 import {
+  calculateBroadcasterFeeERC20Amount,
   createRailgunWallet,
   gasEstimateForUnprovenCrossContractCalls,
   gasEstimateForUnprovenTransfer,
@@ -58,6 +59,7 @@ import { groth16 } from 'snarkjs';
 import type { DeleteSql, OpenSql, Sql } from '@ender/sdk';
 import type {
   BalancesEvent,
+  Broadcaster,
   EngineCommand,
   EngineEvent,
   HistoryAmount,
@@ -76,7 +78,18 @@ import type {
 import { CommitmentType, Database, POI, RailgunVersionedSmartContracts, WalletBalanceBucket, type SnarkJSGroth16 } from '@railgun-community/engine';
 
 import { createNox } from './nox';
+import { loadWaku, type WakuClient } from './waku';
+import * as railgunWallet from '@railgun-community/wallet';
+import * as railgunShared from '@railgun-community/shared-models';
+import * as ethersModule from 'ethers';
 import { SqlStore, installSqlFastPaths } from './sql-store';
+
+/** Bytes as base64, in parts (a spread of a large array overflows the call stack). */
+const base64 = (bytes: Uint8Array): string => {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
 
 installSqlFastPaths(Database as never);
 
@@ -196,7 +209,13 @@ const deleteDatabase = (name: string): Promise<void> =>
  */
 export const createEngineHost = (
   emit: (event: EngineEvent) => void,
-  { openSql, deleteSql, noxFrame, noxBundle }: { openSql: OpenSql; deleteSql: DeleteSql; noxFrame?: string; noxBundle?: Promise<string> },
+  {
+    openSql,
+    deleteSql,
+    noxFrame,
+    noxBundle,
+    wakuBundle,
+  }: { openSql: OpenSql; deleteSql: DeleteSql; noxFrame?: string; noxBundle?: Promise<string>; wakuBundle?: Promise<string> },
 ): EngineHost => {
   // Before any engine code reads: every request of this document goes through it.
   const nox = createNox({ emit: (status) => emit({ event: 'nox', status }), iframeUrl: noxFrame, bundle: noxBundle });
@@ -310,7 +329,25 @@ export const createEngineHost = (
    * at no cost). A spend that does not use the relay contract has no fee note, so its estimate runs as
    * a public wallet's: in broadcaster mode the estimate would add a fee output that it does not have.
    */
-  const broadcasterMode = async (network: NetworkName, walletId: string, relay: boolean, gas: TransactionGasDetails) => {
+  /** RAILGUN's broadcaster network (Waku): the client, started at the first ask, and the chain that it follows. */
+  // The late client (the phone's) takes this document's modules: one RAILGUN wallet, with the loaded wallets.
+  (globalThis as { __enderModules?: unknown }).__enderModules = { '@railgun-community/wallet': railgunWallet, '@railgun-community/shared-models': railgunShared, ethers: ethersModule };
+  let client: Promise<WakuClient> | null = null;
+  const wakuClient = (): Promise<WakuClient> =>
+    (client ??= loadWaku(wakuBundle).catch((e: unknown) => {
+      client = null;
+      throw e;
+    }));
+  let waku: Promise<void> | null = null;
+  let wakuChain: number | null = null;
+
+  const broadcasterMode = async (network: NetworkName, walletId: string, relay: boolean, gas: TransactionGasDetails, broadcaster?: Broadcaster) => {
+    if (broadcaster) {
+      // A RAILGUN broadcaster: its fee as a note to its 0zk address, at its rate for this gas.
+      const feeToken = { tokenAddress: broadcaster.tokenAddress, feePerUnitGas: broadcaster.feePerUnitGas };
+      const fee: RailgunERC20AmountRecipient = { tokenAddress: broadcaster.tokenAddress, amount: calculateBroadcasterFeeERC20Amount(feeToken, gas).amount, recipientAddress: broadcaster.railgunAddress };
+      return { feeToken, estimatePublic: false, fee, minGasPrice: calculateGasPrice(gas) };
+    }
     const wrapped = NETWORK_CONFIG[network].baseToken.wrappedAddress;
     const fee: RailgunERC20AmountRecipient | undefined = relay
       ? { tokenAddress: wrapped, amount: 1n, recipientAddress: walletForID(walletId).getAddress() }
@@ -329,11 +366,23 @@ export const createEngineHost = (
     if (command.type === 'stop') return stop().then(() => null);
     if (command.type === 'transport') return nox.setMode(command.mode);
     if (command.type === 'rpcFetch') {
-      // Through the worker whatever this document's mode: the SDK asks only in its `nox` mode.
-      const res = await nox.private(command.url, { method: command.method, headers: command.headers, body: command.body ?? undefined });
+      // Through the worker whatever this document's mode: the SDK's own requests in its `nox` mode, and
+      // bytes of a site's choice (an icon) in both. Those never go direct, a local address neither.
+      if (command.base64 && /^https?:\/\/(127\.|localhost|\[::1\])/i.test(command.url)) throw new Error('A local address is not fetched for a site.');
+      // A site's bytes follow no redirect: its https address could send the request on to another.
+      const res = await nox.private(command.url, { method: command.method, headers: command.headers, body: command.body ?? undefined, ...(command.base64 ? { redirect: 'error' as const } : {}) });
       const headers: Record<string, string> = {};
       res.headers.forEach((v, k) => (headers[k] = v));
-      return { status: res.status, statusText: res.statusText, headers, body: await res.text() } satisfies RpcResponse;
+      // An image comes as base64 (text would change its bytes), up to its limit.
+      // ponytail: the Nox worker takes the whole reply first, up to its one limit for every call (8 MiB:
+      // RPC replies need it); a per-call limit in the worker would stop an icon at 256 KB as it comes.
+      let body: string;
+      if (command.base64) {
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.length > (command.maxBytes ?? 8_000_000)) throw new Error(`The answer is larger than ${command.maxBytes} bytes.`);
+        body = base64(bytes);
+      } else body = await res.text();
+      return { status: res.status, statusText: res.statusText, headers, body } satisfies RpcResponse;
     }
     if (spent) throw spent;
     if (stopped) throw stopped;
@@ -378,9 +427,11 @@ export const createEngineHost = (
       case 'estimateSpend': {
         const s = command.spend;
         const network = s.networkName as NetworkName;
-        const gas = gasDetailsFor(network, command.fees, 0n, command.sponsored);
+        // Sent by another (the sponsor, a broadcaster): broadcaster mode, type-1 gas.
+        const relayed = !!command.sponsored || !!command.broadcaster;
+        const gas = gasDetailsFor(network, command.fees, 0n, relayed);
         const recipients = [{ tokenAddress: s.token, amount: s.amount, recipientAddress: s.to }];
-        const mode = command.sponsored ? await broadcasterMode(network, s.walletId, s.unwrap, gas) : null;
+        const mode = relayed ? await broadcasterMode(network, s.walletId, s.unwrap, gas, command.broadcaster) : null;
         const feeToken = mode?.feeToken;
         const pub = mode?.estimatePublic ?? true;
         const { gasEstimate } =
@@ -391,7 +442,9 @@ export const createEngineHost = (
               : await gasEstimateForUnprovenUnshield(V2, network, s.walletId, command.encryptionKey, recipients, [], gas, feeToken, pub);
         // In basis points, read from the RAILGUN contract.
         const feeBasisPoints = s.kind === 'unshield' ? Number((await RailgunVersionedSmartContracts.fees(V2, NETWORK_CONFIG[network].chain)).unshield) : 0;
-        return { gasEstimate, feeBasisPoints } satisfies SpendEstimate;
+        // The broadcaster's fee at this estimate: what the proof will pay it.
+        const broadcasterFee = mode?.feeToken && command.broadcaster ? calculateBroadcasterFeeERC20Amount(mode.feeToken, gasDetailsFor(network, command.fees, gasEstimate, true)).amount : undefined;
+        return { gasEstimate, feeBasisPoints, ...(broadcasterFee == null ? {} : { broadcasterFee }) } satisfies SpendEstimate;
       }
       case 'proveSpend': {
         const s: PrivateSpend = command.spend;
@@ -399,23 +452,26 @@ export const createEngineHost = (
         const recipients = [{ tokenAddress: s.token, amount: s.amount, recipientAddress: s.to }];
         // RAILGUN gives the progress from 0 to 100.
         const progress = (p: number) => emit({ event: 'proof', progress: Math.min(1, Math.max(0, p / 100)) });
-        const gas = gasDetailsFor(network, command.fees, command.gasEstimate, command.sponsored);
-        const mode = command.sponsored ? await broadcasterMode(network, s.walletId, s.unwrap, gas) : null;
+        const relayed = !!command.sponsored || !!command.broadcaster;
+        const gas = gasDetailsFor(network, command.fees, command.gasEstimate, relayed);
+        const mode = relayed ? await broadcasterMode(network, s.walletId, s.unwrap, gas, command.broadcaster) : null;
         const fee = mode?.fee;
         const pub = !mode;
         const min = mode?.minGasPrice;
-        let transaction;
+        if (command.broadcaster && s.unwrap) throw new Error('A broadcaster cannot make public as the native currency: RAILGUN sends that as an EIP-7702 transaction.');
+        let populated;
         if (s.kind === 'transfer') {
           await generateTransferProof(V2, network, s.walletId, command.encryptionKey, false, undefined, recipients, [], fee, pub, min, progress);
-          ({ transaction } = await populateProvedTransfer(V2, network, s.walletId, false, undefined, recipients, [], fee, pub, min, gas));
+          populated = await populateProvedTransfer(V2, network, s.walletId, false, undefined, recipients, [], fee, pub, min, gas);
         } else if (s.unwrap) {
           const wrapped = { tokenAddress: s.token, amount: s.amount };
           await generateUnshieldBaseTokenProof(V2, network, s.to, s.walletId, command.encryptionKey, wrapped, fee, pub, min, progress);
-          ({ transaction } = await populateProvedUnshieldBaseToken(V2, network, s.to, s.walletId, wrapped, fee, pub, min, gas));
+          populated = await populateProvedUnshieldBaseToken(V2, network, s.to, s.walletId, wrapped, fee, pub, min, gas);
         } else {
           await generateUnshieldProof(V2, network, s.walletId, command.encryptionKey, recipients, [], fee, pub, min, progress);
-          ({ transaction } = await populateProvedUnshield(V2, network, s.walletId, recipients, [], fee, pub, min, gas));
+          populated = await populateProvedUnshield(V2, network, s.walletId, recipients, [], fee, pub, min, gas);
         }
+        const { transaction } = populated;
         // A native unshield runs through RAILGUN's 7702 relay: its authorization goes with the call.
         const auth = (transaction as { authorizationList?: { address: string; nonce: bigint; chainId: bigint; signature: { r: string; s: string; yParity: number } }[] })
           .authorizationList;
@@ -426,7 +482,55 @@ export const createEngineHost = (
           ...(auth?.length
             ? { authorizationList: auth.map((a) => ({ address: a.address, nonce: BigInt(a.nonce), chainId: BigInt(a.chainId), r: a.signature.r, s: a.signature.s, yParity: a.signature.yParity })) }
             : {}),
+          // For a broadcaster: what its request carries (it finds the transaction by its nullifiers).
+          ...(command.broadcaster ? { broadcast: { nullifiers: populated.nullifiers ?? [], pois: populated.preTransactionPOIsPerTxidLeafPerList, minGasPrice: min! } } : {}),
         } satisfies SpendCall;
+      }
+      case 'findBroadcaster': {
+        const network = command.networkName as NetworkName;
+        const chain = NETWORK_CONFIG[network].chain;
+        // Waku starts once (no wallet data: its peers see this device's IP), then follows the network asked for.
+        const { WakuBroadcasterClient } = await wakuClient();
+        waku ??= WakuBroadcasterClient.start(chain, { trustedFeeSigner: '' }, () => {}).then(
+          () => void (wakuChain = chain.id),
+          (e: unknown) => {
+            waku = null;
+            // The client's message ("Cannot connect to Broadcaster network.") hides why: its cause says it.
+            const cause = e instanceof Error && e.cause instanceof Error ? ` (${e.cause.message})` : '';
+            throw new Error(`${e instanceof Error ? e.message : String(e)}${cause}`);
+          },
+        );
+        await waku;
+        if (wakuChain !== chain.id) {
+          await WakuBroadcasterClient.setChain(chain);
+          wakuChain = chain.id;
+        }
+        const end = Date.now() + (command.waitMs ?? 60_000);
+        for (;;) {
+          const b = WakuBroadcasterClient.findBestBroadcaster(chain, command.tokenAddress, false);
+          if (b) return { railgunAddress: b.railgunAddress, tokenAddress: b.tokenAddress.toLowerCase(), feePerUnitGas: BigInt(b.tokenFee.feePerUnitGas), feesID: b.tokenFee.feesID, expiration: b.tokenFee.expiration } satisfies Broadcaster;
+          if (Date.now() > end) return null;
+          await new Promise((r) => setTimeout(r, 2_000));
+        }
+      }
+      case 'broadcast': {
+        const network = command.networkName as NetworkName;
+        const { call, broadcaster } = command;
+        if (!call.broadcast?.nullifiers.length) throw new Error('The proved spend has no nullifiers: a broadcaster finds its transaction by them.');
+        const { BroadcasterTransaction } = await wakuClient();
+        const tx = await BroadcasterTransaction.create(
+          V2,
+          call.to,
+          call.data,
+          broadcaster.railgunAddress,
+          broadcaster.feesID,
+          NETWORK_CONFIG[network].chain,
+          call.broadcast.nullifiers,
+          call.broadcast.minGasPrice,
+          false,
+          call.broadcast.pois as never,
+        );
+        return await tx.send();
       }
       case 'railgunFees': {
         const fees = await RailgunVersionedSmartContracts.fees(V2, NETWORK_CONFIG[command.networkName as NetworkName].chain);
