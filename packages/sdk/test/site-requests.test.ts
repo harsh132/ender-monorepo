@@ -156,11 +156,20 @@ it('site requests: messages and typed data are signed by the site address, after
     domain: { name: 'Example', chainId: 31337 },
     message: { contents: 'Hi' },
   };
-  const typing = w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(typed)] });
+  // As an object: what is signed is what the user saw, though the site changes it while it waits.
+  const given = structuredClone(typed);
+  const typing = w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, given] });
   await until(() => w.requests.getState().requests.length === 1);
+  given.message.contents = 'Changed';
+  expect(JSON.parse((w.requests.getState().requests[0] as { message: string }).message).message).toEqual({ contents: 'Hi' });
   await w.requests.approve(w.requests.getState().requests[0]!.id);
   const signature = (await typing) as string;
   expect(verifyTypedData(typed.domain, { Mail: typed.types.Mail }, typed.message, signature).toLowerCase()).toBe(site.address);
+
+  // Typed data for another network: refused, with no question.
+  const elsewhere = { ...typed, domain: { name: 'Example', chainId: '0x1' } };
+  expect(await refused(w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(elsewhere)] }))).toEqual({ code: -32602, message: 'The typed data is for another network.' });
+  expect(w.requests.getState().requests).toEqual([]);
 });
 
 it("site requests: a transaction is signed by the site address on the site's network, and recorded", async () => {
@@ -168,9 +177,12 @@ it("site requests: a transaction is signed by the site address on the site's net
   const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
   await chain.send('anvil_setBalance', [site.address, `0x${parseEther('1').toString(16)}`]);
   const to = Wallet.createRandom().address;
-  const sending = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ from: site.address, to, value: '0x2386f26fc10000' }] });
+  const given = { from: site.address, to, value: '0x2386f26fc10000' };
+  const sending = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [given] });
   await until(() => w.requests.getState().requests.length === 1);
   expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'transaction', chainId: 31337, to: to.toLowerCase(), value: '10000000000000000', data: '0x' });
+  // A change while it waits is not sent: the user saw 0.01.
+  given.value = '0xde0b6b3a7640000';
   await w.requests.approve(w.requests.getState().requests[0]!.id);
   const hash = (await sending) as string;
   expect((await chain.getTransaction(hash))!.from.toLowerCase()).toBe(site.address);
@@ -190,6 +202,10 @@ it('site requests: refusals, a network switch, and a lock', async () => {
   expect((await refused(w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: site.address, authorizationList: [] }] })))?.code).toBe(4001);
   expect((await refused(w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ from: Wallet.createRandom().address, to: site.address }] })))?.code).toBe(-32602);
   expect((await refused(w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: site.address, chainId: '0x1' }] })))?.code).toBe(-32602);
+  // Bad fields: -32602, not an exception of the parser.
+  for (const bad of [{ to: site.address, value: 'lots' }, { to: site.address, value: '-1' }, { to: 'nowhere' }, { to: site.address, data: 'hi' }, { to: site.address, gas: 1.5 }])
+    expect((await refused(w.requests.request(SITE, { method: 'eth_sendTransaction', params: [bad] })))?.code).toBe(-32602);
+  expect((await refused(w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, '{'] })))?.code).toBe(-32602);
   expect((await refused(w.requests.request(SITE, { method: 'wallet_fooBar' })))?.code).toBe(4200);
   expect((await refused(w.requests.request('not a url', { method: 'eth_chainId' })))?.code).toBe(-32602);
   expect(w.requests.getState().requests).toEqual([]);

@@ -79,30 +79,47 @@ const READ_METHODS = new Set([
   'eth_getTransactionByHash', 'eth_getTransactionCount', 'eth_getTransactionReceipt', 'eth_maxPriorityFeePerGas',
 ]);
 
-/** The text of a `personal_sign` message: hex that is UTF-8, as text; other hex as it is. */
-const messageText = (raw: unknown): string => {
-  if (typeof raw !== 'string') throw new ProviderError(-32602, 'The message is not a string.');
-  if (!isHexString(raw)) return raw;
+/** A quantity of the site's: a number, or a decimal or hex string, not negative. Anything else is -32602. */
+const qty = (v: unknown, what: string): bigint => {
   try {
-    return toUtf8String(raw);
+    if (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) {
+      const b = BigInt(v);
+      if (b >= 0n) return b;
+    }
   } catch {
-    return raw;
+    // Below.
+  }
+  throw new ProviderError(-32602, `The ${what} is not a number.`);
+};
+
+/** A `personal_sign` message: what is signed (the bytes of whole-byte hex, else the text), and the text that the user sees. */
+const message = (raw: unknown): { signed: string | Uint8Array; text: string } => {
+  if (typeof raw !== 'string') throw new ProviderError(-32602, 'The message is not a string.');
+  if (!isHexString(raw, true)) return { signed: raw, text: raw };
+  const signed = getBytes(raw);
+  try {
+    return { signed, text: toUtf8String(signed) };
+  } catch {
+    return { signed, text: raw };
   }
 };
 
 type TypedData = { domain: Record<string, unknown>; types: Record<string, Array<{ name: string; type: string }>>; message: Record<string, unknown>; primaryType?: string };
 
-/** `eth_signTypedData_v4`'s data: the second parameter, as JSON or as an object. */
-const typedData = (params: unknown[]): TypedData => {
+/** `eth_signTypedData_v4`'s data: the second parameter, as JSON or as an object (copied, so that the site cannot change it later); its domain's network must be the site's. */
+const typedData = (params: unknown[], chainId: number): TypedData => {
   const raw = params[1];
   let parsed: unknown;
   try {
-    parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    parsed = JSON.parse(typeof raw === 'string' ? raw : JSON.stringify(raw));
   } catch {
     throw new ProviderError(-32602, 'The typed data is not JSON.');
   }
   if (!parsed || typeof parsed !== 'object' || !('types' in parsed) || !('message' in parsed)) throw new ProviderError(-32602, 'That is not typed data.');
-  return parsed as TypedData;
+  const d = parsed as TypedData;
+  // As MetaMask: a signature for another network is not what the site's network shows.
+  if (d.domain?.chainId != null && qty(d.domain.chainId, 'typed data’s chain ID') !== BigInt(chainId)) throw new ProviderError(-32602, 'The typed data is for another network.');
+  return d;
 };
 
 /**
@@ -144,7 +161,8 @@ export const createSiteRequests = ({
     for (const l of listeners) l();
   };
 
-  type Pending = { request: SiteRequest; url: string; params: unknown[]; resolve: (v: unknown) => void; reject: (e: ProviderError) => void };
+  /** `payload`: what is signed, as the user saw it (a message, typed data or a transaction), taken when the site asked. */
+  type Pending = { request: SiteRequest; url: string; payload: unknown; resolve: (v: unknown) => void; reject: (e: ProviderError) => void };
   const pending = new Map<string, Pending>();
   /** By origin: the site's network for this unlock. */
   // ponytail: for the unlock only; keep it in the site's dapps row when a UI shows it.
@@ -155,11 +173,11 @@ export const createSiteRequests = ({
   const connected = (origin: string) => sites.getState().sites.find((x) => x.origin === origin && x.connected) ?? null;
 
   /** Waits for the user. */
-  const ask = (url: string, params: unknown[], request: NewRequest): Promise<unknown> =>
+  const ask = (url: string, request: NewRequest, payload: unknown = null): Promise<unknown> =>
     new Promise((resolve, reject) => {
       const id = `${Date.now().toString(36)}-${++counter}`;
       const full = { ...request, id } as SiteRequest;
-      pending.set(id, { request: full, url, params, resolve, reject });
+      pending.set(id, { request: full, url, payload, resolve, reject });
       set({ requests: [...state.requests, full] });
     });
 
@@ -175,16 +193,23 @@ export const createSiteRequests = ({
   const transaction = (raw: Record<string, unknown>, address: string, chainId: number): TransactionRequest => {
     if ('authorizationList' in raw || raw.type === '0x4' || raw.type === 4) throw new ProviderError(4001, 'Ender does not sign an account delegation for a site.');
     if (raw.from != null && String(raw.from).toLowerCase() !== address) throw new ProviderError(-32602, 'The transaction is not from this site’s address.');
-    if (raw.chainId != null && BigInt(raw.chainId as string) !== BigInt(chainId)) throw new ProviderError(-32602, 'The transaction is for another network.');
-    const tx: TransactionRequest = {
-      to: raw.to == null ? null : getAddress(String(raw.to)),
-      value: raw.value == null ? 0n : BigInt(raw.value as string),
-      data: raw.data == null ? '0x' : String(raw.data),
-    };
-    if (raw.gas != null) tx.gasLimit = BigInt(raw.gas as string);
-    if (raw.gasPrice != null) tx.gasPrice = BigInt(raw.gasPrice as string);
-    if (raw.maxFeePerGas != null) tx.maxFeePerGas = BigInt(raw.maxFeePerGas as string);
-    if (raw.maxPriorityFeePerGas != null) tx.maxPriorityFeePerGas = BigInt(raw.maxPriorityFeePerGas as string);
+    if (raw.chainId != null && qty(raw.chainId, 'chain ID') !== BigInt(chainId)) throw new ProviderError(-32602, 'The transaction is for another network.');
+    let to: string | null = null;
+    if (raw.to != null) {
+      try {
+        to = getAddress(String(raw.to)).toLowerCase();
+      } catch {
+        throw new ProviderError(-32602, 'The transaction’s `to` is not an address.');
+      }
+    }
+    // `input`: the newer name of `data`.
+    const data = raw.data ?? raw.input ?? '0x';
+    if (!isHexString(data, true)) throw new ProviderError(-32602, 'The transaction’s data is not hex.');
+    const tx: TransactionRequest = { to, value: raw.value == null ? 0n : qty(raw.value, 'value'), data };
+    if (raw.gas != null) tx.gasLimit = qty(raw.gas, 'gas');
+    if (raw.gasPrice != null) tx.gasPrice = qty(raw.gasPrice, 'gas price');
+    if (raw.maxFeePerGas != null) tx.maxFeePerGas = qty(raw.maxFeePerGas, 'fee');
+    if (raw.maxPriorityFeePerGas != null) tx.maxPriorityFeePerGas = qty(raw.maxPriorityFeePerGas, 'fee');
     return tx;
   };
 
@@ -233,7 +258,7 @@ export const createSiteRequests = ({
             if (state.phase !== 'ready') throw new ProviderError(4100, 'Unlock Ender first.');
             const preview = sites.preview(url);
             if (!preview) throw new ProviderError(4100, 'Unlock Ender first.');
-            got = (await ask(url, params, {
+            got = (await ask(url, {
               kind: 'connect',
               origin,
               address: preview.address,
@@ -267,8 +292,13 @@ export const createSiteRequests = ({
         case 'personal_sign':
         case 'eth_signTypedData_v4': {
           if (!site) throw new ProviderError(4100, 'Connect first.');
-          const message = call.method === 'personal_sign' ? messageText(params[0]) : JSON.stringify(typedData(params));
-          return ask(url, params, { kind: 'sign', method: call.method, origin, address: site.address, chainId, message });
+          const request = { kind: 'sign', method: call.method, origin, address: site.address, chainId } as const;
+          if (call.method === 'personal_sign') {
+            const m = message(params[0]);
+            return ask(url, { ...request, message: m.text }, m.signed);
+          }
+          const d = typedData(params, chainId);
+          return ask(url, { ...request, message: JSON.stringify(d) }, d);
         }
         case 'eth_sendTransaction': {
           if (!site) throw new ProviderError(4100, 'Connect first.');
@@ -276,7 +306,7 @@ export const createSiteRequests = ({
           // Checked now, so that a refusal needs no question.
           const tx = transaction(raw, site.address, chainId);
           if (!network(chainId)) throw new ProviderError(4902, 'Ender does not have the site’s network.');
-          return ask(url, params, { kind: 'transaction', origin, address: site.address, chainId, to: tx.to ? String(tx.to).toLowerCase() : null, value: BigInt(tx.value ?? 0).toString(), data: String(tx.data) });
+          return ask(url, { kind: 'transaction', origin, address: site.address, chainId, to: (tx.to as string | null) ?? null, value: String(tx.value), data: String(tx.data) }, tx);
         }
       }
       if (READ_METHODS.has(call.method)) {
@@ -300,11 +330,9 @@ export const createSiteRequests = ({
         const signer = sites.signer(request.origin);
         if (signer.address.toLowerCase() !== request.address) throw new ProviderError(4100, 'The site’s address changed. Ask again.');
         if (request.kind === 'sign') {
-          if (request.method === 'personal_sign') {
-            const raw = p.params[0] as string;
-            p.resolve(await signer.signMessage(isHexString(raw) ? getBytes(raw) : raw));
-          } else {
-            const d = typedData(p.params);
+          if (request.method === 'personal_sign') p.resolve(await signer.signMessage(p.payload as string | Uint8Array));
+          else {
+            const d = p.payload as TypedData;
             const types = { ...d.types };
             delete types.EIP712Domain;
             p.resolve(await signer.signTypedData(d.domain as never, types, d.message));
@@ -315,8 +343,7 @@ export const createSiteRequests = ({
         if (!n) throw new ProviderError(4902, 'Ender does not have the site’s network.');
         const provider = providerFor(n);
         try {
-          const tx = transaction((p.params[0] ?? {}) as Record<string, unknown>, request.address, request.chainId);
-          const sent = await signer.connect(provider).sendTransaction({ ...tx, chainId: request.chainId });
+          const sent = await signer.connect(provider).sendTransaction({ ...(p.payload as TransactionRequest), chainId: request.chainId });
           // In the history, with the site as the kind's detail: the wallet signed it for a site.
           await send
             .track({ chainId: request.chainId, kind: 'site', to: request.to, token: null, symbol: n.nativeCurrency.symbol, decimals: n.nativeCurrency.decimals, amount: request.value }, sent.hash, request.address, 'site')
