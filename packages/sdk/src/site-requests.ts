@@ -7,6 +7,7 @@ import { providerFor } from './rpc';
 import type { SendService } from './send';
 import type { WalletService } from './session';
 import { siteKey, type SitesService, type Verification } from './sites';
+import { previewCalls, type TxPreview } from './tx-preview';
 
 /**
  * A site's provider requests (EIP-1193), on the site's own address (`createSites`): Canon's
@@ -49,8 +50,12 @@ export type SiteRequest = {
   | { kind: 'connect'; name: string | null; iconUri: string | null; verification: Verification; known: boolean }
   /** `message`: the text of a `personal_sign` (or its hex when it is no text), or the typed data's JSON. */
   | { kind: 'sign'; method: 'personal_sign' | 'eth_signTypedData_v4'; message: string }
-  /** `value` in wei; `data` as the site gave it; `fee`: the most that the network fee can be, in wei (the gas limit × the most per gas). */
-  | { kind: 'transaction'; to: string | null; value: string; data: string; fee: string }
+  /**
+   * `value` in wei; `data` as the site gave it; `fee`: the most that the network fee can be, in wei
+   * (the gas limit × the most per gas). `preview`: what it would do (`previewCalls`), `pending` until
+   * its simulation ends; advice only.
+   */
+  | { kind: 'transaction'; to: string | null; value: string; data: string; fee: string; preview: TxPreview }
 );
 
 /** A request before it has its ID: `Omit` on each kind, not on the union (which keeps only the shared keys). */
@@ -261,7 +266,16 @@ export const createSiteRequests = ({
   const connected = (origin: string) => sites.getState().sites.find((x) => x.origin === origin && x.connected) ?? null;
 
   /** Waits for the user. `since`: the generation when the site asked. `signal`: the request's end. */
-  const ask = (url: string, since: number, request: NewRequest, payload: unknown = null, signal?: AbortSignal): Promise<unknown> =>
+  /** A change to a question that still waits (its preview), in the list and in its pending entry. */
+  const update = (id: string, patch: Partial<SiteRequest>): void => {
+    const p = pending.get(id);
+    if (!p) return;
+    p.request = { ...p.request, ...patch } as SiteRequest;
+    set({ requests: state.requests.map((r) => (r.id === id ? p.request : r)) });
+  };
+
+  /** Waits for the user. `since`: the generation when the site asked. `signal`: the request's end. `asked`: after the question shows, with its ID. */
+  const ask = (url: string, since: number, request: NewRequest, payload: unknown = null, signal?: AbortSignal, asked?: (id: string) => void): Promise<unknown> =>
     new Promise((resolve, reject) => {
       // A lock (and maybe a new unlock) while the request was being made (a transaction's estimate).
       if (state.phase !== 'ready' || generation !== since) return reject(new ProviderError(4100, 'Ender locked.'));
@@ -271,6 +285,7 @@ export const createSiteRequests = ({
       const full = { ...request, id } as SiteRequest;
       pending.set(id, { request: full, url, payload, resolve, reject });
       set({ requests: [...state.requests, full] });
+      asked?.(id);
       // Still waiting at the end: it goes from the list. After an approval it is no longer here.
       signal?.addEventListener('abort', () => {
         if (pending.has(id)) take(id).reject(expired());
@@ -440,7 +455,17 @@ export const createSiteRequests = ({
           // The gas and the fees now, so that the user sees the most that the fee can be, and that is what is signed.
           const full = await priced(n, site.address, tx);
           const fee = BigInt(full.gasLimit ?? 0) * BigInt(full.maxFeePerGas ?? full.gasPrice ?? 0);
-          return ask(url, since, { kind: 'transaction', origin, address: site.address, chainId, to: (tx.to as string | null) ?? null, value: String(tx.value), data: String(tx.data), fee: fee.toString() }, full, meta.signal);
+          const shown = { kind: 'transaction', origin, address: site.address, chainId, to: (tx.to as string | null) ?? null, value: String(tx.value), data: String(tx.data), fee: fee.toString(), preview: { status: 'pending' } } as const;
+          // The simulation runs while the question waits, and fills its preview.
+          return ask(url, since, shown, full, meta.signal, (id) => {
+            // With the gas, fees and nonce that will be signed: a contract can act otherwise with others.
+            const f = full as { gasLimit?: bigint; gasPrice?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint; nonce?: number };
+            void previewCalls(n, site.address, [
+              { to: shown.to, value: tx.value as bigint, data: shown.data, gasLimit: f.gasLimit, gasPrice: f.gasPrice, maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas, nonce: f.nonce },
+            ])
+              .catch((e): TxPreview => ({ status: 'done', simulated: false, ok: null, calls: [], changes: [], warnings: [{ text: `Could not simulate: ${e instanceof Error ? e.message : String(e)}`, danger: false }] }))
+              .then((preview) => update(id, { preview } as Partial<SiteRequest>));
+          });
         }
       }
       if (READ_METHODS.has(call.method)) {
