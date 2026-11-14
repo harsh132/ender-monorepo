@@ -1,0 +1,143 @@
+// `bun test` in packages/sdk: a public swap on Uniswap v4. Offline, on a local anvil chain with
+// Sepolia's chain ID: the refusals. With SWAP_FORK_RPC (a Sepolia RPC), on an anvil fork of Sepolia:
+// real swaps both ways through the real router, Permit2 and USDC, with no real funds.
+import { Database } from 'bun:sqlite';
+import { afterAll, expect, test } from 'bun:test';
+import { Interface, JsonRpcProvider, Wallet, parseEther } from 'ethers';
+
+import {
+  BUILT_IN_NETWORKS,
+  BUILT_IN_TOKENS,
+  SWAPS,
+  createAccounts,
+  createPublicSwap,
+  createSend,
+  openWalletDb,
+  type ListedToken,
+  type NetworkInfo,
+  type NetworksState,
+  type OpenSql,
+  type SendPreview,
+  type Sql,
+  type Store,
+  type TokensState,
+} from '../src';
+
+const ANVIL = Bun.which('anvil');
+const FORK = process.env.SWAP_FORK_RPC ?? '';
+const USDC = SWAPS.sepolia!.usdc;
+const ERC20 = new Interface(['function balanceOf(address) view returns (uint256)']);
+
+const store = <S>(state: S): Store<S> => ({ getState: () => state, subscribe: () => () => {} });
+const memorySql = (): OpenSql => {
+  const files = new Map<string, Database>();
+  return async (name, key) => {
+    if (!files.has(`${name}:${key}`)) files.set(`${name}:${key}`, new Database(':memory:'));
+    const db = files.get(`${name}:${key}`)!;
+    const sql: Sql = {
+      exec: async (s) => void db.exec(s),
+      run: async (s, p = []) => void db.query(s).run(...(p as never[])),
+      all: async (s, p = []) => db.query(s).all(...(p as never[])) as never,
+      close: async () => {},
+    };
+    return sql;
+  };
+};
+
+const anvils: ReturnType<typeof Bun.spawn>[] = [];
+afterAll(() => anvils.forEach((a) => a.kill()));
+
+/** An anvil chain with Sepolia's chain ID (a fork of Sepolia with `fork`), and the services on it. */
+const setup = async (fork?: string) => {
+  const port = 21_545 + Math.floor(Math.random() * 1000);
+  const rpc = `http://127.0.0.1:${port}`;
+  anvils.push(Bun.spawn([ANVIL!, '--port', String(port), '--chain-id', '11155111', '--silent', ...(fork ? ['--fork-url', fork] : [])], { stdout: 'ignore', stderr: 'ignore' }));
+  const chain = new JsonRpcProvider(rpc, 11155111, { staticNetwork: true, cacheTimeout: -1 });
+  for (let i = 0; ; i++) {
+    try {
+      await chain.getBlockNumber();
+      break;
+    } catch (e) {
+      if (i > 200) throw e;
+      await Bun.sleep(100);
+    }
+  }
+  const words = Wallet.createRandom().mnemonic!.phrase;
+  const db = await openWalletDb(memorySql(), words);
+  const accounts = createAccounts();
+  await accounts.open(db, words);
+  const address = accounts.signer(0).address;
+  await chain.send('anvil_setBalance', [address, `0x${parseEther('1').toString(16)}`]);
+  const sepolia: NetworkInfo = { ...BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!, rpcUrls: [rpc] };
+  const custom: NetworkInfo = { ...sepolia, key: 'custom-11155111', builtIn: false };
+  const networks = store<NetworksState>({ phase: 'ready', networks: [sepolia, custom], active: sepolia, showTestnets: true, error: null });
+  const builtIns: ListedToken[] = BUILT_IN_TOKENS[11155111]!.map((t) => ({ ...t, chainId: 11155111, builtIn: true }));
+  const tokens = store<TokensState>({ phase: 'ready', tokens: builtIns, error: null });
+  const send = createSend({ networks, accounts, tokens, pollMs: 50 });
+  await send.open(db, words);
+  const swap = createPublicSwap({ networks, tokens, accounts, send });
+  return { chain, address, send, swap };
+};
+
+const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.message);
+
+(ANVIL ? test : test.skip)('public swap: the refusals', async () => {
+  const w = await setup();
+  const native = { network: 'sepolia', from: 0, sell: null, amount: '0.01' };
+  expect(await refused(w.swap.preview({ ...native, network: 'custom-11155111' }))).toBe('A swap does not run on that network.');
+  expect(await refused(w.swap.preview({ ...native, sell: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14' }))).toBe('Only ETH and USDC can be swapped on Sepolia.');
+  // No code at USDC on this chain: nothing held.
+  expect(await refused(w.swap.preview({ ...native, sell: USDC, amount: '5' }))).toBe('There is not enough USDC at this address.');
+  // No quoter here: no quote.
+  expect(await refused(w.swap.preview(native))).toBe('No Uniswap pool gave a quote for this swap.');
+  // The send takes only a public swap's previews, and a fresh one.
+  const old = { kind: 'public-swap', swap: { deadline: Math.floor(Date.now() / 1000) + 60 } } as unknown as SendPreview;
+  expect(await refused(w.swap.send(old))).toBe('The quote is too old. Preview the swap again.');
+  expect(await refused(w.swap.send({ ...old, kind: 'send' }))).toBe('That preview is no public swap.');
+}, 30_000);
+
+(ANVIL && FORK ? test : test.skip)(
+  'public swap: on a fork of Sepolia, ETH for USDC, then USDC back through Permit2, each recorded',
+  async () => {
+    const w = await setup(FORK);
+    const usdcOf = async () => BigInt(await w.chain.call({ to: USDC, data: ERC20.encodeFunctionData('balanceOf', [w.address]) }));
+    const sent = async (p: SendPreview) => {
+      const hash = await w.swap.send(p);
+      const receipt = (await w.chain.waitForTransaction(hash))!;
+      expect(receipt.status).toBe(1);
+      return hash;
+    };
+    // ETH for USDC: one transaction, the router's, with the value.
+    const buy = await w.swap.preview({ network: 'sepolia', from: 0, sell: null, amount: '0.01' });
+    expect(buy).toMatchObject({ kind: 'public-swap', token: null, symbol: 'ETH', amount: (10n ** 16n).toString(), call: { value: (10n ** 16n).toString() } });
+    expect(buy.to.toLowerCase()).toBe(SWAPS.sepolia!.router);
+    expect(BigInt(buy.swap!.minOut)).toBe((BigInt(buy.swap!.quote) * 9_900n) / 10_000n);
+    await sent(buy);
+    const got = await usdcOf();
+    expect(got >= BigInt(buy.swap!.minOut)).toBe(true);
+    // USDC back: approve Permit2, then Permit2's approve of the router, then the swap.
+    const half = got / 2n;
+    const amount = (Number(half) / 1e6).toFixed(6);
+    const step1 = await w.swap.preview({ network: 'sepolia', from: 0, sell: USDC, amount });
+    expect(step1).toMatchObject({ kind: 'approve', to: '0x000000000022D473030F116dDEE9F6B43aC78BA3', token: USDC, call: { to: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238' } });
+    await sent(step1);
+    const step2 = await w.swap.preview({ network: 'sepolia', from: 0, sell: USDC, amount });
+    expect(step2).toMatchObject({ kind: 'approve', call: { to: '0x000000000022D473030F116dDEE9F6B43aC78BA3' } });
+    expect(step2.to.toLowerCase()).toBe(SWAPS.sepolia!.router);
+    await sent(step2);
+    // Some seconds later (the next preview's deadline is later than the allowance's): the swap, not a third approve.
+    await Bun.sleep(1_500);
+    const sell = await w.swap.preview({ network: 'sepolia', from: 0, sell: USDC, amount });
+    expect(sell).toMatchObject({ kind: 'public-swap', token: USDC, symbol: 'USDC', call: { value: '0' } });
+    const ethBefore = await w.chain.getBalance(w.address);
+    await sent(sell);
+    expect(await usdcOf()).toBe(got - BigInt(sell.amount));
+    // The ETH that came: at least the least, less the gas that the swap paid.
+    expect((await w.chain.getBalance(w.address)) > ethBefore).toBe(true);
+    console.log(`fork: 0.01 ETH gave ${got} USDC units (quote ${buy.swap!.quote}, least ${buy.swap!.minOut}); ${sell.amount} back (quote ${sell.swap!.quote} wei)`);
+    // Recorded, each with its kind; none of them is a private spend.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(w.send.getState().transactions.map((t) => t.kind).sort()).toEqual(['approve', 'approve', 'public-swap', 'public-swap']);
+  },
+  180_000,
+);
