@@ -248,6 +248,11 @@ mkdirSync(profile, { recursive: true });
   check(msPerHash > 0 && msPerHash < 1, `Poseidon is not WebAssembly speed: ${result.firstOpen.runtime}`);
 
   // The address book shares the wallet database with the balances. Its first address is index 0.
+  // The wallet's name: in the app database, one clean line.
+  await fill(page, '#wallet-name-input', '  E2E   wallet ');
+  await page.click('#wallet-rename');
+  await page.waitForFunction(() => document.querySelector('#wallet-name')?.textContent === 'Wallet: E2E wallet', { timeout: 10_000 }).catch(() => {});
+  check((await text(page, '#wallet-name')) === 'Wallet: E2E wallet', `the wallet was not renamed: ${await text(page, '#wallet-name')}`);
   await fill(page, '#account-label', ACCOUNT_LABEL);
   await page.click('#new-account');
   await page.waitForFunction(() => document.querySelectorAll('.account').length > 0, { timeout: 10_000 });
@@ -628,6 +633,7 @@ result.disk = scanDisk('after run A');
   await matchesCore(page, core, 'restart');
   const book = await accountRows(page);
   check(JSON.stringify(book) === JSON.stringify([ACCOUNT_ROW]), `the address book is not the same after the restart: ${book}`);
+  check((await text(page, '#wallet-name')) === 'Wallet: E2E wallet', `the wallet's name is not the same after the restart: ${await text(page, '#wallet-name')}`);
   const siteBook = await siteRows(page);
   check(JSON.stringify(siteBook) === JSON.stringify(SITE_ROWS()), `the sites are not the same after the restart: ${siteBook}`);
   const txs = await page.$$eval('.tx', (els) => els.map((e) => e.textContent));

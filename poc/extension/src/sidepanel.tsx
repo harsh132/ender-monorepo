@@ -118,6 +118,7 @@ const App = () => {
   const [password, setPassword] = useState('');
   const [quickPassword, setQuickPassword] = useState('');
   const [label, setLabel] = useState('');
+  const [walletDraft, setWalletDraft] = useState('');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   /** A private spend's gas: Canon's sponsor, or index 0. */
@@ -135,7 +136,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, sites, siteRequests, icons, walletConnect: wc, transport: rt, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
+  const { vault: v, walletName, session, accounts, sites, siteRequests, icons, walletConnect: wc, transport: rt, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -238,6 +239,17 @@ const App = () => {
           {a.index} {a.label} {a.address}
         </div>
       ))}
+      <div className="dim" id="wallet-name">
+        Wallet: {walletName.name ?? 'Account 1'}
+      </div>
+      {accounts.phase === 'ready' && (
+        <>
+          <input id="wallet-name-input" placeholder="Wallet name" value={walletDraft} onChange={(e) => setWalletDraft(e.target.value)} />
+          <button id="wallet-rename" onClick={() => core.send({ type: 'wallet-rename', name: walletDraft })}>
+            Rename the wallet
+          </button>
+        </>
+      )}
       {accounts.phase === 'ready' && (
         <>
           <input id="account-label" placeholder="Label" value={label} onChange={(e) => setLabel(e.target.value)} />

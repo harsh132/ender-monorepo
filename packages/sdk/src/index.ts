@@ -54,3 +54,5 @@ export {
 export type { Bookmark, BrowserService, BrowserState, Destination, HistoryEntry, HostRisk, PageRequest } from './browser';
 export { createIcons } from './icons';
 export type { IconsService, IconsState } from './icons';
+export { MAX_WALLET_NAME, createWalletName, normalizeWalletName } from './wallet-name';
+export type { WalletNameService, WalletNameState } from './wallet-name';
