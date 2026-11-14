@@ -137,6 +137,14 @@ export const emitScript = (event: 'chainChanged' | 'accountsChanged', payload: u
 export const pageAnswer = async (requests: Pick<SiteRequestsService, 'request' | 'chainOf'>, pageUrl: string, raw: string, token: string): Promise<string | null> => {
   const m = parsePageMessage(raw, token);
   if (!m) return null;
+  // Run only in a page of the origin that asked: the WebView may have gone to another site since.
+  let origin: string;
+  try {
+    origin = new URL(pageUrl).origin;
+  } catch {
+    return null;
+  }
+  const only = (script: string) => `if (window.location.origin === ${js(origin)}) { ${script} } true;`;
   try {
     const result = await requests.request(pageUrl, { method: m.method, params: m.params }, { verification: 'BROWSER' });
     let then = '';
@@ -151,10 +159,10 @@ export const pageAnswer = async (requests: Pick<SiteRequestsService, 'request' |
       const chainId = requests.chainOf(pageUrl);
       if (chainId) then = emitScript('chainChanged', `0x${chainId.toString(16)}`);
     }
-    return resolveScript(m.id, result) + then;
+    return only(resolveScript(m.id, result) + then);
   } catch (e) {
     const err = e as { code?: unknown; message?: unknown; data?: unknown };
-    return rejectScript(m.id, typeof err.code === 'number' ? err.code : -32603, String(err.message ?? e).slice(0, 300), err.data);
+    return only(rejectScript(m.id, typeof err.code === 'number' ? err.code : -32603, String(err.message ?? e).slice(0, 300), err.data));
   }
 };
 

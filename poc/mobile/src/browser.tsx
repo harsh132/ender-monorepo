@@ -83,6 +83,8 @@ export function DappBrowser({ requests, browser }: { requests: SiteRequestsServi
               if (!isNavigable(r.url)) return false;
               // A top-level page of another site: a new WebView, with a new token.
               if (r.isTopFrame !== false && siteKey(r.url) !== page.site) {
+                // At once, before the new script: an answer that comes now goes nowhere.
+                live.current = null;
                 void open(r.url);
                 return false;
               }
@@ -90,7 +92,10 @@ export function DappBrowser({ requests, browser }: { requests: SiteRequestsServi
             }}
             onLoadStart={(e) => {
               // A load that the check above did not see (a back or forward): another site, a new WebView.
-              if (siteKey(e.nativeEvent.url) !== page.site) void open(e.nativeEvent.url);
+              if (siteKey(e.nativeEvent.url) !== page.site) {
+                live.current = null;
+                void open(e.nativeEvent.url);
+              }
             }}
             onNavigationStateChange={(n) => setCurrent(n.url)}
             onMessage={(e) => {

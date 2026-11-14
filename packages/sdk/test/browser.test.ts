@@ -48,6 +48,7 @@ const page = () => {
   const posted: string[] = [];
   win.ReactNativeWebView = { postMessage: (m: string) => posted.push(m) };
   win.crypto = crypto;
+  win.location = { origin: 'https://app.example.org' };
   const run = (script: string) => new Function('window', script)(win);
   return { win, posted, run };
 };
@@ -118,6 +119,14 @@ test('browser: the injected provider and its answers', async () => {
   expect(seeded.token).toMatch(/^0x[0-9a-f]{32}$/);
   expect(seeded.script).toContain(`var token = "${seeded.token}"`);
   expect((await providerScriptFor({ request: async () => '0x1' }, 'https://a.org')).token).not.toBe(seeded.token);
+
+  // The page went to another site before the answer ran: the answer does nothing there.
+  const late = eth.request({ method: 'eth_chainId' }).then(() => 'answered');
+  const lateScript = (await pageAnswer(requests, 'https://app.example.org/x', p.posted.shift()!, 'tok'))!;
+  (p.win.location as { origin: string }).origin = 'https://evil.example';
+  p.run(lateScript);
+  expect(await Promise.race([late, Bun.sleep(50).then(() => 'not answered')])).toBe('not answered');
+  (p.win.location as { origin: string }).origin = 'https://app.example.org';
 
   // Not the provider's message: nothing to answer.
   expect(await pageAnswer(requests, 'https://app.example.org/x', '{"hello":1}', 'tok')).toBeNull();
