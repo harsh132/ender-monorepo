@@ -123,6 +123,8 @@ const App = () => {
   const [amount, setAmount] = useState('');
   /** A private spend's gas: Canon's sponsor, or index 0. */
   const [sponsored, setSponsored] = useState(false);
+  /** A private send's or make public's gas from a RAILGUN broadcaster (over Waku), before the sponsor. */
+  const [viaBroadcaster, setViaBroadcaster] = useState(false);
   // `network|token`: the asset gives the send its network.
   const [asset, setAsset] = useState('');
   const [tokenAddress, setTokenAddress] = useState('');
@@ -136,7 +138,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, walletName, session, accounts, sites, siteRequests, icons, walletConnect: wc, transport: rt, networks, tokens, balances: s, privateHistory: ph, publicBalances: pb, send, spend, draft } = state;
+  const { vault: v, walletName, session, accounts, sites, siteRequests, icons, walletConnect: wc, transport: rt, networks, tokens, balances: s, privateHistory: ph, publicBalances: pb, tokenDiscovery: td, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -362,7 +364,10 @@ const App = () => {
             Preview make private from index 0
           </button>
           <label>
-            <input id="gas-sponsor" type="checkbox" checked={sponsored} onChange={(e) => setSponsored(e.target.checked)} /> Private spends: gas from the sponsor
+            <input id="gas-sponsor" type="checkbox" checked={sponsored} onChange={(e) => (setSponsored(e.target.checked), core.send({ type: 'draft-clear' }))} /> Private spends: gas from the sponsor
+          </label>
+          <label>
+            <input id="gas-broadcaster" type="checkbox" checked={viaBroadcaster} onChange={(e) => (setViaBroadcaster(e.target.checked), core.send({ type: 'draft-clear' }))} /> Private sends and make public: gas from a RAILGUN broadcaster
           </label>
           {(['unshield', 'transfer'] as const).map((kind) => (
             <button
@@ -370,7 +375,7 @@ const App = () => {
               id={`${kind}-preview`}
               onClick={() => {
                 const [network = '', token = ''] = chosen.split('|');
-                core.send({ type: 'spend-preview', draft: { kind, network, from: sponsored ? 'sponsor' : 0, token: token || null, amount, to } });
+                core.send({ type: 'spend-preview', draft: { kind, network, from: viaBroadcaster ? 'broadcaster' : sponsored ? 'sponsor' : 0, token: token || null, amount, to } });
               }}
             >
               {kind === 'unshield' ? 'Preview make public to the address' : 'Preview private send to the 0zk address'}
@@ -378,6 +383,8 @@ const App = () => {
           ))}
           <button
             id="swap-preview"
+            // A swap has no broadcaster route: no silent change to index 0, which would link that address.
+            disabled={viaBroadcaster}
             onClick={() => {
               const [network = '', token = ''] = chosen.split('|');
               core.send({ type: 'swap-preview', draft: { network, from: sponsored ? 'sponsor' : 0, sell: token || null, amount } });
@@ -425,7 +432,7 @@ const App = () => {
             {p.kind === 'transfer' && `Send ${formatUnits(p.amount, p.decimals)} ${p.token ? p.symbol : `W${p.symbol}`} privately to ${p.to}`}
             {p.kind === 'swap' && p.spend?.swap &&
               `Swap ${formatUnits(p.amount, p.decimals)} ${p.symbol} privately for ${p.spend.swap.buySymbol}: quote ${formatUnits(p.spend.swap.quote, p.spend.swap.buyDecimals)}, at least ${formatUnits(p.spend.swap.minOut, p.spend.swap.buyDecimals)} · RAILGUN fee ${formatUnits(p.railgunFee ?? '0', p.decimals)} ${p.symbol}, and 0.25% of what comes back`}
-            {p.kind === 'unshield' || p.kind === 'transfer' || p.kind === 'swap' ? p.fromAddress ? ` · gas from ${p.fromAddress}, which the chain links to this spend` : " · gas from Ender's sponsor: no address of yours sends it" : ''}
+            {p.kind === 'unshield' || p.kind === 'transfer' || p.kind === 'swap' ? p.fromAddress ? ` · gas from ${p.fromAddress}, which the chain links to this spend` : p.spend?.broadcaster ? ` · gas from a RAILGUN broadcaster: its fee ${formatUnits(p.spend.broadcaster.fee, 18)} from the private balance` : " · gas from Ender's sponsor: no address of yours sends it" : ''}
             {` · fee at most ${formatEther(p.maxFee)} · on ${p.network}`}
             {p.builtIn ? '' : ` · added token ${p.token}`}
           </div>
@@ -470,6 +477,10 @@ const App = () => {
           {b.builtIn ? '' : ` · added ${b.token}`}
         </div>
       ))}
+      <div className="dim" id="token-discovery">
+        Token discovery: {td.phase}
+        {Object.entries(td.errors).map(([n, e]) => ` · ${n}: ${e.slice(0, 80)}`).join('')}
+      </div>
       {Object.entries(ph.errors).map(([n, e]) => (
         <div key={n} className="error">
           {n} activity: {e}

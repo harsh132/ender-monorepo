@@ -46,6 +46,24 @@ const LEARNED = '{"added":"private"}';
 /** Control, zero-width, filler and direction characters (U+061C too): a name with them can show as another token's, or as nothing. */
 export const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0]/g;
 
+/**
+ * A token's text that points somewhere (a URL, a domain) or calls to act: what a scam airdrop names
+ * itself, so that the wallet shows its ad. Ender's backend marked spam; with no backend, a found
+ * token is checked by this.
+ */
+// ponytail: a word list, not a classifier: a scam with plain text passes and shows as an added token
+// (not built in, with its address). A shared list of scam contracts is the upgrade if this falls short.
+export const looksLikeAd = (text: string): boolean => /:\/\/|www\.|\.(com|io|xyz|org|net|app|finance|site|top|live|me|vip|claims?)\b|\b(claim|visit|reward|airdrop|bonus|voucher)/i.test(text);
+
+/** A call that the contract reverted (it has revert data, or the node said so); not an RPC's own refusal. */
+const isRevert = (e: unknown): boolean => {
+  if (!isError(e, 'CALL_EXCEPTION')) return false;
+  const x = e as { data?: unknown; info?: { error?: { code?: unknown; message?: unknown } } };
+  if (typeof x.data === 'string') return true;
+  const rpc = x.info?.error;
+  return rpc?.code === 3 || (typeof rpc?.message === 'string' && /revert/i.test(rpc.message));
+};
+
 /** A string, or a bytes32 (older tokens such as MKR), as the token gives it. */
 const text = (fn: 'symbol' | 'name', data: string): string => {
   let t: string;
@@ -112,19 +130,28 @@ export const createTokens = ({ networks }: { networks: Store<NetworksState> }): 
       const provider = providerFor(n);
       let token: ListedToken;
       try {
-        const [symbolData, nameData, decimalsData] = await Promise.all(
-          (['symbol', 'name', 'decimals'] as const).map((fn) => provider.call({ to: address, data: META.encodeFunctionData(fn) })),
-        );
+        let datas: string[];
+        try {
+          datas = await Promise.all((['symbol', 'name', 'decimals'] as const).map((fn) => provider.call({ to: address, data: META.encodeFunctionData(fn) })));
+        } catch (e) {
+          // Only a revert says that it is no token; any other error (a rate limit, a timeout, an RPC's
+          // own error, which ethers can also call a CALL_EXCEPTION) says nothing of the address.
+          if (!isRevert(e)) throw Object.assign(new Error('The network did not answer. Try again.'), { network: true });
+          throw e;
+        }
+        const [symbolData, nameData, decimalsData] = datas;
         const symbol = text('symbol', symbolData!);
         const decimals = Number(META.decodeFunctionResult('decimals', decimalsData!)[0]);
         if (!symbol || symbol.length > 32 || decimals > 36) throw new Error('not a token');
         token = { chainId, address, symbol, name: (text('name', nameData!) || symbol).slice(0, 64), decimals, builtIn: false };
       } catch (e) {
-        if (isError(e, 'NETWORK_ERROR') || isError(e, 'TIMEOUT') || isError(e, 'SERVER_ERROR')) throw new Error('The network did not answer. Try again.');
+        if ((e as { network?: boolean }).network || isError(e, 'NETWORK_ERROR') || isError(e, 'TIMEOUT') || isError(e, 'SERVER_ERROR')) throw new Error('The network did not answer. Try again.');
         throw new Error(`That address is not an ERC-20 token on ${n.shortName}.`);
       } finally {
         provider.destroy();
       }
+      // A found token (no one chose it) whose name is an ad: the scam airdrop's way to a user's eyes.
+      if (metadata === LEARNED && looksLikeAd(`${token.symbol} ${token.name}`)) throw new Error('That token looks like an ad, not a token: it is not added.');
       await s.db.run(
         `INSERT INTO tokens (chain_id, address, symbol, name, decimals, logo_uri, metadata, updated_at)
          VALUES (?, ?, ?, ?, ?, NULL, ?, ?)

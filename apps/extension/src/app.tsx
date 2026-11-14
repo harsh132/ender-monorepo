@@ -51,14 +51,25 @@ const screenOf = (route: Route) => {
   }
 };
 
-/** The open wallet: a stack of screens with home at the bottom. A lock unmounts it, so each unlock starts at home. */
+/** One screen on the stack. The number is its React key: a screen that is opened again is a new one. */
+type Layer = { id: number; route: Route };
+let layers = 0;
+const layer = (route: Route): Layer => ({ id: layers++, route });
+
+/**
+ * The open wallet: a stack of screens with home at the bottom. A lock unmounts it, so each unlock starts at home.
+ *
+ * The screens below the top one stay alive, and hidden. "Back" shows the screen below as the user
+ * left it: its filter, its typed text, its scroll position. A screen that a button opens is new,
+ * and the end of a flow (`home`) makes every screen new.
+ */
 const Wallet = () => {
-  const [stack, setStack] = useState<Route[]>([HOME]);
+  const [stack, setStack] = useState<Layer[]>(() => [layer(HOME)]);
   const nav = useMemo<Nav>(
     () => ({
-      go: (route) => setStack((s) => [...s, route]),
+      go: (route) => setStack((s) => [...s, layer(route)]),
       back: () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)),
-      home: (then) => setStack(then ? [HOME, then] : [HOME]),
+      home: (then) => setStack(then ? [layer(HOME), layer(then)] : [layer(HOME)]),
     }),
     [],
   );
@@ -67,10 +78,14 @@ const Wallet = () => {
   const request = useStore(wallet.sites).requests[0];
   return (
     <NavContext.Provider value={nav}>
-      {/* The depth is the key: a screen opened again starts new, and the one below keeps nothing. */}
-      <div key={stack.length} style={{ display: 'contents' }}>
-        {screenOf(stack[stack.length - 1] ?? HOME)}
-      </div>
+      {/* The top screen is first in the document, so a search of the page finds it before a hidden one. */}
+      {stack
+        .map((l, depth) => (
+          <div key={l.id} className="layer" hidden={depth < stack.length - 1}>
+            {screenOf(l.route)}
+          </div>
+        ))
+        .reverse()}
       {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
       <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => request && wallet.sites.answer(request.id, false)}>
         {request && <SiteRequestBody key={request.id} request={request} />}
