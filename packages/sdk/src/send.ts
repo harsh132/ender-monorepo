@@ -29,9 +29,10 @@ export type SendPreview = {
   /**
    * `send`: a payment. `approve`: lets RAILGUN move the token, before a shield. `shield`: make
    * private. `unshield`: make public, to `to`. `transfer`: a private send, to the 0zk address `to`.
-   * `swap`: a private swap through RAILGUN's relay contract `to`.
+   * `swap`: a private swap through RAILGUN's relay contract `to`. `public-swap`: a swap on Uniswap's
+   * router `to`, from the public address (`swap` has its quote).
    */
-  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap';
+  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap' | 'public-swap';
   network: string;
   chainId: number;
   /** The HD index of the public address that pays the gas; `sponsor` or `broadcaster`: another sends a private spend and pays its gas. */
@@ -83,6 +84,8 @@ export type SendPreview = {
     /** A spend that a RAILGUN broadcaster sends (`from: 'broadcaster'`): which one, and its fee (`fee`, in base units of `tokenAddress`). */
     broadcaster?: { railgunAddress: string; tokenAddress: string; feePerUnitGas: string; feesID: string; fee: string; expiration: number };
   } | null;
+  /** A public swap (`public-swap`): its quote, the least that it may give, its deadline and its call. */
+  swap?: SwapDetails;
 };
 
 /** A private swap's quote and calls. Amounts are base units; a call's `value` is in wei. */
