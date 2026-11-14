@@ -32,3 +32,19 @@ export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWOR
 export type { NetworkDraft, NetworkInfo, NetworksService, NetworksState, TokenInfo } from './networks';
 export { unclosedOf, withUnclosed } from './ports';
 export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';
+export {
+  BRIDGE_TAG,
+  createBrowser,
+  emitScript,
+  hostOf,
+  hostRisk,
+  isNavigable,
+  pageAnswer,
+  parsePageMessage,
+  providerScript,
+  providerScriptFor,
+  rejectScript,
+  resolveInput,
+  resolveScript,
+} from './browser';
+export type { Bookmark, BrowserService, BrowserState, Destination, HistoryEntry, HostRisk, PageRequest } from './browser';

@@ -1,0 +1,392 @@
+import type { SharedSql } from './db';
+import type { Store } from './ports';
+import type { WalletService } from './session';
+import type { SiteRequestsService } from './site-requests';
+import { siteKey } from './sites';
+
+/**
+ * The dapp browser's engine, for a host with a WebView: Ender's `src/lib/browser/` (`url.ts`,
+ * `protocol.ts`, `provider-script.ts`, `history-repo.ts`), with the provider requests decided by
+ * `siteRequests`. The WebView, its address bar and its screens are the host's.
+ *
+ * The host injects `providerScript` before the content loads, into the main frame only (a frame of
+ * another origin must never get the wallet), sends each message of the page to `pageAnswer` with
+ * the URL that the WebView reports (never one that the page says), and injects the script that it
+ * gives back.
+ */
+
+// ---------------------------------------------------------------------------------------- URLs
+
+/** Where text that is not an address goes: DuckDuckGo, which keeps no search history. */
+const SEARCH = 'https://duckduckgo.com/?q=';
+
+export type Destination = { kind: 'url'; url: string } | { kind: 'search'; url: string; query: string };
+
+/** Whether text looks like a host. It errs to a search: a typo then costs a tap, not a visit to a squatted domain. */
+const looksLikeHost = (text: string): boolean => {
+  if (/\s/.test(text)) return false;
+  const head = text.split('/')[0]!;
+  if (!head.includes('.')) return false;
+  return /^[a-z]{2,}$/i.test(head.split('.').pop() ?? '');
+};
+
+const search = (query: string): Destination => ({ kind: 'search', query, url: `${SEARCH}${encodeURIComponent(query)}` });
+
+/** What the user typed, as a page to load: https only (`http:` becomes `https:`); another scheme is a search. */
+export const resolveInput = (raw: string): Destination | null => {
+  const text = raw.trim();
+  if (!text) return null;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(text)?.[1]?.toLowerCase();
+  if (scheme === 'https') return { kind: 'url', url: text };
+  if (scheme === 'http') return { kind: 'url', url: text.replace(/^http:/i, 'https:') };
+  if (scheme) return search(text);
+  return looksLikeHost(text) ? { kind: 'url', url: `https://${text}` } : search(text);
+};
+
+/**
+ * Whether the WebView may go to a URL: https only, for every navigation (what the user types, a
+ * redirect, a page's own `location`). `http:` can be rewritten on the way; `file:`, `content:` and
+ * `data:` reach the device; another scheme (`wc:`, `ethereum:`) gives control to another app.
+ */
+export const isNavigable = (url: string): boolean => {
+  try {
+    return new URL(url).protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+/** The host, for the address bar (`www.` kept: it is another origin). Empty when the URL does not parse. */
+export const hostOf = (url: string): string => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+};
+
+export type HostRisk = { level: 'plain' } | { level: 'confusable'; reason: string; host: string };
+
+/** Alphabets whose letters look like Latin ones (Cyrillic, Greek, Armenian, Latin Extended-B). */
+const CONFUSABLE = /[\u0400-\u04FF\u0370-\u03FF\u0530-\u058F\u0180-\u024F]/;
+
+/**
+ * Whether the host can be misread as another (a homograph, `apple.com` with a Cyrillic a (U+0430)). Not a
+ * block: many real domains are not ASCII. The UI shows the punycode host with the warning.
+ */
+export const hostRisk = (url: string): HostRisk => {
+  const host = hostOf(url);
+  if (!host) return { level: 'plain' };
+  const labels = host.split('.');
+  if (labels.some((l) => CONFUSABLE.test(l) && /[a-z]/i.test(l)))
+    return { level: 'confusable', reason: 'This address mixes alphabets, which is how a lookalike domain is built.', host };
+  if (labels.some((l) => l.toLowerCase().startsWith('xn--')) || /[^\u0000-\u007F]/.test(host))
+    return { level: 'confusable', reason: 'This address uses non-Latin characters that can imitate another site.', host };
+  return { level: 'plain' };
+};
+
+// ------------------------------------------------------------------------------- The bridge
+
+/** Marks a message of the page's provider. Anything else that the page posts is not ours. */
+export const BRIDGE_TAG = 'ender:eip1193';
+
+export type PageRequest = { id: string; method: string; params: unknown[] };
+
+/** A message of the page, parsed and narrowed (the page wrote it), or null when it is not one of ours. */
+export const parsePageMessage = (raw: string): PageRequest | null => {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object') return null;
+  const m = value as Record<string, unknown>;
+  if (m.tag !== BRIDGE_TAG || typeof m.id !== 'string' || !m.id || m.id.length > 100 || typeof m.method !== 'string' || !m.method) return null;
+  return { id: m.id, method: m.method, params: Array.isArray(m.params) ? m.params : [] };
+};
+
+/** JSON for a script: also `<`, `>`, `&` and the line separators escaped, so the text stays one expression. */
+/** `<`, `>`, `&`, and U+2028 and U+2029 (line separators), from their codes. */
+const UNSAFE = new RegExp(`[<>&${String.fromCharCode(0x2028, 0x2029)}]`, 'g');
+const BACKSLASH = String.fromCharCode(92);
+const js = (value: unknown): string =>
+  JSON.stringify(value ?? null).replace(UNSAFE, (c) => `${BACKSLASH}u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+const call = (fn: string, ...args: unknown[]): string => `window.__enderBridge && window.__enderBridge.${fn}(${args.map(js).join(', ')}); true;`;
+
+/** The script that answers one request of the page. */
+export const resolveScript = (id: string, result: unknown): string => call('resolve', id, result);
+/** The script that refuses one request of the page. */
+export const rejectScript = (id: string, code: number, message: string, data?: unknown): string => call('reject', id, code, message, data);
+/** The script that tells the page an EIP-1193 event: `chainChanged` (hex) or `accountsChanged` (an empty list is a disconnect). */
+export const emitScript = (event: 'chainChanged' | 'accountsChanged', payload: unknown): string => call('emit', event, payload);
+
+/**
+ * The answer to one message of the page, as the script to inject, or null when the message is not
+ * the provider's. `pageUrl`: the URL that the WebView reports for the main frame. A connect, a switch
+ * and a revoke also tell the page the event that follows, as a wallet does.
+ */
+export const pageAnswer = async (requests: Pick<SiteRequestsService, 'request' | 'chainOf'>, pageUrl: string, raw: string): Promise<string | null> => {
+  const m = parsePageMessage(raw);
+  if (!m) return null;
+  try {
+    const result = await requests.request(pageUrl, { method: m.method, params: m.params }, { verification: 'BROWSER' });
+    let then = '';
+    if (m.method === 'eth_requestAccounts' && Array.isArray(result)) then = emitScript('accountsChanged', result);
+    if (m.method === 'wallet_revokePermissions') then = emitScript('accountsChanged', []);
+    if (m.method === 'wallet_switchEthereumChain' || m.method === 'wallet_addEthereumChain') {
+      const chainId = requests.chainOf(pageUrl);
+      if (chainId) then = emitScript('chainChanged', `0x${chainId.toString(16)}`);
+    }
+    return resolveScript(m.id, result) + then;
+  } catch (e) {
+    const err = e as { code?: unknown; message?: unknown; data?: unknown };
+    return rejectScript(m.id, typeof err.code === 'number' ? err.code : -32603, String(err.message ?? e).slice(0, 300), err.data);
+  }
+};
+
+/** Ender's mark, inline, so the page fetches nothing to draw it (EIP-6963's icon). */
+const ICON =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iOCIgZmlsbD0iIzBBMEEwQiIvPjxwYXRoIGQ9Ik0xMCAxMWgxMk0xMCAxNmg4TTEwIDIxaDEyIiBzdHJva2U9IiM3M0YwQzQiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+';
+
+/**
+ * The EIP-1193 provider for the page (React Native's WebView: it posts with
+ * `window.ReactNativeWebView.postMessage`). It runs in the site's own context, so it is a transport
+ * and holds no secret: every decision is `siteRequests`'s, on the URL that the WebView reports. It is
+ * not MetaMask (`isMetaMask: false`); dapps find it through EIP-6963 or `window.ethereum`.
+ * `chainId` (hex) and `accounts` seed the old synchronous fields (`chainId`, `selectedAddress`).
+ */
+export const providerScript = (init: { chainId: string; accounts: readonly string[] }): string =>
+  PROVIDER.replace('__CHAIN_ID__', () => js(init.chainId))
+    .replace('__ACCOUNTS__', () => js([...init.accounts]))
+    .replace('__ICON__', () => js(ICON));
+
+/** `providerScript` for a page, with its site's network and the accounts that it may see now. */
+export const providerScriptFor = async (requests: Pick<SiteRequestsService, 'request'>, pageUrl: string): Promise<string> => {
+  const [chainId, accounts] = await Promise.all([
+    requests.request(pageUrl, { method: 'eth_chainId' }).catch(() => '0x1'),
+    requests.request(pageUrl, { method: 'eth_accounts' }).catch(() => []),
+  ]);
+  return providerScript({ chainId: String(chainId), accounts: Array.isArray(accounts) ? (accounts as string[]) : [] });
+};
+
+const PROVIDER = `(function () {
+  if (window.__enderBridge) return;
+  var pending = {};
+  var listeners = {};
+  var state = { chainId: __CHAIN_ID__, accounts: __ACCOUNTS__ };
+  function nextId() { return 'r' + Math.random().toString(36).slice(2) + Date.now().toString(36); }
+  function fire(event, payload) {
+    (listeners[event] || []).slice().forEach(function (h) { try { h(payload); } catch (e) {} });
+  }
+  window.__enderBridge = {
+    resolve: function (id, result) { var p = pending[id]; if (!p) return; delete pending[id]; p.resolve(result); },
+    reject: function (id, code, message, data) {
+      var p = pending[id]; if (!p) return; delete pending[id];
+      var error = new Error(message); error.code = code; if (data !== null && data !== undefined) error.data = data;
+      p.reject(error);
+    },
+    emit: function (event, payload) {
+      if (event === 'chainChanged') { state.chainId = payload; provider.chainId = payload; provider.networkVersion = String(parseInt(payload, 16)); }
+      if (event === 'accountsChanged') { state.accounts = payload || []; provider.selectedAddress = state.accounts[0] || null; }
+      fire(event, payload);
+    }
+  };
+  function send(method, params) {
+    return new Promise(function (resolve, reject) {
+      var id = nextId();
+      pending[id] = { resolve: resolve, reject: reject };
+      try {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ tag: 'ender:eip1193', id: id, method: method, params: params || [] }));
+      } catch (e) { delete pending[id]; reject(e); }
+    });
+  }
+  var provider = {
+    isEnder: true,
+    isMetaMask: false,
+    chainId: state.chainId,
+    networkVersion: String(parseInt(state.chainId, 16)),
+    selectedAddress: state.accounts[0] || null,
+    isConnected: function () { return true; },
+    request: function (args) {
+      if (!args || typeof args.method !== 'string') { var bad = new Error('Invalid request'); bad.code = -32602; return Promise.reject(bad); }
+      return send(args.method, args.params);
+    },
+    on: function (event, handler) {
+      if (typeof handler !== 'function') return provider;
+      (listeners[event] = listeners[event] || []).push(handler);
+      return provider;
+    },
+    once: function (event, handler) {
+      var wrapped = function (payload) { provider.removeListener(event, wrapped); handler(payload); };
+      return provider.on(event, wrapped);
+    },
+    removeListener: function (event, handler) {
+      if (listeners[event]) listeners[event] = listeners[event].filter(function (h) { return h !== handler; });
+      return provider;
+    },
+    removeAllListeners: function (event) { if (event) delete listeners[event]; else listeners = {}; return provider; },
+    enable: function () { return send('eth_requestAccounts', []); },
+    send: function (methodOrPayload, paramsOrCallback) {
+      if (typeof methodOrPayload === 'string') return send(methodOrPayload, paramsOrCallback || []);
+      var payload = methodOrPayload || {};
+      if (typeof paramsOrCallback === 'function') return provider.sendAsync(payload, paramsOrCallback);
+      if (payload.method === 'eth_accounts') return { id: payload.id, jsonrpc: '2.0', result: state.accounts };
+      if (payload.method === 'eth_chainId') return { id: payload.id, jsonrpc: '2.0', result: state.chainId };
+      throw new Error('Synchronous requests are not supported: ' + payload.method);
+    },
+    sendAsync: function (payload, callback) {
+      if (typeof callback !== 'function') return;
+      send(payload.method, payload.params).then(
+        function (result) { callback(null, { id: payload.id, jsonrpc: '2.0', result: result }); },
+        function (error) { callback(error, null); }
+      );
+    }
+  };
+  provider.addListener = provider.on;
+  provider.off = provider.removeListener;
+  try { Object.defineProperty(window, 'ethereum', { value: provider, writable: true, configurable: true }); } catch (e) { window.ethereum = provider; }
+  var info = {
+    uuid: (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : 'ender-' + nextId(),
+    name: 'Ender',
+    icon: __ICON__,
+    rdns: 'money.ender.wallet'
+  };
+  function announce() {
+    window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info: info, provider: provider }) }));
+  }
+  window.addEventListener('eip6963:requestProvider', announce);
+  announce();
+  window.dispatchEvent(new Event('ethereum#initialized'));
+})();
+true;`;
+
+// ------------------------------------------------------------------- History and bookmarks
+
+export type HistoryEntry = { id: number; origin: string; url: string; title: string | null; visitedAt: number };
+export type Bookmark = { url: string; origin: string; title: string | null; createdAt: number; position: number };
+
+export type BrowserState = {
+  phase: 'locked' | 'opening' | 'ready' | 'error';
+  /** Newest first, the last `HISTORY_SHOWN`. */
+  history: HistoryEntry[];
+  /** In the user's order. */
+  bookmarks: Bookmark[];
+  error: string | null;
+};
+
+export type BrowserService = Store<BrowserState> &
+  WalletService & {
+    /** A page that loaded. A visit of the same URL within a minute updates the last row. */
+    visit(url: string, title: string | null): Promise<void>;
+    forget(id: number): Promise<void>;
+    /** All the history, or a site's (`siteKey`). */
+    clear(origin?: string): Promise<void>;
+    bookmark(url: string, title: string | null): Promise<void>;
+    unbookmark(url: string): Promise<void>;
+    /** The bookmarks in this order (the URLs). */
+    reorder(urls: readonly string[]): Promise<void>;
+  };
+
+/** Rows kept; the oldest go, a few at a time. */
+const HISTORY_LIMIT = 2_000;
+const HISTORY_SHOWN = 200;
+const REVISIT_MS = 60_000;
+
+/**
+ * The history and the bookmarks, in the wallet database (a list of the sites someone opens says what
+ * they hold, so it needs the phrase, and a reset destroys it). A page is kept by its site's key
+ * (`siteKey`); a URL with none (not https) is not kept.
+ */
+export const createBrowser = (): BrowserService => {
+  let state: BrowserState = { phase: 'locked', history: [], bookmarks: [], error: null };
+  const listeners = new Set<() => void>();
+  const set = (patch: Partial<BrowserState>): void => {
+    state = { ...state, ...patch };
+    for (const l of listeners) l();
+  };
+  let db: SharedSql | null = null;
+  let writes = 0;
+
+  type HistoryRow = { id: number; origin: string; url: string; title: string | null; visited_at: number };
+  type BookmarkRow = { url: string; origin: string; title: string | null; created_at: number; position: number };
+
+  const load = async (d: SharedSql): Promise<void> => {
+    const [h, b] = await Promise.all([
+      d.all<HistoryRow>(`SELECT id, origin, url, title, visited_at FROM browser_history ORDER BY visited_at DESC, id DESC LIMIT ?`, [HISTORY_SHOWN]),
+      d.all<BookmarkRow>(`SELECT url, origin, title, created_at, position FROM browser_bookmarks ORDER BY position ASC, created_at ASC`),
+    ]);
+    if (db !== d) return;
+    set({
+      phase: 'ready',
+      history: h.map((r) => ({ id: r.id, origin: r.origin, url: r.url, title: r.title, visitedAt: r.visited_at })),
+      bookmarks: b.map((r) => ({ url: r.url, origin: r.origin, title: r.title, createdAt: r.created_at, position: r.position })),
+    });
+  };
+  const open = (): SharedSql => {
+    if (!db || state.phase !== 'ready') throw new Error('Unlock the wallet first.');
+    return db;
+  };
+  /** A change, then the lists again. */
+  const change = async (job: (d: SharedSql) => Promise<void>): Promise<void> => {
+    const d = open();
+    await job(d);
+    await load(d);
+  };
+
+  return {
+    getState: () => state,
+    subscribe: (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    open: async (d) => {
+      db = d;
+      set({ phase: 'opening', history: [], bookmarks: [], error: null });
+      try {
+        await load(d);
+      } catch (e) {
+        if (db === d) set({ phase: 'error', error: `The browser history did not open: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    },
+    close: () => {
+      db = null;
+      set({ phase: 'locked', history: [], bookmarks: [], error: null });
+    },
+    visit: async (url, title) => {
+      const origin = isNavigable(url) ? siteKey(url) : null;
+      if (!origin) return;
+      await change(async (d) => {
+        const now = Date.now();
+        const [recent] = await d.all<{ id: number }>(`SELECT id FROM browser_history WHERE url = ? AND visited_at > ? ORDER BY visited_at DESC LIMIT 1`, [url, now - REVISIT_MS]);
+        if (recent) {
+          await d.run(`UPDATE browser_history SET visited_at = ?, title = COALESCE(?, title) WHERE id = ?`, [now, title, recent.id]);
+          return;
+        }
+        await d.run(`INSERT INTO browser_history (origin, url, title, visited_at) VALUES (?, ?, ?, ?)`, [origin, url, title, now]);
+        // ponytail: trims every 50 new rows; a count per write if the table must never pass the limit.
+        if (++writes % 50 === 0) await d.run(`DELETE FROM browser_history WHERE id NOT IN (SELECT id FROM browser_history ORDER BY visited_at DESC LIMIT ?)`, [HISTORY_LIMIT]);
+      });
+    },
+    forget: (id) => change((d) => d.run(`DELETE FROM browser_history WHERE id = ?`, [id])),
+    clear: (origin) => change((d) => (origin ? d.run(`DELETE FROM browser_history WHERE origin = ?`, [origin]) : d.run(`DELETE FROM browser_history`))),
+    bookmark: async (url, title) => {
+      const origin = isNavigable(url) ? siteKey(url) : null;
+      if (!origin) throw new Error('Only an https page can be a bookmark.');
+      await change(async (d) => {
+        const [row] = await d.all<{ next: number | null }>(`SELECT MAX(position) + 1 AS next FROM browser_bookmarks`);
+        await d.run(
+          `INSERT INTO browser_bookmarks (url, origin, title, created_at, position) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(url) DO UPDATE SET title = COALESCE(excluded.title, title)`,
+          [url, origin, title, Date.now(), row?.next ?? 0],
+        );
+      });
+    },
+    unbookmark: (url) => change((d) => d.run(`DELETE FROM browser_bookmarks WHERE url = ?`, [url])),
+    reorder: (urls) =>
+      change(async (d) => {
+        for (const [i, url] of urls.entries()) await d.run(`UPDATE browser_bookmarks SET position = ? WHERE url = ?`, [i, url]);
+      }),
+  };
+};
