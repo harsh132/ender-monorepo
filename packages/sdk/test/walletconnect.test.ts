@@ -223,3 +223,16 @@ it(
   },
   120_000,
 );
+
+test('walletconnect: with no project ID, an error says so and a pairing is refused', async () => {
+  const store = <T>(state: T) => ({ getState: () => state, subscribe: () => () => {} });
+  const wallet = createWalletConnect({
+    projectId: ' ',
+    metadata: { name: 'Ender test', description: 'test', url: 'https://ender.money', icons: [] },
+    sites: { ...store({ phase: 'ready' as const, sites: [], error: null }), preview: () => null },
+    siteRequests: { ...store({ phase: 'ready' as const, requests: [] }), request: async () => null },
+    networks: store({ phase: 'ready' as const, networks: [ANVIL_NET], active: ANVIL_NET, showTestnets: true, error: null }),
+  });
+  await expect(wallet.pair('wc:abc@2?relay-protocol=irn&symKey=00')).rejects.toThrow('No WalletConnect project ID');
+  expect(wallet.getState()).toMatchObject({ phase: 'error', error: expect.stringContaining('No WalletConnect project ID') });
+});

@@ -135,6 +135,8 @@
       "dependencies": {
         "@ender/react": "workspace:*",
         "@ender/sdk": "workspace:*",
+        "@react-native-async-storage/async-storage": "2.2.0",
+        "buffer": "6.0.3",
         "ethers": "6.14.3",
         "expo": "~57.0.7",
         "expo-secure-store": "~57.0.1",
@@ -618,6 +620,8 @@
     "@railgun-community/shared-models": ["@railgun-community/shared-models@8.2.1", "", { "peerDependencies": { "ethers": "6.14.3" } }, "sha512-2L8nqP7kHls0Wyry/6YFSYgB916xLgLAkpg1zombDBYlaBFUhQwj3G/93g8zbSk/KST+jiOVYNsVtd0G5CEXnw=="],
 
     "@railgun-community/wallet": ["@railgun-community/wallet@11.3.0", "", { "dependencies": { "@graphql-mesh/cache-localforage": "^0.93.1", "@graphql-mesh/cross-helpers": "^0.3.4", "@graphql-mesh/graphql": "^0.93.1", "@graphql-mesh/http": "^0.93.1", "@graphql-mesh/merger-bare": "^0.93.1", "@graphql-mesh/merger-stitching": "^0.93.1", "@graphql-mesh/runtime": "^0.93.1", "@graphql-mesh/store": "^0.93.1", "@graphql-mesh/types": "^0.93.1", "@graphql-mesh/utils": "^0.93.1", "@noble/ed25519": "^1.7.1", "@railgun-community/engine": "^9.9.1", "@railgun-community/shared-models": "^8.2.1", "@whatwg-node/fetch": "^0.8.4", "assert": "2.0.0", "axios": "1.7.2", "brotli": "^1.3.3", "buffer": "^6.0.3", "crypto-browserify": "3.12.0", "ethereum-cryptography": "^2.0.0", "ethers": "6.14.3", "events": "3.3.0", "graphql": "^16.6.0", "stream-browserify": "3.0.0" } }, "sha512-qshOX6dULExkDlbFx3D4kz7wWhZhSynANSWY1r2B5BIQ4g9NKr/QDiApI97cuLld0GmsqG18QhSODRAvN96fPg=="],
+
+    "@react-native-async-storage/async-storage": ["@react-native-async-storage/async-storage@2.2.0", "", { "dependencies": { "merge-options": "^3.0.4" }, "peerDependencies": { "react-native": "^0.0.0-0 || >=0.65 <1.0" } }, "sha512-gvRvjR5JAaUZF8tv2Kcq/Gbt3JHwbKFYfmb445rhOj6NUMx3qPLixmDx5pZAyb9at1bYvJ4/eTUipU5aki45xw=="],
 
     "@react-native/assets-registry": ["@react-native/assets-registry@0.86.0", "", {}, "sha512-nIaXbm2jX1OTYp0qbviJ3O6KZivoE8z3BnhUQ2LsqfZSWRoOK/n1qsiAr6oALiNKWnXY3j2KPwtYORnZzp8xew=="],
 
@@ -1401,6 +1405,8 @@
 
     "is-number": ["is-number@7.0.0", "", {}, "sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng=="],
 
+    "is-plain-obj": ["is-plain-obj@2.1.0", "", {}, "sha512-YWnfyRwxL/+SsrWYfOpUtz5b3YD+nyfkHvjbcanzk8zgyO4ASD67uVMRt8k5bM4lLMDnXfriRhOpemw+NfT1eA=="],
+
     "is-regex": ["is-regex@1.2.1", "", { "dependencies": { "call-bound": "^1.0.2", "gopd": "^1.2.0", "has-tostringtag": "^1.0.2", "hasown": "^2.0.2" } }, "sha512-MjYsKHO5O7mCsmRGxWcLWheFqN9DJ/2TmngvjKXihe6efViPqc274+Fx/4fYj/r03+ESvBdTXK0V6tA3rgez1g=="],
 
     "is-typed-array": ["is-typed-array@1.1.15", "", { "dependencies": { "which-typed-array": "^1.1.16" } }, "sha512-p3EcsicXjit7SaskXHs1hA91QxgTw46Fv6EFKKGS5DRFLD8yKnohjF3hxoju94b/OcMZoQukzpPpBE9uLVKzgQ=="],
@@ -1550,6 +1556,8 @@
     "memoize-one": ["memoize-one@5.2.1", "", {}, "sha512-zYiwtZUcYyXKo/np96AGZAckk+FWWsUdJ3cHGGmld7+AhvcWmQyGCYUh1hc4Q/pkOhb65dQR/pqCyK0cOaHz4Q=="],
 
     "merge-descriptors": ["merge-descriptors@1.0.3", "", {}, "sha512-gaNvAS7TZ897/rVaZ0nMtAyxNyi/pdbjbAwUpFQpN70GqnVfOiXpeUUMKRBmzXaSQ8DdTX4/0ms62r2K+hE6mQ=="],
+
+    "merge-options": ["merge-options@3.0.4", "", { "dependencies": { "is-plain-obj": "^2.1.0" } }, "sha512-2Sug1+knBjkaMsMgf1ctR1Ujx+Ayku4EdJN4Z+C2+JzoeF7A3OZ9KM2GY0CpQS51NR61LTurMJrRKPhSs3ZRTQ=="],
 
     "merge-stream": ["merge-stream@2.0.0", "", {}, "sha512-abv/qOcuPfk3URPfDzmZU1LKmuw8kT+0nIHvKrKgFrwifol/doWcdA4ZqsWQ8ENrFKkd67Mfpo/LovbIUsbt3w=="],
 

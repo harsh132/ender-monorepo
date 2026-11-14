@@ -207,6 +207,12 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
 
   const start = (): Promise<void> =>
     (starting ??= (async () => {
+      // With no project ID the client still starts, and only a pairing fails (the relay refuses it): say so now.
+      if (!o.projectId.trim()) {
+        starting = null;
+        set({ phase: 'error', error: 'No WalletConnect project ID: the host gives one (a Reown project).' });
+        return;
+      }
       set({ phase: 'starting', error: null });
       try {
         const core = new Core({ projectId: o.projectId, telemetryEnabled: false, ...(o.storage ? { storage: o.storage } : {}), ...(o.storagePrefix ? { customStoragePrefix: o.storagePrefix } : {}) });

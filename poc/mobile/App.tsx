@@ -11,6 +11,7 @@ import {
   createSend,
   createSession,
   createSiteRequests,
+  createWalletConnect,
   createSites,
   createShield,
   createSpend,
@@ -70,12 +71,21 @@ const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 // The sample site's provider requests (a host would take them from its dapp browser or WalletConnect).
 const siteRequests = createSiteRequests({ sites, networks, send });
+// WalletConnect: its sessions' requests are the site requests. Its store is AsyncStorage (WalletConnect's default on React Native).
+const walletConnect = createWalletConnect({
+  projectId: process.env.EXPO_PUBLIC_WC_PROJECT_ID ?? '',
+  metadata: { name: 'Ender (test host)', description: 'The SDK in a test app', url: 'https://ender.money', icons: [] },
+  sites,
+  siteRequests,
+  networks,
+  log: (line) => console.log('[poc]', line),
+});
 const shield = createShield({ engine: channel.engine, networks, tokens, accounts, balances });
 /** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
 // The sponsor through Nox too: it sees the calldata, which goes on chain anyway, but not the device's IP.
 const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests] });
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests, walletConnect] });
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
@@ -163,6 +173,10 @@ export default function App() {
   const book = useStore(accounts);
   const siteList = useStore(sites);
   const asked = useStore(siteRequests);
+  const wc = useStore(walletConnect);
+  const [wcUri, setWcUri] = useState('');
+  /** Why the last pairing failed (a code that expired or is not WalletConnect's), until the next try. */
+  const [wcError, setWcError] = useState('');
   const nets = useStore(networks);
   const rt = useStore(transport);
   const custom = nets.networks.find((n) => !n.builtIn);
@@ -427,6 +441,42 @@ export default function App() {
               <Text style={styles.buttonText}>Reject</Text>
             </Pressable>
           </View>
+        ))}
+        <Text style={styles.line} testID="wc-phase">
+          WalletConnect: {wc.phase}
+          {wc.error ? ` · ${wc.error}` : ''}
+        </Text>
+        {siteList.phase === 'ready' && (
+          <>
+            <TextInput testID="wc-uri" style={styles.input} value={wcUri} onChangeText={setWcUri} placeholder="wc:…" placeholderTextColor="#5b6b66" autoCapitalize="none" autoCorrect={false} keyboardType="visible-password" />
+            <Pressable
+              testID="wc-pair"
+              style={styles.button}
+              onPress={() =>
+                (setWcError(''),
+                walletConnect.pair(wcUri).then(
+                  () => console.log('[poc]', 'wc-pair ok'),
+                  (e) => {
+                    const why = e instanceof Error ? e.message : String(e);
+                    setWcError(why);
+                    console.log('[poc]', `wc-pair failed: ${why}`);
+                  },
+                ))
+              }
+            >
+              <Text style={styles.buttonText}>Pair</Text>
+            </Pressable>
+            {wcError ? (
+              <Text style={styles.line} testID="wc-error">
+                Pairing failed: {wcError}
+              </Text>
+            ) : null}
+          </>
+        )}
+        {wc.sessions.map((x) => (
+          <Text key={x.topic} style={styles.mono} testID="wc-session">
+            wc {x.origin} {x.address}
+          </Text>
         ))}
 
         <Text style={styles.line} testID="public">
