@@ -80,8 +80,9 @@ const OTHER = network('custom-9', 9);
 const setup = async () => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
+  let active = ANVIL_NET;
   const networks: Store<NetworksState> = {
-    getState: () => ({ phase: 'ready', networks: [ANVIL_NET, OTHER], active: ANVIL_NET, showTestnets: true, error: null }),
+    getState: () => ({ phase: 'ready', networks: [ANVIL_NET, OTHER], active, showTestnets: true, error: null }),
     subscribe: () => () => {},
   };
   const tokens: Store<TokensState> = { getState: () => ({ phase: 'ready', tokens: [], error: null }), subscribe: () => () => {} };
@@ -93,8 +94,11 @@ const setup = async () => {
   await send.open(db, words);
   const requests = createSiteRequests({ sites, networks, send });
   await requests.open(db, words);
-  return { words, db, sites, send, requests };
+  return { words, db, sites, send, requests, setActive: (n: NetworkInfo) => void (active = n) };
 };
+
+/** Code that reverts with the data 0xdeadbeef: PUSH4 deadbeef, PUSH1 0, MSTORE, PUSH1 4, PUSH1 28, REVERT. */
+const REVERTS = '0x63deadbeef6000526004601cfd';
 
 const it = ANVIL ? test : test.skip;
 /** The code and message of a request that must fail. */
@@ -180,7 +184,9 @@ it("site requests: a transaction is signed by the site address on the site's net
   const given = { from: site.address, to, value: '0x2386f26fc10000' };
   const sending = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [given] });
   await until(() => w.requests.getState().requests.length === 1);
-  expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'transaction', chainId: 31337, to: to.toLowerCase(), value: '10000000000000000', data: '0x' });
+  const shown = w.requests.getState().requests[0] as { fee: string };
+  expect(shown).toMatchObject({ kind: 'transaction', chainId: 31337, to: to.toLowerCase(), value: '10000000000000000', data: '0x' });
+  expect(BigInt(shown.fee)).toBeGreaterThan(0n);
   // A change while it waits is not sent: the user saw 0.01.
   given.value = '0xde0b6b3a7640000';
   await w.requests.approve(w.requests.getState().requests[0]!.id);
@@ -192,6 +198,49 @@ it("site requests: a transaction is signed by the site address on the site's net
   expect(await w.db.all<{ source: string }>('SELECT source FROM transactions')).toEqual([{ source: 'site' }]);
   // A read goes to the site's network.
   expect(await w.requests.request(SITE, { method: 'eth_getBalance', params: [to, 'latest'] })).toBe('0x2386f26fc10000');
+
+  // The site's gas, fees and nonce: the fee shows their most, and they are what is signed.
+  const replacing = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, gas: '0x5208', maxFeePerGas: '0xb2d05e00', maxPriorityFeePerGas: '0x3b9aca00', nonce: '0x7' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  expect(w.requests.getState().requests[0]).toMatchObject({ fee: String(21_000n * 3_000_000_000n) });
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  const later = (await chain.getTransaction((await replacing) as string))!;
+  expect([later.nonce, later.gasLimit, later.maxFeePerGas, later.maxPriorityFeePerGas]).toEqual([7, 21_000n, 3_000_000_000n, 1_000_000_000n]);
+
+  // A transaction that reverts in the estimate: the RPC's error, with its data, and no question.
+  const bad = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [bad, REVERTS]);
+  const estimate = (await w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: bad }] }).catch((e: ProviderError) => e)) as ProviderError;
+  expect([estimate.code, estimate.data]).toEqual([3, '0xdeadbeef']);
+  expect(w.requests.getState().requests).toEqual([]);
+  // A read's revert, the same way; and another RPC error keeps its code.
+  const call = await w.requests.request(SITE, { method: 'eth_call', params: [{ to: bad }, 'latest'] }).catch((e: ProviderError) => e);
+  expect([(call as ProviderError).code, (call as ProviderError).data]).toEqual([3, '0xdeadbeef']);
+  const odd = (await w.requests.request(SITE, { method: 'eth_getBalance', params: ['not an address', 'latest'] }).catch((e: ProviderError) => e)) as ProviderError;
+  expect(odd.code).not.toBe(-32603);
+  expect(typeof odd.code).toBe('number');
+});
+
+it('site requests: a lock stops an approval that has not sent, and a site keeps its network', async () => {
+  const w = await setup();
+  const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+  await chain.send('anvil_setBalance', [site.address, `0x${parseEther('1').toString(16)}`]);
+  const to = Wallet.createRandom().address;
+  const sending = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, value: '0x1' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  const approving = w.requests.approve(w.requests.getState().requests[0]!.id);
+  w.requests.close();
+  await approving;
+  expect(await refused(sending)).toEqual({ code: 4100, message: 'Ender locked.' });
+  expect(await chain.getTransactionCount(site.address)).toBe(0);
+  expect(w.send.getState().transactions).toEqual([]);
+
+  // The site's network is the active one when it first asks, and stays when the active one changes.
+  await w.requests.open(w.db, w.words);
+  expect(await w.requests.request(SITE, { method: 'eth_chainId' })).toBe('0x7a69');
+  w.setActive(OTHER);
+  expect(await w.requests.request(SITE, { method: 'eth_chainId' })).toBe('0x7a69');
+  expect(await w.requests.request('https://new.example', { method: 'eth_chainId' })).toBe('0x9');
 });
 
 it('site requests: refusals, a network switch, and a lock', async () => {

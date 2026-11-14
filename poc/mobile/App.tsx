@@ -418,7 +418,7 @@ export default function App() {
         {asked.requests.map((r) => (
           <View key={r.id}>
             <Text style={styles.mono} testID="site-request">
-              {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value}` : r.address}
+              {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value} fee ${r.fee}` : r.address}
             </Text>
             <Pressable testID="site-approve" style={styles.button} onPress={() => void siteRequests.approve(r.id).catch(() => {})}>
               <Text style={styles.buttonText}>Approve</Text>
