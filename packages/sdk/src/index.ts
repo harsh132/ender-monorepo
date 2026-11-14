@@ -52,5 +52,7 @@ export {
   resolveScript,
 } from './browser';
 export type { Bookmark, BrowserService, BrowserState, Destination, HistoryEntry, HostRisk, PageRequest } from './browser';
+export { createIcons } from './icons';
+export type { IconsService, IconsState } from './icons';
 export { previewCalls } from './tx-preview';
 export type { PreviewCall, TxPreview } from './tx-preview';

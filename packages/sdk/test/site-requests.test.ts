@@ -2,7 +2,7 @@
 // Without anvil (Foundry) on the PATH, these tests are skipped.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { AbiCoder, Interface, JsonRpcProvider, Wallet, parseEther, verifyMessage, verifyTypedData } from 'ethers';
+import { AbiCoder, Interface, JsonRpcProvider, TypedDataEncoder, Wallet, parseEther, recoverAddress, verifyMessage, verifyTypedData } from 'ethers';
 
 import {
   ProviderError,
@@ -200,6 +200,37 @@ it('site requests: messages and typed data are signed by the site address, after
   const signature = (await typing) as string;
   expect(verifyTypedData(typed.domain, { Mail: typed.types.Mail }, typed.message, signature).toLowerCase()).toBe(site.address);
 
+  // EIP-712's own example, with a type that it does not use (as MetaMask's test dapp sends):
+  // signed as v4 does it, from \`primaryType\`, so the digest is the spec's.
+  const spec = {
+    types: {
+      EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+      Person: [{ name: 'name', type: 'string' }, { name: 'wallet', type: 'address' }],
+      Mail: [{ name: 'from', type: 'Person' }, { name: 'to', type: 'Person' }, { name: 'contents', type: 'string' }],
+      Group: [{ name: 'name', type: 'string' }, { name: 'members', type: 'Person[]' }],
+    },
+    primaryType: 'Mail',
+    domain: { name: 'Ether Mail', version: '1', chainId: 1, verifyingContract: '0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC' },
+    message: { from: { name: 'Cow', wallet: '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826' }, to: { name: 'Bob', wallet: '0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB' }, contents: 'Hello, Bob!' },
+  };
+  const specSigning = w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(spec)] }, { chainId: 1 });
+  await until(() => w.requests.getState().requests.length === 1);
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  const digest = TypedDataEncoder.hash(spec.domain, { Person: spec.types.Person, Mail: spec.types.Mail }, spec.message);
+  expect(digest).toBe('0xbe609aee343fb3c4b28e1df9e632fca64fcfaede20f02e86244efddf30957bd2');
+  expect(recoverAddress(digest, (await specSigning) as string).toLowerCase()).toBe(site.address);
+  // A type may be named as a property of every object (`constructor`).
+  const odd = { types: { constructor: [{ name: 'note', type: 'string' }] }, primaryType: 'constructor', domain: { name: 'Odd', chainId: 1 }, message: { note: 'hi' } };
+  const oddSigning = w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(odd)] }, { chainId: 1 });
+  await until(() => w.requests.getState().requests.length === 1);
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  expect(verifyTypedData(odd.domain, odd.types, odd.message, (await oddSigning) as string).toLowerCase()).toBe(site.address);
+
+  // With no primaryType, an unused type leaves it ambiguous: refused before any question.
+  const { primaryType: _, ...ambiguous } = spec;
+  expect((await refused(w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(ambiguous)] }, { chainId: 1 })))?.code).toBe(-32602);
+  expect(w.requests.getState().requests).toEqual([]);
+
   // Typed data for another network: refused, with no question.
   const elsewhere = { ...typed, domain: { name: 'Example', chainId: '0x1' } };
   expect(await refused(w.requests.request(SITE, { method: 'eth_signTypedData_v4', params: [site.address, JSON.stringify(elsewhere)] }))).toEqual({ code: -32602, message: 'The typed data is for another network.' });
@@ -392,6 +423,18 @@ it('site requests: a lock stops an approval that has not sent, and a site keeps 
 it('site requests: refusals, a network switch, and a lock', async () => {
   const w = await setup();
   const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+  // EIP-5792: no atomic batches, for the built-in networks and the site's own (31337), the same for
+  // every user: not the user's other network (0x9). Another address or no site: 4100.
+  const none = { atomic: { status: 'unsupported' } };
+  expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address] })).toEqual({ '0x1': none, '0xa4b1': none, '0x89': none, '0xaa36a7': none, '0x7a69': none });
+  expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address, ['0x7A69', '0x1', '0x9', '0x7a69']] })).toEqual({ '0x7a69': none, '0x1': none });
+  // A chain ID that is not hex with 0x and no leading zero: -32602.
+  for (const bad of ['junk', '1', '0x01', '0x', 1]) expect((await refused(w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address, [bad]] })))?.code).toBe(-32602);
+  expect((await refused(w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [Wallet.createRandom().address] })))?.code).toBe(4100);
+  expect((await refused(w.requests.request(SITE, { method: 'wallet_getCapabilities', params: ['0x12'] })))?.code).toBe(-32602);
+  expect((await refused(w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address, '0x1'] })))?.code).toBe(-32602);
+  expect((await refused(w.requests.request('https://other.example', { method: 'wallet_getCapabilities', params: [site.address] })))?.code).toBe(4100);
+
   // Never: a blind digest, an account delegation, a transaction from another address or network, an unknown method.
   expect((await refused(w.requests.request(SITE, { method: 'eth_sign', params: [site.address, '0x00'] })))?.code).toBe(4200);
   expect((await refused(w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: site.address, authorizationList: [] }] })))?.code).toBe(4001);

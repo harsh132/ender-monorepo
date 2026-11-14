@@ -1,7 +1,7 @@
-import { JsonRpcProvider, VoidSigner, getAddress, getBytes, isHexString, toUtf8String, type TransactionRequest } from 'ethers';
+import { JsonRpcProvider, TypedDataEncoder, VoidSigner, getAddress, getBytes, isHexString, toUtf8String, type TransactionRequest } from 'ethers';
 
 import type { SharedSql } from './db';
-import type { NetworkInfo, NetworksState } from './networks';
+import { BUILT_IN_NETWORKS, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import type { SendService } from './send';
@@ -101,7 +101,7 @@ const READ_METHODS = new Set([
 export const SITE_METHODS: readonly string[] = [
   'eth_chainId', 'net_version', 'eth_accounts', 'eth_requestAccounts', 'wallet_requestPermissions', 'wallet_getPermissions',
   'wallet_revokePermissions', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'personal_sign', 'eth_signTypedData_v4',
-  'eth_sendTransaction', ...READ_METHODS,
+  'eth_sendTransaction', 'wallet_getCapabilities', ...READ_METHODS,
 ];
 
 /** A quantity of the site's: a number, or a decimal or hex string, not negative. Anything else is -32602. */
@@ -144,7 +144,36 @@ const typedData = (params: unknown[], chainId: number): TypedData => {
   const d = parsed as TypedData;
   // As MetaMask: a signature for another network is not what the site's network shows.
   if (d.domain?.chainId != null && qty(d.domain.chainId, 'typed data’s chain ID') !== BigInt(chainId)) throw new ProviderError(-32602, 'The typed data is for another network.');
-  return d;
+  const types = signedTypes(d);
+  // Checked now, so that data that cannot be signed is refused with no question.
+  try {
+    TypedDataEncoder.hash((d.domain ?? {}) as never, types, d.message);
+  } catch (e) {
+    throw new ProviderError(-32602, `The typed data cannot be signed: ${(e instanceof Error ? e.message : String(e)).slice(0, 120)}`);
+  }
+  return { ...d, types };
+};
+
+/**
+ * The types that EIP-712 v4 encodes: `primaryType` and the types that it reaches, with no
+ * `EIP712Domain` (ethers builds the domain's). ethers takes the primary type as the one type that no
+ * other names, and refuses data with an unused type; MetaMask (eth-sig-util) uses `primaryType` and
+ * leaves the others out of the hash, so do the same.
+ */
+const signedTypes = (d: TypedData): TypedData['types'] => {
+  // Own properties only: a type may be named `constructor` or `toString`.
+  const all = new Map(Object.entries(d.types).filter(([name]) => name !== 'EIP712Domain'));
+  if (typeof d.primaryType !== 'string') return Object.fromEntries(all);
+  if (!all.has(d.primaryType)) throw new ProviderError(-32602, `The typed data has no type ${d.primaryType}.`);
+  const kept = new Map<string, TypedData['types'][string]>();
+  const visit = (name: string): void => {
+    const fields = all.get(name);
+    if (kept.has(name) || !fields) return;
+    kept.set(name, fields);
+    for (const field of fields) visit(String(field?.type ?? '').replace(/(\[\d*\])+$/, ''));
+  };
+  visit(d.primaryType);
+  return Object.fromEntries(kept);
 };
 
 type RpcErrorBody = { code?: unknown; message?: unknown; data?: unknown };
@@ -368,6 +397,27 @@ export const createSiteRequests = ({
         }
         case 'wallet_getPermissions':
           return site ? [{ parentCapability: 'eth_accounts' }] : [];
+        case 'wallet_getCapabilities': {
+          // EIP-5792: a site's address is an EOA, so no atomic batches. The networks are the built-in
+          // ones and the site's own: the same list for every user (the user's own networks and the
+          // testnet setting would let sites tell users apart). A network asked for that is not in it
+          // is left out; a chain ID that is not one is -32602.
+          if (!site) throw new ProviderError(4100, 'Connect first.');
+          const [address, asked] = params;
+          if (typeof address !== 'string') throw new ProviderError(-32602, 'wallet_getCapabilities takes an address.');
+          try {
+            getAddress(address);
+          } catch {
+            throw new ProviderError(-32602, 'That is not a valid address.');
+          }
+          if (address.toLowerCase() !== site.address) throw new ProviderError(4100, 'That address is not connected to this site.');
+          if (asked !== undefined && !Array.isArray(asked)) throw new ProviderError(-32602, 'wallet_getCapabilities takes a list of chain IDs.');
+          const known = [...new Set([...BUILT_IN_NETWORKS.map((x) => x.chainId), chainId])].map((c) => `0x${c.toString(16)}`);
+          // A chain ID is hex with 0x and no leading zero (EIP-5792).
+          for (const c of asked ?? []) if (typeof c !== 'string' || !/^0x(0|[1-9a-f][0-9a-f]*)$/i.test(c)) throw new ProviderError(-32602, `${JSON.stringify(c)} is not a chain ID.`);
+          const ids = Array.isArray(asked) ? [...new Set((asked as string[]).map((c) => c.toLowerCase()))].filter((c) => known.includes(c)) : known;
+          return Object.fromEntries(ids.map((id) => [id, { atomic: { status: 'unsupported' } }]));
+        }
         case 'wallet_revokePermissions':
           if (site) await sites.disconnect(origin);
           return null;
@@ -448,10 +498,9 @@ export const createSiteRequests = ({
           let signature: string;
           if (request.method === 'personal_sign') signature = await signer.signMessage(p.payload as string | Uint8Array);
           else {
+            // The types that `typedData` kept (`signedTypes`).
             const d = p.payload as TypedData;
-            const types = { ...d.types };
-            delete types.EIP712Domain;
-            signature = await signer.signTypedData(d.domain as never, types, d.message);
+            signature = await signer.signTypedData(d.domain as never, d.types, d.message);
           }
           live();
           p.resolve(signature);
