@@ -194,11 +194,13 @@ export const createSiteRequests = ({
   /** By `chainId:address`: a site's transactions go one at a time, from the nonce to the broadcast, so that two approvals do not take the same nonce. New for each unlock: an old approval that is stuck on an RPC does not hold the next unlock's (`used` keeps their nonces apart). */
   let sending = new Map<string, Promise<unknown>>();
   /**
-   * By `chainId:address`: the nonces that a broadcast took (or is taking), the site's own ones too. An
-   * automatic nonce is the RPC's pending count, or the first one above it that is not here (the RPC's
-   * count can be late). Kept across a lock: a broadcast that started before it can still be on its way.
+   * By `chainId:address`: the nonces that a broadcast took (or is taking), the site's own ones too,
+   * each with its number of broadcasts that the RPC did not refuse. An automatic nonce is the RPC's
+   * pending count, or the first one above it that is not here (the RPC's count can be late, or lower
+   * than before). Kept across a lock: a broadcast that started before it can still be on its way.
    */
-  const used = new Map<string, Set<number>>();
+  // ponytail: never pruned (one number for each site transaction while the app runs); prune below a confirmed count if that grows.
+  const used = new Map<string, Map<number, number>>();
 
   const network = (chainId: number): NetworkInfo | undefined => networks.getState().networks.find((n) => n.chainId === chainId);
   /** The site's network: the active one when the site first asks, kept when the active one changes. */
@@ -415,13 +417,10 @@ export const createSiteRequests = ({
             live();
             // The nonce only: the gas and the fees are the ones that the user saw.
             const tx = await wallet.populateTransaction(given);
-            const taken = used.get(key) ?? new Set<number>();
+            const taken = used.get(key) ?? new Map<number, number>();
             used.set(key, taken);
             if (given.nonce == null) {
-              const counted = Number(tx.nonce);
-              // Below the RPC's count: mined, so no longer needed here.
-              for (const x of taken) if (x < counted) taken.delete(x);
-              let next = counted;
+              let next = Number(tx.nonce);
               while (taken.has(next)) next++;
               tx.nonce = next;
             }
@@ -430,13 +429,14 @@ export const createSiteRequests = ({
             live();
             // Taken before the broadcast, with no wait after the check: a lock now cannot let another unlock take it.
             const nonce = Number(tx.nonce);
-            const fresh = !taken.has(nonce);
-            taken.add(nonce);
+            taken.set(nonce, (taken.get(nonce) ?? 0) + 1);
             try {
               return await provider.broadcastTransaction(signed);
             } catch (e) {
-              // The RPC refused it: free again (unless an earlier broadcast took it, which this one would replace).
-              if (fresh) taken.delete(nonce);
+              // The RPC refused it: this broadcast's count only (another broadcast of the nonce keeps it).
+              const left = taken.get(nonce)! - 1;
+              if (left > 0) taken.set(nonce, left);
+              else taken.delete(nonce);
               throw e;
             }
           });

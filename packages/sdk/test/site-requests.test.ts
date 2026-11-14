@@ -310,12 +310,13 @@ it('site requests: refusals, a network switch, and a lock', async () => {
 });
 
 it("site requests: an RPC whose pending count is late does not give a nonce that a broadcast took", async () => {
-  // A proxy that counts no transaction at all: every other call goes to anvil.
+  // A proxy whose pending count is `count` (0: it counts no transaction at all); every other call goes to anvil.
+  let count = '0x0';
   const late = Bun.serve({
     port: 0,
     fetch: async (req) => {
       const call = (await req.json()) as { id: number; method: string };
-      if (call.method === 'eth_getTransactionCount') return Response.json({ jsonrpc: '2.0', id: call.id, result: '0x0' });
+      if (call.method === 'eth_getTransactionCount') return Response.json({ jsonrpc: '2.0', id: call.id, result: count });
       return fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) });
     },
   });
@@ -338,7 +339,12 @@ it("site requests: an RPC whose pending count is late does not give a nonce that
     w.requests.close();
     await w.requests.open(w.db, w.words);
     expect(await sendOne({ value: '0x4' })).toBe(3);
-    expect(await chain.getBalance(to)).toBe(10n);
+    // A count that goes up, then down again (another RPC's view): no nonce is taken twice.
+    count = '0x4';
+    expect(await sendOne({ value: '0x5' })).toBe(4);
+    count = '0x0';
+    expect(await sendOne({ value: '0x6' })).toBe(5);
+    expect(await chain.getBalance(to)).toBe(21n);
   } finally {
     late.stop(true);
   }
