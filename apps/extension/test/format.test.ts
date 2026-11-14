@@ -10,6 +10,10 @@ test('money and token amounts', () => {
   expect(amount(1860.5)).toBe('1,860.5');
   expect(amount(0.21480001)).toBe('0.2148');
   expect(amount(0.3, 2)).toBe('0.3');
+  // All the digits, for the amount that the user confirms.
+  expect(amount(0.123456789, 18)).toBe('0.123456789');
+  expect(amount(0.1, 18)).toBe('0.1');
+  expect(amount(1540.25, 18)).toBe('1,540.25');
 });
 
 test('an address loses its middle, and a name stays whole', () => {
@@ -34,6 +38,9 @@ test('a typed amount', () => {
   expect(parseAmount(' 1,540.25 ')).toBe(1540.25);
   expect(parseAmount('.5')).toBe(0.5);
   expect(parseAmount('3.')).toBe(3);
+  expect(parseAmount('1,234,567')).toBe(1234567);
+  // A decimal comma is not an amount: without the comma, `0,5` is 5.
+  for (const bad of ['0,5', '1,5', '0,500', '1,0000', '1,00', ',5', '1,,000', '1234,567', '1,000,5']) expect(parseAmount(bad)).toBeNull();
   for (const bad of ['', '0', '0.0', '-1', '1e5', '1.2.3', 'abc', '.', 'Infinity']) expect(parseAmount(bad)).toBeNull();
   // 18 decimals, and no more: the smallest unit of a token.
   expect(parseAmount('0.000000000000000001')).toBe(1e-18);

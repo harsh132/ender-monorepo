@@ -22,6 +22,7 @@ import {
   createWalletConnect,
   createSites,
   createSpend,
+  createTokenDiscovery,
   createTokens,
   createTransport,
   createVault,
@@ -29,6 +30,7 @@ import {
   type BalancesState,
   type NetworkDraft,
   type NetworksState,
+  type TokenDiscoveryState,
   type PrivateHistoryState,
   type WalletNameState,
   type PasswordGate,
@@ -216,6 +218,7 @@ const balances = createBalances({
 });
 const privateHistory = createPrivateHistory({ engine, balances, tokens, networks });
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
+const tokenDiscovery = createTokenDiscovery({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 // The sample site's provider requests (a host would take them from its injected provider).
 const siteRequests = createSiteRequests({ sites, networks, send });
@@ -249,7 +252,7 @@ const session = createSession({
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, sites, balances, privateHistory, tokens, publicBalances, send, spend, siteRequests, icons, ...(walletConnect ? [walletConnect] : [])],
+  services: [accounts, sites, balances, privateHistory, tokens, tokenDiscovery, publicBalances, send, spend, siteRequests, icons, ...(walletConnect ? [walletConnect] : [])],
   app: { key: appDbKeyFromPhrase, services: [networks, transport, walletName] },
 });
 
@@ -343,6 +346,7 @@ export type CoreState = {
   balances: BalancesState;
   privateHistory: PrivateHistoryState;
   publicBalances: PublicBalancesState;
+  tokenDiscovery: TokenDiscoveryState;
   send: SendState;
   spend: SpendState;
   draft: DraftState;
@@ -386,6 +390,8 @@ export type Action =
   | { type: 'swap-preview'; draft: SwapDraft }
   /** Sends the preview that the page shows: `id` is its number. */
   | { type: 'send-confirm'; id: number }
+  /** The page changed what a preview depends on (the gas's route): the preview shown, and one on its way, go. */
+  | { type: 'draft-clear' }
   /** Deletes the wallet from this device. */
   | { type: 'reset' };
 
@@ -409,6 +415,7 @@ chrome.runtime.onConnect.addListener((port) => {
       balances: balances.getState(),
       privateHistory: privateHistory.getState(),
       publicBalances: publicBalances.getState(),
+      tokenDiscovery: tokenDiscovery.getState(),
       send: send.getState(),
       spend: spend.getState(),
       draft,
@@ -422,7 +429,7 @@ chrome.runtime.onConnect.addListener((port) => {
     draft = next;
     push();
   };
-  const offs = [balances, privateHistory, vault, session, accounts, sites, siteRequests, icons, ...(walletConnect ? [walletConnect] : []), networks, transport, walletName, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
+  const offs = [balances, privateHistory, vault, session, accounts, sites, siteRequests, icons, ...(walletConnect ? [walletConnect] : []), networks, transport, walletName, tokens, tokenDiscovery, publicBalances, send, spend].map((s) => s.subscribe(push));
   offs.push(
     vault.subscribe(() => {
       if (vault.getState().status === 'unlocked') return;
@@ -467,7 +474,11 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     else if (msg?.type === 'network-remove') logged('remove', networks.remove(msg.key));
     else if (msg?.type === 'network-add-local') logged('add', networks.add(LOCAL_ANVIL).then((n) => networks.select(n.key)));
-    else if (msg?.type === 'public-refresh') publicBalances.refresh().catch(() => {});
+    else if (msg?.type === 'public-refresh') {
+      publicBalances.refresh().catch(() => {});
+      // And the new blocks' Transfer logs: tokens that came since the last scan.
+      tokenDiscovery.scan().catch(() => {});
+    }
     else if (msg?.type === 'private-refresh') balances.refresh().catch(() => {});
     else if (msg?.type === 'testnets') logged(msg.on ? 'testnets on' : 'testnets off', networks.setShowTestnets(msg.on));
     else if (msg?.type === 'rpc-mode') logged(`rpc mode ${msg.mode}`, transport.setMode(msg.mode));
@@ -500,10 +511,15 @@ chrome.runtime.onConnect.addListener((port) => {
           if (current()) setDraft({ ...NO_DRAFT, id, preview });
         },
         (e) => {
-          console.log('[poc]', `preview failed: ${message(e)}`);
+          // A type error is a bug, not a refusal: its stack (the engine's, through the channel), for the e2e's log.
+          console.log('[poc]', `preview failed: ${message(e)}${(e as { cause?: unknown }).cause instanceof Error ? ` · cause: ${String(((e as { cause: Error }).cause).stack).replace(/\s+/g, ' ').slice(0, 900)}` : ''}`);
           if (current()) setDraft({ ...NO_DRAFT, error: message(e) });
         },
       );
+    } else if (msg?.type === 'draft-clear') {
+      // A preview that comes after this is not shown (`requested` moves), and none can be confirmed.
+      requested++;
+      setDraft(NO_DRAFT);
     } else if (msg?.type === 'send-confirm') {
       // Only the preview that the page showed when the user confirmed.
       if (!draft.preview || msg.id !== draft.id) return void setDraft({ ...NO_DRAFT, error: 'That preview is gone. Preview the send again.' });
