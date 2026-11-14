@@ -60,11 +60,12 @@ export type Authorizer = { address: string; authorize(auth: { address: string; n
  * type 4 with an authorization that the address signs, at a nonce of the address that a nonce
  * override sets above 2^62 (the chain never reaches it, so the signature is of no use there). On
  * Sepolia on 2026-11-14, a new delegation cost about 43,000 gas, not EIP-7702's 25,000: a batch with
- * a small estimate ran out of gas. That estimate counts only when it is above the one with the
- * override: an authorization that the RPC did not apply (it dropped the nonce override) leaves a
- * call to an address with no code, which costs less. An RPC whose type 4 estimate fails or does
- * not count gives way to the next one; with none, no batch (a fixed price of the authorization is
- * what ran out of gas). The gas is at least the estimate with the override and 25,000.
+ * a small estimate ran out of gas. That estimate counts only when the RPC shows that it runs the
+ * authorization (the same estimate of a call to code that reverts must fail), and when it is above
+ * the one with the override: an RPC that drops the nonce override does not apply the
+ * authorization, and estimates a call to an address with no code. An RPC whose type 4 estimate
+ * fails or does not count gives way to the next one; with none, no batch (a fixed price of the
+ * authorization is what ran out of gas). The gas is at least the estimate with the override and 25,000.
  */
 const estimateAsDelegated = async (n: NetworkInfo, tx: { from: string; to: string; data: string; value: string }, signer: Authorizer): Promise<bigint> => {
   const override = { [tx.from]: { code: designator(SIMPLE_7702_ACCOUNT) } };
@@ -84,14 +85,22 @@ const estimateAsDelegated = async (n: NetworkInfo, tx: { from: string; to: strin
       );
       if (ignores) continue;
       const delegated = BigInt((await p.send('eth_estimateGas', [tx, 'latest', override])) as string);
-      const nonce = UNREACHABLE_NONCE + BigInt(hexlify(randomBytes(7)));
-      // The sender takes its nonce first: the authorization's is the next one.
-      const a = await signer.authorize({ address: SIMPLE_7702_ACCOUNT, nonce: nonce + 1n, chainId: BigInt(n.chainId) });
-      const authorization = { chainId: toQuantity(a.chainId), address: a.address, nonce: toQuantity(a.nonce), yParity: toQuantity(a.signature.yParity), r: a.signature.r, s: a.signature.s };
-      const sent = await p.send('eth_estimateGas', [{ ...tx, type: '0x4', authorizationList: [authorization] }, 'latest', { [tx.from]: { nonce: toQuantity(nonce) } }]).then(
-        (v: string) => BigInt(v),
-        () => null,
-      );
+      /** A type 4 estimate of `data`, with an authorization at a nonce that the override makes valid; null when it fails. */
+      const asSent = async (data: string, more: Record<string, { code: string }> = {}): Promise<bigint | null> => {
+        const nonce = UNREACHABLE_NONCE + BigInt(hexlify(randomBytes(7)));
+        // The sender takes its nonce first: the authorization's is the next one.
+        const a = await signer.authorize({ address: SIMPLE_7702_ACCOUNT, nonce: nonce + 1n, chainId: BigInt(n.chainId) });
+        const authorization = { chainId: toQuantity(a.chainId), address: a.address, nonce: toQuantity(a.nonce), yParity: toQuantity(a.signature.yParity), r: a.signature.r, s: a.signature.s };
+        return p.send('eth_estimateGas', [{ ...tx, data, type: '0x4', authorizationList: [authorization] }, 'latest', { [tx.from]: { nonce: toQuantity(nonce) }, ...more }]).then(
+          (v: string) => BigInt(v),
+          () => null,
+        );
+      };
+      // The RPC must show that it runs the authorization: a call to code that reverts fails only on
+      // the account's code (with no code at the address, the transaction does nothing, and succeeds).
+      const reverter = getAddress(hexlify(randomBytes(20)));
+      const runs = (await asSent(ACCOUNT.encodeFunctionData('executeBatch', [[[reverter, 0n, '0x']]]), { [reverter]: { code: REVERTS } })) === null;
+      const sent = runs ? await asSent(tx.data) : null;
       if (sent === null || sent <= delegated) {
         last = noAuthorization;
         continue;

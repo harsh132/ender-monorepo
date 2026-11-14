@@ -3,13 +3,15 @@
 // real swaps both ways through the real router, Permit2 and USDC, with no real funds.
 import { Database } from 'bun:sqlite';
 import { afterAll, expect, test } from 'bun:test';
-import { Interface, JsonRpcProvider, Wallet, parseEther } from 'ethers';
+import { Interface, JsonRpcProvider, Wallet, getAddress, parseEther } from 'ethers';
 
 import {
   BUILT_IN_NETWORKS,
   BUILT_IN_TOKENS,
+  SIMPLE_7702_ACCOUNT,
   SWAPS,
   createAccounts,
+  createBatch,
   createPublicSwap,
   createSend,
   openWalletDb,
@@ -75,8 +77,9 @@ const setup = async (fork?: string) => {
   const tokens = store<TokensState>({ phase: 'ready', tokens: builtIns, error: null });
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
-  const swap = createPublicSwap({ networks, tokens, accounts, send });
-  return { chain, address, send, swap };
+  const batch = createBatch({ networks, accounts });
+  const swap = createPublicSwap({ networks, tokens, accounts, send, batch });
+  return { chain, address, send, swap, noBatch: createPublicSwap({ networks, tokens, accounts, send }) };
 };
 
 const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.message);
@@ -88,6 +91,8 @@ const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.mess
   expect(await refused(w.swap.preview({ ...native, sell: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14' }))).toBe('Only ETH and USDC can be swapped on Sepolia.');
   // No code at USDC on this chain: nothing held.
   expect(await refused(w.swap.preview({ ...native, sell: USDC, amount: '5' }))).toBe('There is not enough USDC at this address.');
+  // One transaction needs the batches.
+  expect(await refused(w.noBatch.preview({ ...native, sell: USDC, amount: '5', oneTransaction: true }))).toBe('A swap in one transaction needs batches, which this wallet does not have.');
   // No quoter here: no quote.
   expect(await refused(w.swap.preview(native))).toBe('No Uniswap pool gave a quote for this swap.');
   // The send takes only a public swap's previews, and a fresh one.
@@ -148,6 +153,51 @@ const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.mess
     // Recorded, each with its kind; none of them is a private spend.
     await new Promise((r) => setTimeout(r, 300));
     expect(w.send.getState().transactions.map((t) => t.kind).sort()).toEqual(['approve', 'approve', 'approve', 'public-swap', 'public-swap']);
+  },
+  180_000,
+);
+
+(ANVIL && FORK ? test : test.skip)(
+  "public swap: on a fork of Sepolia, USDC for ETH in one transaction (both approves and the swap, through the address's EIP-7702 account)",
+  async () => {
+    const w = await setup(FORK);
+    const usdcOf = async () => BigInt(await w.chain.call({ to: USDC, data: ERC20.encodeFunctionData('balanceOf', [w.address]) }));
+    const sent = async (p: SendPreview) => {
+      const hash = await w.swap.send(p);
+      // Not `waitForTransaction`: when the receipt is not there at its first ask, it waits for a block after the one that has it.
+      let receipt = await w.chain.getTransactionReceipt(hash);
+      for (let i = 0; !receipt && i < 100; i++) receipt = await Bun.sleep(100).then(() => w.chain.getTransactionReceipt(hash));
+      expect(receipt!.status).toBe(1);
+      return receipt!;
+    };
+    await sent(await w.swap.preview({ network: 'sepolia', from: 0, sell: null, amount: '0.01' }));
+    const got = await usdcOf();
+    const amount = (Number(got / 2n) / 1e6).toFixed(6);
+    // No approve first: one preview, the swap, as a batch with the delegation.
+    const sell = await w.swap.preview({ network: 'sepolia', from: 0, sell: USDC, amount, oneTransaction: true });
+    expect(sell).toMatchObject({ kind: 'public-swap', token: USDC, symbol: 'USDC', call: { value: '0', delegateTo: SIMPLE_7702_ACCOUNT } });
+    expect(sell.call!.to.toLowerCase()).toBe(w.address.toLowerCase());
+    expect(sell.to.toLowerCase()).toBe(SWAPS.sepolia!.router);
+    // Both approves, the swap, and both allowances set to 0 after it (a partial fill would leave some).
+    const PERMIT2_ADDRESS = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+    expect(sell.swap!.calls.map((c) => c.to.toLowerCase())).toEqual([USDC, PERMIT2_ADDRESS, SWAPS.sepolia!.router, USDC, PERMIT2_ADDRESS]);
+    const approve = new Interface(['function approve(address,uint256)', 'function approve(address,address,uint160,uint48)']);
+    expect(approve.decodeFunctionData('approve(address,uint256)', sell.swap!.calls[3]!.data).map(String)).toEqual([getAddress(PERMIT2_ADDRESS), '0']);
+    expect(approve.decodeFunctionData('approve(address,address,uint160,uint48)', sell.swap!.calls[4]!.data).map(String)).toEqual([getAddress(USDC), getAddress(SWAPS.sepolia!.router), '0', '0']);
+    const ethBefore = await w.chain.getBalance(w.address);
+    const receipt = await sent(sell);
+    expect(receipt.type).toBe(4);
+    expect(await usdcOf()).toBe(got - BigInt(sell.amount));
+    expect((await w.chain.getBalance(w.address)) > ethBefore).toBe(true);
+    // The address delegates now; nothing stays approved, to Permit2 or in it.
+    expect((await w.chain.getCode(w.address)).toLowerCase()).toBe(`0xef0100${SIMPLE_7702_ACCOUNT.slice(2).toLowerCase()}`);
+    expect(BigInt(await w.chain.call({ to: USDC, data: new Interface(['function allowance(address,address)']).encodeFunctionData('allowance', [w.address, '0x000000000022D473030F116dDEE9F6B43aC78BA3']) }))).toBe(0n);
+    const [left] = new Interface(['function allowance(address,address,address) view returns (uint160,uint48,uint48)']).decodeFunctionResult('allowance', await w.chain.call({ to: '0x000000000022D473030F116dDEE9F6B43aC78BA3', data: new Interface(['function allowance(address,address,address)']).encodeFunctionData('allowance', [w.address, USDC, SWAPS.sepolia!.router]) }));
+    expect(left).toBe(0n);
+    // A delegated address still buys with ETH (the router sends what a partial fill leaves back to it).
+    await sent(await w.swap.preview({ network: 'sepolia', from: 0, sell: null, amount: '0.001' }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(w.send.getState().transactions.map((t) => t.kind)).toEqual(['public-swap', 'public-swap', 'public-swap']);
   },
   180_000,
 );
