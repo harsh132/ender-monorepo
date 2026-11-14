@@ -57,6 +57,9 @@ export const Swap = ({ from: first }: { from?: string }) => {
   const held = from[side];
   const error = amountError(text, held, from.symbol, side);
   const ready = value !== null && !error && quote !== null;
+  const got = quote ? amount(quote.toAmount, 6) : value === null ? '0' : '…';
+  // A long number gets smaller digits, so that it stays beside the token button.
+  const long = (digits: string): 1 | 2 | undefined => (digits.length > 15 ? 2 : digits.length > 11 ? 1 : undefined);
 
   if (running) {
     return (
@@ -67,7 +70,7 @@ export const Swap = ({ from: first }: { from?: string }) => {
         summary={
           <>
             <KeyValue label="Paid">
-              {amount(value ?? 0)} {from.symbol}
+              {amount(value ?? 0, 18)} {from.symbol}
             </KeyValue>
             <KeyValue label="Got">
               {quote ? amount(quote.toAmount) : ''} {to.symbol}
@@ -93,7 +96,7 @@ export const Swap = ({ from: first }: { from?: string }) => {
             setRunning(true);
           }}
         >
-          {error ? `Not enough ${from.symbol}` : side === 'private' ? 'Swap privately' : 'Swap'}
+          {value !== null && error ? `Not enough ${from.symbol}` : side === 'private' ? 'Swap privately' : 'Swap'}
         </Button>
       }
     >
@@ -112,7 +115,7 @@ export const Swap = ({ from: first }: { from?: string }) => {
             </span>
           </div>
           <div className="swap-row">
-            <input className="swap-amount" aria-label="Amount to pay" inputMode="decimal" autoComplete="off" placeholder="0" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+            <input className="swap-amount" data-long={long(text)} aria-label="Amount to pay" inputMode="decimal" autoComplete="off" placeholder="0" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
             <TokenSelect label="Token to pay" tokens={tokens} value={from.symbol} side={side} onChange={(s) => pick('from', s)} />
           </div>
           <div className="caption">{text && value === null ? 'Type an amount, such as 0.5.' : usd((value ?? 0) * from.price)}</div>
@@ -126,8 +129,8 @@ export const Swap = ({ from: first }: { from?: string }) => {
             <span>To your {side} balance</span>
           </div>
           <div className="swap-row">
-            <output className="swap-amount" aria-label="Amount to get" data-quote={quote ? 'ready' : 'none'}>
-              {quote ? amount(quote.toAmount, 6) : value === null ? '0' : '…'}
+            <output className="swap-amount" data-long={long(got)} aria-label="Amount to get" data-quote={quote ? 'ready' : 'none'}>
+              {got}
             </output>
             <TokenSelect label="Token to get" tokens={tokens} value={to.symbol} side={side} onChange={(s) => pick('to', s)} />
           </div>

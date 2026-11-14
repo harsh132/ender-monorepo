@@ -2,7 +2,10 @@
 
 export const usd = (value: number): string => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
-/** A token amount: grouped, with at most `places` decimals and no trailing zeros. */
+/**
+ * A token amount: grouped, with at most `places` decimals and no trailing zeros. Lists round to
+ * four places. Where the user confirms an amount, `places` is 18: the amount with all its digits.
+ */
 export const amount = (value: number, places = 4): string => value.toLocaleString('en-US', { maximumFractionDigits: places });
 
 /** An address with its middle cut out. A name such as `mira.eth` stays whole. */
@@ -26,11 +29,14 @@ export const when = (at: number, now = Date.now()): string => {
 /**
  * A typed amount as a number: digits with at most one point and at most 18 decimals (no token has
  * a smaller unit), and more than zero. Null for anything else.
+ *
+ * A comma is correct only between groups of three digits, as in `1,540.25`. Much of the world
+ * writes a half as `0,5`: to drop that comma would make the amount ten times larger.
  */
 export const parseAmount = (text: string): number | null => {
-  const typed = text.trim().replace(/,/g, '');
-  if (!/^(\d+\.?\d{0,18}|\.\d{1,18})$/.test(typed)) return null;
-  const value = Number(typed);
+  const typed = text.trim();
+  if (!/^((\d+|[1-9]\d{0,2}(,\d{3})+)(\.\d{0,18})?|\.\d{1,18})$/.test(typed)) return null;
+  const value = Number(typed.replace(/,/g, ''));
   return value > 0 && Number.isFinite(value) ? value : null;
 };
 

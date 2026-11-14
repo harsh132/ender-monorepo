@@ -34,11 +34,12 @@ try {
   page.on('pageerror', (e) => errors.push(`page error: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(`console error: ${m.text()}`));
 
-  const screen = (name) => page.waitForSelector(`[data-screen="${name}"]`, { timeout: 10_000 });
+  // Visible: the screens below the top one stay in the page, hidden.
+  const screen = (name) => page.waitForSelector(`[data-screen="${name}"]`, { visible: true, timeout: 10_000 });
   /** A real mouse click on the control that shows `text`, inside `within`. It waits until the control is on. */
   const click = async (text, tag = 'button', within = 'body') => {
     const found = await page.waitForFunction(
-      (text, tag, within) => [...document.querySelectorAll(`${within} ${tag}`)].find((el) => el.textContent.trim().includes(text) && !el.disabled) ?? false,
+      (text, tag, within) => [...document.querySelectorAll(`${within} ${tag}`)].find((el) => el.textContent.trim().includes(text) && !el.disabled && el.checkVisibility()) ?? false,
       { timeout: 10_000 },
       text,
       tag,
@@ -216,9 +217,21 @@ try {
   await back();
   await click('See all');
   await screen('activity');
-  const rows = (await page.$$('.row')).length;
+  const rows = (await page.$$('[data-screen="activity"] .row')).length;
   if (rows !== 8) errors.push(`the activity list has ${rows} rows, not the 5 samples and 3 new ones`);
   await shoot('activity');
+  // "Back" shows the screen below as the user left it: the filter stays.
+  const filter = () => page.$eval('[data-screen="activity"] .seg label:has(input:checked)', (el) => el.textContent);
+  await click('Public', 'label');
+  await click('mira.eth');
+  await screen('activity-detail');
+  await back('activity');
+  if ((await filter()) !== 'Public') errors.push(`after "Back" from a detail, the activity filter is "${await filter()}", not "Public"`);
+  await back();
+  // A screen that a button opens is new: it has nothing of its last time.
+  await click('See all');
+  await screen('activity');
+  if ((await filter()) !== 'All') errors.push(`the activity screen, opened again, has the filter "${await filter()}"`);
   await back();
 
   // Settings: the theme, an account and its name, a network.

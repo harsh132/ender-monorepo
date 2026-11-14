@@ -685,6 +685,8 @@ it('spend: a broadcaster is refused for ETH made public, with none online, witho
   const p = await w.spend.preview(draft);
   expect(await refused(w.spend.send(p))).toBe('The broadcaster did not send the spend (Could not validate Proof of Innocence). Nothing was sent, or it shows in the private balance after the next scan.');
   expect(await w.db.all('SELECT source FROM transactions')).toEqual([]);
+  // After the refusal, a spend with the gas from index 0 previews as before.
+  expect((await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 0, token: WETH, amount: '0.002', to: PROXY })).kind).toBe('unshield');
 });
 
 it("spend: a broadcaster that asks too much is refused, and a quote that ends too soon needs a new preview", async () => {
