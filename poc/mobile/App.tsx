@@ -4,34 +4,16 @@ import { StatusBar } from 'expo-status-bar';
 import { formatEther, formatUnits } from 'ethers';
 import {
   appDbKeyFrom,
-  createAccounts,
-  createBalances,
-  createNetworks,
-  createWalletName,
-  createPublicBalances,
-  createPublicSwap,
-  createSend,
-  createPrivateHistory,
-  createSession,
-  createBrowser,
-  createSiteRequests,
-  createWalletConnect,
-  createSites,
-  createShield,
-  createSpend,
-  createTokenDiscovery,
-  createTokens,
-  createTransport,
-  createVault,
+  createWallet,
   etaText,
   fetchChainDirectory,
-  searchChainDirectory,
-  verifyRpcs,
+  type NetworkDraft,
   openAppDb,
   RAILGUN_NETWORKS,
   RAILGUN_WRAPPED,
-  type NetworkDraft,
+  searchChainDirectory,
   type SendPreview,
+  verifyRpcs,
 } from '@ender/sdk';
 import { useBalances, useStore } from '@ender/react';
 
@@ -58,59 +40,37 @@ const rpcOverrides = Object.fromEntries(Object.entries(keyed).filter(([, url]) =
 // The SDK services live at module scope, outside React: the same services run in the extension's
 // offscreen document, where React does not render.
 // The vault holds the phrase; the password opens it, or the fingerprint (quick unlock).
-const vault = createVault({ secrets, gate });
-vault.load().catch(() => {});
-
-// At each unlock the session opens the wallet database and gives it to the address book and the
-// balances; at each lock it closes them.
-// Before any service reads: every ethers request of this realm goes through it.
-const transport = createTransport({ engine: channel.engine });
-const accounts = createAccounts();
-const sites = createSites();
-// The network list is in the app database, which opens at start, before any unlock: its random key
-// is in the Keystore, which opens without the password.
-// A test host: the testnets show until the user hides them.
-const networks = createNetworks({ rpcOverrides, showTestnets: true });
-const tokens = createTokens({ networks });
-const balances = createBalances({
-  engine: channel.engine,
-  networks,
-  tokens,
-  log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
-});
-// The private activity: from the engine's own history, read after each balance update.
-const privateHistory = createPrivateHistory({ engine: channel.engine, balances, tokens, networks });
-const publicBalances = createPublicBalances({ networks, accounts, tokens });
-// Tokens that came to the addresses, from the networks' Transfer logs: no backend feed.
-const tokenDiscovery = createTokenDiscovery({ networks, accounts, tokens });
-const send = createSend({ networks, accounts, tokens });
-// The sample site's provider requests (a host would take them from its dapp browser or WalletConnect).
-const siteRequests = createSiteRequests({ sites, networks, send });
-// WalletConnect: its sessions' requests are the site requests. Its store is AsyncStorage (WalletConnect's default on React Native).
-const walletConnect = createWalletConnect({
-  projectId: process.env.EXPO_PUBLIC_WC_PROJECT_ID ?? '',
-  metadata: { name: 'Ender (test host)', description: 'The SDK in a test app', url: 'https://ender.money', icons: [] },
-  sites,
-  siteRequests,
-  networks,
-  log: (line) => console.log('[poc]', line),
-});
-const shield = createShield({ engine: channel.engine, networks, tokens, accounts, balances });
 /** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
-// The sponsor through Nox too: it sees the calldata, which goes on chain anyway, but not the device's IP.
-// A public swap on Uniswap v4 from index 0: no quote service learns it.
-const publicSwap = createPublicSwap({ networks, tokens, accounts, send });
-const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
-// The dapp browser's history and bookmarks (the WebView is `src/browser.tsx`).
-const browser = createBrowser();
-// The wallet's name: in the app database, which opens at start, so the lock screen can show it.
-const walletName = createWalletName();
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, privateHistory, tokens, tokenDiscovery, publicBalances, send, spend, siteRequests, walletConnect, browser] });
+// Every service, wired by the SDK; the same call as in the extension's offscreen document. The
+// services live at module scope, outside React. The app database (the network list, the wallet's
+// name) opens at start, below, with its key from the Keystore: no `appKey`.
+const wallet = createWallet({
+  engine: channel.engine,
+  secrets,
+  gate,
+  openSql,
+  deleteSql,
+  rpcOverrides,
+  // A test host: the testnets show until the user hides them.
+  showTestnets: true,
+  sponsor: SPONSOR,
+  // WalletConnect: its sessions' requests are the site requests. Its store is AsyncStorage (WalletConnect's default on React Native).
+  walletConnect: {
+    projectId: process.env.EXPO_PUBLIC_WC_PROJECT_ID ?? '',
+    metadata: { name: 'Ender (test host)', description: 'The SDK in a test app', url: 'https://ender.money', icons: [] },
+    log: (line) => console.log('[poc]', line),
+  },
+  engineLog: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
+});
+const { vault, session, transport, accounts, sites, networks, tokens, balances, privateHistory, publicBalances, tokenDiscovery, send, siteRequests, shield, publicSwap, spend, browser, walletName } = wallet;
+// Given above, so never null here.
+const walletConnect = wallet.walletConnect!;
+vault.load().catch(() => {});
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
-  .then((db) => Promise.all([networks.open(db), transport.open(db), walletName.open(db)]))
+  .then((db) => Promise.all(wallet.app.map((service) => service.open(db))))
   .catch((e) => console.log('[poc]', `app database failed: ${e instanceof Error ? e.message : String(e)}`));
 networks.subscribe(() => {
   const n = networks.getState();
