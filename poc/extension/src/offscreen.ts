@@ -500,7 +500,8 @@ chrome.runtime.onConnect.addListener((port) => {
           if (current()) setDraft({ ...NO_DRAFT, id, preview });
         },
         (e) => {
-          console.log('[poc]', `preview failed: ${message(e)}`);
+          // A type error is a bug, not a refusal: its stack (the engine's, through the channel), for the e2e's log.
+          console.log('[poc]', `preview failed: ${message(e)}${(e as { cause?: unknown }).cause instanceof Error ? ` · cause: ${String(((e as { cause: Error }).cause).stack).replace(/\s+/g, ' ').slice(0, 900)}` : ''}`);
           if (current()) setDraft({ ...NO_DRAFT, error: message(e) });
         },
       );

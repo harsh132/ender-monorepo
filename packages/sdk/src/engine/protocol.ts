@@ -269,8 +269,17 @@ export const isEngineEvent = (msg: EngineMessage): msg is EngineEvent => 'event'
 /* `JSON.stringify` throws on a bigint, and amounts are bigints. The tag is unlikely to meet real data. */
 const BIGINT_TAG = '$bigint$';
 
+/**
+ * The replacer reads the raw value (`this[key]`), not the one that it is given: a library can give
+ * BigInt a `toJSON` for the whole realm (RAILGUN's broadcaster client does, at its first send), and
+ * `JSON.stringify` calls it before the replacer, which would then see a string, and every amount
+ * after it would cross the channel as text.
+ */
 export const encode = (value: unknown): string =>
-  JSON.stringify(value, (_key, val: unknown) => (typeof val === 'bigint' ? { [BIGINT_TAG]: val.toString() } : val));
+  JSON.stringify(value, function (this: Record<string, unknown>, key: string, val: unknown) {
+    const raw = this[key];
+    return typeof raw === 'bigint' ? { [BIGINT_TAG]: raw.toString() } : val;
+  });
 
 export const decode = <T = unknown>(text: string): T =>
   JSON.parse(text, (_key, val: unknown) =>
