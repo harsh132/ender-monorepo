@@ -43,8 +43,8 @@ const ADDED = '{"added":"user"}';
 /** `tokens.metadata` of a token that the wallet found in a private balance. */
 const LEARNED = '{"added":"private"}';
 
-/** Control, zero-width and direction characters: a name with them can show as another token's. */
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g;
+/** Control, zero-width, filler and direction characters (U+061C too): a name with them can show as another token's, or as nothing. */
+export const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0]/g;
 
 /** A string, or a bytes32 (older tokens such as MKR), as the token gives it. */
 const text = (fn: 'symbol' | 'name', data: string): string => {

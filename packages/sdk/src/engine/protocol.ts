@@ -99,6 +99,11 @@ export type EngineCommand =
   /** The network's TXID tree against the proof-of-innocence node (`TxidStatus`). The network must be loaded. */
   | { type: 'txidStatus'; networkName: string }
   /**
+   * The wallet's private history on the network (`HistoryItem[]`): RAILGUN's engine builds it from the
+   * wallet's own notes, with no server. The network must be loaded.
+   */
+  | { type: 'history'; networkName: string; walletId: string }
+  /**
    * At a lock: stops the engine and closes its store. The host then refuses every command until it
    * is restarted (a new document): RAILGUN cannot start again in the same one.
    */
@@ -198,6 +203,29 @@ export type RpcResponse = { status: number; statusText: string; headers: Record<
 
 /** A note that waits on proof of innocence. `shield`: a shield (also a swap's output). `at`: its block time in seconds, 0 when not known. */
 export type PendingNote = { shield: boolean; at: number };
+
+/**
+ * A token's amount in a history item (`amount`: raw, in the token's units). `address`: for a send or
+ * a make public, the recipient; for a receive, the sender's 0zk address as the sender wrote it (the
+ * sender chooses it), or null. `memo`: the sender's text, or null.
+ */
+export type HistoryAmount = { token: string; amount: string; address: string | null; memo: string | null };
+
+/** One private transaction of the wallet, as RAILGUN's history gives it. `time`: in seconds, null when the engine has none. */
+export type HistoryItem = {
+  txid: string;
+  time: number | null;
+  block: number | null;
+  /** RAILGUN's category; `other`: what it calls Unknown (a swap, a mix). */
+  category: 'shield' | 'unshield' | 'send' | 'receive' | 'other';
+  received: HistoryAmount[];
+  sent: HistoryAmount[];
+  unshielded: HistoryAmount[];
+  /** The fee paid to a broadcaster, when one sent it. */
+  broadcasterFee: HistoryAmount | null;
+  /** It moved NFTs too (received, sent or made public), which these lists leave out. */
+  nfts: boolean;
+};
 
 /** The newest TXID index of the local tree, and the newest that the proof-of-innocence node validated. Null: not known. */
 export type TxidStatus = { local: number | null; validated: number | null };

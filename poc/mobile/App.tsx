@@ -7,8 +7,11 @@ import {
   createAccounts,
   createBalances,
   createNetworks,
+  createWalletName,
   createPublicBalances,
+  createPublicSwap,
   createSend,
+  createPrivateHistory,
   createSession,
   createBrowser,
   createSiteRequests,
@@ -20,6 +23,9 @@ import {
   createTransport,
   createVault,
   etaText,
+  fetchChainDirectory,
+  searchChainDirectory,
+  verifyRpcs,
   openAppDb,
   RAILGUN_NETWORKS,
   RAILGUN_WRAPPED,
@@ -71,6 +77,8 @@ const balances = createBalances({
   tokens,
   log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
+// The private activity: from the engine's own history, read after each balance update.
+const privateHistory = createPrivateHistory({ engine: channel.engine, balances, tokens, networks });
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 // The sample site's provider requests (a host would take them from its dapp browser or WalletConnect).
@@ -88,14 +96,18 @@ const shield = createShield({ engine: channel.engine, networks, tokens, accounts
 /** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
 // The sponsor through Nox too: it sees the calldata, which goes on chain anyway, but not the device's IP.
+// A public swap on Uniswap v4 from index 0: no quote service learns it.
+const publicSwap = createPublicSwap({ networks, tokens, accounts, send });
 const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
 // The dapp browser's history and bookmarks (the WebView is `src/browser.tsx`).
 const browser = createBrowser();
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests, walletConnect, browser] });
+// The wallet's name: in the app database, which opens at start, so the lock screen can show it.
+const walletName = createWalletName();
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, privateHistory, tokens, publicBalances, send, spend, siteRequests, walletConnect, browser] });
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
-  .then((db) => Promise.all([networks.open(db), transport.open(db)]))
+  .then((db) => Promise.all([networks.open(db), transport.open(db), walletName.open(db)]))
   .catch((e) => console.log('[poc]', `app database failed: ${e instanceof Error ? e.message : String(e)}`));
 networks.subscribe(() => {
   const n = networks.getState();
@@ -165,15 +177,28 @@ spend.subscribe(() => {
   if (line !== lastProof) console.log('[poc]', (lastProof = line), `at=${Date.now()}`);
 });
 
+// For logcat: the private activity's count and newest item.
+let lastHistory = '';
+privateHistory.subscribe(() => {
+  const h = privateHistory.getState();
+  const a = h.items[0];
+  const line = `history ${h.items.length}${a ? ` newest=${a.network}:${a.kind}:${a.time ?? 'now'}` : ''}${Object.keys(h.errors).length ? ` errors=${Object.keys(h.errors).join(',')}` : ''}`;
+  if (line !== lastHistory) console.log('[poc]', (lastHistory = line));
+});
+
 // Each engine document says when it is ready: at start, and after each restart (each lock).
 channel.engine.onEvent((e) => {
   if (e.event === 'ready') console.log('[poc]', 'engine ready');
 });
 
+/** A token of the activity: a symbol that is not built in is its contract's claim, so it shows with its address. */
+const tokenText = (m: { symbol: string; builtIn: boolean; token: string }): string => (m.builtIn ? m.symbol : `${m.symbol} (unverified ${m.token})`);
+
 const isHermes = (globalThis as { HermesInternal?: unknown }).HermesInternal != null;
 
 export default function App() {
   const s = useBalances(balances);
+  const activity = useStore(privateHistory);
   const v = useStore(vault);
   const sess = useStore(session);
   const book = useStore(accounts);
@@ -181,6 +206,9 @@ export default function App() {
   const asked = useStore(siteRequests);
   const wc = useStore(walletConnect);
   const [wcUri, setWcUri] = useState('');
+  const [directory, setDirectory] = useState('');
+  const name = useStore(walletName);
+  const [nameDraft, setNameDraft] = useState('');
   /** Why the last pairing failed (a code that expired or is not WalletConnect's), until the next try. */
   const [wcError, setWcError] = useState('');
   const nets = useStore(networks);
@@ -243,6 +271,13 @@ export default function App() {
         </Pressable>
         {!RPC && <Text style={styles.error}>EXPO_PUBLIC_SEPOLIA_RPC is not set.</Text>}
 
+        <Text style={styles.line} testID="wallet-name">
+          Wallet: {name.name ?? 'Account 1'}
+        </Text>
+        <TextInput testID="wallet-name-input" style={styles.input} value={nameDraft} onChangeText={setNameDraft} placeholder="Wallet name" placeholderTextColor="#5b6b66" autoCorrect={false} />
+        <Pressable testID="wallet-rename" style={styles.button} onPress={() => void walletName.rename(nameDraft).then(() => setNameDraft(''), () => {})}>
+          <Text style={styles.buttonText}>Rename the wallet</Text>
+        </Pressable>
         <Text style={styles.line} testID="vault">
           Vault: {v.status}
           {v.quickUnlock ? ' · quick unlock on' : ''}
@@ -254,7 +289,12 @@ export default function App() {
             testID="reset"
             style={styles.button}
             onPress={() =>
-              session.reset().then(
+              // The name goes with the wallet, first: the app database stays (it has preferences), and
+              // after the reset the vault is gone, and this button with it. A failure stops both.
+              walletName
+                .clear()
+                .then(() => session.reset())
+                .then(
                 () => console.log('[poc]', 'reset done'),
                 (e) => console.log('[poc]', `reset failed: ${e instanceof Error ? e.message : String(e)}`),
               )
@@ -359,6 +399,27 @@ export default function App() {
             <Text style={styles.buttonText}>{custom ? `Remove ${custom.name}` : 'Add Base Sepolia'}</Text>
           </Pressable>
         )}
+        {/* The chain directory through the transport, and Base Sepolia's RPCs that answer for chain ID 84532. */}
+        <Pressable
+          testID="directory"
+          style={styles.button}
+          onPress={() => {
+            const t = Date.now();
+            setDirectory('Reading…');
+            fetchChainDirectory()
+              .then(async (all) => {
+                const hit = searchChainDirectory(all, '84532')[0];
+                const ok = hit ? await verifyRpcs(hit.rpcs, hit.chainId) : { healthy: [] };
+                const line = `${all.length} chains in ${Date.now() - t} ms; ${hit?.name ?? 'no 84532'}: ${ok.healthy.length} RPCs answer`;
+                console.log('[poc]', `directory ${line}`);
+                setDirectory(line);
+              })
+              .catch((e: unknown) => setDirectory(message(e)));
+          }}
+        >
+          <Text style={styles.buttonText}>Read the chain directory</Text>
+        </Pressable>
+        {directory ? <Text testID="directory-result" style={styles.line}>Directory: {directory}</Text> : null}
         {nets.phase === 'ready' && (
           <Pressable testID="testnets" style={styles.button} onPress={() => networkAction(networks.setShowTestnets(!nets.showTestnets))}>
             <Text style={styles.buttonText}>{nets.showTestnets ? 'Hide testnets' : 'Show testnets'}</Text>
@@ -439,7 +500,7 @@ export default function App() {
         {asked.requests.map((r) => (
           <View key={r.id}>
             <Text style={styles.mono} testID="site-request">
-              {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value} fee ${r.fee}` : `${r.address} · ${r.verification}${r.known ? ' · known' : ''}`}
+              {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value} fee ${r.fee} · ${r.preview.status === 'pending' ? 'simulating' : [...r.preview.calls, ...r.preview.changes.map((c) => c.text), ...r.preview.warnings.map((w) => w.text)].join(' · ')}` : `${r.address} · ${r.verification}${r.known ? ' · known' : ''}`}
             </Text>
             <Pressable testID="site-approve" style={styles.button} onPress={() => void siteRequests.approve(r.id).catch(() => {})}>
               <Text style={styles.buttonText}>Approve</Text>
@@ -689,6 +750,30 @@ export default function App() {
             >
               <Text style={styles.buttonText}>Preview private swap of the asset (ETH and USDC)</Text>
             </Pressable>
+            <Pressable
+              testID="public-swap-preview"
+              style={styles.button}
+              onPress={() => {
+                setPreview(null);
+                setSendError(null);
+                const mine = generation.current;
+                const id = ++requested.current;
+                const current = () => mine === generation.current && id === requested.current;
+                const [network = '', token = ''] = chosen.split('|');
+                publicSwap.preview({ network, from: 0, sell: token || null, amount }).then(
+                  (p) => {
+                    console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}${p.swap ? ` quote ${p.swap.quote}` : ''}`);
+                    if (current()) setPreview(p);
+                  },
+                  (e) => {
+                    console.log('[poc]', `preview failed: ${message(e)}`);
+                    if (current()) setSendError(message(e));
+                  },
+                );
+              }}
+            >
+              <Text style={styles.buttonText}>Preview public swap from index 0 (ETH and USDC)</Text>
+            </Pressable>
           </>
         )}
         {sendError && <Text style={styles.error}>{sendError}</Text>}
@@ -701,7 +786,9 @@ export default function App() {
           <>
             <Text style={styles.mono} testID="send-review">
               {preview.kind === 'send' && `${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} to ${preview.to}`}
-              {preview.kind === 'approve' && `Approve ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} for RAILGUN ${preview.to}`}
+              {preview.kind === 'approve' && `Approve ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} for ${preview.to}`}
+              {preview.kind === 'public-swap' && preview.swap &&
+                `Swap ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} from ${preview.fromAddress} for ${preview.swap.buySymbol}: quote ${formatUnits(preview.swap.quote, preview.swap.buyDecimals)}, at least ${formatUnits(preview.swap.minOut, preview.swap.buyDecimals)}`}
               {preview.kind === 'shield' &&
                 `Make ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} private${preview.token ? '' : ` as W${preview.symbol}`} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)}`}
               {preview.kind === 'unshield' &&
@@ -721,7 +808,7 @@ export default function App() {
                 const mine = generation.current;
                 const t = Date.now();
                 // A private spend is proved first, then sent as a payment is.
-                (preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? spend.send(preview) : send.send(preview)).then(
+                (preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? spend.send(preview) : preview.kind === 'public-swap' ? publicSwap.send(preview) : send.send(preview)).then(
                   (hash) => console.log('[poc]', `sent ${hash} after ${Date.now() - t}ms`),
                   (e) => {
                     console.log('[poc]', `send failed: ${message(e)}`);
@@ -765,6 +852,21 @@ export default function App() {
           <Text key={`${b.network}:${b.bucket}:${b.token}`} style={styles.mono}>
             {b.network} {b.symbol} {b.amount} · {b.bucket}
             {b.builtIn ? '' : ` · added ${b.token.slice(0, 10)}…`}
+          </Text>
+        ))}
+        <Text testID="private-activity" style={styles.line}>
+          Private activity: {activity.items.length}
+          {Object.entries(activity.errors).map(([n, e]) => ` · ${n}: ${e}`).join('')}
+        </Text>
+        {activity.items.slice(0, 10).map((a) => (
+          <Text key={`${a.network}:${a.txid}`} style={styles.mono}>
+            {a.network} {a.kind} {a.time ? new Date(a.time).toISOString().slice(0, 16) : 'time unknown'}
+            {[
+              ...a.received.map((m) => ` +${m.amount} ${tokenText(m)}${m.address ? ` (the sender says: from ${m.address})` : ''}`),
+              ...a.sent.map((m) => ` −${m.amount} ${tokenText(m)}`),
+              ...a.unshielded.map((m) => ` −${m.amount} ${tokenText(m)} public`),
+            ].join('')}
+            {a.nfts ? ' · NFTs too (not shown)' : ''}
           </Text>
         ))}
       </ScrollView>

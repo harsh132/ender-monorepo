@@ -38,6 +38,7 @@ import {
   walletForID,
   ArtifactStore,
   POINodeRequest,
+  getWalletTransactionHistory,
 } from '@railgun-community/wallet';
 // The same module instance that the engine binds, so that the timing below measures the
 // engine's own Poseidon. The build inlines both .wasm files (see ../build.mjs).
@@ -61,6 +62,8 @@ import type {
   Broadcaster,
   EngineCommand,
   EngineEvent,
+  HistoryAmount,
+  HistoryItem,
   PendingNote,
   PrivateSpend,
   PrivateSwap,
@@ -575,6 +578,26 @@ export const createEngineHost = (
               // with neither gets its block's.
               return { shield, at: t.timestamp || (shield ? await blockTime(network, t.blockNumber) : 0) };
             }),
+        );
+      }
+      case 'history': {
+        const network = command.networkName as NetworkName;
+        const items = await getWalletTransactionHistory(NETWORK_CONFIG[network].chain, command.walletId, undefined);
+        const amount = (token: string, raw: bigint, address?: string, memo?: string): HistoryAmount => ({ token: token.toLowerCase(), amount: raw.toString(), address: address ?? null, memo: memo ?? null });
+        const category = { ShieldERC20s: 'shield', UnshieldERC20s: 'unshield', TransferSendERC20s: 'send', TransferReceiveERC20s: 'receive' } as const;
+        // ponytail: an item with no timestamp keeps none (the engine has one for a note from its history or its listener); a block read for each would cost an RPC call per item.
+        return items.map(
+          (h): HistoryItem => ({
+            txid: h.txid,
+            time: h.timestamp ?? null,
+            block: h.blockNumber ?? null,
+            category: category[h.category as keyof typeof category] ?? 'other',
+            received: h.receiveERC20Amounts.map((a) => amount(a.tokenAddress, a.amount, a.senderAddress, a.memoText)),
+            sent: h.transferERC20Amounts.map((a) => amount(a.tokenAddress, a.amount, a.recipientAddress, a.memoText)),
+            unshielded: h.unshieldERC20Amounts.map((a) => amount(a.tokenAddress, a.amount, a.recipientAddress)),
+            broadcasterFee: h.broadcasterFeeERC20Amount ? amount(h.broadcasterFeeERC20Amount.tokenAddress, h.broadcasterFeeERC20Amount.amount) : null,
+            nfts: h.receiveNFTAmounts.length + h.transferNFTAmounts.length + h.unshieldNFTAmounts.length > 0,
+          }),
         );
       }
       case 'txidStatus': {

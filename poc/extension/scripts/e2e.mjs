@@ -237,6 +237,11 @@ mkdirSync(profile, { recursive: true });
   check(JSON.stringify(scanned) === '["ethereum","arbitrum","polygon","sepolia"]', `not every RAILGUN network is in the private balances: ${scanned}`);
   if (wallet.zk) check(result.firstOpen.address === wallet.zk, `the 0zk address is not the wallet file's: ${result.firstOpen.address}`);
   check(result.firstOpen.balances.length > 0, 'the first open shows no balances');
+  // The private activity, from the engine's own history: the test wallet's Sepolia shields at least.
+  await page.waitForFunction(() => [...document.querySelectorAll('.activity')].some((e) => e.textContent?.startsWith('sepolia shield')), { timeout: 60_000, polling: 500 }).catch(() => {});
+  result.activity = await page.$$eval('.activity', (els) => els.map((e) => e.textContent));
+  console.log(at(), 'activity:', result.activity.length, result.activity.slice(0, 3));
+  check(result.activity.some((a) => a.startsWith('sepolia shield') && / \+[\d.]+ /.test(a)), `the private activity has no Sepolia shield: ${result.activity.slice(0, 3)}`);
   // Every RPC request went through Nox: the SDK's and the engine's. Only a chain on this device goes direct.
   result.rpc = await text(page, '#rpc');
   const rpc = /^RPC: nox · Nox ready \(([\d.]+) s\) · SDK (\d+) through Nox, (\d+) direct · engine (\d+) through Nox, (\d+) direct$/.exec(result.rpc ?? '');
@@ -248,6 +253,11 @@ mkdirSync(profile, { recursive: true });
   check(msPerHash > 0 && msPerHash < 1, `Poseidon is not WebAssembly speed: ${result.firstOpen.runtime}`);
 
   // The address book shares the wallet database with the balances. Its first address is index 0.
+  // The wallet's name: in the app database, one clean line.
+  await fill(page, '#wallet-name-input', '  E2E   wallet ');
+  await page.click('#wallet-rename');
+  await page.waitForFunction(() => document.querySelector('#wallet-name')?.textContent === 'Wallet: E2E wallet', { timeout: 10_000 }).catch(() => {});
+  check((await text(page, '#wallet-name')) === 'Wallet: E2E wallet', `the wallet was not renamed: ${await text(page, '#wallet-name')}`);
   await fill(page, '#account-label', ACCOUNT_LABEL);
   await page.click('#new-account');
   await page.waitForFunction(() => document.querySelectorAll('.account').length > 0, { timeout: 10_000 });
@@ -403,6 +413,17 @@ mkdirSync(profile, { recursive: true });
   local.destroy();
   anvil.kill();
 
+  // The chain directory through Nox (about 3.6 MB of JSON), and Base Sepolia's RPCs checked through it. Before the add: the button shows while Base Sepolia is not in the list.
+  {
+    const from = coreLog.length;
+    await page.click('#directory');
+    const until = Date.now() + 120_000;
+    let line;
+    while (!(line = coreLog.slice(from).find((l) => /\[poc\] directory /.test(l.text))) && Date.now() < until) await new Promise((r) => setTimeout(r, 500));
+    result.directory = line?.text ?? null;
+    console.log(at(), 'directory:', result.directory);
+    check(/directory (\d{4,}) chains in \d+ ms; Base Sepolia Testnet: [12] RPCs answer/.test(result.directory ?? ''), `the chain directory did not come through Nox: ${result.directory}`);
+  }
   await page.click('#network-add');
   check(await networkIs(page, 'Network: custom-84532 · ready · 5 networks'), `the added network is not active: ${await text(page, '#network')}`);
 
@@ -628,6 +649,7 @@ result.disk = scanDisk('after run A');
   await matchesCore(page, core, 'restart');
   const book = await accountRows(page);
   check(JSON.stringify(book) === JSON.stringify([ACCOUNT_ROW]), `the address book is not the same after the restart: ${book}`);
+  check((await text(page, '#wallet-name')) === 'Wallet: E2E wallet', `the wallet's name is not the same after the restart: ${await text(page, '#wallet-name')}`);
   const siteBook = await siteRows(page);
   check(JSON.stringify(siteBook) === JSON.stringify(SITE_ROWS()), `the sites are not the same after the restart: ${siteBook}`);
   const txs = await page.$$eval('.tx', (els) => els.map((e) => e.textContent));

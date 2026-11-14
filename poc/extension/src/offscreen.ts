@@ -9,8 +9,13 @@ import {
   createEngineChannel,
   createNetworks,
   createPublicBalances,
+  fetchChainDirectory,
+  searchChainDirectory,
+  verifyRpcs,
   createSend,
+  createPrivateHistory,
   createSession,
+  createWalletName,
   createShield,
   createIcons,
   createSiteRequests,
@@ -24,6 +29,8 @@ import {
   type BalancesState,
   type NetworkDraft,
   type NetworksState,
+  type PrivateHistoryState,
+  type WalletNameState,
   type PasswordGate,
   type PublicBalancesState,
   type SecretStore,
@@ -207,6 +214,7 @@ const balances = createBalances({
   tokens,
   log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
+const privateHistory = createPrivateHistory({ engine, balances, tokens, networks });
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 // The sample site's provider requests (a host would take them from its injected provider).
@@ -232,6 +240,8 @@ const shield = createShield({ engine, networks, tokens, accounts, balances });
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
 // The sponsor through Nox too: it sees the calldata, which goes on chain anyway, but not the device's IP.
 const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
+// The wallet's name, in the app database (here it opens at each unlock).
+const walletName = createWalletName();
 const session = createSession({
   vault,
   openSql,
@@ -239,8 +249,8 @@ const session = createSession({
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests, icons, ...(walletConnect ? [walletConnect] : [])],
-  app: { key: appDbKeyFromPhrase, services: [networks, transport] },
+  services: [accounts, sites, balances, privateHistory, tokens, publicBalances, send, spend, siteRequests, icons, ...(walletConnect ? [walletConnect] : [])],
+  app: { key: appDbKeyFromPhrase, services: [networks, transport, walletName] },
 });
 
 /** The e2e's added network. */
@@ -327,9 +337,11 @@ export type CoreState = {
   walletConnect: WalletConnectState | null;
   icons: IconsState;
   networks: NetworksState;
+  walletName: WalletNameState;
   transport: TransportState;
   tokens: TokensState;
   balances: BalancesState;
+  privateHistory: PrivateHistoryState;
   publicBalances: PublicBalancesState;
   send: SendState;
   spend: SpendState;
@@ -346,6 +358,7 @@ export type Action =
   /** The session closes the services. */
   | { type: 'lock' }
   | { type: 'new-account'; label: string }
+  | { type: 'wallet-rename'; name: string }
   /** A sample site connects, as an injected provider's would. */
   | { type: 'site-connect'; url: string }
   /** The sample site asks something of its provider; the answer goes to the log. */
@@ -354,6 +367,7 @@ export type Action =
   | { type: 'wc-pair'; uri: string }
   /** Adds Base Sepolia and makes it active. */
   | { type: 'network-add' }
+  | { type: 'directory' }
   | { type: 'network-remove'; key: string }
   /** Adds the local anvil chain and makes it active. */
   | { type: 'network-add-local' }
@@ -389,9 +403,11 @@ chrome.runtime.onConnect.addListener((port) => {
       walletConnect: walletConnect?.getState() ?? null,
       icons: icons.getState(),
       networks: networks.getState(),
+      walletName: walletName.getState(),
       transport: transport.getState(),
       tokens: tokens.getState(),
       balances: balances.getState(),
+      privateHistory: privateHistory.getState(),
       publicBalances: publicBalances.getState(),
       send: send.getState(),
       spend: spend.getState(),
@@ -406,7 +422,7 @@ chrome.runtime.onConnect.addListener((port) => {
     draft = next;
     push();
   };
-  const offs = [balances, vault, session, accounts, sites, siteRequests, icons, ...(walletConnect ? [walletConnect] : []), networks, transport, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
+  const offs = [balances, privateHistory, vault, session, accounts, sites, siteRequests, icons, ...(walletConnect ? [walletConnect] : []), networks, transport, walletName, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
   offs.push(
     vault.subscribe(() => {
       if (vault.getState().status === 'unlocked') return;
@@ -438,6 +454,17 @@ chrome.runtime.onConnect.addListener((port) => {
         (e) => console.log('[poc]', `reset failed: ${e instanceof Error ? e.message : String(e)}`),
       );
     } else if (msg?.type === 'network-add') logged('add', networks.add(BASE_SEPOLIA).then((n) => networks.select(n.key)));
+    else if (msg?.type === 'directory') {
+      // The chain directory, through the transport (Nox): its size, and Base Sepolia's RPCs that answer for it.
+      const t = Date.now();
+      fetchChainDirectory()
+        .then(async (all) => {
+          const hit = searchChainDirectory(all, '84532')[0];
+          const ok = hit ? await verifyRpcs(hit.rpcs, hit.chainId) : { healthy: [], failures: [] };
+          console.log('[poc]', `directory ${all.length} chains in ${Date.now() - t} ms; ${hit?.name ?? 'no 84532'}: ${ok.healthy.length} RPCs answer`);
+        })
+        .catch((e: unknown) => console.log('[poc]', `directory failed: ${e instanceof Error ? e.message : String(e)}`));
+    }
     else if (msg?.type === 'network-remove') logged('remove', networks.remove(msg.key));
     else if (msg?.type === 'network-add-local') logged('add', networks.add(LOCAL_ANVIL).then((n) => networks.select(n.key)));
     else if (msg?.type === 'public-refresh') publicBalances.refresh().catch(() => {});
@@ -516,6 +543,11 @@ chrome.runtime.onConnect.addListener((port) => {
         (e) => console.log('[poc]', `site failed: ${e instanceof Error ? e.message : String(e)}`),
       );
     }
+    else if (msg?.type === 'wallet-rename')
+      walletName.rename(msg.name).then(
+        () => console.log('[poc]', `wallet name ${walletName.getState().name}`),
+        (e) => console.log('[poc]', `wallet rename failed: ${e instanceof Error ? e.message : String(e)}`),
+      );
     else if (msg?.type === 'new-account') {
       accounts.create({ label: msg.label }).then(
         (a) => console.log('[poc]', `account ${a.index} ${a.address}`),
