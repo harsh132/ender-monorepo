@@ -2,7 +2,7 @@
 // Without anvil (Foundry) on the PATH, these tests are skipped.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { JsonRpcProvider, Wallet, parseEther, verifyMessage, verifyTypedData } from 'ethers';
+import { Interface, JsonRpcProvider, Wallet, parseEther, verifyMessage, verifyTypedData } from 'ethers';
 
 import {
   ProviderError,
@@ -96,6 +96,10 @@ const setup = async (list = [ANVIL_NET, OTHER]) => {
   await requests.open(db, words);
   return { words, db, sites, send, requests, setActive: (n: NetworkInfo) => void (active = n) };
 };
+
+/** public.test.ts's token: 6 decimals, `transfer`, and a million TST to its deployer. */
+const TOKEN_CODE =
+  '0x608060405234801561001057600080fd5b5033600090815260208190526040902064e8d4a5100090556102fa806100376000396000f3fe608060405234801561001057600080fd5b50600436106100575760003560e01c806306fdde031461005c578063313ce5671461009b57806370a08231146100b557806395d89b41146100e3578063a9059cbb14610105575b600080fd5b6100856040518060400160405280600a8152602001692a32b9ba102a37b5b2b760b11b81525081565b60405161009291906101d1565b60405180910390f35b6100a3600681565b60405160ff9091168152602001610092565b6100d56100c336600461023c565b60006020819052908152604090205481565b604051908152602001610092565b610085604051806040016040528060038152602001621514d560ea1b81525081565b61011861011336600461025e565b610128565b6040519015158152602001610092565b336000908152602081905260408120548211156101755760405162461bcd60e51b815260206004820152600760248201526662616c616e636560c81b604482015260640160405180910390fd5b336000908152602081905260408120805484929061019490849061029e565b90915550506001600160a01b038316600090815260208190526040812080548492906101c19084906102b1565b9091555060019150505b92915050565b60006020808352835180602085015260005b818110156101ff578581018301518582016040015282016101e3565b506000604082860101526040601f19601f8301168501019250505092915050565b80356001600160a01b038116811461023757600080fd5b919050565b60006020828403121561024e57600080fd5b61025782610220565b9392505050565b6000806040838503121561027157600080fd5b61027a83610220565b946020939093013593505050565b634e487b7160e01b600052601160045260246000fd5b818103818111156101cb576101cb610288565b808201808211156101cb576101cb61028856fea26469706673582212207ef226a73b666960603920c8a46149055879083c8a21bb10609bd3b9bdcd507564736f6c63430008180033';
 
 /** Code that reverts with the data 0xdeadbeef: PUSH4 deadbeef, PUSH1 0, MSTORE, PUSH1 4, PUSH1 28, REVERT. */
 const REVERTS = '0x63deadbeef6000526004601cfd';
@@ -209,6 +213,50 @@ it("site requests: a transaction is signed by the site address on the site's net
   // A read goes to the site's network.
   expect(await w.requests.request(SITE, { method: 'eth_getBalance', params: [to, 'latest'] })).toBe('0x2386f26fc10000');
 
+  // The preview of a transaction: the line for its call and what the address gives, after the simulation.
+  const previewing = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, value: '0x2386f26fc10000' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toEqual({
+    status: 'done',
+    simulated: true,
+    ok: true,
+    calls: [`Send 0.01 ETH to ${to.slice(0, 6)}…${to.slice(-4)}`],
+    changes: [{ text: '−0.01 ETH', in: false }],
+    warnings: [],
+  });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await previewing.catch(() => {});
+  // A token's transfer: its line, and the token that leaves.
+  const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);
+  const token = (await (await deployer.sendTransaction({ data: TOKEN_CODE })).wait())!.contractAddress!;
+  await (await deployer.sendTransaction({ to: token, data: new Interface(['function transfer(address,uint256)']).encodeFunctionData('transfer', [site.address, 5_000_000n]) })).wait();
+  const tokenCall = new Interface(['function transfer(address,uint256)']).encodeFunctionData('transfer', [to, 1_500_000n]);
+  const sendingToken = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: token, data: tokenCall }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  const tokenPreview = (w.requests.getState().requests[0] as { preview: { calls: string[]; changes: unknown[]; ok: boolean } }).preview;
+  expect(tokenPreview.ok).toBe(true);
+  expect(tokenPreview.calls[0]).toStartWith('Transfer 1.5 ');
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await sendingToken.catch(() => {});
+  // A contract that emits Transfer(caller, to, 1500000): the change comes from the simulation's logs
+  // (no symbol and no decimals: its address and the raw amount).
+  const emitter = Wallet.createRandom().address;
+  // PUSH3 1500000, PUSH1 0, MSTORE, PUSH20 to, CALLER, PUSH32 Transfer's topic, PUSH1 32, PUSH1 0, LOG3, STOP.
+  const code = `0x6216e360600052${'73'}${to.slice(2).toLowerCase()}337fddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef60206000a300`;
+  await chain.send('anvil_setCode', [emitter, code]);
+  const emitting = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: emitter, data: '0x12345678', gas: '0x30000' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toMatchObject({
+    ok: true,
+    calls: [`Call 0x12345678 on ${emitter.slice(0, 6)}…${emitter.slice(-4)}`],
+    changes: [{ text: `−1500000 ${emitter.slice(0, 6)}…${emitter.slice(-4)}`, in: false }],
+  });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await emitting.catch(() => {});
+
   // The site's gas, fees and nonce: the fee shows their most, and they are what is signed.
   const replacing = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, gas: '0x5208', maxFeePerGas: '0xb2d05e00', maxPriorityFeePerGas: '0x3b9aca00', nonce: '0x7' }] });
   await until(() => w.requests.getState().requests.length === 1);
@@ -225,6 +273,13 @@ it("site requests: a transaction is signed by the site address on the site's net
   // A transaction that reverts in the estimate: the RPC's error, with its data, and no question.
   const bad = Wallet.createRandom().address;
   await chain.send('anvil_setCode', [bad, REVERTS]);
+  // With its own gas, there is no estimate: the question shows, and its preview says that it would fail.
+  const failing = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: bad, gas: '0x30000' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toMatchObject({ simulated: true, ok: false, warnings: [{ danger: true }] });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await failing.catch(() => {});
   const estimate = (await w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: bad }] }).catch((e: ProviderError) => e)) as ProviderError;
   expect([estimate.code, estimate.data]).toEqual([3, '0xdeadbeef']);
   expect(w.requests.getState().requests).toEqual([]);
