@@ -8,6 +8,8 @@ export type { DirectoryChain, DirectoryRpc, RpcTracking } from './chain-director
 export { createPrivateHistory } from './private-history';
 export type { PrivateActivity, PrivateHistoryService, PrivateHistoryState, PrivateMove } from './private-history';
 export { createPublicBalances } from './public-balances';
+export { createPublicSwap } from './public-swap';
+export type { PublicSwapDraft, PublicSwapService } from './public-swap';
 export type { AssetBalance, PublicBalancesService, PublicBalancesState } from './public-balances';
 export { RAILGUN_ADDRESS, checkAddress, isName, nameLookups, normalizeName, parseScan, resolveName, routeForName } from './recipients';
 export type { AddressCheck, EnsProvider, NameLookups, NameRoute, ScanResult } from './recipients';
@@ -18,7 +20,8 @@ export { createSites, siteKey } from './sites';
 export { ProviderError, SITE_METHODS, createSiteRequests } from './site-requests';
 export type { SiteRequest, SiteRequestsService, SiteRequestsState } from './site-requests';
 export type { Site, SitesService, SitesState, Verification } from './sites';
-export { SWAPS, createSpend } from './spend';
+export { createSpend } from './spend';
+export { SWAPS } from './uniswap';
 export type { SpendDraft, SpendService, SpendState, SponsorOptions, SwapDraft } from './spend';
 export type { ShieldDraft, ShieldService } from './shield';
 export type { SendDraft, SendPreview, SendService, SendState, SwapDetails, TrackEntry, TxRecord } from './send';
