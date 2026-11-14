@@ -191,8 +191,8 @@ export const createSiteRequests = ({
   let chains = new Map<string, number>();
   /** One for each unlock and lock: work that started before a lock does not go on after it. */
   let generation = 0;
-  /** A site's transactions go one at a time, from the nonce to the broadcast, so that two approvals do not take the same nonce. */
-  let sending: Promise<unknown> = Promise.resolve();
+  /** By `chainId:address`: a site's transactions go one at a time, from the nonce to the broadcast, so that two approvals do not take the same nonce. New for each unlock: an old approval that is stuck on an RPC does not hold the next unlock's. */
+  let sending = new Map<string, Promise<unknown>>();
   /** By `chainId:address`: the nonce after this unlock's last broadcast (an RPC's pending count can be late). */
   let nonces = new Map<string, number>();
 
@@ -266,6 +266,7 @@ export const createSiteRequests = ({
       generation++;
       chains = new Map();
       nonces = new Map();
+      sending = new Map();
       set({ phase: 'ready', requests: [] });
     },
     close: () => {
@@ -275,6 +276,7 @@ export const createSiteRequests = ({
       pending.clear();
       chains = new Map();
       nonces = new Map();
+      sending = new Map();
       set({ phase: 'locked', requests: [] });
     },
     chainOf: (url) => {
@@ -406,7 +408,8 @@ export const createSiteRequests = ({
           const wallet = signer.connect(provider);
           const given = p.payload as TransactionRequest;
           const key = `${request.chainId}:${request.address}`;
-          const run = sending.then(async () => {
+          const queue = sending;
+          const run = (queue.get(key) ?? Promise.resolve()).then(async () => {
             live();
             // The nonce only: the gas and the fees are the ones that the user saw.
             const tx = await wallet.populateTransaction(given);
@@ -415,10 +418,11 @@ export const createSiteRequests = ({
             const signed = await wallet.signTransaction(tx);
             live();
             const out = await provider.broadcastTransaction(signed);
-            if (generation === mine) nonces.set(key, Math.max(nonces.get(key) ?? 0, Number(tx.nonce) + 1));
+            // A site's own nonce (a replacement, or one ahead) does not move the wallet's.
+            if (given.nonce == null && generation === mine) nonces.set(key, Number(tx.nonce) + 1);
             return out;
           });
-          sending = run.catch(() => {});
+          queue.set(key, run.catch(() => {}));
           const sent = await run;
           // In the history, with the site as the kind's detail: the wallet signed it for a site.
           // ponytail: a lock during the broadcast leaves it out of the history (the next wallet's database); keep a queue for the next unlock of this wallet if that matters.

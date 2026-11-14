@@ -206,6 +206,11 @@ it("site requests: a transaction is signed by the site address on the site's net
   await w.requests.approve(w.requests.getState().requests[0]!.id);
   const later = (await chain.getTransaction((await replacing) as string))!;
   expect([later.nonce, later.gasLimit, later.maxFeePerGas, later.maxPriorityFeePerGas]).toEqual([7, 21_000n, 3_000_000_000n, 1_000_000_000n]);
+  // The wallet's nonce after a site's own one ahead: the next free one (1), not 8.
+  const next = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, value: '0x1' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  expect((await chain.getTransaction((await next) as string))!.nonce).toBe(1);
 
   // A transaction that reverts in the estimate: the RPC's error, with its data, and no question.
   const bad = Wallet.createRandom().address;
