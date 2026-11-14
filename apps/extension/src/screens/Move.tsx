@@ -44,7 +44,7 @@ export const Move = ({ to: firstTo, token: first }: { to: Side; token?: string }
         summary={
           <>
             <KeyValue label="Amount">
-              {amount(value ?? 0)} {token.symbol}
+              {amount(value ?? 0, 18)} {token.symbol}
             </KeyValue>
             <KeyValue label="Now in">{where(to)}</KeyValue>
           </>
@@ -82,7 +82,7 @@ export const Move = ({ to: firstTo, token: first }: { to: Side; token?: string }
               </KeyValue>
             )}
             <KeyValue label="Amount">
-              {amount(value)} {token.symbol}
+              {amount(value, 18)} {token.symbol}
             </KeyValue>
             <KeyValue label="Value">{usd(value * token.price)}</KeyValue>
             <KeyValue label="Network fee">{wallet.transfers.fee(from)}</KeyValue>

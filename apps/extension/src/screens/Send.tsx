@@ -41,7 +41,7 @@ export const Send = ({ token: first }: { token?: string }) => {
               <span className="mono">{short(receiver)}</span>
             </KeyValue>
             <KeyValue label="Amount">
-              {amount(value ?? 0)} {token.symbol}
+              {amount(value ?? 0, 18)} {token.symbol}
             </KeyValue>
           </>
         }
@@ -64,7 +64,7 @@ export const Send = ({ token: first }: { token?: string }) => {
               setStep('run');
             }}
           >
-            Send {amount(value)} {token.symbol}
+            Send {amount(value, 18)} {token.symbol}
           </Button>
         }
       >
@@ -75,7 +75,7 @@ export const Send = ({ token: first }: { token?: string }) => {
               <span className="mono">{short(receiver)}</span>
             </KeyValue>
             <KeyValue label="Amount">
-              {amount(value)} {token.symbol}
+              {amount(value, 18)} {token.symbol}
             </KeyValue>
             <KeyValue label="Value">{usd(value * token.price)}</KeyValue>
             <KeyValue label="Network fee">{wallet.transfers.fee(from)}</KeyValue>

@@ -187,6 +187,9 @@ button { cursor: pointer; }
 .swap-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .swap-amount { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; font: 500 30px/38px var(--font-display); letter-spacing: -0.3px; color: var(--fg); }
 .swap-amount::placeholder { color: var(--fg-3); opacity: 1; }
+.swap-amount[data-long='1'] { font-size: 22px; }
+/* The smallest size. A number that is longer than the line goes on to the next line: no digit is hidden. */
+.swap-amount[data-long='2'] { font-size: 17px; overflow-wrap: anywhere; }
 .flip { display: flex; justify-content: center; height: 8px; position: relative; z-index: 1; }
 .flip .icon-btn { margin-top: -12px; background: var(--bg); border: 1px solid var(--line); color: var(--fg); }
 .flip .icon-btn:hover { background: var(--surface-2); }
