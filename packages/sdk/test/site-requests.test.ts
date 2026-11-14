@@ -77,12 +77,12 @@ const network = (key: string, chainId: number): NetworkInfo => ({
 const ANVIL_NET = network('custom-31337', 31337);
 const OTHER = network('custom-9', 9);
 
-const setup = async () => {
+const setup = async (list = [ANVIL_NET, OTHER]) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
-  let active = ANVIL_NET;
+  let active = list[0]!;
   const networks: Store<NetworksState> = {
-    getState: () => ({ phase: 'ready', networks: [ANVIL_NET, OTHER], active, showTestnets: true, error: null }),
+    getState: () => ({ phase: 'ready', networks: list, active, showTestnets: true, error: null }),
     subscribe: () => () => {},
   };
   const tokens: Store<TokensState> = { getState: () => ({ phase: 'ready', tokens: [], error: null }), subscribe: () => () => {} };
@@ -307,4 +307,39 @@ it('site requests: refusals, a network switch, and a lock', async () => {
   expect(w.requests.getState()).toEqual({ phase: 'locked', requests: [] });
   expect((await refused(w.requests.request('https://c.example', { method: 'eth_requestAccounts' })))?.code).toBe(4100);
   expect(await w.requests.request(SITE, { method: 'eth_accounts' })).toEqual([]);
+});
+
+it("site requests: an RPC whose pending count is late does not give a nonce that a broadcast took", async () => {
+  // A proxy that counts no transaction at all: every other call goes to anvil.
+  const late = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const call = (await req.json()) as { id: number; method: string };
+      if (call.method === 'eth_getTransactionCount') return Response.json({ jsonrpc: '2.0', id: call.id, result: '0x0' });
+      return fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) });
+    },
+  });
+  try {
+    const w = await setup([{ ...ANVIL_NET, key: 'late', rpcUrls: [`http://127.0.0.1:${late.port}`] }]);
+    const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+    await chain.send('anvil_setBalance', [site.address, `0x${parseEther('1').toString(16)}`]);
+    const to = Wallet.createRandom().address;
+    const sendOne = async (tx: Record<string, unknown>) => {
+      const sending = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, ...tx }] });
+      await until(() => w.requests.getState().requests.length === 1);
+      await w.requests.approve(w.requests.getState().requests[0]!.id);
+      return (await chain.getTransaction((await sending) as string))!.nonce;
+    };
+    // The site's own nonce 0, then two automatic ones: 1 and 2, though the RPC says 0 each time.
+    expect(await sendOne({ value: '0x1', nonce: '0x0' })).toBe(0);
+    expect(await sendOne({ value: '0x2' })).toBe(1);
+    expect(await sendOne({ value: '0x3' })).toBe(2);
+    // Across a lock and an unlock too.
+    w.requests.close();
+    await w.requests.open(w.db, w.words);
+    expect(await sendOne({ value: '0x4' })).toBe(3);
+    expect(await chain.getBalance(to)).toBe(10n);
+  } finally {
+    late.stop(true);
+  }
 });

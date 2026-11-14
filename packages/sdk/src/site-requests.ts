@@ -191,10 +191,14 @@ export const createSiteRequests = ({
   let chains = new Map<string, number>();
   /** One for each unlock and lock: work that started before a lock does not go on after it. */
   let generation = 0;
-  /** By `chainId:address`: a site's transactions go one at a time, from the nonce to the broadcast, so that two approvals do not take the same nonce. New for each unlock: an old approval that is stuck on an RPC does not hold the next unlock's. */
+  /** By `chainId:address`: a site's transactions go one at a time, from the nonce to the broadcast, so that two approvals do not take the same nonce. New for each unlock: an old approval that is stuck on an RPC does not hold the next unlock's (`used` keeps their nonces apart). */
   let sending = new Map<string, Promise<unknown>>();
-  /** By `chainId:address`: the nonce after this unlock's last broadcast (an RPC's pending count can be late). */
-  let nonces = new Map<string, number>();
+  /**
+   * By `chainId:address`: the nonces that a broadcast took (or is taking), the site's own ones too. An
+   * automatic nonce is the RPC's pending count, or the first one above it that is not here (the RPC's
+   * count can be late). Kept across a lock: a broadcast that started before it can still be on its way.
+   */
+  const used = new Map<string, Set<number>>();
 
   const network = (chainId: number): NetworkInfo | undefined => networks.getState().networks.find((n) => n.chainId === chainId);
   /** The site's network: the active one when the site first asks, kept when the active one changes. */
@@ -265,7 +269,6 @@ export const createSiteRequests = ({
     open: async (_db: SharedSql) => {
       generation++;
       chains = new Map();
-      nonces = new Map();
       sending = new Map();
       set({ phase: 'ready', requests: [] });
     },
@@ -275,7 +278,6 @@ export const createSiteRequests = ({
       for (const p of pending.values()) p.reject(new ProviderError(4100, 'Ender locked.'));
       pending.clear();
       chains = new Map();
-      nonces = new Map();
       sending = new Map();
       set({ phase: 'locked', requests: [] });
     },
@@ -413,14 +415,30 @@ export const createSiteRequests = ({
             live();
             // The nonce only: the gas and the fees are the ones that the user saw.
             const tx = await wallet.populateTransaction(given);
-            if (given.nonce == null) tx.nonce = Math.max(Number(tx.nonce), nonces.get(key) ?? 0);
+            const taken = used.get(key) ?? new Set<number>();
+            used.set(key, taken);
+            if (given.nonce == null) {
+              const counted = Number(tx.nonce);
+              // Below the RPC's count: mined, so no longer needed here.
+              for (const x of taken) if (x < counted) taken.delete(x);
+              let next = counted;
+              while (taken.has(next)) next++;
+              tx.nonce = next;
+            }
             live();
             const signed = await wallet.signTransaction(tx);
             live();
-            const out = await provider.broadcastTransaction(signed);
-            // A site's own nonce (a replacement, or one ahead) does not move the wallet's.
-            if (given.nonce == null && generation === mine) nonces.set(key, Number(tx.nonce) + 1);
-            return out;
+            // Taken before the broadcast, with no wait after the check: a lock now cannot let another unlock take it.
+            const nonce = Number(tx.nonce);
+            const fresh = !taken.has(nonce);
+            taken.add(nonce);
+            try {
+              return await provider.broadcastTransaction(signed);
+            } catch (e) {
+              // The RPC refused it: free again (unless an earlier broadcast took it, which this one would replace).
+              if (fresh) taken.delete(nonce);
+              throw e;
+            }
           });
           queue.set(key, run.catch(() => {}));
           const sent = await run;
