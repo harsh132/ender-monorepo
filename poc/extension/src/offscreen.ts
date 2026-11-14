@@ -10,6 +10,7 @@ import {
   createNetworks,
   createPublicBalances,
   createSend,
+  createPrivateHistory,
   createSession,
   createShield,
   createIcons,
@@ -24,6 +25,7 @@ import {
   type BalancesState,
   type NetworkDraft,
   type NetworksState,
+  type PrivateHistoryState,
   type PasswordGate,
   type PublicBalancesState,
   type SecretStore,
@@ -207,6 +209,7 @@ const balances = createBalances({
   tokens,
   log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
+const privateHistory = createPrivateHistory({ engine, balances, tokens, networks });
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 // The sample site's provider requests (a host would take them from its injected provider).
@@ -239,7 +242,7 @@ const session = createSession({
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests, icons, ...(walletConnect ? [walletConnect] : [])],
+  services: [accounts, sites, balances, privateHistory, tokens, publicBalances, send, spend, siteRequests, icons, ...(walletConnect ? [walletConnect] : [])],
   app: { key: appDbKeyFromPhrase, services: [networks, transport] },
 });
 
@@ -330,6 +333,7 @@ export type CoreState = {
   transport: TransportState;
   tokens: TokensState;
   balances: BalancesState;
+  privateHistory: PrivateHistoryState;
   publicBalances: PublicBalancesState;
   send: SendState;
   spend: SpendState;
@@ -392,6 +396,7 @@ chrome.runtime.onConnect.addListener((port) => {
       transport: transport.getState(),
       tokens: tokens.getState(),
       balances: balances.getState(),
+      privateHistory: privateHistory.getState(),
       publicBalances: publicBalances.getState(),
       send: send.getState(),
       spend: spend.getState(),
@@ -406,7 +411,7 @@ chrome.runtime.onConnect.addListener((port) => {
     draft = next;
     push();
   };
-  const offs = [balances, vault, session, accounts, sites, siteRequests, icons, ...(walletConnect ? [walletConnect] : []), networks, transport, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
+  const offs = [balances, privateHistory, vault, session, accounts, sites, siteRequests, icons, ...(walletConnect ? [walletConnect] : []), networks, transport, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
   offs.push(
     vault.subscribe(() => {
       if (vault.getState().status === 'unlocked') return;

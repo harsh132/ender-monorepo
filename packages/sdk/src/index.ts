@@ -3,6 +3,8 @@ export type { Account, AccountsService, AccountsState } from './accounts';
 export { createBalances, etaText } from './balances';
 export type { Balance, BalancesOptions, BalancesService, BalancesState, NetworkScan } from './balances';
 export { createEngineChannel } from './engine/channel';
+export { createPrivateHistory } from './private-history';
+export type { PrivateActivity, PrivateHistoryService, PrivateHistoryState, PrivateMove } from './private-history';
 export { createPublicBalances } from './public-balances';
 export type { AssetBalance, PublicBalancesService, PublicBalancesState } from './public-balances';
 export { RAILGUN_ADDRESS, checkAddress, isName, nameLookups, normalizeName, parseScan, resolveName, routeForName } from './recipients';

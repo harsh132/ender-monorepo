@@ -44,7 +44,7 @@ const ADDED = '{"added":"user"}';
 const LEARNED = '{"added":"private"}';
 
 /** Control, zero-width and direction characters: a name with them can show as another token's. */
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g;
+export const HIDDEN = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g;
 
 /** A string, or a bytes32 (older tokens such as MKR), as the token gives it. */
 const text = (fn: 'symbol' | 'name', data: string): string => {
