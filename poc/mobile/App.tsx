@@ -9,6 +9,7 @@ import {
   createNetworks,
   createWalletName,
   createPublicBalances,
+  createPublicSwap,
   createSend,
   createPrivateHistory,
   createSession,
@@ -98,6 +99,8 @@ const shield = createShield({ engine: channel.engine, networks, tokens, accounts
 /** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
 // The sponsor through Nox too: it sees the calldata, which goes on chain anyway, but not the device's IP.
+// A public swap on Uniswap v4 from index 0: no quote service learns it.
+const publicSwap = createPublicSwap({ networks, tokens, accounts, send });
 const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
 // The dapp browser's history and bookmarks (the WebView is `src/browser.tsx`).
 const browser = createBrowser();
@@ -751,6 +754,30 @@ export default function App() {
             >
               <Text style={styles.buttonText}>Preview private swap of the asset (ETH and USDC)</Text>
             </Pressable>
+            <Pressable
+              testID="public-swap-preview"
+              style={styles.button}
+              onPress={() => {
+                setPreview(null);
+                setSendError(null);
+                const mine = generation.current;
+                const id = ++requested.current;
+                const current = () => mine === generation.current && id === requested.current;
+                const [network = '', token = ''] = chosen.split('|');
+                publicSwap.preview({ network, from: 0, sell: token || null, amount }).then(
+                  (p) => {
+                    console.log('[poc]', `preview ${p.kind} ${p.amount} ${p.symbol} fee<=${p.maxFee}${p.swap ? ` quote ${p.swap.quote}` : ''}`);
+                    if (current()) setPreview(p);
+                  },
+                  (e) => {
+                    console.log('[poc]', `preview failed: ${message(e)}`);
+                    if (current()) setSendError(message(e));
+                  },
+                );
+              }}
+            >
+              <Text style={styles.buttonText}>Preview public swap from index 0 (ETH and USDC)</Text>
+            </Pressable>
           </>
         )}
         {sendError && <Text style={styles.error}>{sendError}</Text>}
@@ -763,7 +790,9 @@ export default function App() {
           <>
             <Text style={styles.mono} testID="send-review">
               {preview.kind === 'send' && `${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} to ${preview.to}`}
-              {preview.kind === 'approve' && `Approve ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} for RAILGUN ${preview.to}`}
+              {preview.kind === 'approve' && `Approve ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} for ${preview.to}`}
+              {preview.kind === 'public-swap' && preview.swap &&
+                `Swap ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} from ${preview.fromAddress} for ${preview.swap.buySymbol}: quote ${formatUnits(preview.swap.quote, preview.swap.buyDecimals)}, at least ${formatUnits(preview.swap.minOut, preview.swap.buyDecimals)}`}
               {preview.kind === 'shield' &&
                 `Make ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} private${preview.token ? '' : ` as W${preview.symbol}`} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)}`}
               {preview.kind === 'unshield' &&
@@ -783,7 +812,7 @@ export default function App() {
                 const mine = generation.current;
                 const t = Date.now();
                 // A private spend is proved first, then sent as a payment is.
-                (preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? spend.send(preview) : send.send(preview)).then(
+                (preview.kind === 'unshield' || preview.kind === 'transfer' || preview.kind === 'swap' ? spend.send(preview) : preview.kind === 'public-swap' ? publicSwap.send(preview) : send.send(preview)).then(
                   (hash) => console.log('[poc]', `sent ${hash} after ${Date.now() - t}ms`),
                   (e) => {
                     console.log('[poc]', `send failed: ${message(e)}`);
