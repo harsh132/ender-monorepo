@@ -866,5 +866,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log('all checks passed');
-// The dapp's WalletConnect client keeps its relay socket open: without this, the process never ends.
+// The dapp's WalletConnect client keeps background handles alive after its session ends: without this, the process never ends.
 process.exit(0);
