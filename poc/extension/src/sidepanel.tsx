@@ -138,7 +138,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, walletName, session, accounts, sites, siteRequests, icons, walletConnect: wc, transport: rt, networks, tokens, balances: s, privateHistory: ph, publicBalances: pb, send, spend, draft } = state;
+  const { vault: v, walletName, session, accounts, sites, siteRequests, icons, walletConnect: wc, transport: rt, networks, tokens, balances: s, privateHistory: ph, publicBalances: pb, tokenDiscovery: td, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -477,6 +477,10 @@ const App = () => {
           {b.builtIn ? '' : ` · added ${b.token}`}
         </div>
       ))}
+      <div className="dim" id="token-discovery">
+        Token discovery: {td.phase}
+        {Object.entries(td.errors).map(([n, e]) => ` · ${n}: ${e.slice(0, 80)}`).join('')}
+      </div>
       {Object.entries(ph.errors).map(([n, e]) => (
         <div key={n} className="error">
           {n} activity: {e}

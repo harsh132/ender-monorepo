@@ -65,3 +65,6 @@ export { previewCalls } from './tx-preview';
 export type { PreviewCall, TxPreview } from './tx-preview';
 export { MAX_WALLET_NAME, createWalletName, normalizeWalletName } from './wallet-name';
 export type { WalletNameService, WalletNameState } from './wallet-name';
+export { createTokenDiscovery } from './token-discovery';
+export type { TokenDiscoveryService, TokenDiscoveryState } from './token-discovery';
+export { looksLikeAd } from './tokens';
