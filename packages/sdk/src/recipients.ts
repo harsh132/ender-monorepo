@@ -1,4 +1,4 @@
-import { Interface, dnsEncode, ensNormalize, getAddress, isAddress, isError, isHexString, namehash, type AbstractProvider } from 'ethers';
+import { Interface, dnsEncode, ensNormalize, getAddress, isAddress, isHexString, namehash, type AbstractProvider } from 'ethers';
 
 import { RAILGUN_NETWORKS, type NetworkInfo, type NetworksState } from './networks';
 import { providerFor } from './rpc';
@@ -154,11 +154,11 @@ const record = async (provider: EnsProvider, name: string, fn: string, args: unk
   const fragment = RESOLVER.getFunction(fn)!;
   const wildcard = await resolver.supportsWildcard();
   if (!wildcard) {
-    // A resolver without the profile cannot hold the record (an old resolver has no multicoin addresses).
-    const supported = await provider
-      .call({ to: resolver.address, data: RESOLVER.encodeFunctionData('supportsInterface', [PROFILE[fn]]) })
-      .then((r) => r.length === 66 && BigInt(r) === 1n, (e: unknown) => (isError(e, 'CALL_EXCEPTION') ? false : Promise.reject(e)));
-    if (!supported) return null;
+    // A resolver that says it has no such profile cannot hold the record (an old resolver has no
+    // multicoin addresses). Only its clear "no" is none: a revert or a malformed answer throws.
+    const answer = await provider.call({ to: resolver.address, data: RESOLVER.encodeFunctionData('supportsInterface', [PROFILE[fn]]) });
+    if (!isHexString(answer, 32) || BigInt(answer) > 1n) throw new Error('The name’s resolver gave a malformed answer.');
+    if (BigInt(answer) === 0n) return null;
   }
   const call = RESOLVER.encodeFunctionData(fragment, [namehash(name), ...args]);
   // ENSIP-10: a wildcard resolver answers `resolve(name, call)`; CCIP-Read for an off-chain one.
@@ -168,13 +168,13 @@ const record = async (provider: EnsProvider, name: string, fn: string, args: unk
   return RESOLVER.decodeFunctionResult(fragment, inner)[0];
 };
 
-/** An address record: none when empty or zero; a record that is not 20 bytes throws. */
+/** An address record: none when empty, or when it is the zero address; any other record that is not 20 bytes throws. */
 const evmAddress = (value: unknown): string | null => {
   if (value == null) return null;
   const hex = String(value);
-  if (hex === '0x' || /^0x0*$/.test(hex)) return null;
+  if (hex === '0x') return null;
   if (!isHexString(hex, 20)) throw new Error('The name gives an address that is not an EVM address.');
-  return getAddress(hex);
+  return BigInt(hex) === 0n ? null : getAddress(hex);
 };
 
 /** ENSIP-19's coin type for every EVM chain that a name sets no address for. */

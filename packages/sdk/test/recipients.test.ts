@@ -93,9 +93,10 @@ test("recipients: a name's route", async () => {
 
 /**
  * A resolver for `nameLookups`, in memory: `records` by function signature and argument, each a
- * value or an Error (a revert). `profiles`: what its ERC-165 says that it has; `wildcard`: ENSIP-10.
+ * value or an Error (a revert). `profiles`: what its ERC-165 says that it has (`supports`: an Error
+ * for a revert, or a raw answer); `wildcard`: ENSIP-10.
  */
-const fakeEns = (o: { records: Record<string, unknown>; profiles?: string[]; wildcard?: boolean; none?: boolean }) => {
+const fakeEns = (o: { records: Record<string, unknown>; profiles?: string[]; supports?: Error | string; wildcard?: boolean; none?: boolean }) => {
   const iface = new Interface([
     'function supportsInterface(bytes4 id) view returns (bool)',
     'function addr(bytes32 node) view returns (address)',
@@ -107,11 +108,14 @@ const fakeEns = (o: { records: Record<string, unknown>; profiles?: string[]; wil
   const asked: string[] = [];
   const answer = (data: string): string => {
     const tx = iface.parseTransaction({ data })!;
+    const revert = () => makeError('execution reverted', 'CALL_EXCEPTION', { action: 'call', data: '0x', reason: null, transaction: { data }, invocation: null, revert: null });
+    if (tx.name === 'supportsInterface' && o.supports instanceof Error) throw revert();
+    if (tx.name === 'supportsInterface' && o.supports !== undefined) return o.supports;
     if (tx.name === 'supportsInterface') return iface.encodeFunctionResult(tx.fragment, [(o.profiles ?? Object.values(ids)).includes(ids[tx.args[0]] ?? '')]);
     const key = tx.fragment.format() === 'addr(bytes32,uint256)' ? `${tx.fragment.format()}:${tx.args[1]}` : tx.fragment.format() === 'text(bytes32,string)' ? `text:${tx.args[1]}` : tx.fragment.format();
     asked.push(key);
     const v = o.records[key];
-    if (v instanceof Error) throw makeError('execution reverted', 'CALL_EXCEPTION', { action: 'call', data: '0x', reason: null, transaction: { data }, invocation: null, revert: null });
+    if (v instanceof Error) throw revert();
     if (v === undefined) return iface.encodeFunctionResult(tx.fragment, [tx.fragment.outputs[0]!.type === 'address' ? ZeroAddress : tx.fragment.outputs[0]!.type === 'string' ? '' : '0x']);
     return iface.encodeFunctionResult(tx.fragment, [v]);
   };
@@ -144,6 +148,12 @@ test('recipients: name lookups read the exact records, and a failed one throws',
   await expect(nameLookups(ETH, 'a.eth', 1, ens.open).railgun()).rejects.toThrow();
   ens = fakeEns({ wildcard: true, records: { 'text:org.railgun': ZK } });
   expect(await nameLookups(ETH, 'a.eth', 1, ens.open).railgun()).toBe(ZK);
+  // A failed or malformed profile check is a failure too, not "no profile": never a public route.
+  for (const supports of [fail, '0x01', `0x${'00'.repeat(31)}02`]) {
+    ens = fakeEns({ supports, records: { 'text:org.railgun': ZK, 'addr(bytes32)': VITALIK } });
+    await expect(nameLookups(ETH, 'a.eth', 1, ens.open).railgun()).rejects.toThrow();
+    await expect(routeForName('a.eth', nameLookups(ETH, 'a.eth', 1, ens.open), () => true)).rejects.toThrow();
+  }
   // No text profile, no resolver, an empty record: none.
   expect(await nameLookups(ETH, 'a.eth', 1, fakeEns({ profiles: ['addr(bytes32)'], records: { 'text:org.railgun': fail } }).open).railgun()).toBeNull();
   expect(await nameLookups(ETH, 'a.eth', 1, fakeEns({ none: true, records: {} }).open).railgun()).toBeNull();
@@ -165,7 +175,8 @@ test('recipients: name lookups read the exact records, and a failed one throws',
   // A name of Ender's has no default.
   ens = fakeEns({ records: { [coin(0)]: VITALIK.toLowerCase() } });
   expect(await nameLookups(ETH, 'a.ender.my', 42161, ens.open).address()).toBeNull();
-  // A record that is no EVM address, and a revert: errors.
+  // A record that is no EVM address (a 32-byte one, zero or not), and a revert: errors.
+  await expect(nameLookups(ETH, 'a.eth', 42161, fakeEns({ records: { [coin(42161)]: `0x${'00'.repeat(32)}`, [coin(0)]: VITALIK.toLowerCase() } }).open).address()).rejects.toThrow();
   await expect(nameLookups(ETH, 'a.eth', 42161, fakeEns({ records: { [coin(42161)]: `0x${'11'.repeat(32)}` } }).open).address()).rejects.toThrow();
   await expect(nameLookups(ETH, 'a.eth', 42161, fakeEns({ records: { [coin(42161)]: fail } }).open).address()).rejects.toThrow();
   // A resolver with no multicoin profile (an old one) has no address for another chain.
