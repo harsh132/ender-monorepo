@@ -391,3 +391,27 @@ In one of four extension e2e runs through Nox, RAILGUN logged "Failed to validat
 | Make 0.002 WETH public as WETH | The receiver got 0.001995 WETH | 17 s |
 | Swap 0.002 ETH for USDC ("quote 3.822933, at least 3.784703") | 3.813376 USDC in the private balance | 14 s |
 | Swap 2 USDC for ETH ("quote 0.00103982, at least 0.00102942") | The private WETH grew by more than the least less 0.25% | 6 s |
+
+## The private flows on forks of Arbitrum and Polygon (2026-11-14)
+
+`NETWORK=arbitrum` and `NETWORK=polygon bun scripts/e2e-private.mjs`: every check passes on both, with RAILGUN's contracts and Uniswap v4's pools of each network. On Polygon the native currency is POL, wrapped as WPOL, and the swap back sells 0.0001 USDC.
+
+| Step | Arbitrum (fork at block 524009800) | Polygon (fork at block 97273764) |
+|---|---|---|
+| The network's first private scan | 208 s after the start | 153 s |
+| Make 0.01 of the native currency private, and 0.02 of the wrapped token | 16 s and 26 s | 8 s and 30 s |
+| Make 0.005 public as the native currency | The receiver got 0.0049875; 7 s | The same; 8 s |
+| Send 0.003 privately | 5 s | 5 s |
+| Make 0.002 public as the wrapped token | The receiver got 0.001995; 6 s | The same; 6 s |
+| Swap 0.002 of the native currency for USDC | 3.842867 USDC; 6 s | 0.000168 USDC; 5 s |
+| Swap USDC back (2 on Arbitrum, 0.0001 on Polygon) | 6 s | 5 s |
+
+The first Arbitrum runs failed, for the upstream, not for the wallet:
+
+| Upstream | Failure |
+|---|---|
+| PublicNode | "Archive requests require a personal token": with four blocks a second, the fork's block was too old for it within minutes, and the provider's load failed ("RPC connection error") |
+| Blast's public endpoint (keeps old state) | Its `eth_getLogs` of 499 blocks took 2 min 39 s; RAILGUN's scan stopped ("Failed to scan V2 events") |
+| `scripts/split-rpc.mjs`: logs and blocks from arb1.arbitrum.io (1 s for 499 blocks), state from Blast | Passed |
+
+For Polygon the proxy took logs from PublicNode and state from dRPC. While the fork waited for Ethereum's scan (8 minutes with a free RPC), RAILGUN's history passed the fork's block; the fork build now gives the other mainnets a closed port, so the forked network scans right after Sepolia.
