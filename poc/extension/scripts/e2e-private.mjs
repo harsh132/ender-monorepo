@@ -3,8 +3,8 @@
 //   CHROME=<chromium binary> PHRASE_FILE=<json with "phrase"> [NETWORK=ethereum] bun scripts/e2e-private.mjs
 //
 // For Ethereum the fork's upstream is ETHEREUM_RPC, or a public RPC when that is not set; the swap
-// back sells 2 USDC, as 0.002 ETH buys less USDC there than on Sepolia's pools. NETWORK=arbitrum needs
-// an archive RPC in ARBITRUM_RPC.
+// back sells 2 USDC, as 0.002 ETH buys less USDC there than on Sepolia's pools. NETWORK=arbitrum and
+// NETWORK=polygon need an RPC that serves old state in ARBITRUM_RPC or POLYGON_RPC.
 //
 // It starts `anvil --fork-url <SEPOLIA_RPC>` (anvil must be on the PATH; SEPOLIA_RPC from the
 // environment or `.env`), builds the extension into `.cache/dist-fork` with Sepolia's RPC on the
@@ -35,11 +35,13 @@ if (existsSync(join(app, '.env'))) {
 }
 /** The network of the fork. Its chain ID stays, so RAILGUN's config and Squid for it stay valid. */
 const NETS = {
-  sepolia: { chainId: 11155111, rpcEnv: 'SEPOLIA_RPC', weth: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14', usdc: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', swapBack: '10', scanMinutes: 15 },
-  ethereum: { chainId: 1, rpcEnv: 'ETHEREUM_RPC', weth: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', usdc: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', swapBack: '2', scanMinutes: 40, publicRpc: 'https://ethereum-rpc.publicnode.com' },
+  sepolia: { chainId: 11155111, rpcEnv: 'SEPOLIA_RPC', native: 'ETH', wrapped: 'WETH', weth: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14', usdc: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', swapBack: '10', scanMinutes: 15 },
+  ethereum: { chainId: 1, rpcEnv: 'ETHEREUM_RPC', native: 'ETH', wrapped: 'WETH', weth: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', usdc: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', swapBack: '2', scanMinutes: 40, publicRpc: 'https://ethereum-rpc.publicnode.com' },
   // No public RPC: with four blocks a second, the fork's block is soon older than a free RPC keeps,
   // and every state read of the fork fails (PublicNode: "Archive requests require a personal token").
-  arbitrum: { chainId: 42161, rpcEnv: 'ARBITRUM_RPC', weth: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', swapBack: '2', scanMinutes: 40 },
+  arbitrum: { chainId: 42161, rpcEnv: 'ARBITRUM_RPC', native: 'ETH', wrapped: 'WETH', weth: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', swapBack: '2', scanMinutes: 40 },
+  // POL is worth little: the swap back sells 0.0001 USDC. The same archive need as Arbitrum (2 s blocks).
+  polygon: { chainId: 137, rpcEnv: 'POLYGON_RPC', native: 'POL', wrapped: 'WPOL', weth: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270', usdc: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', swapBack: '0.0001', scanMinutes: 40 },
 };
 const NET = process.env.NETWORK ?? 'sepolia';
 const net = NETS[NET];
@@ -50,6 +52,9 @@ if (!phrase || !process.env.CHROME || !upstream) throw new Error(`Set CHROME, PH
 const FORK_PORT = 18546;
 const FORK = `http://127.0.0.1:${FORK_PORT}`;
 const WETH = net.weth;
+/** The native currency and its wrapped token, as the reviews and the balance rows name them. */
+const N = net.native;
+const W = net.wrapped;
 /** The 0zk address of the phrase "test test test test test test test test test test test junk": the private send's receiver. */
 const OTHER_ZK = '0zk1qyk9nn28x0u3rwn5pknglda68wrn7gw6anjw8gg94mcj6eq5u48tlrv7j6fe3z53lama02nutwtcqc979wnce0qwly4y7w4rls5cq040g7z8eagshxrw5ajy990';
 const PASSWORD = 'Ender e2e Pass 42';
@@ -83,15 +88,18 @@ for (let i = 0; ; i++) {
 }
 console.log(at(), 'fork at block', result.forkBlock);
 
-// The extension, with the network's RPC on the fork.
-const built = spawnSync('bun', ['scripts/build.mjs'], { cwd: app, env: { ...process.env, DIST: dist, [net.rpcEnv]: FORK, ENDER_FORK: '1' }, stdio: 'inherit', shell: true });
+// The extension, with the network's RPC on the fork. The other mainnets get a closed local port: their
+// scans fail at once, so the forked network scans right after Sepolia (the active one), while RAILGUN's
+// history is still close to the fork's block, which it must not pass.
+const closed = Object.fromEntries(Object.entries(NETS).filter(([k, n]) => k !== NET && k !== 'sepolia').map(([, n]) => [n.rpcEnv, 'http://127.0.0.1:9']));
+const built = spawnSync('bun', ['scripts/build.mjs'], { cwd: app, env: { ...process.env, ...closed, DIST: dist, [net.rpcEnv]: FORK, ENDER_FORK: '1' }, stdio: 'inherit', shell: true });
 if (built.status !== 0) throw new Error('the build failed');
 
-// Index 0 gets 1 ETH, and wraps 0.05 of it to WETH: on the fork only.
+// Index 0 gets 100 of the native currency (Polygon's gas costs more of it), and wraps 0.05 of it: on the fork only.
 const index0 = HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0").connect(fork);
 const ERC20 = new Interface(['function balanceOf(address) view returns (uint256)', 'function allowance(address, address) view returns (uint256)']);
 const wethOf = async (owner) => BigInt(await fork.call({ to: WETH, data: ERC20.encodeFunctionData('balanceOf', [owner]) }));
-await fork.send('anvil_setBalance', [index0.address, `0x${parseEther('1').toString(16)}`]);
+await fork.send('anvil_setBalance', [index0.address, `0x${parseEther('100').toString(16)}`]);
 // What the address holds on Sepolia already (an earlier test can leave some): the checks are relative.
 const wethAtFork = await wethOf(index0.address);
 await (await index0.sendTransaction({ to: WETH, value: parseEther('0.05'), data: '0xd0e30db0' })).wait();
@@ -111,7 +119,7 @@ const id = new URL(sw.url()).host;
 const core = await (await browser.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20_000 })).asPage();
 core.on('console', (m) => {
   const text = m.text();
-  if (/^\[poc\] (preview|sent|send failed|tx|private|proving)/.test(text) || /prover:/.test(text) || (m.type() === 'error' && /engine/.test(text))) console.log(at(), text.slice(0, 260));
+  if (/^\[poc\] (preview|sent|send failed|tx|private|proving)/.test(text) || /prover:/.test(text) || (m.type() === 'error' && /engine/.test(text))) console.log(at(), m.type() === 'error' ? text.split(/\r?\n/).filter((l, i) => i === 0 || /caused by|Error/.test(l)).join(' | ').slice(0, 1500) : text.slice(0, 260));
 });
 const page = await browser.newPage();
 await page.goto(`chrome-extension://${id}/sidepanel.html`);
@@ -140,7 +148,7 @@ const privateSum = (symbol, decimals) =>
     decimals,
     NET,
   );
-const privateWeth = () => privateSum('WETH', 18);
+const privateWeth = () => privateSum(W, 18);
 /** Waits until `f` is true, for `ms`. */
 const until = async (f, ms) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 500))) if (await f()) return true;
@@ -189,16 +197,16 @@ const grows = async (by) => {
 // ETH: one transaction, wrapped to WETH. RAILGUN keeps 0.25%.
 const t1 = Date.now();
 result.ethReview = await shieldStep(`${NET}|`, '0.01', 'shield');
-check(new RegExp(`^Make 0\\.01 ETH private as WETH · RAILGUN fee 0\\.000025 · fee at most 0\\.\\d+ · on ${NET}$`).test(result.ethReview ?? ''), `the ETH shield review is not right: ${result.ethReview}`);
+check(new RegExp(`^Make 0\\.01 ${N} private as ${W} · RAILGUN fee 0\\.000025 · fee at most 0\\.\\d+ · on ${NET}$`).test(result.ethReview ?? ''), `the ETH shield review is not right: ${result.ethReview}`);
 result.ethShield = { ...(await grows(parseEther('0.009975'))), seconds: (Date.now() - t1) / 1000 };
 check(result.ethShield.ok, `the ETH shield did not show in the private balance: ${result.ethShield.now}`);
 
 // WETH: an approve of exactly the amount, then the shield.
 const t2 = Date.now();
 result.approveReview = await shieldStep(`${NET}|${WETH}`, '0.02', 'approve');
-check(/^Approve 0\.02 WETH for RAILGUN 0x[0-9a-fA-F]{40} · fee at most /.test(result.approveReview ?? ''), `the approve review is not right: ${result.approveReview}`);
+check(new RegExp(`^Approve 0\\.02 ${W} for RAILGUN 0x[0-9a-fA-F]{40} · fee at most `).test(result.approveReview ?? ''), `the approve review is not right: ${result.approveReview}`);
 result.wethReview = await shieldStep(`${NET}|${WETH}`, '0.02', 'shield');
-check(/^Make 0\.02 WETH private · RAILGUN fee 0\.00005 · fee at most /.test(result.wethReview ?? ''), `the WETH shield review is not right: ${result.wethReview}`);
+check(new RegExp(`^Make 0\\.02 ${W} private · RAILGUN fee 0\\.00005 · fee at most `).test(result.wethReview ?? ''), `the WETH shield review is not right: ${result.wethReview}`);
 result.wethShield = { ...(await grows(parseUnits('0.01995', 18))), seconds: (Date.now() - t2) / 1000 };
 check(result.wethShield.ok, `the WETH shield did not show in the private balance: ${result.wethShield.now}`);
 
@@ -244,7 +252,7 @@ const ethOf = (a) => fork.getBalance(a);
 const r1 = Wallet.createRandom().address;
 result.unshieldEth = await spendStep('#unshield-preview', `${NET}|`, '0.005', r1, 'unshield');
 check(
-  new RegExp(`^Make 0\\.005 WETH public to ${r1} as ETH · RAILGUN fee 0\\.0000125 · gas from 0x[0-9a-f]{40}, which the chain links to this spend · fee at most `).test(result.unshieldEth.review ?? ''),
+  new RegExp(`^Make 0\\.005 ${W} public to ${r1} as ${N} · RAILGUN fee 0\\.0000125 · gas from 0x[0-9a-f]{40}, which the chain links to this spend · fee at most `).test(result.unshieldEth.review ?? ''),
   `the make public review is not right: ${result.unshieldEth.review}`,
 );
 result.unshieldEth.received = formatUnits(await ethOf(r1), 18);
@@ -253,7 +261,7 @@ Object.assign(result.unshieldEth, await grows(-parseUnits('0.005', 18)));
 check(result.unshieldEth.ok, `the make public did not leave the private balance: ${result.unshieldEth.now}`);
 
 result.transfer = await spendStep('#transfer-preview', `${NET}|${WETH}`, '0.003', OTHER_ZK, 'transfer');
-check(new RegExp(`^Send 0\\.003 WETH privately to ${OTHER_ZK} · gas from `).test(result.transfer.review ?? ''), `the private send review is not right: ${result.transfer.review}`);
+check(new RegExp(`^Send 0\\.003 ${W} privately to ${OTHER_ZK} · gas from `).test(result.transfer.review ?? ''), `the private send review is not right: ${result.transfer.review}`);
 Object.assign(result.transfer, await grows(-parseUnits('0.003', 18)));
 check(result.transfer.ok, `the private send did not leave the private balance: ${result.transfer.now}`);
 
@@ -300,7 +308,7 @@ const growsAtLeast = async (symbol, decimals, start, least) => {
 
 let usdcStart = BigInt(await privateSum('USDC', 6));
 result.swapToUsdc = await swapStep(`${NET}|`, '0.002', 'swap to USDC');
-check(/^Swap 0\.002 ETH privately for USDC: quote [\d.]+, at least [\d.]+ · RAILGUN fee 0\.000005 ETH, and 0\.25% of what comes back · gas from /.test(result.swapToUsdc.review ?? ''), `the swap review is not right: ${result.swapToUsdc.review}`);
+check(new RegExp(`^Swap 0\\.002 ${N} privately for USDC: quote [\\d.]+, at least [\\d.]+ · RAILGUN fee 0\\.000005 ${N}, and 0\\.25% of what comes back · gas from `).test(result.swapToUsdc.review ?? ''), `the swap review is not right: ${result.swapToUsdc.review}`);
 const usdcLeast = minOf(result.swapToUsdc.review, 'USDC');
 Object.assign(result.swapToUsdc, await growsAtLeast('USDC', 6, usdcStart, usdcLeast - (usdcLeast * 25n) / 10_000n));
 check(result.swapToUsdc.ok && usdcLeast > 0n, `the swap's USDC did not come into the private balance: ${result.swapToUsdc.now}`);
@@ -310,7 +318,7 @@ check(result.swapToUsdc.weth.ok, `the swap did not take exactly 0.002 WETH: ${re
 const wethStart = BigInt(await privateWeth());
 result.swapToEth = await swapStep(`${NET}|${USDC}`, net.swapBack, 'swap to ETH');
 const wethLeast = minOf(result.swapToEth.review, 'ETH');
-Object.assign(result.swapToEth, await growsAtLeast('WETH', 18, wethStart, wethLeast - (wethLeast * 25n) / 10_000n));
+Object.assign(result.swapToEth, await growsAtLeast(W, 18, wethStart, wethLeast - (wethLeast * 25n) / 10_000n));
 check(result.swapToEth.ok && wethLeast > 0n, `the swap's WETH did not come into the private balance: ${result.swapToEth.now}`);
 
 result.transactions = await page.$$eval('.tx', (els) => els.map((e) => e.textContent));
