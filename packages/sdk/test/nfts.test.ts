@@ -388,3 +388,64 @@ it('nfts: metadata that keeps failing does not hold up the rest, in this unlock 
   expect(nfts.getState().nfts.map((x) => [x.tokenId, x.metadata])).toEqual(ids.map((i) => [String(i), i === 6]));
   await nfts.close();
 }, 30_000);
+
+it('nfts: a hide whose write fails changes nothing: a scan that reads the NFT still keeps it', async () => {
+  const w = await setup();
+  const apes = await w.deploy(NFT721_CODE, 'Flaky Apes');
+  await w.mint721(apes, 1n, 'https://meta.test/1');
+  // Past the blocks that a scan reads again: only the first scan sees the mint.
+  await chain.send('anvil_mine', ['0x5']);
+  const meta = server({ 'https://meta.test/1': { name: 'Flaky #1' } });
+  let release!: () => void;
+  meta.setGate(new Promise<void>((ok) => (release = ok)));
+  // The database: its next transaction fails once.
+  let failNext = false;
+  const db = {
+    ...w.db,
+    transaction: (body: Parameters<typeof w.db.transaction>[0]) => {
+      if (!failNext) return w.db.transaction(body);
+      failNext = false;
+      return Promise.reject(new Error('disk I/O error'));
+    },
+  };
+  const nfts = createNfts({ networks, accounts: w.accounts, send: noSends, transport: meta.transport });
+  await nfts.open(db, w.words);
+  const discovery = createNftDiscovery({ networks, accounts: w.accounts, nfts, windowBlocks: 50, reorgBlocks: 2 });
+  await discovery.open(db, w.words);
+  await until(() => meta.asked.includes('https://meta.test/1'));
+  failNext = true;
+  await expect(nfts.hide(31337, apes, '1')).rejects.toThrow('disk I/O error');
+  release();
+  await until(() => discovery.getState().phase === 'idle');
+  expect(nfts.getState().nfts.map((x) => [x.tokenId, x.name])).toEqual([['1', 'Flaky #1']]);
+  expect(nfts.known(31337).has(`${apes}:1`)).toBe(true);
+  await discovery.close();
+  await nfts.close();
+}, 30_000);
+
+it('nfts: metadata retries skip a network that left the list, and a read that fails on the chain counts as a try', async () => {
+  const w = await setup();
+  const apes = await w.deploy(NFT721_CODE, 'Far Apes');
+  const ids = [1, 2, 3, 4, 5];
+  for (const i of ids) await w.mint721(apes, BigInt(i), `https://meta.test/${i}`);
+  const meta = server(Object.fromEntries(ids.map((i) => [`https://meta.test/${i}`, { name: `Far #${i}` }])));
+  meta.setDown(true);
+  // Two more networks on this chain: one leaves the list, the other's RPC stops answering.
+  const GONE: NetworkInfo = { ...LOCAL, key: 'custom-999', chainId: 999 };
+  const DEAD: NetworkInfo = { ...LOCAL, key: 'custom-998', chainId: 998 };
+  let shown = [LOCAL, GONE, DEAD];
+  const nets: Store<NetworksState> = { getState: () => ({ phase: 'ready', networks: shown, active: LOCAL, showTestnets: true, error: null }), subscribe: () => () => {} };
+  const nfts = createNfts({ networks: nets, accounts: w.accounts, send: noSends, transport: meta.transport, metadataPerRefresh: 2 });
+  await nfts.open(w.db, w.words);
+  // Added while the servers are down, the oldest failures first: #1 and #2 on GONE, #3 and #4 on DEAD, #5 here.
+  for (const [chainId, i] of [[999, 1], [999, 2], [998, 3], [998, 4], [31337, 5]] as const) await nfts.add(chainId, apes, String(i));
+  shown = [LOCAL, { ...DEAD, rpcUrls: ['http://127.0.0.1:1'] }];
+  meta.setDown(false);
+  const before = meta.asked.length;
+  // Two retries a refresh: not GONE's (no network); DEAD's, which fail on the chain. #5 waits.
+  await nfts.refresh();
+  expect(meta.asked.length).toBe(before);
+  await nfts.refresh();
+  expect(nfts.getState().nfts.find((x) => x.chainId === 31337)?.name).toBe('Far #5');
+  await nfts.close();
+}, 30_000);

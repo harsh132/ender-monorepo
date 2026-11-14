@@ -335,7 +335,6 @@ export const createNfts = ({
   ): Promise<void> => {
     const k = key(x);
     if (o.rev !== undefined && ((s.rev.get(k) ?? 0) !== o.rev || s.hidden.has(k))) return;
-    s.rev.set(k, (s.rev.get(k) ?? 0) + 1);
     const old = state.nfts.filter((y) => key(y) === key(x));
     const kept = meta ?? (old[0]?.metadata ? { name: old[0].name, image: old[0].image } : null);
     const rows: Nft[] = holdings.map((h) => ({
@@ -369,6 +368,8 @@ export const createNfts = ({
         );
       }
     });
+    // After the write: a write that failed passes no read by (the queue keeps others out while it runs).
+    s.rev.set(k, (s.rev.get(k) ?? 0) + 1);
     if (rows[0]?.metadata) s.tried.delete(k);
     else s.tried.set(k, tried);
     if (session !== s) return;
@@ -380,16 +381,26 @@ export const createNfts = ({
     set({ nfts: [...others.slice(0, i), ...rows, ...others.slice(i)] });
   };
 
+  /** A metadata retry that failed before the metadata (on the chain): its turn goes to the end. */
+  const triedNow = (s: Session, x: Nft): Promise<void> =>
+    change(s, async () => {
+      const now = Date.now();
+      await s.db.run('UPDATE nfts SET fetched_at = ? WHERE chain_id = ? AND contract = ? AND token_id = ? AND fetched_at <= 0', [-now, x.chainId, x.contract, x.tokenId]);
+      if (!state.nfts.some((y) => key(y) === key(x) && y.metadata)) s.tried.set(key(x), now);
+    }).catch(() => {});
+
   const refreshAll = async (s: Session): Promise<void> => {
     set({ refreshing: true });
     const groups = new Map<string, Nft>();
     for (const x of state.nfts) if (!groups.has(key(x))) groups.set(key(x), x);
     const list = [...groups.values()];
-    // The metadata to read again: the oldest failures first (never tried: first of all), so that a
-    // server that is always down does not hold up the rest, in this unlock or the next.
+    const listed = (x: Nft) => networks.getState().networks.some((m) => m.chainId === x.chainId);
+    // The metadata to read again: the oldest tries first (never tried: first of all), of the networks
+    // in the list, so that a server or an RPC that is always down does not hold up the rest, in this
+    // unlock or the next. A try that fails on the chain counts too.
     const retry = new Set(
       list
-        .filter((x) => !x.metadata)
+        .filter((x) => !x.metadata && listed(x))
         .sort((a, b) => (s.tried.get(key(a)) ?? 0) - (s.tried.get(key(b)) ?? 0))
         .slice(0, metadataPerRefresh)
         .map(key),
@@ -406,7 +417,10 @@ export const createNfts = ({
           try {
             const holdings = await holdingsOf(p, x.contract, x.standard, BigInt(x.tokenId), walletAddresses(accounts));
             // A contract that stopped answering as an NFT: its entries stay as they were.
-            if (!holdings) return;
+            if (!holdings) {
+              if (retry.has(key(x))) await triedNow(s, x);
+              return;
+            }
             let meta: Meta | null = null;
             let tried: number | undefined;
             if (holdings.length && retry.has(key(x))) {
@@ -417,6 +431,7 @@ export const createNfts = ({
             await change(s, () => save(s, x, holdings, meta, { rev, tried }));
           } catch {
             // The network: the entries stay, and the next refresh asks again.
+            if (retry.has(key(x))) await triedNow(s, x);
           } finally {
             p.destroy();
           }
@@ -608,12 +623,12 @@ export const createNfts = ({
       return change(s, async () => {
         const x = { chainId, contract: input.trim().toLowerCase(), tokenId: tokenId.trim() };
         const hidden = new Set(s.hidden).add(key(x));
-        // A read that started before the hide is not written.
-        s.rev.set(key(x), (s.rev.get(key(x)) ?? 0) + 1);
         await s.db.transaction(async (tx) => {
           await tx.run('DELETE FROM nfts WHERE chain_id = ? AND contract = ? AND token_id = ?', [x.chainId, x.contract, x.tokenId]);
           await saveHidden(tx, hidden);
         });
+        // After the write: a read that started before the hide is not written; a hide that failed changes nothing.
+        s.rev.set(key(x), (s.rev.get(key(x)) ?? 0) + 1);
         s.hidden = hidden;
         if (session === s) set({ nfts: state.nfts.filter((y) => key(y) !== key(x)) });
       });
