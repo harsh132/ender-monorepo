@@ -46,6 +46,15 @@ const LEARNED = '{"added":"private"}';
 /** Control, zero-width, filler and direction characters (U+061C too): a name with them can show as another token's, or as nothing. */
 export const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0]/g;
 
+/**
+ * A token's text that points somewhere (a URL, a domain) or calls to act: what a scam airdrop names
+ * itself, so that the wallet shows its ad. Ender's backend marked spam; with no backend, a found
+ * token is checked by this.
+ */
+// ponytail: a word list, not a classifier: a scam with plain text passes and shows as an added token
+// (not built in, with its address). A shared list of scam contracts is the upgrade if this falls short.
+export const looksLikeAd = (text: string): boolean => /:\/\/|www\.|\.(com|io|xyz|org|net|app|finance|site|top|live|me|vip|claims?)\b|\b(claim|visit|reward|airdrop|bonus|voucher)/i.test(text);
+
 /** A string, or a bytes32 (older tokens such as MKR), as the token gives it. */
 const text = (fn: 'symbol' | 'name', data: string): string => {
   let t: string;
@@ -125,6 +134,8 @@ export const createTokens = ({ networks }: { networks: Store<NetworksState> }): 
       } finally {
         provider.destroy();
       }
+      // A found token (no one chose it) whose name is an ad: the scam airdrop's way to a user's eyes.
+      if (metadata === LEARNED && looksLikeAd(`${token.symbol} ${token.name}`)) throw new Error('That token looks like an ad, not a token: it is not added.');
       await s.db.run(
         `INSERT INTO tokens (chain_id, address, symbol, name, decimals, logo_uri, metadata, updated_at)
          VALUES (?, ?, ?, ?, ?, NULL, ?, ?)

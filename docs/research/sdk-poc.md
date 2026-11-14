@@ -478,3 +478,9 @@ On the phone (release build): "Account 1" before a name; "Phone  test wallet" be
 
 Live from the computer, with no transport: 2,617 chains in 1 s (1,045 testnets, 32 with warnings); Base Sepolia has 11 RPCs, and `verifyRpcs` kept 2 (Tenderly's and dRPC's) after 1 failure. Through Nox: the extension e2e read the directory in 11.4 s, with 2 of Base Sepolia's RPCs that answered, and added Base Sepolia after the check; every other check passed. On the phone (release build, Hermes): 2,617 chains in 13.6 s with 2 RPCs that answered, and "Add Base Sepolia" made it active after the check.
 
+## Token discovery (2026-11-14)
+
+`bun test` in `packages/sdk` adds three tests on `anvil`: a token sent to the wallet's index 0 is learned ("Good Coin", not built in); a token named "Visit claim-good.com", an NFT's Transfer (4 topics) and a token sent 30 blocks before a window of 20 are not; the cursor is the newest block read, and the next scan finds a token sent after it; a lock stops the scans. A first RPC that answers a log query with "Please specify an address" gives way to the next one; with only that RPC, the network's error says that no RPC answered. `looksLikeAd` takes URLs, domains and the ad words, and leaves "USD Coin", "USDC.e", "Compound cUSDC" and "proclaim".
+
+Live, from the computer, reads only, the test wallet's index 0 on the built-in networks, 4.7 s: Arbitrum (its own RPC) and Polygon (Tenderly) answered, with no token found (index 0 holds none there); Ethereum: dRPC and 1RPC refused (1RPC: "eth_getLogs is limited to 0 - 50 blocks range"); Sepolia: PublicNode refused ("Please specify an address in your request"). So on Sepolia and on Ethereum the scan needs an RPC of the user's that answers such a query.
+

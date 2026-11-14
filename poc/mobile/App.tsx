@@ -18,6 +18,7 @@ import {
   createSites,
   createShield,
   createSpend,
+  createTokenDiscovery,
   createTokens,
   createTransport,
   createVault,
@@ -79,6 +80,8 @@ const balances = createBalances({
 // The private activity: from the engine's own history, read after each balance update.
 const privateHistory = createPrivateHistory({ engine: channel.engine, balances, tokens, networks });
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
+// Tokens that came to the addresses, from the networks' Transfer logs: no backend feed.
+const tokenDiscovery = createTokenDiscovery({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 // The sample site's provider requests (a host would take them from its dapp browser or WalletConnect).
 const siteRequests = createSiteRequests({ sites, networks, send });
@@ -100,7 +103,7 @@ const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, 
 const browser = createBrowser();
 // The wallet's name: in the app database, which opens at start, so the lock screen can show it.
 const walletName = createWalletName();
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, privateHistory, tokens, publicBalances, send, spend, siteRequests, walletConnect, browser] });
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, privateHistory, tokens, tokenDiscovery, publicBalances, send, spend, siteRequests, walletConnect, browser] });
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
@@ -196,6 +199,7 @@ const isHermes = (globalThis as { HermesInternal?: unknown }).HermesInternal != 
 export default function App() {
   const s = useBalances(balances);
   const activity = useStore(privateHistory);
+  const discovery = useStore(tokenDiscovery);
   const v = useStore(vault);
   const sess = useStore(session);
   const book = useStore(accounts);
@@ -825,6 +829,10 @@ export default function App() {
             {b.builtIn ? '' : ` · added ${b.token.slice(0, 10)}…`}
           </Text>
         ))}
+        <Text testID="token-discovery" style={styles.line}>
+          Token discovery: {discovery.phase}
+          {Object.entries(discovery.errors).map(([n, e]) => ` · ${n}: ${e.slice(0, 80)}`).join('')}
+        </Text>
         <Text testID="private-activity" style={styles.line}>
           Private activity: {activity.items.length}
           {Object.entries(activity.errors).map(([n, e]) => ` · ${n}: ${e}`).join('')}
