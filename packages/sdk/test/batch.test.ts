@@ -1,7 +1,7 @@
 // `bun test` in packages/sdk: batches through the address's own EIP-7702 account, on a local anvil chain.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { JsonRpcProvider, Wallet, parseEther } from 'ethers';
+import { JsonRpcProvider, Wallet, parseEther, verifyAuthorization } from 'ethers';
 
 import {
   BUILT_IN_NETWORKS,
@@ -79,7 +79,7 @@ const setup = async () => {
   const tokens = store<TokensState>({ phase: 'ready', tokens: [], error: null });
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
-  return { address, send, batch: createBatch({ networks, accounts }) };
+  return { address, accounts, send, batch: createBatch({ networks, accounts }) };
 };
 
 const it = ANVIL ? test : test.skip;
@@ -141,7 +141,7 @@ it('batch: no Simple7702Account on the chain, and an RPC that ignores the state 
   try {
     const both: NetworkInfo = { ...LOCAL, key: 'both', rpcUrls: [`http://127.0.0.1:${strip.port}`, RPC] };
     const alone: NetworkInfo = { ...LOCAL, key: 'alone', rpcUrls: [`http://127.0.0.1:${strip.port}`] };
-    const batch = createBatch({ networks: store<NetworksState>({ phase: 'ready', networks: [both, alone], active: both, showTestnets: true, error: null }), accounts: { signer: () => ({ address: w.address }) as never } });
+    const batch = createBatch({ networks: store<NetworksState>({ phase: 'ready', networks: [both, alone], active: both, showTestnets: true, error: null }), accounts: w.accounts });
     const p = await batch.preview({ ...draft, network: 'both' });
     // The estimate of the account's calls (more than a call to an address with no code, 21,000 + calldata).
     expect(BigInt(p.gasLimit) > ((21_000n + 25_000n) * 120n) / 100n + 5_000n).toBe(true);
@@ -158,7 +158,7 @@ it('batch: no Simple7702Account on the chain, and an RPC that ignores the state 
     try {
       const both2: NetworkInfo = { ...LOCAL, key: 'both2', rpcUrls: [`http://127.0.0.1:${half.port}`, RPC] };
       const alone2: NetworkInfo = { ...LOCAL, key: 'alone2', rpcUrls: [`http://127.0.0.1:${half.port}`] };
-      const batch2 = createBatch({ networks: store<NetworksState>({ phase: 'ready', networks: [both2, alone2], active: both2, showTestnets: true, error: null }), accounts: { signer: () => ({ address: w.address }) as never } });
+      const batch2 = createBatch({ networks: store<NetworksState>({ phase: 'ready', networks: [both2, alone2], active: both2, showTestnets: true, error: null }), accounts: w.accounts });
       expect((await batch2.preview({ ...draft, network: 'both2' })).gasLimit).toBe(p.gasLimit);
       expect(await refused(batch2.preview({ ...draft, network: 'alone2' }))).toBe('No RPC of this network takes a state override, which a batch needs for its estimate.');
     } finally {
@@ -166,6 +166,50 @@ it('batch: no Simple7702Account on the chain, and an RPC that ignores the state 
     }
   } finally {
     strip.stop(true);
+  }
+});
+
+it("batch: the authorization's gas is the network's own: the transaction is estimated as it is sent, with an authorization at a nonce that the chain cannot reach", async () => {
+  const w = await setup();
+  const draft = { network: 'custom-31337', from: 0, calls: [{ to: Wallet.createRandom().address, value: 1n }] };
+  // anvil prices the authorization as EIP-7702 does: the estimate with the override and 25,000 is the larger.
+  const plain = await w.batch.preview(draft);
+  // A network whose authorization costs far more (as Sepolia's on 2026-11-14): its estimate of the type 4 transaction is taken.
+  type Call = { id: number; method: string; params: unknown[] };
+  const seen: Array<{ tx: { from: string; type?: string; authorizationList?: Array<Record<string, string>> }; override: Record<string, { nonce?: string }> }> = [];
+  const pricey = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const call = (await req.json()) as Call;
+      const tx = call.params?.[0] as (typeof seen)[number]['tx'] | undefined;
+      if (call.method === 'eth_estimateGas' && tx?.authorizationList) {
+        seen.push({ tx, override: call.params[2] as (typeof seen)[number]['override'] });
+        return Response.json({ jsonrpc: '2.0', id: call.id, result: '0x989680' });
+      }
+      return fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) });
+    },
+  });
+  try {
+    const net: NetworkInfo = { ...LOCAL, key: 'pricey', rpcUrls: [`http://127.0.0.1:${pricey.port}`] };
+    const batch = createBatch({ networks: store<NetworksState>({ phase: 'ready', networks: [net], active: net, showTestnets: true, error: null }), accounts: w.accounts });
+    const p = await batch.preview({ ...draft, network: 'pricey' });
+    expect(p.gasLimit).toBe(((10_000_000n * 120n) / 100n).toString());
+    expect(BigInt(p.gasLimit) > BigInt(plain.gasLimit)).toBe(true);
+    // The authorization: the address's own, to Simple7702Account on this chain, at the nonce after the
+    // estimate's nonce for the address, which is above 2^62.
+    expect(seen.length).toBe(1);
+    const { tx, override } = seen[0]!;
+    const a = tx.authorizationList![0]!;
+    expect(tx.type).toBe('0x4');
+    expect(tx.from.toLowerCase()).toBe(w.address.toLowerCase());
+    expect(a.address!.toLowerCase()).toBe(SIMPLE_7702_ACCOUNT.toLowerCase());
+    expect(BigInt(a.chainId!)).toBe(31337n);
+    const nonce = BigInt(Object.values(override)[0]!.nonce!);
+    expect(nonce >= 1n << 62n).toBe(true);
+    expect(BigInt(a.nonce!)).toBe(nonce + 1n);
+    expect(verifyAuthorization({ address: a.address!, nonce: BigInt(a.nonce!), chainId: BigInt(a.chainId!) }, { r: a.r!, s: a.s!, yParity: Number(a.yParity) as 0 | 1 })).toBe(w.address);
+  } finally {
+    pricey.stop(true);
   }
 });
 

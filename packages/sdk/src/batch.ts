@@ -1,4 +1,4 @@
-import { AbiCoder, Interface, JsonRpcProvider, getAddress, keccak256 } from 'ethers';
+import { AbiCoder, Interface, JsonRpcProvider, getAddress, hexlify, keccak256, randomBytes, toQuantity, type Authorization } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import { ENTRY_POINT_V09, SIMPLE_7702_ACCOUNT, SIMPLE_7702_ACCOUNT_CODE_HASH, delegationOf, designator, type Delegation } from './eip7702';
@@ -41,17 +41,29 @@ export type BatchService = {
 const ACCOUNT = new Interface(['function executeBatch((address target, uint256 value, bytes data)[] calls)', 'function entryPoint() view returns (address)']);
 /** Code that reverts (PUSH1 0, PUSH1 0, REVERT): an estimate that applies it as an override fails. */
 const REVERTS = '0x60006000fd';
-/** The gas of one authorization (EIP-7702's PER_EMPTY_ACCOUNT_COST): the estimate below does not have it. */
+/** The gas of one authorization (EIP-7702's PER_EMPTY_ACCOUNT_COST): the least that the estimate adds for it. */
 const AUTHORIZATION_GAS = 25_000n;
+/** An estimate's nonce for the address is above this: the authorization signed for it is of no use on the chain. */
+const UNREACHABLE_NONCE = 1n << 62n;
+
+/** What signs the estimate's authorization: the address's own key. */
+export type Authorizer = { address: string; authorize(auth: { address: string; nonce: bigint; chainId: bigint }): Promise<Authorization> };
 
 /**
- * `eth_estimateGas` with the address's code set to the delegation (a state override), on the
- * network's RPCs in turn. An RPC must show first that it applies the override, for a call (`entryPoint()`
- * on the address answers EntryPoint v0.9 only on the account's code) and for an estimate (code that
- * reverts makes it fail). One that ignores it would estimate a call to an address with no code, far
- * too little for the batch.
+ * The batch's gas, on the network's RPCs in turn: `eth_estimateGas` with the address's code set to
+ * the delegation (a state override), and the authorization's gas. An RPC must show first that it
+ * applies the override, for a call (`entryPoint()` on the address answers EntryPoint v0.9 only on the
+ * account's code) and for an estimate (code that reverts makes it fail). One that ignores it would
+ * estimate a call to an address with no code, far too little for the batch.
+ *
+ * The authorization's gas is the network's own: the transaction is estimated again as it is sent,
+ * type 4 with an authorization that the address signs, at a nonce of the address that a nonce
+ * override sets above 2^62 (the chain never reaches it, so the signature is of no use there). On
+ * Sepolia on 2026-11-14, a new delegation cost about 43,000 gas, not EIP-7702's 25,000: a batch with
+ * a small estimate ran out of gas. At least the estimate with the override and 25,000, as an RPC
+ * may not take an authorization or a nonce override in an estimate.
  */
-const estimateAsDelegated = async (n: NetworkInfo, tx: { from: string; to: string; data: string; value: string }): Promise<bigint> => {
+const estimateAsDelegated = async (n: NetworkInfo, tx: { from: string; to: string; data: string; value: string }, signer: Authorizer): Promise<bigint> => {
   const override = { [tx.from]: { code: designator(SIMPLE_7702_ACCOUNT) } };
   let last: unknown = new Error('No RPC of this network takes a state override, which a batch needs for its estimate.');
   for (const url of n.rpcUrls) {
@@ -67,7 +79,16 @@ const estimateAsDelegated = async (n: NetworkInfo, tx: { from: string; to: strin
         () => false,
       );
       if (ignores) continue;
-      return BigInt((await p.send('eth_estimateGas', [tx, 'latest', override])) as string);
+      const delegated = BigInt((await p.send('eth_estimateGas', [tx, 'latest', override])) as string) + AUTHORIZATION_GAS;
+      const nonce = UNREACHABLE_NONCE + BigInt(hexlify(randomBytes(7)));
+      // The sender takes its nonce first: the authorization's is the next one.
+      const a = await signer.authorize({ address: SIMPLE_7702_ACCOUNT, nonce: nonce + 1n, chainId: BigInt(n.chainId) });
+      const authorization = { chainId: toQuantity(a.chainId), address: a.address, nonce: toQuantity(a.nonce), yParity: toQuantity(a.signature.yParity), r: a.signature.r, s: a.signature.s };
+      const sent = await p.send('eth_estimateGas', [{ ...tx, type: '0x4', authorizationList: [authorization] }, 'latest', { [tx.from]: { nonce: toQuantity(nonce) } }]).then(
+        (v: string) => BigInt(v),
+        () => 0n,
+      );
+      return sent > delegated ? sent : delegated;
     } catch (e) {
       last = e;
     } finally {
@@ -126,9 +147,9 @@ export const createBatch = ({ networks, accounts }: { networks: Store<NetworksSt
         if (balance < value) throw short;
         // The account's own calls, as if the address delegated already; the values leave the
         // address's balance, so the transaction itself sends none.
-        const estimate = await estimateAsDelegated(n, { from: fromAddress, to: fromAddress, data, value: '0x0' });
-        // 20% more, as for a payment, and the authorization that each batch carries.
-        const gasLimit = ((estimate + AUTHORIZATION_GAS) * 120n) / 100n;
+        const estimate = await estimateAsDelegated(n, { from: fromAddress, to: fromAddress, data, value: '0x0' }, accounts.signer(draft.from));
+        // 20% more, as for a payment.
+        const gasLimit = (estimate * 120n) / 100n;
         const maxFee = gasLimit * f.maxFeePerGas;
         if (balance < value + maxFee) throw short;
         return {
