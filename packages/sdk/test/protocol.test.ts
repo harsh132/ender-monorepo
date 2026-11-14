@@ -29,3 +29,13 @@ test("protocol: the same after RAILGUN's broadcaster client gives BigInt a toJSO
   expect(back.result.list).toEqual([1n, 'x', { amount: 2n ** 70n }]);
   expect(decode(encode(5n))).toBe(5n);
 });
+
+test("protocol: a bigint that an object's own toJSON gives is a bigint too, with and without the patch", () => {
+  const wrapped = { a: { toJSON: () => 7n }, b: [{ toJSON: () => 8n }] };
+  expect(decode(encode(wrapped))).toEqual({ a: 7n, b: [8n] });
+  proto.toJSON = function (this: bigint) {
+    return this.toString();
+  };
+  expect(decode(encode(wrapped))).toEqual({ a: 7n, b: [8n] });
+});
+

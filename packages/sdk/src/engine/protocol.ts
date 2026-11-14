@@ -277,8 +277,10 @@ const BIGINT_TAG = '$bigint$';
  */
 export const encode = (value: unknown): string =>
   JSON.stringify(value, function (this: Record<string, unknown>, key: string, val: unknown) {
+    // The raw value first (BigInt's own toJSON would have made it a string); then what a toJSON gave.
     const raw = this[key];
-    return typeof raw === 'bigint' ? { [BIGINT_TAG]: raw.toString() } : val;
+    const big = typeof raw === 'bigint' ? raw : typeof val === 'bigint' ? val : null;
+    return big === null ? val : { [BIGINT_TAG]: big.toString() };
   });
 
 export const decode = <T = unknown>(text: string): T =>

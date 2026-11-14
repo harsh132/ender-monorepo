@@ -289,7 +289,8 @@ if (process.env.BROADCASTER !== '0' && NET === 'sepolia') {
     await until(async () => (await text('#send-error')) != null || ((await text('.tx')) ?? '') !== (earlier ?? ''), 10 * 60_000);
     Object.assign(result.broadcaster, { sendError: await text('#send-error'), row: await text('.tx'), sendSeconds: (Date.now() - t1) / 1000 });
     console.log(at(), 'broadcaster send:', result.broadcaster);
-    check(!!result.broadcaster.sendError, `the broadcaster did not refuse a spend of the fork's notes: ${result.broadcaster.row}`);
+    // The broadcaster's own answer (the request went out over Waku and came back refused): not a proof, quote or Waku error of the wallet's side.
+    check(/^The broadcaster did not send the spend \(Received response error from broadcaster\.\)/.test(result.broadcaster.sendError ?? ''), `the broadcaster did not answer with a refusal: ${result.broadcaster.sendError ?? result.broadcaster.row}`);
     check(((await text('.tx')) ?? '') === (earlier ?? ''), `a refused broadcaster spend was recorded: ${await text('.tx')}`);
     check(BigInt(await privateWeth()) === weth, `a refused broadcaster spend changed the private balance: ${formatUnits(BigInt(await privateWeth()), 18)}`);
   } else check(false, `the broadcaster preview failed: ${result.broadcaster.previewError}`);

@@ -364,10 +364,10 @@ const App = () => {
             Preview make private from index 0
           </button>
           <label>
-            <input id="gas-sponsor" type="checkbox" checked={sponsored} onChange={(e) => setSponsored(e.target.checked)} /> Private spends: gas from the sponsor
+            <input id="gas-sponsor" type="checkbox" checked={sponsored} onChange={(e) => (setSponsored(e.target.checked), core.send({ type: 'draft-clear' }))} /> Private spends: gas from the sponsor
           </label>
           <label>
-            <input id="gas-broadcaster" type="checkbox" checked={viaBroadcaster} onChange={(e) => setViaBroadcaster(e.target.checked)} /> Private sends and make public: gas from a RAILGUN broadcaster
+            <input id="gas-broadcaster" type="checkbox" checked={viaBroadcaster} onChange={(e) => (setViaBroadcaster(e.target.checked), core.send({ type: 'draft-clear' }))} /> Private sends and make public: gas from a RAILGUN broadcaster
           </label>
           {(['unshield', 'transfer'] as const).map((kind) => (
             <button

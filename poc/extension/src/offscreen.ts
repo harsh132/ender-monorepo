@@ -386,6 +386,8 @@ export type Action =
   | { type: 'swap-preview'; draft: SwapDraft }
   /** Sends the preview that the page shows: `id` is its number. */
   | { type: 'send-confirm'; id: number }
+  /** The page changed what a preview depends on (the gas's route): the preview shown, and one on its way, go. */
+  | { type: 'draft-clear' }
   /** Deletes the wallet from this device. */
   | { type: 'reset' };
 
@@ -505,6 +507,10 @@ chrome.runtime.onConnect.addListener((port) => {
           if (current()) setDraft({ ...NO_DRAFT, error: message(e) });
         },
       );
+    } else if (msg?.type === 'draft-clear') {
+      // A preview that comes after this is not shown (`requested` moves), and none can be confirmed.
+      requested++;
+      setDraft(NO_DRAFT);
     } else if (msg?.type === 'send-confirm') {
       // Only the preview that the page showed when the user confirmed.
       if (!draft.preview || msg.id !== draft.id) return void setDraft({ ...NO_DRAFT, error: 'That preview is gone. Preview the send again.' });
