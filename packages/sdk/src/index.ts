@@ -62,3 +62,5 @@ export { previewCalls } from './tx-preview';
 export type { PreviewCall, TxPreview } from './tx-preview';
 export { MAX_WALLET_NAME, createWalletName, normalizeWalletName } from './wallet-name';
 export type { WalletNameService, WalletNameState } from './wallet-name';
+export { SIMPLE_7702_ACCOUNT, createBatch, delegationOf } from './batch';
+export type { BatchCall, BatchDraft, BatchService, Delegation } from './batch';

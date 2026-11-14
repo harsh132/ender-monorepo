@@ -478,3 +478,9 @@ On the phone (release build): "Account 1" before a name; "Phone  test wallet" be
 
 Live from the computer, with no transport: 2,617 chains in 1 s (1,045 testnets, 32 with warnings); Base Sepolia has 11 RPCs, and `verifyRpcs` kept 2 (Tenderly's and dRPC's) after 1 failure. Through Nox: the extension e2e read the directory in 11.4 s, with 2 of Base Sepolia's RPCs that answered, and added Base Sepolia after the check; every other check passed. On the phone (release build, Hermes): 2,617 chains in 13.6 s with 2 RPCs that answered, and "Add Base Sepolia" made it active after the check.
 
+## Batches through EIP-7702 (2026-11-14)
+
+`bun test` in `packages/sdk` adds two tests on `anvil --hardfork prague`, with Simple7702Account's code from Sepolia at its address: an address with no code sends two payments in one type 4 transaction, with one authorization to Simple7702Account at the nonce after the transaction's; its code is then the delegation (`ours`), and the next batch is a type 2 transaction with no authorization; both are recorded as `batch`. A batch with a call that reverts gets no preview, and nothing moves; no calls, a bad address, more than the balance, another delegation and contract code are refused.
+
+Live on Sepolia, from the test wallet's index 7 (funded with 0.003 ETH from index 0, [`0x0abf608d…b11c`](https://sepolia.etherscan.io/tx/0x0abf608d00dee436df53809284ebf0c5e5bb594396ed9278dd0cd8517d6bb11c)): the first batch of two payments (to index 8 and 9) was type 4 with one authorization, confirmed, and index 7's code became the delegation ([`0x60a2275f…e12a`](https://sepolia.etherscan.io/tx/0x60a2275f5a03d5d0eec28c93e1573c79b0ca8a212551489b6253311dce1ae12a), 453,296 gas of a 527,656 limit: two new accounts and the authorization); the second was type 2 ([`0xf3236380…8b18`](https://sepolia.etherscan.io/tx/0xf32363809811e5d6bddc318a597739fd6297a0a61447c740510f2b84af578b18), 43,090 gas). PublicNode took the estimate's state override.
+

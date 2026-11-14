@@ -29,9 +29,10 @@ export type SendPreview = {
   /**
    * `send`: a payment. `approve`: lets RAILGUN move the token, before a shield. `shield`: make
    * private. `unshield`: make public, to `to`. `transfer`: a private send, to the 0zk address `to`.
-   * `swap`: a private swap through RAILGUN's relay contract `to`.
+   * `swap`: a private swap through RAILGUN's relay contract `to`. `batch`: calls that the address
+   * makes at once, through its own EIP-7702 account (`to` is the address).
    */
-  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap';
+  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap' | 'batch';
   network: string;
   chainId: number;
   /** The HD index of the public address that pays the gas; `sponsor` or `broadcaster`: another sends a private spend and pays its gas. */
@@ -65,6 +66,13 @@ export type SendPreview = {
     data: string;
     value: string;
     authorizationList?: { address: string; nonce: string; chainId: string; r: string; s: string; yParity: number }[];
+    /**
+     * A batch (`batch`): the address delegates to this contract in the same transaction (EIP-7702).
+     * The send signs the authorization with the transaction's nonce + 1, once it knows the nonce:
+     * signed earlier, another transaction first would make the chain skip it, and the batch would
+     * call an address with no code, which does nothing.
+     */
+    delegateTo?: string;
   } | null;
   /** A shield or an unshield: RAILGUN's fee, in base units of the token; the receiver gets `amount` less it. */
   railgunFee: string | null;
@@ -576,15 +584,17 @@ export const createSend = ({
               // The gas and fees of the preview: what the user confirmed, not a new price. Only the
               // nonce comes from the RPC.
               // An EIP-7702 call is type 4, with the EIP-1559 fees.
-              const delegates = !!p.call?.authorizationList?.length;
+              const delegates = !!p.call?.authorizationList?.length || !!p.call?.delegateTo;
               if (delegates && p.gasPrice != null) throw new SendError('This network has no EIP-1559 fees for this transaction.', 'invalid');
               const fee =
                 p.gasPrice != null
                   ? { type: 0, gasPrice: BigInt(p.gasPrice) }
                   : { type: delegates ? 4 : 2, maxFeePerGas: BigInt(p.maxFeePerGas!), maxPriorityFeePerGas: BigInt(p.maxPriorityFeePerGas!) };
-              signed = await signer.signTransaction(
-                await signer.populateTransaction({ ...call(p), chainId: p.chainId, gasLimit: BigInt(p.gasLimit), ...fee }),
-              );
+              const tx = await signer.populateTransaction({ ...call(p), chainId: p.chainId, gasLimit: BigInt(p.gasLimit), ...fee });
+              // The address is the authority and the sender: the chain takes the transaction's nonce
+              // first, so the authorization carries the next one.
+              if (p.call?.delegateTo) tx.authorizationList = [await signer.authorize({ address: p.call.delegateTo, nonce: BigInt(tx.nonce!) + 1n, chainId: BigInt(p.chainId) })];
+              signed = await signer.signTransaction(tx);
             } catch (e) {
               throw mapError(e);
             }
