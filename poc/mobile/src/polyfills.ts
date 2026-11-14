@@ -10,6 +10,11 @@
  */
 import 'react-native-get-random-values';
 
+/** WalletConnect's libraries use Node's `Buffer`, which React Native does not have (Ender's `shims/node-buffer.ts`). */
+import { Buffer } from 'buffer';
+
+if (typeof (globalThis as { Buffer?: unknown }).Buffer === 'undefined') (globalThis as { Buffer?: unknown }).Buffer = Buffer;
+
 import { computeHmac, pbkdf2, scrypt, scryptSync, sha256, sha512 } from 'ethers';
 import {
   createHash,
