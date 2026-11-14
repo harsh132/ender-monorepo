@@ -1,6 +1,7 @@
 import { Contract, Interface, getAddress } from 'ethers';
 
 import type { AccountsService } from './accounts';
+import type { BatchService } from './batch';
 import type { NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
@@ -17,6 +18,10 @@ import { DEADLINE_S, ERC20, FRESH_S, NATIVE, PERMIT, PERMIT2, POOLS, QUOTER, ROU
  * of the router, each for exactly the amount and each a transaction of its own (`kind: 'approve'`),
  * then the swap; the next preview gives the next step, as a shield's approve does. The native
  * currency that a partial fill leaves in the router comes back to the address (SWEEP).
+ *
+ * With `oneTransaction`, USDC's two approves and the swap are one batch (`batch`): one transaction,
+ * all or none, whose calls use both allowances whole. The address delegates to Simple7702Account
+ * for it, and stays delegated.
  */
 
 export type PublicSwapDraft = {
@@ -26,6 +31,8 @@ export type PublicSwapDraft = {
   /** USDC's address to sell USDC; null to sell the native currency. */
   sell: string | null;
   amount: string;
+  /** USDC: both approves and the swap in one transaction, through the address's EIP-7702 account (it delegates, and stays delegated). */
+  oneTransaction?: boolean;
 };
 
 export type PublicSwapService = {
@@ -46,11 +53,14 @@ export const createPublicSwap = ({
   tokens,
   accounts,
   send,
+  batch,
 }: {
   networks: Store<NetworksState>;
   tokens: Store<TokensState>;
   accounts: Pick<AccountsService, 'signer'>;
   send: Pick<SendService, 'send'>;
+  /** For `oneTransaction`. */
+  batch?: Pick<BatchService, 'preview'>;
 }): PublicSwapService => ({
   preview: async (draft) => {
     if (networks.getState().phase !== 'ready') throw new SendError('The network list is not open yet.', 'invalid');
@@ -69,6 +79,8 @@ export const createPublicSwap = ({
     const amount = parseAmount(draft.amount, sold.decimals);
     const fromAddress = accounts.signer(draft.from).address;
     const zeroForOne = sell === null;
+    const batched = sell !== null && draft.oneTransaction === true;
+    if (batched && !batch) throw new SendError('A swap in one transaction needs batches, which this wallet does not have.', 'invalid');
 
     const provider = providerFor(n);
     try {
@@ -77,11 +89,15 @@ export const createPublicSwap = ({
       let spender = getAddress(venue.router);
       let tx: { to: string; data: string; value: bigint };
       let details: SwapDetails | undefined;
+      // No code at the address answers '0x': nothing held, nothing allowed.
+      const read = async (data: string) => BigInt((await provider.call({ to: venue.usdc, data })).replace(/^0x$/, '0x0'));
       if (sell) {
-        // No code at the address answers '0x': nothing held, nothing allowed.
-        const read = async (data: string) => BigInt((await provider.call({ to: venue.usdc, data })).replace(/^0x$/, '0x0'));
-        const [held, toPermit2] = await Promise.all([read(ALLOWANCE.encodeFunctionData('balanceOf', [fromAddress])), read(ALLOWANCE.encodeFunctionData('allowance', [fromAddress, PERMIT2]))]);
+        const held = await read(ALLOWANCE.encodeFunctionData('balanceOf', [fromAddress]));
         if (held < amount) throw new SendError(`There is not enough ${usdc.symbol} at this address.`, 'insufficient-funds');
+      }
+      // One transaction: its own approves, below.
+      if (sell && !batched) {
+        const toPermit2 = await read(ALLOWANCE.encodeFunctionData('allowance', [fromAddress, PERMIT2]));
         const permit = await provider.call({ to: PERMIT2, data: PERMIT2_ALLOWANCE.encodeFunctionData('allowance', [fromAddress, venue.usdc, venue.router]) });
         const [allowed, expiration] = permit === '0x' ? [0n, 0n] : (PERMIT2_ALLOWANCE.decodeFunctionResult('allowance', permit) as unknown as [bigint, bigint]);
         // Exactly the amount, each: a larger one (an earlier, bigger swap's) is set again to the amount,
@@ -123,6 +139,20 @@ export const createPublicSwap = ({
           value: zeroForOne ? amount : 0n,
         };
         details = { buy: sell ? null : venue.usdc, buySymbol: bought.symbol, buyDecimals: bought.decimals, quote: best.out.toString(), minOut: minOut.toString(), deadline, calls: [{ to: tx.to, data: tx.data, value: tx.value.toString() }], shield: [] };
+      }
+      if (batched) {
+        // Each allowance exactly the amount, and both set to 0 after the swap: a partial fill takes
+        // less than the amount (SETTLE_ALL pays what the swap owes), and nothing may stay allowed.
+        // Permit2's expiration 0 is the block's time.
+        const calls = [
+          { to: getAddress(venue.usdc), data: ERC20.encodeFunctionData('approve', [PERMIT2, amount]), value: '0' },
+          { to: getAddress(PERMIT2), data: PERMIT.encodeFunctionData('approve', [venue.usdc, venue.router, amount, deadline]), value: '0' },
+          ...details!.calls,
+          { to: getAddress(venue.usdc), data: ERC20.encodeFunctionData('approve', [PERMIT2, 0n]), value: '0' },
+          { to: getAddress(PERMIT2), data: PERMIT.encodeFunctionData('approve', [venue.usdc, venue.router, 0n, 0]), value: '0' },
+        ];
+        const p = await batch!.preview({ network: n.key, from: draft.from, calls });
+        return { ...p, kind: 'public-swap', to: getAddress(venue.router), token: sell, symbol: sold.symbol, builtIn: true, decimals: sold.decimals, amount: amount.toString(), swap: { ...details!, calls } };
       }
       const [{ maxFeePerGas, maxPriorityFeePerGas, gasPrice }, estimate, balance] = await Promise.all([fees(provider), provider.estimateGas({ from: fromAddress, ...tx! }), provider.getBalance(fromAddress)]);
       // 20% more, as for a payment: too low a limit fails and still costs the fee.
