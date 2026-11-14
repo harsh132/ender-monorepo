@@ -30,7 +30,8 @@ const MAX_BYTES = 256_000;
  * site's icon URL must not make the device ask it.
  */
 const isLocalHost = (host: string): boolean => {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  // `localhost.` is `localhost`: a DNS name may end in a dot.
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '0.0.0.0' || h === '::' || h === '::1') return true;
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
   if (v4) {

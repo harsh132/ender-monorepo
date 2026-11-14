@@ -37,51 +37,14 @@ export type TransportService = Store<TransportState> &
      */
     fetch: HttpFetch;
     /**
-     * A GET for bytes (an image) of a site's choice: through Nox in `nox` mode, a local address too;
-     * no redirect in `direct` mode; a body above `maxBytes` is refused while it comes.
+     * A GET for bytes (an image) of a site's choice: always through Nox (in `direct` mode too), with no
+     * redirect; a local address is refused, and a body above `maxBytes`.
      */
     fetchBytes(url: string, maxBytes: number): Promise<{ status: number; type: string; bytes: Uint8Array }>;
   };
 
 /** The part of `fetch` that the SDK uses for a service of its own (Ender's sponsor). */
 export type HttpFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<Response>;
-
-/**
- * A body of at most `max` bytes, read as it comes (a larger one is cancelled). React Native's fetch has
- * no stream: there the whole body is read, then checked.
- */
-export const readLimited = async (res: Response, max: number): Promise<Uint8Array> => {
-  const tooLarge = () => new Error(`The answer is larger than ${max} bytes.`);
-  if (Number(res.headers.get('content-length') ?? 0) > max) {
-    await res.body?.cancel().catch(() => {});
-    throw tooLarge();
-  }
-  if (!res.body?.getReader) {
-    const all = new Uint8Array(await res.arrayBuffer());
-    if (all.length > max) throw tooLarge();
-    return all;
-  }
-  const reader = res.body.getReader();
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > max) {
-      await reader.cancel().catch(() => {});
-      throw tooLarge();
-    }
-    parts.push(value);
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-  return out;
-};
 
 /** An RPC on this device. */
 const LOCAL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
@@ -162,13 +125,9 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
       const noBody = [101, 103, 204, 205, 304].includes(res.status);
       return new Response(noBody ? null : res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
     },
+    // Through Nox in both modes: the URL is a site's, and React Native's fetch follows a redirect
+    // (to a local address too) whatever `redirect` says. The engine refuses redirects and local hosts.
     fetchBytes: async (url, maxBytes) => {
-      if (state.mode === 'direct') {
-        set({ clear: state.clear + 1 });
-        // No redirect: the site's https address could send the device to an http or a local one.
-        const res = await fetch(url, { redirect: 'error' });
-        return { status: res.status, type: res.headers.get('content-type') ?? '', bytes: await readLimited(res, maxBytes) };
-      }
       set({ mixed: state.mixed + 1 });
       const res = await engine.send<RpcResponse>({ type: 'rpcFetch', url, method: 'GET', headers: {}, body: null, base64: true, maxBytes });
       const type = Object.entries(res.headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';

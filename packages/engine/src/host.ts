@@ -75,40 +75,6 @@ import { CommitmentType, Database, POI, RailgunVersionedSmartContracts, WalletBa
 import { createNox } from './nox';
 import { SqlStore, installSqlFastPaths } from './sql-store';
 
-/** A body of at most `max` bytes, read as it comes (the SDK's `readLimited`, here for the engine document). */
-const readLimited = async (res: Response, max: number): Promise<Uint8Array> => {
-  const tooLarge = () => new Error(`The answer is larger than ${max} bytes.`);
-  if (Number(res.headers.get('content-length') ?? 0) > max) {
-    await res.body?.cancel().catch(() => {});
-    throw tooLarge();
-  }
-  if (!res.body) {
-    const all = new Uint8Array(await res.arrayBuffer());
-    if (all.length > max) throw tooLarge();
-    return all;
-  }
-  const reader = res.body.getReader();
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > max) {
-      await reader.cancel().catch(() => {});
-      throw tooLarge();
-    }
-    parts.push(value);
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-  return out;
-};
-
 /** Bytes as base64, in parts (a spread of a large array overflows the call stack). */
 const base64 = (bytes: Uint8Array): string => {
   let s = '';
@@ -367,14 +333,22 @@ export const createEngineHost = (
     if (command.type === 'stop') return stop().then(() => null);
     if (command.type === 'transport') return nox.setMode(command.mode);
     if (command.type === 'rpcFetch') {
-      // Through the worker whatever this document's mode: the SDK asks only in its `nox` mode.
-      // Bytes of a site's choice (an icon) never go direct, a local address neither: only through Nox.
+      // Through the worker whatever this document's mode: the SDK's own requests in its `nox` mode, and
+      // bytes of a site's choice (an icon) in both. Those never go direct, a local address neither.
       if (command.base64 && /^https?:\/\/(127\.|localhost|\[::1\])/i.test(command.url)) throw new Error('A local address is not fetched for a site.');
-      const res = await nox.private(command.url, { method: command.method, headers: command.headers, body: command.body ?? undefined });
+      // A site's bytes follow no redirect: its https address could send the request on to another.
+      const res = await nox.private(command.url, { method: command.method, headers: command.headers, body: command.body ?? undefined, ...(command.base64 ? { redirect: 'error' as const } : {}) });
       const headers: Record<string, string> = {};
       res.headers.forEach((v, k) => (headers[k] = v));
-      // An image comes as base64 (text would change its bytes), read up to its limit as it comes.
-      const body = command.base64 ? base64(await readLimited(res, command.maxBytes ?? 8_000_000)) : await res.text();
+      // An image comes as base64 (text would change its bytes), up to its limit.
+      // ponytail: the Nox worker takes the whole reply first, up to its one limit for every call (8 MiB:
+      // RPC replies need it); a per-call limit in the worker would stop an icon at 256 KB as it comes.
+      let body: string;
+      if (command.base64) {
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.length > (command.maxBytes ?? 8_000_000)) throw new Error(`The answer is larger than ${command.maxBytes} bytes.`);
+        body = base64(bytes);
+      } else body = await res.text();
       return { status: res.status, statusText: res.statusText, headers, body } satisfies RpcResponse;
     }
     if (spent) throw spent;
