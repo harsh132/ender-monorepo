@@ -10,10 +10,17 @@ import type { TokensService } from './tokens';
 /**
  * The tokens that came to the wallet's public addresses, found in the networks' own ERC-20 Transfer
  * logs (`eth_getLogs`, through the transport): Ender's backend gave them from its feed of the
- * user's transfers. Each network keeps the last block that it read (wallet database, `meta`), so a
- * scan reads only the new blocks; a first scan reads the last `windowBlocks`. A token that it finds
- * goes to `tokens.learn`, which refuses one whose name is an ad. It scans at each unlock, and at
- * each `scan()`; a lock stops it.
+ * user's transfers.
+ *
+ * Each address keeps, for each network, the last block read (wallet database, `meta`): a scan reads
+ * from the oldest of the addresses' blocks (a first one, the last `windowBlocks`), and reads the
+ * last `reorgBlocks` again, for a reorg or an RPC that was behind. A contract that logs a transfer to
+ * an address waits in a list, saved with the blocks read in one write, until `tokens.learn` takes
+ * it or refuses it (not a token, a name that is an ad); a read that fails leaves it for the next
+ * scan. At most `learnPerScan` new tokens for each network in one scan, and `maxWaiting` waiting:
+ * a flood of fake tokens cannot make each scan read hundreds of contracts.
+ *
+ * It scans at each unlock, when a network starts to show, and at each `scan()`; a lock stops it.
  */
 
 export type TokenDiscoveryState = {
@@ -30,7 +37,8 @@ export type TokenDiscoveryService = Store<TokenDiscoveryState> &
   };
 
 const TRANSFER = id('Transfer(address,address,uint256)');
-const cursorKey = (chainId: number): string => `tokenDiscovery.${chainId}`;
+const cursorKey = (chainId: number, address: string): string => `tokenDiscovery.${chainId}.${address}`;
+const waitingKey = (chainId: number): string => `tokenDiscovery.waiting.${chainId}`;
 
 export const createTokenDiscovery = ({
   networks,
@@ -39,16 +47,25 @@ export const createTokenDiscovery = ({
   windowBlocks = 10_000,
   chunkBlocks = 2_000,
   maxChunks = 25,
+  reorgBlocks = 64,
+  learnPerScan = 5,
+  maxWaiting = 100,
 }: {
   networks: Store<NetworksState>;
   accounts: Pick<AccountsService, 'getState' | 'signer'>;
   tokens: Pick<TokensService, 'getState' | 'subscribe' | 'learn'>;
-  /** A first scan of a network reads this many blocks back. */
+  /** A first scan of an address reads this many blocks back. */
   windowBlocks?: number;
   /** One `eth_getLogs` reads at most this many blocks (free RPCs refuse a larger range). */
   chunkBlocks?: number;
   /** A scan reads at most this many chunks of a network; further behind, it starts at the window again. */
   maxChunks?: number;
+  /** Read again at each scan: a reorg's blocks, or an RPC's that was behind. */
+  reorgBlocks?: number;
+  /** New tokens learned in one scan, for each network. */
+  learnPerScan?: number;
+  /** Contracts that wait to be learned, for each network; more are not kept. */
+  maxWaiting?: number;
 }): TokenDiscoveryService => {
   let state: TokenDiscoveryState = { phase: 'locked', errors: {} };
   const listeners = new Set<() => void>();
@@ -61,12 +78,12 @@ export const createTokenDiscovery = ({
   /** One scan at a time; a scan asked for during one runs after it. */
   let running: Promise<void> | null = null;
   let again = false;
-  /** The generation whose first scan started (it waits for the network and token lists). */
-  let started = -1;
+  /** The networks that a scan of this generation read (or tried): a network that starts to show is scanned. */
+  let scanned = new Set<string>();
   let offs: Array<() => void> = [];
   const start = (): void => {
-    if (!db || started === generation || networks.getState().phase !== 'ready' || tokens.getState().phase !== 'ready') return;
-    started = generation;
+    if (!db || networks.getState().phase !== 'ready' || tokens.getState().phase !== 'ready') return;
+    if (shownNetworks(networks.getState()).every((n) => scanned.has(n.key))) return;
     // In the background: the unlock does not wait for the networks' logs.
     void scan().catch(() => {});
   };
@@ -83,33 +100,52 @@ export const createTokenDiscovery = ({
     }
   };
 
+  const readWaiting = async (d: SharedSql, chainId: number): Promise<string[]> => {
+    try {
+      const v = JSON.parse((await getMeta(d, waitingKey(chainId))) ?? '[]') as unknown;
+      return Array.isArray(v) ? v.filter((a): a is string => typeof a === 'string') : [];
+    } catch {
+      return [];
+    }
+  };
+
   /**
-   * The tokens that sent to `to` in the new blocks of `n`: their contracts. Saves the last block read.
-   * The network's RPCs in turn (many free ones refuse a log query with no contract in it, or a long
-   * range): the next one goes on from the last block saved. None that answers: the last one's error.
+   * Reads the new blocks of `n` for `to`; each range's contracts join the waiting list, saved with
+   * the addresses' blocks in one write. The network's RPCs in turn (many free ones refuse a log
+   * query with no contract in it, or a long range): the next one goes on from the blocks saved.
+   * None that answers: the last one's error.
    */
-  const scanNetwork = async (d: SharedSql, n: NetworkInfo, to: string[], mine: number): Promise<Set<string>> => {
-    const found = new Set<string>();
+  const scanNetwork = async (d: SharedSql, n: NetworkInfo, to: string[], mine: number): Promise<void> => {
     const topics = [TRANSFER, null, to.map((a) => zeroPadValue(a, 32))];
     let last: unknown = new Error('The network has no RPC.');
     for (const url of n.rpcUrls) {
       const provider = new JsonRpcProvider(url, n.chainId, { staticNetwork: true, batchMaxCount: 1 });
       try {
         const latest = await provider.getBlockNumber();
-        const saved = Number((await getMeta(d, cursorKey(n.chainId))) ?? NaN);
-        // Too far behind (or never read): the window, not every block since.
-        let from = Number.isFinite(saved) && latest - saved <= chunkBlocks * maxChunks ? saved + 1 : Math.max(0, latest - windowBlocks + 1);
+        // Each address from its own block, a few back (a reorg); a new one, or one too far behind, from the window.
+        const starts = await Promise.all(
+          to.map(async (a) => {
+            const saved = Number((await getMeta(d, cursorKey(n.chainId, a))) ?? NaN);
+            return Number.isFinite(saved) && latest - saved <= chunkBlocks * maxChunks ? Math.max(0, saved + 1 - reorgBlocks) : Math.max(0, latest - windowBlocks + 1);
+          }),
+        );
+        let from = Math.min(...starts);
         while (from <= latest) {
-          if (mine !== generation) return found;
+          if (mine !== generation) return;
           const end = Math.min(latest, from + chunkBlocks - 1);
           const logs = await provider.getLogs({ fromBlock: from, toBlock: end, topics });
           // An ERC-20's Transfer has 3 topics; an NFT's has 4 (its ID is indexed).
-          for (const log of logs) if (log.topics.length === 3) found.add(log.address.toLowerCase());
-          if (mine !== generation) return found;
-          await setMeta(d, cursorKey(n.chainId), String(end));
+          const found = new Set(logs.filter((l) => l.topics.length === 3).map((l) => l.address.toLowerCase()));
+          if (mine !== generation) return;
+          const waiting = await readWaiting(d, n.chainId);
+          for (const a of found) if (!waiting.includes(a) && waiting.length < maxWaiting) waiting.push(a);
+          await d.transaction(async (tx) => {
+            await setMeta(tx, waitingKey(n.chainId), JSON.stringify(waiting));
+            for (const a of to) await setMeta(tx, cursorKey(n.chainId, a), String(end));
+          });
           from = end + 1;
         }
-        return found;
+        return;
       } catch (e) {
         last = e;
       } finally {
@@ -117,6 +153,31 @@ export const createTokenDiscovery = ({
       }
     }
     throw last;
+  };
+
+  /** Up to `learnPerScan` of the network's waiting contracts to the token list; a read that fails stays waiting. */
+  const learnWaiting = async (d: SharedSql, n: NetworkInfo, mine: number): Promise<void> => {
+    const waiting = await readWaiting(d, n.chainId);
+    const done = new Set<string>();
+    let tried = 0;
+    for (const address of waiting) {
+      if (mine !== generation) return;
+      if (tokens.getState().tokens.some((t) => t.chainId === n.chainId && t.address === address)) {
+        done.add(address);
+        continue;
+      }
+      if (tried >= learnPerScan) break;
+      tried++;
+      try {
+        await tokens.learn(n.chainId, address);
+        done.add(address);
+      } catch (e) {
+        // The network did not answer: again at the next scan. Anything else (not a token, an ad): no more.
+        if (!/did not answer/.test(e instanceof Error ? e.message : String(e))) done.add(address);
+      }
+    }
+    if (mine !== generation || !done.size) return;
+    await setMeta(d, waitingKey(n.chainId), JSON.stringify((await readWaiting(d, n.chainId)).filter((a) => !done.has(a))));
   };
 
   const scanAll = async (): Promise<void> => {
@@ -129,17 +190,15 @@ export const createTokenDiscovery = ({
     const errors: Record<string, string> = {};
     await Promise.all(
       shownNetworks(networks.getState()).map(async (n) => {
+        scanned.add(n.key);
         try {
-          for (const address of await scanNetwork(d, n, to, mine)) {
-            if (mine !== generation) return;
-            if (tokens.getState().tokens.some((t) => t.chainId === n.chainId && t.address === address)) continue;
-            // A token that refuses (not a token, an ad) is left out; the next one is read.
-            await tokens.learn(n.chainId, address).catch(() => {});
-          }
+          await scanNetwork(d, n, to, mine);
         } catch (e) {
           // Many free RPCs refuse such a query: the user can add one that answers, or add the token by its address.
           errors[n.key] = `No RPC of ${n.shortName} answered a log query for the wallet's addresses: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`;
         }
+        // What waits from earlier scans too: a failed range keeps what the ranges before it found.
+        await learnWaiting(d, n, mine).catch(() => {});
       }),
     );
     if (mine === generation) set({ phase: 'idle', errors });
@@ -173,6 +232,7 @@ export const createTokenDiscovery = ({
     open: async (d) => {
       db = d;
       generation++;
+      scanned = new Set();
       set({ phase: 'idle', errors: {} });
       offs = [networks.subscribe(start), tokens.subscribe(start)];
       start();
@@ -183,6 +243,7 @@ export const createTokenDiscovery = ({
       for (const off of offs) off();
       offs = [];
       again = false;
+      scanned = new Set();
       set({ phase: 'locked', errors: {} });
       // A scan that runs stops at its next step; its writes end first.
       return running?.catch(() => {}) ?? Promise.resolve();

@@ -606,7 +606,7 @@ export default function App() {
         )}
         {pub.phase !== 'locked' && (
           <>
-            <Pressable testID="public-refresh" style={styles.button} onPress={() => void publicBalances.refresh().catch(() => {})}>
+            <Pressable testID="public-refresh" style={styles.button} onPress={() => void Promise.all([publicBalances.refresh(), tokenDiscovery.scan()]).catch(() => {})}>
               <Text style={styles.buttonText}>Refresh public balances</Text>
             </Pressable>
             <TextInput testID="send-to" style={styles.input} value={to} onChangeText={setTo} placeholder="To address" placeholderTextColor="#5b6b66" autoCapitalize="none" autoCorrect={false} />

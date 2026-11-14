@@ -472,7 +472,11 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     else if (msg?.type === 'network-remove') logged('remove', networks.remove(msg.key));
     else if (msg?.type === 'network-add-local') logged('add', networks.add(LOCAL_ANVIL).then((n) => networks.select(n.key)));
-    else if (msg?.type === 'public-refresh') publicBalances.refresh().catch(() => {});
+    else if (msg?.type === 'public-refresh') {
+      publicBalances.refresh().catch(() => {});
+      // And the new blocks' Transfer logs: tokens that came since the last scan.
+      tokenDiscovery.scan().catch(() => {});
+    }
     else if (msg?.type === 'private-refresh') balances.refresh().catch(() => {});
     else if (msg?.type === 'testnets') logged(msg.on ? 'testnets on' : 'testnets off', networks.setShowTestnets(msg.on));
     else if (msg?.type === 'rpc-mode') logged(`rpc mode ${msg.mode}`, transport.setMode(msg.mode));

@@ -16,7 +16,7 @@ import {
   type Sql,
   type Store,
 } from '../src';
-import { getMeta } from '../src/db';
+import { getMeta, setMeta } from '../src/db';
 
 const ANVIL = Bun.which('anvil');
 const PORT = 22_545 + Math.floor(Math.random() * 1000);
@@ -96,7 +96,8 @@ it('token discovery: a token sent to the wallet is learned; an ad, an NFT and a 
   const networks = store<NetworksState>({ phase: 'ready', networks: [LOCAL], active: LOCAL, showTestnets: true, error: null });
   const tokens = createTokens({ networks });
   await tokens.open(db, words);
-  const discovery = createTokenDiscovery({ networks, accounts, tokens, windowBlocks: 20, chunkBlocks: 7 });
+  // A window of 20 blocks, and 2 read again (the default 64 would reach the old token).
+  const discovery = createTokenDiscovery({ networks, accounts, tokens, windowBlocks: 20, chunkBlocks: 7, reorgBlocks: 2 });
   await discovery.open(db, words);
   await until(() => discovery.getState().phase === 'idle' && tokens.getState().tokens.some((t) => t.address === good));
   await discovery.scan();
@@ -104,7 +105,7 @@ it('token discovery: a token sent to the wallet is learned; an ad, an NFT and a 
   expect(found()).toEqual([['GOOD', 'Good Coin', false]]);
   expect(discovery.getState().errors).toEqual({});
   // The cursor is the newest block read.
-  expect(Number(await getMeta(db, 'tokenDiscovery.31337'))).toBe(await chain.getBlockNumber());
+  expect(Number(await getMeta(db, `tokenDiscovery.31337.${me.toLowerCase()}`))).toBe(await chain.getBlockNumber());
   // The next scan: only the new blocks, and the token sent in them.
   const second = await deploy('Second Coin', 'SEC');
   await pay(second);
@@ -164,3 +165,82 @@ it('token discovery: an RPC that refuses a log query with no contract gives way 
     strict.stop(true);
   }
 });
+
+it('token discovery: a read that fails is tried again, at most 5 new tokens a scan, a reorg is read again, an address back from the archive gets its blocks, and a network that starts to show is scanned', async () => {
+  const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);
+  const deploy = async (name: string, symbol: string) => (await (await deployer.sendTransaction({ data: NAMED_CODE + AbiCoder.defaultAbiCoder().encode(['string', 'string'], [name, symbol]).slice(2) })).wait())!.contractAddress!.toLowerCase();
+  const words = Wallet.createRandom().mnemonic!.phrase;
+  const db = await openWalletDb(memorySql(), words);
+  const accounts = createAccounts();
+  await accounts.open(db, words);
+  const me = accounts.signer(0).address;
+  const pay = async (token: string, to = me) => void (await (await deployer.sendTransaction({ to: token, data: ERC20.encodeFunctionData('transfer', [to, 1n]) })).wait());
+  // Seven tokens to index 0.
+  const seven: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    seven.push(await deploy(`Coin ${i}`, `C${i}`));
+    await pay(seven[i]!);
+  }
+  // The token list's first answer for one of them fails (the network), then works.
+  let failOnce = seven[0]!;
+  const ns: NetworksState = { phase: 'ready', networks: [LOCAL], active: LOCAL, showTestnets: true, error: null };
+  const listeners = new Set<() => void>();
+  const networks = { getState: () => ns, subscribe: (l: () => void) => (listeners.add(l), () => listeners.delete(l)) };
+  const real = createTokens({ networks });
+  await real.open(db, words);
+  const tokens = {
+    getState: real.getState,
+    subscribe: real.subscribe,
+    learn: async (chainId: number, address: string) => {
+      if (address === failOnce) {
+        failOnce = '';
+        throw new Error('The network did not answer. Try again.');
+      }
+      return real.learn(chainId, address);
+    },
+  };
+  const found = () => real.getState().tokens.filter((t) => t.chainId === 31337 && !t.builtIn).map((t) => t.address);
+  const discovery = createTokenDiscovery({ networks, accounts, tokens, windowBlocks: 100, learnPerScan: 5 });
+  await discovery.open(db, words);
+  await until(() => discovery.getState().phase === 'idle' && found().length === 4);
+  // 5 tried: one failed (it waits), four learned.
+  expect(found().length).toBe(4);
+  await discovery.scan();
+  // The next scan: the one that failed and the two that waited.
+  expect(new Set(found())).toEqual(new Set(seven));
+
+  // A reorg: a transfer in a block at or below the saved one comes again (the last 64 blocks are read again).
+  const late = await deploy('Late Coin', 'LATE');
+  const block = await chain.getBlockNumber();
+  await pay(late);
+  // As if the address had read past this block on a chain that then replaced it.
+  await setMeta(db, `tokenDiscovery.31337.${me.toLowerCase()}`, String(block + 5));
+  await discovery.scan();
+  expect(found()).toContain(late);
+
+  // An address archived while a token came to it, then back: its own blocks are read.
+  await accounts.create({ label: 'one' });
+  const other = await accounts.create({ label: 'two' });
+  expect(other.index).toBe(1);
+  await discovery.scan();
+  await accounts.setArchived(other.index, true);
+  const missed = await deploy('Missed Coin', 'MISS');
+  await pay(missed, other.address);
+  await discovery.scan();
+  expect(found()).not.toContain(missed);
+  await accounts.setArchived(other.index, false);
+  await discovery.scan();
+  expect(found()).toContain(missed);
+
+  // A network that starts to show: scanned with no unlock.
+  const before = discovery.getState().phase;
+  expect(before).toBe('idle');
+  const second = { ...LOCAL, key: 'custom-31337b', rpcUrls: [RPC] };
+  ns.networks = [LOCAL, second];
+  let scans = 0;
+  const off = discovery.subscribe(() => void (discovery.getState().phase === 'scanning' && scans++));
+  for (const l of listeners) l();
+  await until(() => scans > 0 && discovery.getState().phase === 'idle');
+  off();
+});
+
