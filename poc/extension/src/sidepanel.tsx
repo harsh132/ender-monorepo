@@ -461,13 +461,21 @@ const App = () => {
       ))}
       {ph.items.slice(0, 20).map((a) => (
         <div key={`${a.network}:${a.txid}`} className="mono activity">
-          {a.network} {a.kind} {a.time ? new Date(a.time).toISOString().slice(0, 16) : 'now'}
-          {[...a.received.map((m) => ` +${m.amount} ${m.symbol}${m.address ? ` from ${m.address.slice(0, 12)}…` : ''}`), ...a.sent.map((m) => ` −${m.amount} ${m.symbol} to ${m.address?.slice(0, 12) ?? '?'}…`), ...a.unshielded.map((m) => ` −${m.amount} ${m.symbol} public to ${m.address?.slice(0, 12) ?? '?'}…`)].join('')}
-          {a.received.concat(a.sent).find((m) => m.memo) ? ` · “${a.received.concat(a.sent).find((m) => m.memo)!.memo}”` : ''}
+          {a.network} {a.kind} {a.time ? new Date(a.time).toISOString().slice(0, 16) : 'time unknown'}
+          {[
+            ...a.received.map((m) => ` +${m.amount} ${tokenText(m)}${m.address ? ` (the sender says: from ${m.address})` : ''}`),
+            ...a.sent.map((m) => ` −${m.amount} ${tokenText(m)} to ${m.address ?? '?'}`),
+            ...a.unshielded.map((m) => ` −${m.amount} ${tokenText(m)} public to ${m.address ?? '?'}`),
+          ].join('')}
+          {a.nfts ? ' · NFTs too (not shown)' : ''}
+          {a.received.concat(a.sent).find((m) => m.memo) ? ` · the sender's note: “${a.received.concat(a.sent).find((m) => m.memo)!.memo}”` : ''}
         </div>
       ))}
     </main>
   );
 };
+
+/** A token of the activity: a symbol that is not built in is its contract's claim, so it shows with its address. */
+const tokenText = (m: { symbol: string; builtIn: boolean; token: string }): string => (m.builtIn ? m.symbol : `${m.symbol} (unverified ${m.token})`);
 
 createRoot(document.getElementById('root')!).render(<App />);

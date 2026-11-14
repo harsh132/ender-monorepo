@@ -196,6 +196,8 @@ export type HistoryItem = {
   unshielded: HistoryAmount[];
   /** The fee paid to a broadcaster, when one sent it. */
   broadcasterFee: HistoryAmount | null;
+  /** It moved NFTs too (received, sent or made public), which these lists leave out. */
+  nfts: boolean;
 };
 
 /** The newest TXID index of the local tree, and the newest that the proof-of-innocence node validated. Null: not known. */

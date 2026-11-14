@@ -44,10 +44,15 @@ export type PrivateActivity = {
   sent: PrivateMove[];
   unshielded: PrivateMove[];
   broadcasterFee: PrivateMove | null;
+  /** It moved NFTs too, which these lists do not show: a UI says so. */
+  nfts: boolean;
 };
 
 export type PrivateHistoryState = {
-  /** Every network's, newest first; an item with no time first of all (it is the newest). */
+  /**
+   * Newest first by time; then the items with no time (the engine may have none for an old note),
+   * by network, newest block first: a UI shows them as of an unknown time, not as new.
+   */
   items: PrivateActivity[];
   /** By network key: the last read failed (its earlier items stay). */
   errors: Record<string, string>;
@@ -62,11 +67,14 @@ export const createPrivateHistory = ({
   balances,
   tokens,
   networks,
+  readMs = 120_000,
 }: {
   engine: Engine;
   balances: Pick<BalancesService, 'getState' | 'subscribe' | 'walletId'>;
   tokens: Pick<TokensService, 'getState' | 'subscribe'>;
   networks: Store<NetworksState>;
+  /** The most that one history read may take (default 120 s). */
+  readMs?: number;
 }): PrivateHistoryService => {
   let state: PrivateHistoryState = { items: [], errors: {} };
   const listeners = new Set<() => void>();
@@ -120,9 +128,16 @@ export const createPrivateHistory = ({
           sent: h.sent.map((a) => move(chainId, a)),
           unshielded: h.unshielded.map((a) => move(chainId, a)),
           broadcasterFee: h.broadcasterFee ? move(chainId, h.broadcasterFee) : null,
+          nfts: h.nfts,
         });
     }
-    items.sort((x, y) => (y.time ?? Infinity) - (x.time ?? Infinity) || (y.block ?? 0) - (x.block ?? 0));
+    // Block numbers mean something only on their own network.
+    const order = new Map(b.scans.map((x, i) => [x.network, i]));
+    items.sort((x, y) => {
+      if (x.time != null && y.time != null) return y.time - x.time;
+      if (x.time != null || y.time != null) return x.time != null ? -1 : 1;
+      return order.get(x.network)! - order.get(y.network)! || (y.block ?? 0) - (x.block ?? 0);
+    });
     const shown = new Set(b.scans.map((s) => s.network));
     set({ items, errors: Object.fromEntries(Object.entries(errors).filter(([k]) => shown.has(k))) });
   };
@@ -141,7 +156,12 @@ export const createPrivateHistory = ({
           const networkName = RAILGUN_NETWORKS[key];
           if (!id || !networkName) return;
           try {
-            const items = await engine.send<HistoryItem[]>({ type: 'history', networkName, walletId: id });
+            // A deadline: an answer that never comes must not hold the network's reads until the lock.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const items = await Promise.race([
+              engine.send<HistoryItem[]>({ type: 'history', networkName, walletId: id }),
+              new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('The engine did not give the history in time.')), readMs))),
+            ]).finally(() => clearTimeout(timer));
             if (mine !== generation) return;
             raw.set(key, items);
             delete errors[key];

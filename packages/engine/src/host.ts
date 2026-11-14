@@ -492,6 +492,7 @@ export const createEngineHost = (
             sent: h.transferERC20Amounts.map((a) => amount(a.tokenAddress, a.amount, a.recipientAddress, a.memoText)),
             unshielded: h.unshieldERC20Amounts.map((a) => amount(a.tokenAddress, a.amount, a.recipientAddress)),
             broadcasterFee: h.broadcasterFeeERC20Amount ? amount(h.broadcasterFeeERC20Amount.tokenAddress, h.broadcasterFeeERC20Amount.amount) : null,
+            nfts: h.receiveNFTAmounts.length + h.transferNFTAmounts.length + h.unshieldNFTAmounts.length > 0,
           }),
         );
       }

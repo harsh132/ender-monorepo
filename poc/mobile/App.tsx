@@ -180,6 +180,9 @@ channel.engine.onEvent((e) => {
   if (e.event === 'ready') console.log('[poc]', 'engine ready');
 });
 
+/** A token of the activity: a symbol that is not built in is its contract's claim, so it shows with its address. */
+const tokenText = (m: { symbol: string; builtIn: boolean; token: string }): string => (m.builtIn ? m.symbol : `${m.symbol} (unverified ${m.token})`);
+
 const isHermes = (globalThis as { HermesInternal?: unknown }).HermesInternal != null;
 
 export default function App() {
@@ -756,8 +759,13 @@ export default function App() {
         </Text>
         {activity.items.slice(0, 10).map((a) => (
           <Text key={`${a.network}:${a.txid}`} style={styles.mono}>
-            {a.network} {a.kind} {a.time ? new Date(a.time).toISOString().slice(0, 16) : 'now'}
-            {[...a.received.map((m) => ` +${m.amount} ${m.symbol}`), ...a.sent.map((m) => ` −${m.amount} ${m.symbol}`), ...a.unshielded.map((m) => ` −${m.amount} ${m.symbol} public`)].join('')}
+            {a.network} {a.kind} {a.time ? new Date(a.time).toISOString().slice(0, 16) : 'time unknown'}
+            {[
+              ...a.received.map((m) => ` +${m.amount} ${tokenText(m)}${m.address ? ` (the sender says: from ${m.address})` : ''}`),
+              ...a.sent.map((m) => ` −${m.amount} ${tokenText(m)}`),
+              ...a.unshielded.map((m) => ` −${m.amount} ${tokenText(m)} public`),
+            ].join('')}
+            {a.nfts ? ' · NFTs too (not shown)' : ''}
           </Text>
         ))}
       </ScrollView>
