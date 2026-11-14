@@ -183,7 +183,10 @@ it("batch: the authorization's gas is the network's own: the transaction is esti
       const call = (await req.json()) as Call;
       const tx = call.params?.[0] as (typeof seen)[number]['tx'] | undefined;
       if (call.method === 'eth_estimateGas' && tx?.authorizationList) {
-        seen.push({ tx, override: call.params[2] as (typeof seen)[number]['override'] });
+        const override = call.params[2] as (typeof seen)[number]['override'];
+        // The probe (a call to code that reverts, set by the override): it fails, as on the account's code.
+        if (Object.keys(override).length > 1) return Response.json({ jsonrpc: '2.0', id: call.id, error: { code: 3, message: 'execution reverted' } });
+        seen.push({ tx, override });
         return Response.json({ jsonrpc: '2.0', id: call.id, result: '0x989680' });
       }
       return fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) });
@@ -230,13 +233,21 @@ it("batch: the authorization's gas is the network's own: the transaction is esti
     return null;
   });
   try {
-    for (const bad of [refuses, drops]) {
-      const net = (key: string, urls: string[]): NetworkInfo => ({ ...LOCAL, key, rpcUrls: urls });
-      const both = net('both', [`http://127.0.0.1:${bad.port}`, RPC]);
-      const alone = net('alone', [`http://127.0.0.1:${bad.port}`]);
-      const batch = createBatch({ networks: store<NetworksState>({ phase: 'ready', networks: [both, alone], active: both, showTestnets: true, error: null }), accounts: w.accounts });
-      expect((await batch.preview({ ...draft, network: 'both' })).gasLimit).toBe(plain.gasLimit);
-      expect(await refused(batch.preview({ ...draft, network: 'alone' }))).toBe('No RPC of this network estimates a batch with its authorization (type 4), which its gas needs.');
+    // Cheap batches too: there, a type 4 estimate that skipped the authorization still costs more
+    // than the call with the override (its own base gas), so only the probe shows it.
+    const existing = Wallet.createRandom().address;
+    await chain.send('anvil_setBalance', [existing, '0x1']);
+    const drafts = [draft, { ...draft, calls: [{ to: existing, value: 1n }] }, { ...draft, calls: [{ to: existing }] }];
+    for (const d of drafts) {
+      const good = (await w.batch.preview(d)).gasLimit;
+      for (const bad of [refuses, drops]) {
+        const net = (key: string, urls: string[]): NetworkInfo => ({ ...LOCAL, key, rpcUrls: urls });
+        const both = net('both', [`http://127.0.0.1:${bad.port}`, RPC]);
+        const alone = net('alone', [`http://127.0.0.1:${bad.port}`]);
+        const batch = createBatch({ networks: store<NetworksState>({ phase: 'ready', networks: [both, alone], active: both, showTestnets: true, error: null }), accounts: w.accounts });
+        expect((await batch.preview({ ...d, network: 'both' })).gasLimit).toBe(good);
+        expect(await refused(batch.preview({ ...d, network: 'alone' }))).toBe('No RPC of this network estimates a batch with its authorization (type 4), which its gas needs.');
+      }
     }
   } finally {
     refuses.stop(true);
