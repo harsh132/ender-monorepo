@@ -135,7 +135,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, sites, siteRequests, walletConnect: wc, transport: rt, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
+  const { vault: v, session, accounts, sites, siteRequests, walletConnect: wc, transport: rt, networks, tokens, balances: s, privateHistory: ph, publicBalances: pb, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -452,6 +452,18 @@ const App = () => {
         <div key={`${b.network}:${b.bucket}:${b.token}`} className="mono balance">
           {b.network} {b.symbol} {b.amount} · {b.bucket}
           {b.builtIn ? '' : ` · added ${b.token}`}
+        </div>
+      ))}
+      {Object.entries(ph.errors).map(([n, e]) => (
+        <div key={n} className="error">
+          {n} activity: {e}
+        </div>
+      ))}
+      {ph.items.slice(0, 20).map((a) => (
+        <div key={`${a.network}:${a.txid}`} className="mono activity">
+          {a.network} {a.kind} {a.time ? new Date(a.time).toISOString().slice(0, 16) : 'now'}
+          {[...a.received.map((m) => ` +${m.amount} ${m.symbol}${m.address ? ` from ${m.address.slice(0, 12)}…` : ''}`), ...a.sent.map((m) => ` −${m.amount} ${m.symbol} to ${m.address?.slice(0, 12) ?? '?'}…`), ...a.unshielded.map((m) => ` −${m.amount} ${m.symbol} public to ${m.address?.slice(0, 12) ?? '?'}…`)].join('')}
+          {a.received.concat(a.sent).find((m) => m.memo) ? ` · “${a.received.concat(a.sent).find((m) => m.memo)!.memo}”` : ''}
         </div>
       ))}
     </main>

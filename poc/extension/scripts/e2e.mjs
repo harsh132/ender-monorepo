@@ -235,6 +235,11 @@ mkdirSync(profile, { recursive: true });
   check(JSON.stringify(scanned) === '["ethereum","arbitrum","polygon","sepolia"]', `not every RAILGUN network is in the private balances: ${scanned}`);
   if (wallet.zk) check(result.firstOpen.address === wallet.zk, `the 0zk address is not the wallet file's: ${result.firstOpen.address}`);
   check(result.firstOpen.balances.length > 0, 'the first open shows no balances');
+  // The private activity, from the engine's own history: the test wallet's Sepolia shields at least.
+  await page.waitForFunction(() => [...document.querySelectorAll('.activity')].some((e) => e.textContent?.startsWith('sepolia shield')), { timeout: 60_000, polling: 500 }).catch(() => {});
+  result.activity = await page.$$eval('.activity', (els) => els.map((e) => e.textContent));
+  console.log(at(), 'activity:', result.activity.length, result.activity.slice(0, 3));
+  check(result.activity.some((a) => a.startsWith('sepolia shield') && / \+[\d.]+ /.test(a)), `the private activity has no Sepolia shield: ${result.activity.slice(0, 3)}`);
   // Every RPC request went through Nox: the SDK's and the engine's. Only a chain on this device goes direct.
   result.rpc = await text(page, '#rpc');
   const rpc = /^RPC: nox · Nox ready \(([\d.]+) s\) · SDK (\d+) through Nox, (\d+) direct · engine (\d+) through Nox, (\d+) direct$/.exec(result.rpc ?? '');

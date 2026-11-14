@@ -9,6 +9,7 @@ import {
   createNetworks,
   createPublicBalances,
   createSend,
+  createPrivateHistory,
   createSession,
   createBrowser,
   createSiteRequests,
@@ -69,6 +70,8 @@ const balances = createBalances({
   tokens,
   log: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
+// The private activity: from the engine's own history, read after each balance update.
+const privateHistory = createPrivateHistory({ engine: channel.engine, balances, tokens, networks });
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 // The sample site's provider requests (a host would take them from its dapp browser or WalletConnect).
@@ -89,7 +92,7 @@ const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chain
 const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
 // The dapp browser's history and bookmarks (the WebView is `src/browser.tsx`).
 const browser = createBrowser();
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests, walletConnect, browser] });
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, privateHistory, tokens, publicBalances, send, spend, siteRequests, walletConnect, browser] });
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
@@ -163,6 +166,15 @@ spend.subscribe(() => {
   if (line !== lastProof) console.log('[poc]', (lastProof = line), `at=${Date.now()}`);
 });
 
+// For logcat: the private activity's count and newest item.
+let lastHistory = '';
+privateHistory.subscribe(() => {
+  const h = privateHistory.getState();
+  const a = h.items[0];
+  const line = `history ${h.items.length}${a ? ` newest=${a.network}:${a.kind}:${a.time ?? 'now'}` : ''}${Object.keys(h.errors).length ? ` errors=${Object.keys(h.errors).join(',')}` : ''}`;
+  if (line !== lastHistory) console.log('[poc]', (lastHistory = line));
+});
+
 // Each engine document says when it is ready: at start, and after each restart (each lock).
 channel.engine.onEvent((e) => {
   if (e.event === 'ready') console.log('[poc]', 'engine ready');
@@ -172,6 +184,7 @@ const isHermes = (globalThis as { HermesInternal?: unknown }).HermesInternal != 
 
 export default function App() {
   const s = useBalances(balances);
+  const activity = useStore(privateHistory);
   const v = useStore(vault);
   const sess = useStore(session);
   const book = useStore(accounts);
@@ -735,6 +748,16 @@ export default function App() {
           <Text key={`${b.network}:${b.bucket}:${b.token}`} style={styles.mono}>
             {b.network} {b.symbol} {b.amount} · {b.bucket}
             {b.builtIn ? '' : ` · added ${b.token.slice(0, 10)}…`}
+          </Text>
+        ))}
+        <Text testID="private-activity" style={styles.line}>
+          Private activity: {activity.items.length}
+          {Object.entries(activity.errors).map(([n, e]) => ` · ${n}: ${e}`).join('')}
+        </Text>
+        {activity.items.slice(0, 10).map((a) => (
+          <Text key={`${a.network}:${a.txid}`} style={styles.mono}>
+            {a.network} {a.kind} {a.time ? new Date(a.time).toISOString().slice(0, 16) : 'now'}
+            {[...a.received.map((m) => ` +${m.amount} ${m.symbol}`), ...a.sent.map((m) => ` −${m.amount} ${m.symbol}`), ...a.unshielded.map((m) => ` −${m.amount} ${m.symbol} public`)].join('')}
           </Text>
         ))}
       </ScrollView>
