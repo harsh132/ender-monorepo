@@ -530,3 +530,47 @@ it('preview: every run on one block, reads that change nothing, and an NFT that 
   // Nothing was sent: #7 is still the deployer's.
   expect((await chain.call({ to: nft, data: new Interface(['function ownerOf(uint256)']).encodeFunctionData('ownerOf', [7n]) })).slice(26)).toBe(deployer.address.slice(2).toLowerCase());
 });
+
+it('preview: a probe address of its own for each preview, empty on the chain, and a replay that differs is refused', async () => {
+  const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);
+  const other = Wallet.createRandom().address;
+  // A proxy that records the probe (the override's address and the code check), and can change the second simulation's answer.
+  const probes: string[] = [];
+  const checked: unknown[][] = [];
+  let tamper = false;
+  let sims = 0;
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const call = (await req.json()) as { method: string; params: unknown[] };
+      if (call.method === 'eth_getCode') checked.push(call.params);
+      if (call.method === 'eth_simulateV1') {
+        sims++;
+        const overrides = (call.params[0] as { blockStateCalls: { stateOverrides?: Record<string, unknown> }[] }).blockStateCalls[0]!.stateOverrides;
+        if (overrides) probes.push(...Object.keys(overrides));
+      }
+      const res = (await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) })).json()) as { result?: { calls: { logs?: unknown[] }[] }[] };
+      // The replay's calls without their logs: not what the first run did.
+      if (tamper && call.method === 'eth_simulateV1' && sims % 2 === 0) for (const c of res.result?.[0]?.calls ?? []) c.logs = [];
+      return Response.json(res);
+    },
+  });
+  try {
+    const net = { ...ANVIL_NET, key: 'probe', rpcUrls: [`http://127.0.0.1:${proxy.port}`] };
+    const send = [{ to: other, value: 10n ** 16n }];
+    const one = await previewCalls(net, deployer.address, send);
+    const two = await previewCalls(net, deployer.address, send);
+    expect([one.changes, two.changes]).toEqual([[{ text: '−0.01 ETH', in: false }], [{ text: '−0.01 ETH', in: false }]]);
+    // Two random probes, each checked for code at the block of its preview.
+    expect(probes.length).toBe(2);
+    expect(probes[0]).not.toBe(probes[1]);
+    expect(checked.map((p) => p[0])).toEqual(probes);
+    expect(checked.every((p) => /^0x[0-9a-f]+$/.test(String(p[1])))).toBe(true);
+    // A replay whose calls do not do what the first run did: no claim.
+    tamper = true;
+    const refused = await previewCalls(net, deployer.address, send);
+    expect(refused).toMatchObject({ simulated: false, ok: null, changes: [], warnings: [{ text: 'Could not simulate: the simulations do not agree', danger: false }] });
+  } finally {
+    proxy.stop(true);
+  }
+});

@@ -1,4 +1,4 @@
-import { AbiCoder, Contract, Interface, JsonRpcProvider, concat, formatUnits, getAddress, id } from 'ethers';
+import { AbiCoder, Contract, Interface, JsonRpcProvider, concat, formatUnits, getAddress, hexlify, id, randomBytes } from 'ethers';
 
 import { BUILT_IN_TOKENS, type NetworkInfo } from './networks';
 import { providerFor } from './rpc';
@@ -160,7 +160,8 @@ type SimCall = { status: string; returnData?: string; logs?: Log[]; error?: { me
 type SimBlock = { number: string; calls: SimCall[] };
 
 /**
- * Where the reads run: code that is there in the simulation only (a state override). It makes a
+ * The code of the reads: it is in the simulation only (a state override), at a random address of
+ * each preview that has no code on the chain, so that no contract of the calls can look for it. It makes a
  * STATICCALL to the address in the first 20 bytes of its calldata, with the rest, and returns (or
  * reverts with) the answer. A read in a static call cannot write state: no read changes what the
  * calls or the other reads find.
@@ -169,7 +170,6 @@ type SimBlock = { number: string; calls: SimCall[] };
  * PUSH1 0, CALLDATALOAD, PUSH1 96, SHR, GAS, STATICCALL; RETURNDATASIZE, PUSH1 0, PUSH1 0,
  * RETURNDATACOPY; PUSH1 38, JUMPI; RETURNDATASIZE, PUSH1 0, REVERT; JUMPDEST, RETURNDATASIZE, PUSH1 0, RETURN.
  */
-const PROBE = '0x00000000000000000000000000000000000e4de1';
 const PROBE_CODE = '0x601436038060146000376000600082600060003560601c5afa3d600060003e6026573d6000fd5b3d6000f3';
 
 /** One `eth_simulateV1` block on `tag`: all of its calls, or an error. */
@@ -245,17 +245,23 @@ export const previewCalls = async (n: NetworkInfo, from: string, calls: PreviewC
         if (log.topics.length === 4 && mine) nfts.set(`${at}:${BigInt(log.topics[3]!)}`, { token: at, id: BigInt(log.topics[3]!) });
       }
     // Then, on the same RPC and the same block: the reads, the calls, and the reads again. Each read
-    // is a static call (PROBE), so the reads change nothing that the calls or the others find.
+    // is a static call (the probe), so the reads change nothing that the calls or the others find.
+    const probe = hexlify(randomBytes(20));
+    if ((await provider.send('eth_getCode', [probe, block])) !== '0x') throw new Error('the probe address has code');
     const probes = [
-      ...[...erc20].map((t) => ({ from: READER, to: PROBE, data: concat([t, READS.encodeFunctionData('balanceOf', [from])]) })),
-      ...[...nfts.values()].map((x) => ({ from: READER, to: PROBE, data: concat([x.token, READS.encodeFunctionData('ownerOf', [x.id])]) })),
+      ...[...erc20].map((t) => ({ from: READER, to: probe, data: concat([t, READS.encodeFunctionData('balanceOf', [from])]) })),
+      ...[...nfts.values()].map((x) => ({ from: READER, to: probe, data: concat([x.token, READS.encodeFunctionData('ownerOf', [x.id])]) })),
     ];
-    const second = await simulate(provider, block, [...probes, ...txCalls, ...probes], { [PROBE]: { code: PROBE_CODE } });
+    const second = await simulate(provider, block, [...probes, ...txCalls, ...probes], { [probe]: { code: PROBE_CODE } });
     if (second.number !== first.number) throw new Error('the RPC simulated another block');
     const before = second.calls.slice(0, probes.length);
-    const done = second.calls.slice(probes.length, probes.length + txCalls.length);
+    const replay = second.calls.slice(probes.length, probes.length + txCalls.length);
     const after = second.calls.slice(probes.length + txCalls.length);
-    if (done.some((s, i) => s.status !== first.calls[i]!.status)) throw new Error('the simulations do not agree');
+    // The calls must do the same in both runs (status, answer, every log): else the reads around
+    // them do not describe these calls. What the calls do is from the first run, which has no override.
+    const trace = (c: SimCall) => JSON.stringify([c.status, c.returnData ?? '0x', (c.logs ?? []).map((l) => [l.address.toLowerCase(), l.topics, l.data])]);
+    if (replay.some((s, i) => trace(s) !== trace(first.calls[i]!))) throw new Error('the simulations do not agree');
+    const done = first.calls;
 
     const changes: { text: string; in: boolean }[] = [];
     const warnings: { text: string; danger: boolean }[] = [];
