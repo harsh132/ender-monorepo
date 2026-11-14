@@ -1,5 +1,5 @@
 import type { SharedSql } from './db';
-import type { Store } from './ports';
+import type { Sql, Store } from './ports';
 import type { WalletService } from './session';
 import type { SiteRequestsService } from './site-requests';
 import { siteKey } from './sites';
@@ -134,6 +134,11 @@ export const pageAnswer = async (requests: Pick<SiteRequestsService, 'request' |
     const result = await requests.request(pageUrl, { method: m.method, params: m.params }, { verification: 'BROWSER' });
     let then = '';
     if (m.method === 'eth_requestAccounts' && Array.isArray(result)) then = emitScript('accountsChanged', result);
+    // A connect through permissions (EIP-2255) answers with the permissions: the accounts come after.
+    if (m.method === 'wallet_requestPermissions') {
+      const accounts = await requests.request(pageUrl, { method: 'eth_accounts' }).catch(() => null);
+      if (Array.isArray(accounts)) then = emitScript('accountsChanged', accounts);
+    }
     if (m.method === 'wallet_revokePermissions') then = emitScript('accountsChanged', []);
     if (m.method === 'wallet_switchEthereumChain' || m.method === 'wallet_addEthereumChain') {
       const chainId = requests.chainOf(pageUrl);
@@ -324,15 +329,19 @@ export const createBrowser = (): BrowserService => {
       bookmarks: b.map((r) => ({ url: r.url, origin: r.origin, title: r.title, createdAt: r.created_at, position: r.position })),
     });
   };
-  const open = (): SharedSql => {
-    if (!db || state.phase !== 'ready') throw new Error('Unlock the wallet first.');
-    return db;
-  };
-  /** A change, then the lists again. */
-  const change = async (job: (d: SharedSql) => Promise<void>): Promise<void> => {
-    const d = open();
-    await job(d);
-    await load(d);
+  /** Changes that were accepted and have not ended: a lock waits for them, before the database closes. */
+  const writing = new Set<Promise<unknown>>();
+  /**
+   * A change, in one transaction (`SharedSql` runs it alone: two visits or two bookmarks at once
+   * cannot both read the same row or position), then the lists again.
+   */
+  const change = (job: (tx: Sql) => Promise<void>): Promise<void> => {
+    const d = db;
+    if (!d || state.phase !== 'ready') return Promise.reject(new Error('Unlock the wallet first.'));
+    const done = d.transaction(job).then(() => load(d));
+    writing.add(done);
+    void done.catch(() => {}).finally(() => writing.delete(done));
+    return done;
   };
 
   return {
@@ -350,9 +359,10 @@ export const createBrowser = (): BrowserService => {
         if (db === d) set({ phase: 'error', error: `The browser history did not open: ${e instanceof Error ? e.message : String(e)}` });
       }
     },
-    close: () => {
+    close: async () => {
       db = null;
       set({ phase: 'locked', history: [], bookmarks: [], error: null });
+      await Promise.allSettled([...writing]);
     },
     visit: async (url, title) => {
       const origin = isNavigable(url) ? siteKey(url) : null;

@@ -55,6 +55,8 @@ test('browser: the injected provider and its answers', async () => {
     request: async (url: string, c: { method: string; params?: unknown[] }, meta?: unknown) => {
       seen.push({ url, method: c.method, meta });
       if (c.method === 'eth_requestAccounts') return ['0xabc'];
+      if (c.method === 'wallet_requestPermissions') return [{ parentCapability: 'eth_accounts' }];
+      if (c.method === 'eth_accounts') return ['0xdef'];
       if (c.method === 'wallet_switchEthereumChain') return null;
       if (c.method === 'eth_call') throw new ProviderError(3, 'execution reverted', '0xdeadbeef');
       // An answer that must stay one expression in the script.
@@ -83,11 +85,17 @@ test('browser: the injected provider and its answers', async () => {
   await answer();
   expect(await switching).toBeNull();
   expect(eth.chainId).toBe('0x9');
-  expect(events).toEqual([
+  expect(events.slice(0, 2)).toEqual([
     ['accounts', ['0xabc']],
     ['chain', '0x9'],
   ]);
-  expect(seen.map((s) => s.url)).toEqual(Array(4).fill('https://app.example.org/x'));
+  // A connect through permissions: the page also gets its accounts.
+  const permitting = eth.request({ method: 'wallet_requestPermissions', params: [{ eth_accounts: {} }] });
+  await answer();
+  expect(await permitting).toEqual([{ parentCapability: 'eth_accounts' }]);
+  expect(eth.selectedAddress).toBe('0xdef');
+  expect(events.at(-1)).toEqual(['accounts', ['0xdef']]);
+  expect(seen.slice(0, 4).map((s) => s.url)).toEqual(Array(4).fill('https://app.example.org/x'));
   expect(seen[0]!.meta).toEqual({ verification: 'BROWSER' });
 
   // Not the provider's message: nothing to answer.
@@ -146,9 +154,40 @@ test('browser: history and bookmarks in the wallet database', async () => {
   await b.unbookmark('https://aave.com/');
   expect(b.getState().bookmarks.map((x) => x.url)).toEqual(['https://app.uniswap.org/swap']);
 
+  // Two at once: one row for the page, and two positions.
+  await Promise.all([b.visit('https://x.org/', 'X'), b.visit('https://x.org/', 'X')]);
+  expect(b.getState().history.filter((h) => h.url === 'https://x.org/')).toHaveLength(1);
+  await Promise.all([b.bookmark('https://p.org/', null), b.bookmark('https://q.org/', null)]);
+  expect(b.getState().bookmarks.map((x) => x.position)).toEqual([1, 2, 3]);
+
   // Locked: nothing shows; at the next unlock it is all there.
-  b.close();
+  await b.close();
   expect(b.getState()).toEqual({ phase: 'locked', history: [], bookmarks: [], error: null });
   await b.open(db, words);
-  expect(b.getState().bookmarks.map((x) => x.url)).toEqual(['https://app.uniswap.org/swap']);
+  expect(b.getState().bookmarks.map((x) => x.url)).toEqual(['https://app.uniswap.org/swap', 'https://p.org/', 'https://q.org/']);
+});
+
+test('browser: a lock waits for the changes that it accepted', async () => {
+  const words = Wallet.createRandom().mnemonic!.phrase;
+  const real = await openWalletDb(memorySql(), words);
+  // A database that is slow in a change, and that the session closes after the lock.
+  let closed = false;
+  const db: typeof real = {
+    ...real,
+    all: (q, p) => (closed ? Promise.reject(new Error('database closed')) : real.all(q, p)),
+    run: (q, p) => (closed ? Promise.reject(new Error('database closed')) : real.run(q, p)),
+    transaction: (body) => real.transaction(async (tx) => {
+      await Bun.sleep(50);
+      if (closed) throw new Error('database closed');
+      await body(tx);
+    }),
+  };
+  const b = createBrowser();
+  await b.open(db, words);
+  const visiting = b.visit('https://app.uniswap.org/', 'Uniswap');
+  await b.close();
+  closed = true;
+  await visiting;
+  expect(await real.all<{ url: string }>('SELECT url FROM browser_history')).toEqual([{ url: 'https://app.uniswap.org/' }]);
+  expect(b.getState().history).toEqual([]);
 });
