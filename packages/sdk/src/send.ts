@@ -207,7 +207,8 @@ export const mapError = (e: unknown): SendError => {
   if (isError(e, 'NETWORK_ERROR') || isError(e, 'TIMEOUT') || isError(e, 'SERVER_ERROR')) {
     return new SendError('The network did not answer. Try again.', 'network');
   }
-  return new SendError((e instanceof Error ? e.message : String(e)).slice(0, 120));
+  // An error that is none of these (a bug, an engine's): its message, and the error itself as the cause, for a host's log.
+  return Object.assign(new SendError((e instanceof Error ? e.message : String(e)).slice(0, 120)), { cause: e });
 };
 
 /** What a node says when it refuses a transaction for a reason in the transaction itself. */

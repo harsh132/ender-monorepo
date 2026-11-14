@@ -210,6 +210,37 @@ it("batch: the authorization's gas is the network's own: the transaction is esti
   } finally {
     pricey.stop(true);
   }
+  // An RPC that refuses the type 4 estimate, and one that drops its nonce override (so that the
+  // authorization is not applied, and the estimate is of a call to an address with no code): each
+  // gives way to the next RPC; alone, no batch (a fixed price of the authorization ran out of gas).
+  const proxy = (change: (call: Call) => Response | null) =>
+    Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        const call = (await req.json()) as Call;
+        const tx = call.params?.[0] as { authorizationList?: unknown } | undefined;
+        const answer = call.method === 'eth_estimateGas' && tx?.authorizationList ? change(call) : null;
+        return answer ?? fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) });
+      },
+    });
+  const refuses = proxy((call) => Response.json({ jsonrpc: '2.0', id: call.id, error: { code: -32602, message: 'authorizationList is not supported' } }));
+  const drops = proxy((call) => {
+    call.params = call.params.slice(0, 2);
+    return null;
+  });
+  try {
+    for (const bad of [refuses, drops]) {
+      const net = (key: string, urls: string[]): NetworkInfo => ({ ...LOCAL, key, rpcUrls: urls });
+      const both = net('both', [`http://127.0.0.1:${bad.port}`, RPC]);
+      const alone = net('alone', [`http://127.0.0.1:${bad.port}`]);
+      const batch = createBatch({ networks: store<NetworksState>({ phase: 'ready', networks: [both, alone], active: both, showTestnets: true, error: null }), accounts: w.accounts });
+      expect((await batch.preview({ ...draft, network: 'both' })).gasLimit).toBe(plain.gasLimit);
+      expect(await refused(batch.preview({ ...draft, network: 'alone' }))).toBe('No RPC of this network estimates a batch with its authorization (type 4), which its gas needs.');
+    }
+  } finally {
+    refuses.stop(true);
+    drops.stop(true);
+  }
 });
 
 it('batch: all or none, and the refusals', async () => {
