@@ -111,8 +111,6 @@ it('token discovery: a token sent to the wallet is learned; an ad, an NFT and a 
   await pay(second);
   await discovery.scan();
   expect(found()).toEqual([['GOOD', 'Good Coin', false], ['SEC', 'Second Coin', false]]);
-  // The ad is kept as refused: it does not wait again when its blocks are read again.
-  expect(JSON.parse((await getMeta(db, 'tokenDiscovery.refused.31337')) ?? '[]')).toContain(ad);
   expect(JSON.parse((await getMeta(db, 'tokenDiscovery.waiting.31337')) ?? '[]')).toEqual([]);
   // After a lock: no scan.
   await discovery.close();
@@ -256,13 +254,13 @@ it("token discovery: an RPC's rate limit (a real -32005 answer) keeps the token 
   const accounts = createAccounts();
   await accounts.open(db, words);
   const me = accounts.signer(0).address;
-  const pay = async (token: string) => void (await (await deployer.sendTransaction({ to: token, data: ERC20.encodeFunctionData('transfer', [me, 1n]) })).wait());
-  // Four tokens to the address, after block `before`.
-  const before = await chain.getBlockNumber();
+  const pay = async (token: string) => (await (await deployer.sendTransaction({ to: token, data: ERC20.encodeFunctionData('transfer', [me, 1n]) })).wait())!.blockNumber;
+  // Four tokens to the address, each in its own block.
   const four: string[] = [];
+  const paid: number[] = [];
   for (let i = 0; i < 4; i++) {
     four.push(await deploy(`Rate ${i}`, `R${i}`));
-    await pay(four[i]!);
+    paid.push(await pay(four[i]!));
   }
   // An RPC that answers eth_call with a rate limit while `limited` holds.
   type Call = { id: number; method: string };
@@ -293,8 +291,8 @@ it("token discovery: an RPC's rate limit (a real -32005 answer) keeps the token 
     expect(found()).toEqual([]);
     const waiting = () => getMeta(db, 'tokenDiscovery.waiting.31337').then((v) => JSON.parse(v ?? '[]') as string[]);
     expect((await waiting()).length).toBe(3);
-    // The list was full: the range is not marked read (at most the block before it, so that it stays in the window).
-    expect(Number((await getMeta(db, `tokenDiscovery.31337.${me.toLowerCase()}`)) ?? -1)).toBeLessThanOrEqual(before);
+    // The list was full: read up to the block before the fourth token's.
+    expect(Number(await getMeta(db, `tokenDiscovery.31337.${me.toLowerCase()}`))).toBe(paid[3]! - 1);
     // The RPC answers again: one a scan, and the fourth joins once the list has room.
     limited = false;
     // Six scans: the known ones do not fill the list again (four would be enough).
@@ -304,4 +302,55 @@ it("token discovery: an RPC's rate limit (a real -32005 answer) keeps the token 
   } finally {
     proxy.stop(true);
   }
+});
+
+it('token discovery: a flood of ads in one block, more than the list holds, delays a real token in that block, and does not hide it; the refusals go once the scans start after the block', async () => {
+  const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);
+  const deploy = async (name: string, symbol: string) => (await (await deployer.sendTransaction({ data: NAMED_CODE + AbiCoder.defaultAbiCoder().encode(['string', 'string'], [name, symbol]).slice(2) })).wait())!.contractAddress!.toLowerCase();
+  const words = Wallet.createRandom().mnemonic!.phrase;
+  const db = await openWalletDb(memorySql(), words);
+  const accounts = createAccounts();
+  await accounts.open(db, words);
+  const me = accounts.signer(0).address;
+  const ads: string[] = [];
+  for (let i = 0; i < 7; i++) ads.push(await deploy(`Visit claim-${i}.com`, `AD${i}`));
+  const good = await deploy('Flood Coin', 'FLD');
+  // All eight transfers in one block: the ads first, the real token last.
+  await chain.send('evm_setAutomine', [false]);
+  let nonce = await deployer.getNonce();
+  const sent = [];
+  for (const token of [...ads, good]) sent.push(await deployer.sendTransaction({ to: token, data: ERC20.encodeFunctionData('transfer', [me, 1n]), nonce: nonce++, gasLimit: 100_000n }));
+  await chain.send('evm_mine', []);
+  await chain.send('evm_setAutomine', [true]);
+  const block = (await sent[0]!.wait())!.blockNumber;
+  for (const t of sent) expect((await t.wait())!.blockNumber).toBe(block);
+  const networks = store<NetworksState>({ phase: 'ready', networks: [LOCAL], active: LOCAL, showTestnets: true, error: null });
+  const tokens = createTokens({ networks });
+  await tokens.open(db, words);
+  const found = () => tokens.getState().tokens.filter((t) => t.chainId === 31337 && !t.builtIn).map((t) => t.address);
+  const cursor = async () => Number(await getMeta(db, `tokenDiscovery.31337.${me.toLowerCase()}`));
+  const refused = async () => (JSON.parse((await getMeta(db, 'tokenDiscovery.refused.31337')) ?? '[]') as Array<{ a: string; b: number }>).map((r) => r.a);
+  // Room for three, two learned a scan.
+  const discovery = createTokenDiscovery({ networks, accounts, tokens, windowBlocks: 50, reorgBlocks: 2, maxWaiting: 3, learnPerScan: 2 });
+  await discovery.open(db, words);
+  let scans = 0;
+  while (!found().includes(good) && scans < 10) {
+    await discovery.scan();
+    scans++;
+    // Until the block is done, it is read again: the cursor stays before it.
+    if (!found().includes(good)) expect(await cursor()).toBeLessThan(block);
+  }
+  // Seven ads and a token, two a scan: about four scans, with no loop.
+  expect(found()).toEqual([good]);
+  expect(scans).toBeLessThanOrEqual(6);
+  expect(new Set(await refused())).toEqual(new Set(ads));
+  expect(await cursor()).toBe(await chain.getBlockNumber());
+  // Blocks later: the next scan still reads that block again (its start is the saved block less 2), the one after starts after it, and its refusals go.
+  await chain.send('anvil_mine', ['0x5']);
+  await discovery.scan();
+  expect(new Set(await refused())).toEqual(new Set(ads));
+  await discovery.scan();
+  expect(await refused()).toEqual([]);
+  expect(found()).toEqual([good]);
+  await discovery.close();
 });
