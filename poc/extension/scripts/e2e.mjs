@@ -403,6 +403,17 @@ mkdirSync(profile, { recursive: true });
   local.destroy();
   anvil.kill();
 
+  // The chain directory through Nox (about 3.6 MB of JSON), and Base Sepolia's RPCs checked through it. Before the add: the button shows while Base Sepolia is not in the list.
+  {
+    const from = coreLog.length;
+    await page.click('#directory');
+    const until = Date.now() + 120_000;
+    let line;
+    while (!(line = coreLog.slice(from).find((l) => /\[poc\] directory /.test(l.text))) && Date.now() < until) await new Promise((r) => setTimeout(r, 500));
+    result.directory = line?.text ?? null;
+    console.log(at(), 'directory:', result.directory);
+    check(/directory (\d{4,}) chains in \d+ ms; Base Sepolia Testnet: [12] RPCs answer/.test(result.directory ?? ''), `the chain directory did not come through Nox: ${result.directory}`);
+  }
   await page.click('#network-add');
   check(await networkIs(page, 'Network: custom-84532 · ready · 5 networks'), `the added network is not active: ${await text(page, '#network')}`);
 

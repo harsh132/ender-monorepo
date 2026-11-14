@@ -230,6 +230,9 @@ const App = () => {
             <button id="network-add-local" onClick={() => core.send({ type: 'network-add-local' })}>
               Add the local anvil chain
             </button>
+            <button id="directory" onClick={() => core.send({ type: 'directory' })}>
+              Read the chain directory
+            </button>
           </>
         ))}
       {accounts.error && <div className="error" id="accounts-error">{accounts.error}</div>}

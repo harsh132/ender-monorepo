@@ -9,6 +9,9 @@ import {
   createEngineChannel,
   createNetworks,
   createPublicBalances,
+  fetchChainDirectory,
+  searchChainDirectory,
+  verifyRpcs,
   createSend,
   createSession,
   createShield,
@@ -354,6 +357,7 @@ export type Action =
   | { type: 'wc-pair'; uri: string }
   /** Adds Base Sepolia and makes it active. */
   | { type: 'network-add' }
+  | { type: 'directory' }
   | { type: 'network-remove'; key: string }
   /** Adds the local anvil chain and makes it active. */
   | { type: 'network-add-local' }
@@ -438,6 +442,17 @@ chrome.runtime.onConnect.addListener((port) => {
         (e) => console.log('[poc]', `reset failed: ${e instanceof Error ? e.message : String(e)}`),
       );
     } else if (msg?.type === 'network-add') logged('add', networks.add(BASE_SEPOLIA).then((n) => networks.select(n.key)));
+    else if (msg?.type === 'directory') {
+      // The chain directory, through the transport (Nox): its size, and Base Sepolia's RPCs that answer for it.
+      const t = Date.now();
+      fetchChainDirectory()
+        .then(async (all) => {
+          const hit = searchChainDirectory(all, '84532')[0];
+          const ok = hit ? await verifyRpcs(hit.rpcs, hit.chainId) : { healthy: [], failures: [] };
+          console.log('[poc]', `directory ${all.length} chains in ${Date.now() - t} ms; ${hit?.name ?? 'no 84532'}: ${ok.healthy.length} RPCs answer`);
+        })
+        .catch((e: unknown) => console.log('[poc]', `directory failed: ${e instanceof Error ? e.message : String(e)}`));
+    }
     else if (msg?.type === 'network-remove') logged('remove', networks.remove(msg.key));
     else if (msg?.type === 'network-add-local') logged('add', networks.add(LOCAL_ANVIL).then((n) => networks.select(n.key)));
     else if (msg?.type === 'public-refresh') publicBalances.refresh().catch(() => {});

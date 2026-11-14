@@ -21,6 +21,10 @@ import {
   type Sql,
   type VaultService,
   type VaultState,
+  mergeChainDirectory,
+  probeRpc,
+  searchChainDirectory,
+  verifyRpcs,
 } from '../src';
 
 /** bun:sqlite as the SQL port, one database for each name and key. */
@@ -44,6 +48,8 @@ const memorySql = (ctl: { fail?: RegExp; opened: string[]; closes: number } = { 
 };
 
 const KEY = 'aa'.repeat(32);
+/** The RPC check, for networks whose RPCs are made up: it passes (the real one has its own test). */
+const ok = async () => {};
 
 const draft = (over: Partial<NetworkDraft> = {}): NetworkDraft => ({
   chainId: 84532,
@@ -56,7 +62,7 @@ const draft = (over: Partial<NetworkDraft> = {}): NetworkDraft => ({
 });
 
 test('networks: the built-ins before the open, Sepolia active, and no change until the open', async () => {
-  const networks = createNetworks();
+  const networks = createNetworks({ probe: ok });
   expect(networks.getState().phase).toBe('closed');
   expect(networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'sepolia']);
   expect(networks.getState().active.key).toBe('sepolia');
@@ -65,7 +71,7 @@ test('networks: the built-ins before the open, Sepolia active, and no change unt
 
 test('networks: the choice and the added networks stay after a close; a removed active network gives Sepolia', async () => {
   const openSql = memorySql();
-  const networks = createNetworks();
+  const networks = createNetworks({ probe: ok });
   await networks.open(await openAppDb(openSql, KEY));
   expect(networks.getState()).toMatchObject({ phase: 'ready', error: null });
   await networks.select('arbitrum');
@@ -91,8 +97,8 @@ test('networks: the choice and the added networks stay after a close; a removed 
 
 test('networks: the testnet setting starts at the host default, and the choice of the user stays after a close', async () => {
   const openSql = memorySql();
-  expect(createNetworks().getState().showTestnets).toBe(false);
-  const networks = createNetworks({ showTestnets: true });
+  expect(createNetworks({ probe: ok }).getState().showTestnets).toBe(false);
+  const networks = createNetworks({ showTestnets: true, probe: ok });
   await expect(networks.setShowTestnets(false)).rejects.toThrow('not open');
   await networks.open(await openAppDb(openSql, KEY));
   expect(networks.getState().showTestnets).toBe(true);
@@ -110,7 +116,7 @@ test('networks: the testnet setting starts at the host default, and the choice o
 });
 
 test('networks: a new network is checked', async () => {
-  const networks = createNetworks();
+  const networks = createNetworks({ probe: ok });
   await networks.open(await openAppDb(memorySql(), KEY));
   const refused = async (over: Partial<NetworkDraft>, message: string) => expect(networks.add(draft(over))).rejects.toThrow(message);
   await refused({ chainId: 1 }, 'already in the list: Ethereum Mainnet');
@@ -133,7 +139,7 @@ test('networks: a new network is checked', async () => {
 
 test('networks: a failed write changes nothing', async () => {
   const ctl = { opened: [] as string[], closes: 0, fail: undefined as RegExp | undefined };
-  const networks = createNetworks();
+  const networks = createNetworks({ probe: ok });
   await networks.open(await openAppDb(memorySql(ctl), KEY));
   await networks.add(draft());
   await networks.select('custom-84532');
@@ -153,7 +159,7 @@ test('networks: host RPCs replace a built-in\'s, and an unknown stored key or a 
     `INSERT INTO networks (key, chain_id, name, native_symbol, native_name, rpc_urls, color, created_at)
      VALUES ('custom-5', 5, 'Broken', 'ETH', 'Ether', 'not json', '#000', 1)`,
   );
-  const networks = createNetworks({ rpcOverrides: { sepolia: ['https://rpc.ankr.com/eth_sepolia/k'] } });
+  const networks = createNetworks({ probe: ok, rpcOverrides: { sepolia: ['https://rpc.ankr.com/eth_sepolia/k'] } });
   await networks.open(db);
   expect(networks.getState().active).toMatchObject({ key: 'sepolia', rpcUrls: ['https://rpc.ankr.com/eth_sepolia/k'] });
   expect(networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'sepolia']);
@@ -194,7 +200,7 @@ test('session: the app database opens at each unlock with the key from the phras
   const words = Wallet.createRandom().mnemonic!.phrase;
   const ctl = { opened: [] as string[], closes: 0 };
   const { vault, unlock, lock } = fakeVault(words);
-  const networks = createNetworks();
+  const networks = createNetworks({ probe: ok });
   const seen: unknown[] = [];
   const spy: AppService = { open: async (db) => void seen.push(db), close: () => {} };
   const session = createSession({ vault, deleteSql: async () => {}, openSql: memorySql(ctl), services: [], app: { key: appDbKeyFromPhrase, services: [networks, spy] } });
@@ -223,7 +229,7 @@ test('session: an app database that does not open closes the wallet database and
     return base(name, key);
   };
   const { vault, unlock } = fakeVault(words);
-  const session = createSession({ vault, deleteSql: async () => {}, openSql, services: [], app: { key: appDbKeyFromPhrase, services: [createNetworks()] } });
+  const session = createSession({ vault, deleteSql: async () => {}, openSql, services: [], app: { key: appDbKeyFromPhrase, services: [createNetworks({ probe: ok })] } });
   unlock();
   await Bun.sleep(10);
   expect(session.getState()).toEqual({ status: 'error', error: 'The app database did not open: bad key …' });
@@ -232,7 +238,7 @@ test('session: an app database that does not open closes the wallet database and
 
 test('networks: a second open waits for the changes, and the changes after it wait for the read', async () => {
   const openSql = memorySql();
-  const networks = createNetworks();
+  const networks = createNetworks({ probe: ok });
   await networks.open(await openAppDb(openSql, KEY));
   const again = await openAppDb(openSql, KEY);
   const [, added] = await Promise.all([networks.open(again), networks.add(draft())]);
@@ -244,7 +250,7 @@ test('networks: a second open waits for the changes, and the changes after it wa
 });
 
 test('networks: a URL with a bad host or port is refused, a good one with a port and a path is not', async () => {
-  const networks = createNetworks();
+  const networks = createNetworks({ probe: ok });
   await networks.open(await openAppDb(memorySql(), KEY));
   for (const url of ['https://%', 'https://[bad', 'https://[::1]:8545', 'https://rpc.example:99999', 'https://rpc.example:0', 'https://-bad.example', 'https:///path', 'https://a b.example'])
     await expect(networks.add(draft({ rpcUrls: [url] }))).rejects.toThrow('Not an HTTPS URL');
@@ -271,7 +277,7 @@ test('networks: a stored row gets the checks of a new network', async () => {
   await row('ethereum-2', 10, 'https://ok.example');
   await row('custom-11', 11, 'https://ok.example');
   await writeSetting(db, SETTING.activeNetwork, 'custom-7');
-  const networks = createNetworks();
+  const networks = createNetworks({ probe: ok });
   await networks.open(db);
   const added = networks.getState().networks.filter((n) => !n.builtIn);
   expect(added.map((n) => n.key)).toEqual(['custom-11']);
@@ -286,7 +292,7 @@ test('app database key: a store that does not keep the key is refused', async ()
 
 test('networks: an IPv4 host must be four numbers from 0 to 255, when added and when read back', async () => {
   const db = await openAppDb(memorySql(), KEY);
-  const networks = createNetworks();
+  const networks = createNetworks({ probe: ok });
   await networks.open(db);
   for (const url of ['https://256.1.1.1', 'https://999.999.999.999', 'https://1.2.3', 'https://01.2.3.4', 'https://1.2.3.4.5', 'https://0x100000000', 'https://0x7f000001', 'https://rpc.0xff', 'https://rpc.0X'])
     await expect(networks.add(draft({ rpcUrls: [url] }))).rejects.toThrow('Not an HTTPS URL');
@@ -302,4 +308,72 @@ test('networks: an IPv4 host must be four numbers from 0 to 255, when added and 
   await networks.close();
   await networks.open(db);
   expect(networks.getState().networks.filter((n) => !n.builtIn).map((n) => n.key)).toEqual(['custom-84532']);
+});
+
+test("networks: a new network's RPCs must answer for its chain ID, or nothing is added", async () => {
+  // Local RPCs: one of chain 84532, one of chain 1, one that fails, one that is not JSON-RPC.
+  const server = (answer: (body: { method: string }) => Response) =>
+    Bun.serve({ port: 0, fetch: async (req) => answer((await req.json()) as { method: string }) });
+  const base = server(() => Response.json({ jsonrpc: '2.0', id: 1, result: '0x14a34' }));
+  const mainnet = server(() => Response.json({ jsonrpc: '2.0', id: 1, result: '0x1' }));
+  const broken = server(() => new Response('no', { status: 500 }));
+  const html = server(() => new Response('<html>'));
+  const url = (s: { port: number | undefined }) => `http://127.0.0.1:${s.port}`;
+  try {
+    await expect(probeRpc(url(base), 84532)).resolves.toBeUndefined();
+    await expect(probeRpc(url(mainnet), 84532)).rejects.toThrow(`${url(mainnet)} is an RPC of chain ID 1, not 84532.`);
+    await expect(probeRpc(url(broken), 84532)).rejects.toThrow('answered HTTP 500');
+    await expect(probeRpc(url(html), 84532)).rejects.toThrow('did not answer with JSON-RPC');
+    await expect(probeRpc('http://127.0.0.1:1', 84532)).rejects.toThrow('did not answer');
+    // `networks.add` checks each RPC with it: one wrong RPC, and nothing is added.
+    const networks = createNetworks();
+    await networks.open(await openAppDb(memorySql(), KEY));
+    await expect(networks.add(draft({ rpcUrls: [url(base), url(mainnet)] }))).rejects.toThrow('is an RPC of chain ID 1');
+    expect(networks.getState().networks.some((n) => n.chainId === 84532)).toBe(false);
+    expect((await networks.add(draft({ rpcUrls: [url(base)] }))).chainId).toBe(84532);
+    // The directory's RPCs: the first that answer for the chain, one at a time, at most `stopAfter`.
+    const candidates = [mainnet, base, broken, base].map((s) => ({ url: url(s), tracking: 'none' as const }));
+    const found = await verifyRpcs(candidates, 84532, 1);
+    expect(found.healthy).toEqual([candidates[1]!]);
+    expect(found.failures).toEqual([`${url(mainnet)} is an RPC of chain ID 1, not 84532.`]);
+    expect((await verifyRpcs(candidates, 84532, 2, 3)).healthy).toEqual([candidates[1]!]);
+  } finally {
+    for (const s of [base, mainnet, broken, html]) s.stop(true);
+  }
+});
+
+test('chain directory: the two lists merged, cleaned, and searched', () => {
+  const hidden = String.fromCharCode(0x202e);
+  const chains = [
+    { name: `Base${hidden} Sepolia Testnet`, shortName: 'basesep', chainId: 84532, nativeCurrency: { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 }, rpc: ['https://sepolia.base.org', 'https://x.io/${INFURA_API_KEY}', 'http://plain.io'], faucets: [], explorers: [{ url: 'https://other.io' }, { url: 'https://sepolia.basescan.org/', standard: 'EIP3091' }], redFlags: [] },
+    { name: 'Old', chainId: 5, status: 'deprecated', nativeCurrency: { symbol: 'ETH', decimals: 18 }, rpc: ['https://old.io'] },
+    { name: 'No RPC', chainId: 6, nativeCurrency: { symbol: 'X', decimals: 18 }, rpc: ['http://only-http.io'] },
+    { name: 'Odd decimals', chainId: 7, nativeCurrency: { symbol: 'X', decimals: 99 }, rpc: ['https://a.io'] },
+    { name: 'Bad ID', chainId: '8', nativeCurrency: { symbol: 'X', decimals: 18 }, rpc: ['https://a.io'] },
+    { name: 'Ape Chain', shortName: 'ape', chainId: 33139, nativeCurrency: { name: 'ApeCoin', symbol: 'APE', decimals: 18 }, rpc: ['https://rpc.apechain.com'], faucets: ['https://faucet.io'], redFlags: ['reusedChainId'] },
+  ];
+  const rpcs = [{ chainId: 84532, isTestnet: true, rpc: [{ url: 'https://base-sepolia.publicnode.com', tracking: 'none' }, { url: 'https://sepolia.base.org', tracking: 'yes' }] }];
+  const merged = mergeChainDirectory(chains, rpcs);
+  expect(merged.map((c) => c.chainId)).toEqual([33139, 84532]);
+  expect(merged[1]).toEqual({
+    chainId: 84532,
+    name: 'Base Sepolia Testnet',
+    shortName: 'basesep',
+    nativeCurrency: { symbol: 'ETH', name: 'Sepolia Ether', decimals: 18 },
+    // chainlist's first, with their labels; the registry's after, with no template and no http.
+    rpcs: [
+      { url: 'https://base-sepolia.publicnode.com', tracking: 'none' },
+      { url: 'https://sepolia.base.org', tracking: 'yes' },
+    ],
+    blockExplorer: 'https://sepolia.basescan.org',
+    isTestnet: true,
+    redFlags: [],
+  });
+  // No chainlist entry: a faucet makes it a testnet; its warning stays.
+  expect(merged[0]).toMatchObject({ isTestnet: true, redFlags: ['reusedChainId'], blockExplorer: null });
+  expect(mergeChainDirectory('not a list', null)).toEqual([]);
+  // A search: an exact chain ID first, then names; empty gives the start of the list.
+  expect(searchChainDirectory(merged, '84532').map((c) => c.chainId)).toEqual([84532]);
+  expect(searchChainDirectory(merged, 'APE').map((c) => c.chainId)).toEqual([33139]);
+  expect(searchChainDirectory(merged, '', 1).map((c) => c.chainId)).toEqual([33139]);
 });

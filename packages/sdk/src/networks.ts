@@ -1,3 +1,5 @@
+import { FetchRequest } from 'ethers';
+
 import { SETTING, readSetting, writeSetting, type SharedSql } from './db';
 import type { Store } from './ports';
 
@@ -193,6 +195,38 @@ export type NetworksService = Store<NetworksState> & {
   remove(key: string): Promise<void>;
 };
 
+/**
+ * `eth_chainId` on an RPC: it must be `chainId`. An RPC of another chain would show that chain's
+ * balances, with no error. Throws a message for the user.
+ */
+export const probeRpc = async (url: string, chainId: number, timeoutMs = 8_000): Promise<void> => {
+  const req = new FetchRequest(url);
+  req.timeout = timeoutMs;
+  req.setHeader('content-type', 'application/json');
+  req.body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] });
+  let res: Awaited<ReturnType<FetchRequest['send']>>;
+  try {
+    res = await req.send();
+  } catch (e) {
+    throw new Error(`${url} did not answer: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (res.statusCode < 200 || res.statusCode > 299) throw new Error(`${url} answered HTTP ${res.statusCode}.`);
+  let body: { result?: unknown; error?: { message?: unknown } };
+  try {
+    body = res.bodyJson as typeof body;
+  } catch {
+    throw new Error(`${url} did not answer with JSON-RPC.`);
+  }
+  if (body?.error) throw new Error(`${url}: ${typeof body.error.message === 'string' ? body.error.message.slice(0, 120) : 'an RPC error'}`);
+  let actual: bigint;
+  try {
+    actual = BigInt(String(body?.result));
+  } catch {
+    throw new Error(`${url} gave no chain ID.`);
+  }
+  if (actual !== BigInt(chainId)) throw new Error(`${url} is an RPC of chain ID ${actual}, not ${chainId}.`);
+};
+
 /** A key that cannot be a built-in's. */
 const customKey = (chainId: number): string => `custom-${chainId}`;
 
@@ -295,10 +329,13 @@ const toNetwork = (r: Row): NetworkInfo | null => {
 export const createNetworks = ({
   rpcOverrides = {},
   showTestnets = false,
+  probe = probeRpc,
 }: {
   rpcOverrides?: Record<string, string[]>;
   /** The testnet setting until the user sets it: off for users, on for a test host. */
   showTestnets?: boolean;
+  /** The check of a new network's RPC (default `probeRpc`: `eth_chainId`, through the transport). */
+  probe?: (url: string, chainId: number) => Promise<void>;
 } = {}): NetworksService => {
   const builtIns = BUILT_IN_NETWORKS.map((n) => (rpcOverrides[n.key]?.length ? { ...n, rpcUrls: [...rpcOverrides[n.key]!] } : n));
   const fallback = builtIns.find((n) => n.key === DEFAULT_NETWORK_KEY)!;
@@ -391,8 +428,11 @@ export const createNetworks = ({
         await writeSetting(s.db, SETTING.showTestnets, on ? '1' : '0');
         if (session === s) set({ showTestnets: on });
       }),
-    add: (draft) =>
-      change(async (s) => {
+    add: async (draft) => {
+      // Each RPC must answer for the chain ID, one at a time, before the change (a dead one is slow).
+      const draftChecked = checked(draft);
+      for (const url of draftChecked.rpcUrls) await probe(url, draftChecked.chainId);
+      return change(async (s) => {
         const n = checked(draft);
         const taken = state.networks.find((m) => m.chainId === n.chainId);
         if (taken) throw new Error(`Chain ID ${n.chainId} is already in the list: ${taken.name}.`);
@@ -417,7 +457,8 @@ export const createNetworks = ({
         );
         show(s, [...state.networks, n], state.active.key);
         return n;
-      }),
+      });
+    },
     remove: (key) =>
       change(async (s) => {
         const n = state.networks.find((m) => m.key === key);
