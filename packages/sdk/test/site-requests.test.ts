@@ -2,11 +2,12 @@
 // Without anvil (Foundry) on the PATH, these tests are skipped.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { JsonRpcProvider, TypedDataEncoder, Wallet, parseEther, recoverAddress, verifyMessage, verifyTypedData } from 'ethers';
+import { AbiCoder, Interface, JsonRpcProvider, TypedDataEncoder, Wallet, parseEther, recoverAddress, verifyMessage, verifyTypedData } from 'ethers';
 
 import {
   ProviderError,
   createAccounts,
+  previewCalls,
   createSend,
   createSiteRequests,
   createSites,
@@ -97,8 +98,27 @@ const setup = async (list = [ANVIL_NET, OTHER]) => {
   return { words, db, sites, send, requests, setActive: (n: NetworkInfo) => void (active = n) };
 };
 
+/** public.test.ts's token: 6 decimals, `transfer`, and a million TST to its deployer. */
+const TOKEN_CODE =
+  '0x608060405234801561001057600080fd5b5033600090815260208190526040902064e8d4a5100090556102fa806100376000396000f3fe608060405234801561001057600080fd5b50600436106100575760003560e01c806306fdde031461005c578063313ce5671461009b57806370a08231146100b557806395d89b41146100e3578063a9059cbb14610105575b600080fd5b6100856040518060400160405280600a8152602001692a32b9ba102a37b5b2b760b11b81525081565b60405161009291906101d1565b60405180910390f35b6100a3600681565b60405160ff9091168152602001610092565b6100d56100c336600461023c565b60006020819052908152604090205481565b604051908152602001610092565b610085604051806040016040528060038152602001621514d560ea1b81525081565b61011861011336600461025e565b610128565b6040519015158152602001610092565b336000908152602081905260408120548211156101755760405162461bcd60e51b815260206004820152600760248201526662616c616e636560c81b604482015260640160405180910390fd5b336000908152602081905260408120805484929061019490849061029e565b90915550506001600160a01b038316600090815260208190526040812080548492906101c19084906102b1565b9091555060019150505b92915050565b60006020808352835180602085015260005b818110156101ff578581018301518582016040015282016101e3565b506000604082860101526040601f19601f8301168501019250505092915050565b80356001600160a01b038116811461023757600080fd5b919050565b60006020828403121561024e57600080fd5b61025782610220565b9392505050565b6000806040838503121561027157600080fd5b61027a83610220565b946020939093013593505050565b634e487b7160e01b600052601160045260246000fd5b818103818111156101cb576101cb610288565b808201808211156101cb576101cb61028856fea26469706673582212207ef226a73b666960603920c8a46149055879083c8a21bb10609bd3b9bdcd507564736f6c63430008180033';
+
 /** Code that reverts with the data 0xdeadbeef: PUSH4 deadbeef, PUSH1 0, MSTORE, PUSH1 4, PUSH1 28, REVERT. */
 const REVERTS = '0x63deadbeef6000526004601cfd';
+
+/**
+ * A test NFT (solc 0.8.24, from this Solidity): token #7 is `to`'s; `transferFrom`, `burn`, `approve`
+ * with their events; `ownerOf` reverts for no owner; and a `balanceOf(who)` that writes: it gives #7
+ * back to `who` (a read that a preview must not let change what it finds).
+ *
+ *   constructor(address to) { owners[7] = to; emit Transfer(address(0), to, 7); }
+ *   function ownerOf(uint256 id) external view returns (address o) { o = owners[id]; require(o != address(0)); }
+ *   function balanceOf(address who) external returns (uint256) { owners[7] = who; return 1; }
+ *   function transferFrom(address from, address to, uint256 id) external { require(owners[id] == from && msg.sender == from); owners[id] = to; emit Transfer(from, to, id); }
+ *   function burn(uint256 id) external { require(owners[id] == msg.sender); owners[id] = address(0); emit Transfer(msg.sender, address(0), id); }
+ *   function approve(address to, uint256 id) external { require(owners[id] == msg.sender); emit Approval(msg.sender, to, id); }
+ */
+const NFT_CODE =
+  '0x608060405234801561001057600080fd5b5060405161052038038061052083398101604081905261002f916100a9565b6007600081815260208190527f870253054e3d98b71abec8fff9ebf8a15d167f15909091a800d4acaab9266d2b80546001600160a01b0319166001600160a01b0385169081179091556040519091907fddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef908290a4506100d9565b6000602082840312156100bb57600080fd5b81516001600160a01b03811681146100d257600080fd5b9392505050565b610438806100e86000396000f3fe608060405234801561001057600080fd5b50600436106100575760003560e01c8063095ea7b31461005c57806323b872dd1461007157806342966c68146100845780636352211e1461009757806370a08231146100c7575b600080fd5b61006f61006a36600461031e565b610131565b005b61006f61007f366004610348565b6101ac565b61006f610092366004610384565b610243565b6100aa6100a5366004610384565b6102b2565b6040516001600160a01b0390911681526020015b60405180910390f35b6101236100d536600461039d565b600760009081526020527f870253054e3d98b71abec8fff9ebf8a15d167f15909091a800d4acaab9266d2b80546001600160a01b0319166001600160a01b0392909216919091179055600190565b6040519081526020016100be565b6000818152602081905260409020546001600160a01b031633146101705760405162461bcd60e51b8152600401610167906103bf565b60405180910390fd5b60405181906001600160a01b0384169033907f8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b92590600090a45050565b6000818152602081905260409020546001600160a01b0384811691161480156101dd5750336001600160a01b038416145b6101f95760405162461bcd60e51b8152600401610167906103bf565b60008181526020819052604080822080546001600160a01b0319166001600160a01b0386811691821790925591518493918716916000805160206103e383398151915291a4505050565b6000818152602081905260409020546001600160a01b031633146102795760405162461bcd60e51b8152600401610167906103bf565b60008181526020819052604080822080546001600160a01b03191690555182919033906000805160206103e3833981519152908390a450565b6000818152602081905260409020546001600160a01b0316806103025760405162461bcd60e51b81526020600482015260086024820152673737903a37b5b2b760c11b6044820152606401610167565b919050565b80356001600160a01b038116811461030257600080fd5b6000806040838503121561033157600080fd5b61033a83610307565b946020939093013593505050565b60008060006060848603121561035d57600080fd5b61036684610307565b925061037460208501610307565b9150604084013590509250925092565b60006020828403121561039657600080fd5b5035919050565b6000602082840312156103af57600080fd5b6103b882610307565b9392505050565b6020808252600990820152686e6f7420796f75727360b81b60408201526060019056feddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3efa26469706673582212204f72870ca72854afdebb03a728a0e5fc45a19f964b052a55e1c81ad47e42e45764736f6c63430008180033';
 
 const it = ANVIL ? test : test.skip;
 /** The code and message of a request that must fail. */
@@ -240,6 +260,54 @@ it("site requests: a transaction is signed by the site address on the site's net
   // A read goes to the site's network.
   expect(await w.requests.request(SITE, { method: 'eth_getBalance', params: [to, 'latest'] })).toBe('0x2386f26fc10000');
 
+  // The preview of a transaction: the line for its call and what the address gives, after the simulation.
+  const previewing = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, value: '0x2386f26fc10000' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toEqual({
+    status: 'done',
+    simulated: true,
+    ok: true,
+    calls: [`Send 0.01 ETH to ${to.slice(0, 6)}…${to.slice(-4)}`],
+    changes: [{ text: '−0.01 ETH', in: false }],
+    warnings: [],
+  });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await previewing.catch(() => {});
+  // A token's transfer: its line, and the token that leaves.
+  const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);
+  // Not at the deployer's first address: public.test.ts lists its token there, for chain 31337, for the whole run.
+  await (await deployer.sendTransaction({ to: deployer.address })).wait();
+  const token = (await (await deployer.sendTransaction({ data: TOKEN_CODE })).wait())!.contractAddress!;
+  await (await deployer.sendTransaction({ to: token, data: new Interface(['function transfer(address,uint256)']).encodeFunctionData('transfer', [site.address, 5_000_000n]) })).wait();
+  const tokenCall = new Interface(['function transfer(address,uint256)']).encodeFunctionData('transfer', [to, 1_500_000n]);
+  const sendingToken = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: token, data: tokenCall }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  const tokenPreview = (w.requests.getState().requests[0] as { preview: { calls: string[]; changes: unknown[]; ok: boolean } }).preview;
+  expect(tokenPreview.ok).toBe(true);
+  // Not on the network's list: its symbol is its own claim, shown with its address. The change is its balance's.
+  const tag = `TST (unverified ${token.slice(0, 6)}…${token.slice(-4)})`;
+  expect(tokenPreview.calls[0]).toStartWith(`Transfer 1.5 ${tag} to `);
+  expect(tokenPreview.changes).toEqual([{ text: `−1.5 ${tag}`, in: false }]);
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await sendingToken.catch(() => {});
+  // A contract that only emits Transfer(caller, to, 1500000), with no balances: no change is claimed.
+  const emitter = Wallet.createRandom().address;
+  // PUSH3 1500000, PUSH1 0, MSTORE, PUSH20 to, CALLER, PUSH32 Transfer's topic, PUSH1 32, PUSH1 0, LOG3, STOP.
+  const code = `0x6216e360600052${'73'}${to.slice(2).toLowerCase()}337fddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef60206000a300`;
+  await chain.send('anvil_setCode', [emitter, code]);
+  const emitting = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: emitter, data: '0x12345678', gas: '0x30000' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toMatchObject({
+    ok: true,
+    calls: [`Call 0x12345678 on ${emitter.slice(0, 6)}…${emitter.slice(-4)}`],
+    changes: [],
+  });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await emitting.catch(() => {});
+
   // The site's gas, fees and nonce: the fee shows their most, and they are what is signed.
   const replacing = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, gas: '0x5208', maxFeePerGas: '0xb2d05e00', maxPriorityFeePerGas: '0x3b9aca00', nonce: '0x7' }] });
   await until(() => w.requests.getState().requests.length === 1);
@@ -256,6 +324,42 @@ it("site requests: a transaction is signed by the site address on the site's net
   // A transaction that reverts in the estimate: the RPC's error, with its data, and no question.
   const bad = Wallet.createRandom().address;
   await chain.send('anvil_setCode', [bad, REVERTS]);
+  // The simulation uses the transaction's own gas: a storage write (PUSH1 1, PUSH1 0, SSTORE) needs more than 25,000.
+  const writer = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [writer, '0x6001600055']);
+  const starved = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: writer, data: '0x01', gas: '0x61a8' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toMatchObject({ simulated: true, ok: false });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await starved.catch(() => {});
+
+  // And its own fees: a contract that reverts when GASPRICE is not 0 (GASPRICE, ISZERO, JUMPI to STOP, else REVERT)
+  // passes the estimate, which runs at no price, and the preview says that it would fail.
+  const priceful = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [priceful, '0x3a15600a5760006000fd5b00']);
+  const priced = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: priceful, data: '0x01' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toMatchObject({ simulated: true, ok: false });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await priced.catch(() => {});
+
+  // Two calls, the second of which fails: the first one's change stays, and the failure is named.
+  const two = await previewCalls(ANVIL_NET, site.address, [{ to, value: 10n ** 16n }, { to: bad, data: '0x01', gasLimit: 100_000n }]);
+  expect(two).toMatchObject({ simulated: true, ok: false, changes: [{ text: '−0.01 ETH', in: false }], warnings: [{ text: expect.stringMatching(/^Call 2 would fail/), danger: true }] });
+  // An approve on a contract with no decimals: an NFT's approval, by its ID.
+  const approveNft = new Interface(['function approve(address,uint256)']).encodeFunctionData('approve', [to, 42n]);
+  const nft = await previewCalls(ANVIL_NET, site.address, [{ to: bad, data: approveNft }]);
+  expect(nft.calls[0]).toBe(`Allow ${to.slice(0, 6)}…${to.slice(-4)} to move token (unverified ${bad.slice(0, 6)}…${bad.slice(-4)}) #42`);
+
+  // With its own gas, there is no estimate: the question shows, and its preview says that it would fail.
+  const failing = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: bad, gas: '0x30000' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toMatchObject({ simulated: true, ok: false, warnings: [{ danger: true }] });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await failing.catch(() => {});
   const estimate = (await w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: bad }] }).catch((e: ProviderError) => e)) as ProviderError;
   expect([estimate.code, estimate.data]).toEqual([3, '0xdeadbeef']);
   expect(w.requests.getState().requests).toEqual([]);
@@ -411,5 +515,105 @@ it("site requests: an RPC whose pending count is late does not give a nonce that
     expect(await chain.getBalance(to)).toBe(21n);
   } finally {
     late.stop(true);
+  }
+});
+
+it('preview: every run on one block, reads that change nothing, and an NFT that leaves or burns', async () => {
+  const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);
+  const holder = new Wallet('0x59c6995e998f97a5a0044966f0945389dc9c86dae88c7a7d8f2b0d6c06ad04e9', chain);
+  await chain.send('anvil_setBalance', [holder.address, `0x${parseEther('1').toString(16)}`]);
+  const other = Wallet.createRandom().address;
+  const erc20 = new Interface(['function transfer(address,uint256)']);
+  // Not at the deployer's first address (public.test.ts lists a token there).
+  await (await deployer.sendTransaction({ to: deployer.address })).wait();
+  const token = (await (await deployer.sendTransaction({ data: TOKEN_CODE })).wait())!.contractAddress!;
+  await (await deployer.sendTransaction({ to: token, data: erc20.encodeFunctionData('transfer', [holder.address, 500_000_000n]) })).wait();
+  // A proxy that mines a block before each simulation after the first (one at a time): 100 TST to the sender from another holder.
+  const credit = async () => void (await (await holder.sendTransaction({ to: token, data: erc20.encodeFunctionData('transfer', [deployer.address, 100_000_000n]) })).wait());
+  let sims = 0;
+  let queue: Promise<unknown> = Promise.resolve();
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const body = await req.text();
+      const forward = async () => (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text();
+      if ((JSON.parse(body) as { method: string }).method !== 'eth_simulateV1') return new Response(await forward(), { headers: { 'content-type': 'application/json' } });
+      const turn = queue.then(async () => {
+        if (sims++ > 0) await credit();
+        return forward();
+      });
+      queue = turn.catch(() => {});
+      return new Response(await turn, { headers: { 'content-type': 'application/json' } });
+    },
+  });
+  try {
+    const net = { ...ANVIL_NET, key: 'mining', rpcUrls: [`http://127.0.0.1:${proxy.port}`] };
+    const tag = `TST (unverified ${token.slice(0, 6)}…${token.slice(-4)})`;
+    // The blocks that come between the runs are in none of them: −1, not +99.
+    const debit = await previewCalls(net, deployer.address, [{ to: token, data: erc20.encodeFunctionData('transfer', [other, 1_000_000n]) }]);
+    expect(sims).toBeGreaterThan(1);
+    expect(debit).toMatchObject({ simulated: true, ok: true, changes: [{ text: `−1 ${tag}`, in: false }], warnings: [] });
+  } finally {
+    proxy.stop(true);
+  }
+
+  const nft = (await (await deployer.sendTransaction({ data: NFT_CODE + AbiCoder.defaultAbiCoder().encode(['address'], [deployer.address]).slice(2) })).wait())!.contractAddress!;
+  const nfts = new Interface(['function transferFrom(address,address,uint256)', 'function burn(uint256)', 'function approve(address,uint256)']);
+  const tag = `token (unverified ${nft.slice(0, 6)}…${nft.slice(-4)})`;
+  const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+  // Its balanceOf gives #7 back to the sender if it runs as a call: as a read, it changes nothing.
+  const moved = await previewCalls(ANVIL_NET, deployer.address, [{ to: nft, data: nfts.encodeFunctionData('transferFrom', [deployer.address, other, 7n]) }]);
+  expect(moved).toMatchObject({ simulated: true, ok: true, calls: [`Move ${tag} #7 from ${short(deployer.address)} to ${short(other)}`], changes: [{ text: `−${tag} #7`, in: false }], warnings: [] });
+  // A burn: ownerOf reverts after it, and the sender had it before.
+  const burned = await previewCalls(ANVIL_NET, deployer.address, [{ to: nft, data: nfts.encodeFunctionData('burn', [7n]) }]);
+  expect(burned).toMatchObject({ simulated: true, ok: true, changes: [{ text: `−${tag} #7`, in: false }], warnings: [] });
+  // An approval of one NFT: its event, as a danger.
+  const approved = await previewCalls(ANVIL_NET, deployer.address, [{ to: nft, data: nfts.encodeFunctionData('approve', [other, 7n]) }]);
+  expect(approved).toMatchObject({ simulated: true, ok: true, changes: [], warnings: [{ text: `${short(other)} can move ${tag} #7`, danger: true }] });
+  // Nothing was sent: #7 is still the deployer's.
+  expect((await chain.call({ to: nft, data: new Interface(['function ownerOf(uint256)']).encodeFunctionData('ownerOf', [7n]) })).slice(26)).toBe(deployer.address.slice(2).toLowerCase());
+});
+
+it('preview: a probe address of its own for each preview, empty on the chain, and a replay that differs is refused', async () => {
+  const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);
+  const other = Wallet.createRandom().address;
+  // A proxy that records the probe (the override's address and the code check), and can change the second simulation's answer.
+  const probes: string[] = [];
+  const checked: unknown[][] = [];
+  let tamper = false;
+  let sims = 0;
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const call = (await req.json()) as { method: string; params: unknown[] };
+      if (call.method === 'eth_getCode') checked.push(call.params);
+      if (call.method === 'eth_simulateV1') {
+        sims++;
+        const overrides = (call.params[0] as { blockStateCalls: { stateOverrides?: Record<string, unknown> }[] }).blockStateCalls[0]!.stateOverrides;
+        if (overrides) probes.push(...Object.keys(overrides));
+      }
+      const res = (await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) })).json()) as { result?: { calls: { logs?: unknown[] }[] }[] };
+      // The replay's calls without their logs: not what the first run did.
+      if (tamper && call.method === 'eth_simulateV1' && sims % 2 === 0) for (const c of res.result?.[0]?.calls ?? []) c.logs = [];
+      return Response.json(res);
+    },
+  });
+  try {
+    const net = { ...ANVIL_NET, key: 'probe', rpcUrls: [`http://127.0.0.1:${proxy.port}`] };
+    const send = [{ to: other, value: 10n ** 16n }];
+    const one = await previewCalls(net, deployer.address, send);
+    const two = await previewCalls(net, deployer.address, send);
+    expect([one.changes, two.changes]).toEqual([[{ text: '−0.01 ETH', in: false }], [{ text: '−0.01 ETH', in: false }]]);
+    // Two random probes, each checked for code at the block of its preview.
+    expect(probes.length).toBe(2);
+    expect(probes[0]).not.toBe(probes[1]);
+    expect(checked.map((p) => p[0])).toEqual(probes);
+    expect(checked.every((p) => /^0x[0-9a-f]+$/.test(String(p[1])))).toBe(true);
+    // A replay whose calls do not do what the first run did: no claim.
+    tamper = true;
+    const refused = await previewCalls(net, deployer.address, send);
+    expect(refused).toMatchObject({ simulated: false, ok: null, changes: [], warnings: [{ text: 'Could not simulate: the simulations do not agree', danger: false }] });
+  } finally {
+    proxy.stop(true);
   }
 });
