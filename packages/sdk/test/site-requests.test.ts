@@ -130,6 +130,15 @@ it('site requests: a connect waits for the user, then the site has its address',
   expect(await w.requests.request(SITE, { method: 'wallet_getPermissions' })).toEqual([{ parentCapability: 'eth_accounts' }]);
   // Connected: no question.
   expect(await w.requests.request(SITE, { method: 'eth_requestAccounts' })).toEqual([address]);
+  // A new WalletConnect session (`fresh`): a question though the site is connected.
+  const fresh = w.requests.request(SITE, { method: 'eth_requestAccounts' }, { fresh: true });
+  await until(() => w.requests.getState().requests.length === 1);
+  expect(w.requests.getState().requests[0]).toMatchObject({ kind: 'connect', origin: ORIGIN, address });
+  await w.requests.approve(w.requests.getState().requests[0]!.id);
+  expect(await fresh).toEqual([address]);
+  // The network that the request names (WalletConnect's), in place of the site's.
+  expect(await w.requests.request(SITE, { method: 'eth_chainId' }, { chainId: 9 })).toBe('0x9');
+  expect(await w.requests.request(SITE, { method: 'eth_chainId' })).toBe('0x7a69');
 
   // A refusal, for another site.
   const other = w.requests.request('https://other.example', { method: 'eth_requestAccounts' });

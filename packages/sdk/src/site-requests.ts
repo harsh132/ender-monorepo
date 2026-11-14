@@ -61,9 +61,15 @@ export type SiteRequestsService = Store<SiteRequestsState> &
     /**
      * One request of a site. `url`: the site's address as the host knows it (the browser's origin,
      * or WalletConnect's verified one). `meta`: the site's name and icon, and how its origin was
-     * checked, for a connect. Throws a `ProviderError`.
+     * checked, for a connect; `chainId`, the network that the request names (WalletConnect's), in
+     * place of the site's; `fresh`, a connect that asks the user though the site is connected (a new
+     * WalletConnect session). Throws a `ProviderError`.
      */
-    request(url: string, call: { method: string; params?: unknown[] }, meta?: { name?: string | null; iconUri?: string | null; verification?: Verification }): Promise<unknown>;
+    request(
+      url: string,
+      call: { method: string; params?: unknown[] },
+      meta?: { name?: string | null; iconUri?: string | null; verification?: Verification; chainId?: number; fresh?: boolean },
+    ): Promise<unknown>;
     /** The user's yes: the connect binds, the signature or the transaction is made. */
     approve(id: string): Promise<void>;
     /** The user's no: the site gets 4001. */
@@ -78,6 +84,13 @@ const READ_METHODS = new Set([
   'eth_getBlockByHash', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getLogs', 'eth_getStorageAt',
   'eth_getTransactionByHash', 'eth_getTransactionCount', 'eth_getTransactionReceipt', 'eth_maxPriorityFeePerGas',
 ]);
+
+/** Every method that `request` serves (for WalletConnect's namespace). */
+export const SITE_METHODS: readonly string[] = [
+  'eth_chainId', 'net_version', 'eth_accounts', 'eth_requestAccounts', 'wallet_requestPermissions', 'wallet_getPermissions',
+  'wallet_revokePermissions', 'wallet_switchEthereumChain', 'wallet_addEthereumChain', 'personal_sign', 'eth_signTypedData_v4',
+  'eth_sendTransaction', ...READ_METHODS,
+];
 
 /** A quantity of the site's: a number, or a decimal or hex string, not negative. Anything else is -32602. */
 const qty = (v: unknown, what: string): bigint => {
@@ -293,7 +306,7 @@ export const createSiteRequests = ({
       if (!origin) throw new ProviderError(-32602, 'That is not a site.');
       const params = Array.isArray(call.params) ? call.params : [];
       const since = generation;
-      const chainId = chainFor(origin);
+      const chainId = meta.chainId ?? chainFor(origin);
       const site = state.phase === 'ready' ? connected(origin) : null;
       const accounts = site ? [site.address] : [];
 
@@ -308,7 +321,7 @@ export const createSiteRequests = ({
         case 'eth_requestAccounts':
         case 'wallet_requestPermissions': {
           let got = accounts;
-          if (!site) {
+          if (!site || meta.fresh) {
             if (state.phase !== 'ready') throw new ProviderError(4100, 'Unlock Ender first.');
             const preview = sites.preview(url);
             if (!preview) throw new ProviderError(4100, 'Unlock Ender first.');

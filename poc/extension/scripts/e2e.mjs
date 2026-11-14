@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { HDNodeWallet, JsonRpcProvider, Wallet, keccak256, parseEther, toUtf8Bytes, verifyMessage } from 'ethers';
+import { SignClient } from '@walletconnect/sign-client';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, 'dist');
@@ -140,6 +141,12 @@ const accountRows = (page) => page.$$eval('.account', (els) => els.map((e) => e.
 const SITE_PURPOSE = Number.parseInt(keccak256(toUtf8Bytes('app.uniswap.org')).slice(2, 10), 16) & 0x7fffffff;
 const SITE_ROW = `site app.uniswap.org ${HDNodeWallet.fromPhrase(phrase, undefined, `m/44'/60'/1984'/7702'/0'/${SITE_PURPOSE}'/0'`).address.toLowerCase()}`;
 const siteRows = (page) => page.$$eval('.site', (els) => els.map((e) => e.textContent));
+/** A dapp's WalletConnect client in this script; its site's row in the wallet, on Canon's path for wc.example.org. */
+const WC_PROJECT_ID = process.env.WC_PROJECT_ID ?? '';
+const WC_PURPOSE = Number.parseInt(keccak256(toUtf8Bytes('wc.example.org')).slice(2, 10), 16) & 0x7fffffff;
+const WC_ROW = `site wc.example.org ${HDNodeWallet.fromPhrase(phrase, undefined, `m/44'/60'/1984'/7702'/0'/${WC_PURPOSE}'/0'`).address.toLowerCase()}`;
+/** The sites that the wallet has at the end: the WalletConnect one first (the newest contact), when it ran. */
+const SITE_ROWS = () => (result.walletConnect ? [WC_ROW, SITE_ROW] : [SITE_ROW]);
 /** Waits until the network line matches, and returns whether it did. */
 const networkIs = (page, line) =>
   page.waitForFunction((want) => document.querySelector('#network')?.textContent === want, { timeout: 15_000, polling: 100 }, line).then(
@@ -267,6 +274,42 @@ mkdirSync(profile, { recursive: true });
   result.siteSigner = signature ? verifyMessage('hello', signature).toLowerCase() : null;
   check(result.siteSigner === SITE_ROW.split(' ').pop(), `the site's signature is not from its address: ${signedLine}`);
   check((await page.$$('.site-request')).length === 0, 'the site request stays after its answer');
+
+  // WalletConnect, when the build has a project ID: a dapp's client in this script pairs over the
+  // real relay; its proposal is a connect of its site, and its personal_sign is a site request.
+  if (WC_PROJECT_ID) {
+    const kv = () => {
+      const m = new Map();
+      return { getKeys: async () => [...m.keys()], getEntries: async () => [...m.entries()], getItem: async (k) => m.get(k), setItem: async (k, v) => void m.set(k, v), removeItem: async (k) => void m.delete(k) };
+    };
+    const dapp = await SignClient.init({ projectId: WC_PROJECT_ID, metadata: { name: 'WC Example', description: 'e2e', url: 'https://wc.example.org', icons: [] }, storage: kv() });
+    try {
+      const { uri, approval } = await dapp.connect({ optionalNamespaces: { eip155: { chains: ['eip155:11155111'], methods: ['personal_sign', 'eth_sendTransaction'], events: ['chainChanged', 'accountsChanged'] } } });
+      await fill(page, '#wc-uri', uri);
+      await page.click('#wc-pair');
+      await page.waitForFunction(() => [...document.querySelectorAll('.site-request')].some((e) => e.textContent.startsWith('connect wc.example.org')), { timeout: 60_000 });
+      const wcAddress = WC_ROW.split(' ').pop();
+      result.wcConnect = (await text(page, '.site-request'))?.replace(/Approve.*$/, '').trim();
+      check(result.wcConnect === `connect wc.example.org ${wcAddress}`, `the WalletConnect proposal is not a connect of its site: ${result.wcConnect}`);
+      await page.click('.site-approve');
+      const session = await approval();
+      check(session.namespaces.eip155?.accounts?.includes(`eip155:11155111:${wcAddress}`), `the session's account is not the site's: ${session.namespaces.eip155?.accounts}`);
+      await page.waitForSelector('.wc-session', { timeout: 20_000 });
+      result.wcSession = await text(page, '.wc-session');
+      check(result.wcSession === `wc wc.example.org ${wcAddress}`, `the session row is not right: ${result.wcSession}`);
+      const signing = dapp.request({ topic: session.topic, chainId: 'eip155:11155111', request: { method: 'personal_sign', params: ['0x68656c6c6f', wcAddress] } });
+      await page.waitForSelector('.site-request', { timeout: 60_000 });
+      check((await text(page, '.site-request'))?.startsWith('sign wc.example.org hello'), 'the session request is not a sign request of its site');
+      await page.click('.site-approve');
+      const signed = await signing;
+      result.wcSigner = verifyMessage('hello', signed).toLowerCase();
+      check(result.wcSigner === wcAddress, `the WalletConnect signature is not from the site's address: ${result.wcSigner}`);
+      result.walletConnect = true;
+      await dapp.disconnect({ topic: session.topic, reason: { code: 6000, message: 'e2e done' } }).catch(() => {});
+    } finally {
+      await dapp.core.relayer.transportClose().catch(() => {});
+    }
+  }
 
   // The network list is in the app database, which the session opens at the unlock.
   check(await networkIs(page, 'Network: sepolia · ready · 4 networks'), `the network list did not open: ${await text(page, '#network')}`);
@@ -580,7 +623,7 @@ result.disk = scanDisk('after run A');
   const book = await accountRows(page);
   check(JSON.stringify(book) === JSON.stringify([ACCOUNT_ROW]), `the address book is not the same after the restart: ${book}`);
   const siteBook = await siteRows(page);
-  check(JSON.stringify(siteBook) === JSON.stringify([SITE_ROW]), `the sites are not the same after the restart: ${siteBook}`);
+  check(JSON.stringify(siteBook) === JSON.stringify(SITE_ROWS()), `the sites are not the same after the restart: ${siteBook}`);
   const txs = await page.$$eval('.tx', (els) => els.map((e) => e.textContent));
   check(JSON.stringify(txs) === JSON.stringify([`confirmed 0.5 ETH ${result.sentHash}`]), `the record of the send is not the same after the restart: ${txs}`);
   // The added token is in the wallet database; a remove takes it and its rows away.

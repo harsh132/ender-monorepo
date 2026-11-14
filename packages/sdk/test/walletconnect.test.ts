@@ -1,0 +1,196 @@
+// `bun test` in packages/sdk: WalletConnect between a dapp's client and the wallet, on WalletConnect's
+// real relay, with the signatures and transactions on a local anvil chain. Needs anvil (Foundry) on
+// the PATH and a WalletConnect project ID in `WC_PROJECT_ID`; without them, these tests are skipped.
+import { Database } from 'bun:sqlite';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { SignClient } from '@walletconnect/sign-client';
+import { JsonRpcProvider, Wallet, parseEther, verifyMessage } from 'ethers';
+
+import {
+  createAccounts,
+  createSend,
+  createSiteRequests,
+  createSites,
+  createWalletConnect,
+  openWalletDb,
+  type NetworkInfo,
+  type NetworksState,
+  type OpenSql,
+  type Sql,
+  type Store,
+  type TokensState,
+} from '../src';
+
+const ANVIL = Bun.which('anvil');
+const PROJECT = process.env.WC_PROJECT_ID ?? '';
+const PORT = 25_545 + Math.floor(Math.random() * 1000);
+const RPC = `http://127.0.0.1:${PORT}`;
+let anvil: ReturnType<typeof Bun.spawn> | null = null;
+let chain: JsonRpcProvider;
+
+const it = ANVIL && PROJECT ? test : test.skip;
+
+beforeAll(async () => {
+  if (!ANVIL || !PROJECT) return;
+  anvil = Bun.spawn([ANVIL, '--port', String(PORT), '--silent'], { stdout: 'ignore', stderr: 'ignore' });
+  chain = new JsonRpcProvider(RPC, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  for (let i = 0; ; i++) {
+    try {
+      await chain.getBlockNumber();
+      break;
+    } catch (e) {
+      if (i > 100) throw e;
+      await Bun.sleep(100);
+    }
+  }
+});
+
+afterAll(() => {
+  chain?.destroy();
+  anvil?.kill();
+});
+
+const memorySql = (): OpenSql => {
+  const files = new Map<string, Database>();
+  return async (name, key) => {
+    if (!files.has(`${name}:${key}`)) files.set(`${name}:${key}`, new Database(':memory:'));
+    const db = files.get(`${name}:${key}`)!;
+    const sql: Sql = {
+      exec: async (s) => void db.exec(s),
+      run: async (s, p = []) => void db.query(s).run(...(p as never[])),
+      all: async (s, p = []) => db.query(s).all(...(p as never[])) as never,
+      close: async () => {},
+    };
+    return sql;
+  };
+};
+
+/** WalletConnect's key-value store, in memory. */
+const memoryStore = () => {
+  const m = new Map<string, unknown>();
+  return {
+    getKeys: async () => [...m.keys()],
+    getEntries: async <T>() => [...m.entries()] as [string, T][],
+    getItem: async <T>(k: string) => m.get(k) as T | undefined,
+    setItem: async <T>(k: string, v: T) => void m.set(k, v),
+    removeItem: async (k: string) => void m.delete(k),
+  };
+};
+
+const ANVIL_NET: NetworkInfo = {
+  key: 'custom-31337',
+  chainId: 31337,
+  name: 'Anvil',
+  shortName: 'Anvil',
+  nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 },
+  rpcUrls: [RPC],
+  blockExplorer: '',
+  color: '#000',
+  isTestnet: false,
+  builtIn: false,
+};
+
+const until = async (check: () => boolean, ms = 30_000) => {
+  for (const end = Date.now() + ms; !check() && Date.now() < end; ) await Bun.sleep(20);
+  expect(check()).toBe(true);
+};
+
+it(
+  'walletconnect: a pairing is a connect of the site, and its requests are the site requests',
+  async () => {
+    const words = Wallet.createRandom().mnemonic!.phrase;
+    const db = await openWalletDb(memorySql(), words);
+    const networks: Store<NetworksState> = {
+      getState: () => ({ phase: 'ready', networks: [ANVIL_NET], active: ANVIL_NET, showTestnets: true, error: null }),
+      subscribe: () => () => {},
+    };
+    const tokens: Store<TokensState> = { getState: () => ({ phase: 'ready', tokens: [], error: null }), subscribe: () => () => {} };
+    const accounts = createAccounts();
+    await accounts.open(db, words);
+    const sites = createSites();
+    await sites.open(db, words);
+    const send = createSend({ networks, accounts, tokens, pollMs: 50 });
+    await send.open(db, words);
+    const requests = createSiteRequests({ sites, networks, send });
+    await requests.open(db, words);
+    const lines: string[] = [];
+    const wallet = createWalletConnect({
+      projectId: PROJECT,
+      metadata: { name: 'Ender test', description: 'test', url: 'https://ender.money', icons: [] },
+      sites,
+      siteRequests: requests,
+      networks,
+      storage: memoryStore() as never,
+      storagePrefix: `wallet-${Math.random()}`,
+      log: (l) => lines.push(l),
+    });
+    await wallet.open(db, words);
+
+    const dapp = await SignClient.init({
+      projectId: PROJECT,
+      metadata: { name: 'Example', description: 'A dapp', url: 'https://app.example.org', icons: [] },
+      storage: memoryStore() as never,
+      customStoragePrefix: `dapp-${Math.random()}`,
+    });
+    try {
+      const { uri, approval } = await dapp.connect({
+        optionalNamespaces: { eip155: { chains: ['eip155:31337'], methods: ['personal_sign', 'eth_sendTransaction', 'eth_chainId'], events: ['chainChanged', 'accountsChanged'] } },
+      });
+      await wallet.pair(uri!);
+      expect(wallet.getState().phase).toBe('ready');
+
+      // The proposal is a connect that waits for the user, on the site's own address.
+      await until(() => requests.getState().requests.length === 1);
+      const ask = requests.getState().requests[0]!;
+      const address = sites.preview('https://app.example.org')!.address;
+      expect(ask).toMatchObject({ kind: 'connect', origin: 'app.example.org', address, name: 'Example' });
+      await requests.approve(ask.id);
+      const session = await approval();
+      expect(session.namespaces.eip155!.accounts).toEqual([`eip155:31337:${address}`]);
+      await until(() => wallet.getState().sessions.length === 1);
+      expect(wallet.getState().sessions[0]).toMatchObject({ topic: session.topic, name: 'Example', address, origin: 'app.example.org' });
+
+      const call = (method: string, params: unknown[]) => dapp.request<unknown>({ topic: session.topic, chainId: 'eip155:31337', request: { method, params } });
+
+      // A read with no question, on the request's network.
+      expect(await call('eth_chainId', [])).toBe('0x7a69');
+
+      // A signature waits, and recovers to the site's address.
+      const signing = call('personal_sign', ['0x68656c6c6f', address]);
+      await until(() => requests.getState().requests.length === 1);
+      expect(requests.getState().requests[0]).toMatchObject({ kind: 'sign', message: 'hello', address });
+      await requests.approve(requests.getState().requests[0]!.id);
+      expect(verifyMessage('hello', (await signing) as string).toLowerCase()).toBe(address);
+
+      // A refusal reaches the dapp as 4001.
+      const refused = call('personal_sign', ['0x6e6f', address]).catch((e: { code?: number }) => e);
+      await until(() => requests.getState().requests.length === 1);
+      requests.reject(requests.getState().requests[0]!.id);
+      expect(((await refused) as { code?: number }).code).toBe(4001);
+
+      // A request while Ender is locked waits for the next unlock.
+      await chain.send('anvil_setBalance', [address, `0x${parseEther('1').toString(16)}`]);
+      const to = Wallet.createRandom().address;
+      wallet.close();
+      requests.close();
+      const sending = call('eth_sendTransaction', [{ from: address, to, value: '0x2a' }]);
+      await Bun.sleep(3_000);
+      expect(requests.getState().requests).toEqual([]);
+      await requests.open(db, words);
+      await wallet.open(db, words);
+      await until(() => requests.getState().requests.length === 1);
+      expect(requests.getState().requests[0]).toMatchObject({ kind: 'transaction', to: to.toLowerCase(), value: '42' });
+      await requests.approve(requests.getState().requests[0]!.id);
+      const hash = (await sending) as string;
+      expect((await chain.getTransaction(hash))!.from.toLowerCase()).toBe(address);
+
+      // A disconnect ends the session; the site keeps its address.
+      await wallet.disconnect(session.topic);
+      expect(wallet.getState().sessions).toEqual([]);
+      expect(sites.preview('https://app.example.org')!.address).toBe(address);
+    } finally {
+      await dapp.core.relayer.transportClose().catch(() => {});
+    }
+  },
+  120_000,
+);

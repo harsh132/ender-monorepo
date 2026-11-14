@@ -13,6 +13,7 @@ import {
   createSession,
   createShield,
   createSiteRequests,
+  createWalletConnect,
   createSites,
   createSpend,
   createTokens,
@@ -32,6 +33,7 @@ import {
   type ShieldDraft,
   type SpendDraft,
   type SiteRequestsState,
+  type WalletConnectState,
   type SitesState,
   type SpendState,
   type TransportState,
@@ -207,6 +209,17 @@ const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
 // The sample site's provider requests (a host would take them from its injected provider).
 const siteRequests = createSiteRequests({ sites, networks, send });
+// WalletConnect, when the build has a project ID: its sessions' requests are the site requests.
+const walletConnect = process.env.WC_PROJECT_ID
+  ? createWalletConnect({
+      projectId: process.env.WC_PROJECT_ID,
+      metadata: { name: 'Ender (test host)', description: 'The SDK in a test extension', url: 'https://ender.money', icons: [] },
+      sites,
+      siteRequests,
+      networks,
+      log: (line) => console.log('[poc]', line),
+    })
+  : null;
 const shield = createShield({ engine, networks, tokens, accounts, balances });
 /** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
@@ -219,7 +232,7 @@ const session = createSession({
     if (name === 'wallet') await deleteOldEngineStore();
     await deleteSql(name);
   },
-  services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests],
+  services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests, ...(walletConnect ? [walletConnect] : [])],
   app: { key: appDbKeyFromPhrase, services: [networks, transport] },
 });
 
@@ -304,6 +317,7 @@ export type CoreState = {
   accounts: AccountsState;
   sites: SitesState;
   siteRequests: SiteRequestsState;
+  walletConnect: WalletConnectState | null;
   networks: NetworksState;
   transport: TransportState;
   tokens: TokensState;
@@ -329,6 +343,7 @@ export type Action =
   /** The sample site asks something of its provider; the answer goes to the log. */
   | { type: 'site-ask'; url: string; method: string; params: unknown[] }
   | { type: 'site-answer'; id: string; yes: boolean }
+  | { type: 'wc-pair'; uri: string }
   /** Adds Base Sepolia and makes it active. */
   | { type: 'network-add' }
   | { type: 'network-remove'; key: string }
@@ -363,6 +378,7 @@ chrome.runtime.onConnect.addListener((port) => {
       accounts: accounts.getState(),
       sites: sites.getState(),
       siteRequests: siteRequests.getState(),
+      walletConnect: walletConnect?.getState() ?? null,
       networks: networks.getState(),
       transport: transport.getState(),
       tokens: tokens.getState(),
@@ -381,7 +397,7 @@ chrome.runtime.onConnect.addListener((port) => {
     draft = next;
     push();
   };
-  const offs = [balances, vault, session, accounts, sites, siteRequests, networks, transport, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
+  const offs = [balances, vault, session, accounts, sites, siteRequests, ...(walletConnect ? [walletConnect] : []), networks, transport, tokens, publicBalances, send, spend].map((s) => s.subscribe(push));
   offs.push(
     vault.subscribe(() => {
       if (vault.getState().status === 'unlocked') return;
@@ -476,6 +492,10 @@ chrome.runtime.onConnect.addListener((port) => {
         (r) => console.log('[poc]', `site-request ${msg.method} -> ${JSON.stringify(r)}`),
         (e) => console.log('[poc]', `site-request ${msg.method} failed ${(e as { code?: number }).code} ${e instanceof Error ? e.message : String(e)}`),
       );
+    }
+    else if (msg?.type === 'wc-pair') {
+      if (!walletConnect) console.log('[poc]', 'wc-pair failed: no WC_PROJECT_ID in the build');
+      else walletConnect.pair(msg.uri).then(() => console.log('[poc]', 'wc-pair ok'), (e) => console.log('[poc]', `wc-pair failed: ${e instanceof Error ? e.message : String(e)}`));
     }
     else if (msg?.type === 'site-answer') {
       if (msg.yes) void siteRequests.approve(msg.id).catch(() => {});

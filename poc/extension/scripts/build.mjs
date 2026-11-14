@@ -21,6 +21,8 @@ if (existsSync(envFile)) {
 // Keyed RPCs, one for each RAILGUN network. A network with none uses its free RPCs.
 const RPC_NAMES = ['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'SEPOLIA_RPC'];
 const rpcs = Object.fromEntries(RPC_NAMES.map((name) => [`process.env.${name}`, JSON.stringify(process.env[name] ?? env[name] ?? '')]));
+// A WalletConnect project ID (public, as in every wallet's bundle). With none, the core has no WalletConnect.
+rpcs['process.env.WC_PROJECT_ID'] = JSON.stringify(process.env.WC_PROJECT_ID ?? env.WC_PROJECT_ID ?? '');
 if (rpcs['process.env.SEPOLIA_RPC'] === '""') console.warn('SEPOLIA_RPC is not set: the engine cannot scan Sepolia.');
 
 const engine = engineBuildOptions();

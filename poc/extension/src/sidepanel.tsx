@@ -135,7 +135,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, sites, siteRequests, transport: rt, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
+  const { vault: v, session, accounts, sites, siteRequests, walletConnect: wc, transport: rt, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -277,6 +277,25 @@ const App = () => {
           <button className="site-reject" onClick={() => core.send({ type: 'site-answer', id: r.id, yes: false })}>
             Reject
           </button>
+        </div>
+      ))}
+      {wc && (
+        <div className="dim" id="wc">
+          WalletConnect: {wc.phase}
+          {wc.error ? ` · ${wc.error}` : ''}
+        </div>
+      )}
+      {wc && sites.phase === 'ready' && (
+        <div>
+          <input id="wc-uri" placeholder="wc:…" />
+          <button id="wc-pair" onClick={() => core.send({ type: 'wc-pair', uri: (document.getElementById('wc-uri') as HTMLInputElement).value })}>
+            Pair
+          </button>
+        </div>
+      )}
+      {wc?.sessions.map((x) => (
+        <div key={x.topic} className="mono wc-session">
+          wc {x.origin} {x.address}
         </div>
       ))}
       {networks.phase === 'ready' && (
