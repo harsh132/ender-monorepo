@@ -5,6 +5,8 @@ export type { Balance, BalancesOptions, BalancesService, BalancesState, NetworkS
 export { createEngineChannel } from './engine/channel';
 export { fetchChainDirectory, mergeChainDirectory, searchChainDirectory, verifyRpcs } from './chain-directory';
 export type { DirectoryChain, DirectoryRpc, RpcTracking } from './chain-directory';
+export { createPrivateHistory } from './private-history';
+export type { PrivateActivity, PrivateHistoryService, PrivateHistoryState, PrivateMove } from './private-history';
 export { createPublicBalances } from './public-balances';
 export type { AssetBalance, PublicBalancesService, PublicBalancesState } from './public-balances';
 export { RAILGUN_ADDRESS, checkAddress, isName, nameLookups, normalizeName, parseScan, resolveName, routeForName } from './recipients';
@@ -58,3 +60,5 @@ export { createIcons } from './icons';
 export type { IconsService, IconsState } from './icons';
 export { previewCalls } from './tx-preview';
 export type { PreviewCall, TxPreview } from './tx-preview';
+export { MAX_WALLET_NAME, createWalletName, normalizeWalletName } from './wallet-name';
+export type { WalletNameService, WalletNameState } from './wallet-name';

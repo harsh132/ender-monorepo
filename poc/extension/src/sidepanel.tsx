@@ -118,6 +118,7 @@ const App = () => {
   const [password, setPassword] = useState('');
   const [quickPassword, setQuickPassword] = useState('');
   const [label, setLabel] = useState('');
+  const [walletDraft, setWalletDraft] = useState('');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   /** A private spend's gas: Canon's sponsor, or index 0. */
@@ -135,7 +136,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, sites, siteRequests, icons, walletConnect: wc, transport: rt, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
+  const { vault: v, walletName, session, accounts, sites, siteRequests, icons, walletConnect: wc, transport: rt, networks, tokens, balances: s, privateHistory: ph, publicBalances: pb, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -241,6 +242,17 @@ const App = () => {
           {a.index} {a.label} {a.address}
         </div>
       ))}
+      <div className="dim" id="wallet-name">
+        Wallet: {walletName.name ?? 'Account 1'}
+      </div>
+      {accounts.phase === 'ready' && (
+        <>
+          <input id="wallet-name-input" placeholder="Wallet name" value={walletDraft} onChange={(e) => setWalletDraft(e.target.value)} />
+          <button id="wallet-rename" onClick={() => core.send({ type: 'wallet-rename', name: walletDraft })}>
+            Rename the wallet
+          </button>
+        </>
+      )}
       {accounts.phase === 'ready' && (
         <>
           <input id="account-label" placeholder="Label" value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -458,8 +470,28 @@ const App = () => {
           {b.builtIn ? '' : ` · added ${b.token}`}
         </div>
       ))}
+      {Object.entries(ph.errors).map(([n, e]) => (
+        <div key={n} className="error">
+          {n} activity: {e}
+        </div>
+      ))}
+      {ph.items.slice(0, 20).map((a) => (
+        <div key={`${a.network}:${a.txid}`} className="mono activity">
+          {a.network} {a.kind} {a.time ? new Date(a.time).toISOString().slice(0, 16) : 'time unknown'}
+          {[
+            ...a.received.map((m) => ` +${m.amount} ${tokenText(m)}${m.address ? ` (the sender says: from ${m.address})` : ''}`),
+            ...a.sent.map((m) => ` −${m.amount} ${tokenText(m)} to ${m.address ?? '?'}`),
+            ...a.unshielded.map((m) => ` −${m.amount} ${tokenText(m)} public to ${m.address ?? '?'}`),
+          ].join('')}
+          {a.nfts ? ' · NFTs too (not shown)' : ''}
+          {a.received.concat(a.sent).find((m) => m.memo) ? ` · the sender's note: “${a.received.concat(a.sent).find((m) => m.memo)!.memo}”` : ''}
+        </div>
+      ))}
     </main>
   );
 };
+
+/** A token of the activity: a symbol that is not built in is its contract's claim, so it shows with its address. */
+const tokenText = (m: { symbol: string; builtIn: boolean; token: string }): string => (m.builtIn ? m.symbol : `${m.symbol} (unverified ${m.token})`);
 
 createRoot(document.getElementById('root')!).render(<App />);
