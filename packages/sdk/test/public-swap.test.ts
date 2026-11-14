@@ -3,7 +3,7 @@
 // real swaps both ways through the real router, Permit2 and USDC, with no real funds.
 import { Database } from 'bun:sqlite';
 import { afterAll, expect, test } from 'bun:test';
-import { Interface, JsonRpcProvider, Wallet, parseEther } from 'ethers';
+import { Interface, JsonRpcProvider, Wallet, getAddress, parseEther } from 'ethers';
 
 import {
   BUILT_IN_NETWORKS,
@@ -178,7 +178,12 @@ const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.mess
     expect(sell).toMatchObject({ kind: 'public-swap', token: USDC, symbol: 'USDC', call: { value: '0', delegateTo: SIMPLE_7702_ACCOUNT } });
     expect(sell.call!.to.toLowerCase()).toBe(w.address.toLowerCase());
     expect(sell.to.toLowerCase()).toBe(SWAPS.sepolia!.router);
-    expect(sell.swap!.calls.map((c) => c.to.toLowerCase())).toEqual([USDC, '0x000000000022d473030f116ddee9f6b43ac78ba3', SWAPS.sepolia!.router]);
+    // Both approves, the swap, and both allowances set to 0 after it (a partial fill would leave some).
+    const PERMIT2_ADDRESS = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+    expect(sell.swap!.calls.map((c) => c.to.toLowerCase())).toEqual([USDC, PERMIT2_ADDRESS, SWAPS.sepolia!.router, USDC, PERMIT2_ADDRESS]);
+    const approve = new Interface(['function approve(address,uint256)', 'function approve(address,address,uint160,uint48)']);
+    expect(approve.decodeFunctionData('approve(address,uint256)', sell.swap!.calls[3]!.data).map(String)).toEqual([getAddress(PERMIT2_ADDRESS), '0']);
+    expect(approve.decodeFunctionData('approve(address,address,uint160,uint48)', sell.swap!.calls[4]!.data).map(String)).toEqual([getAddress(USDC), getAddress(SWAPS.sepolia!.router), '0', '0']);
     const ethBefore = await w.chain.getBalance(w.address);
     const receipt = await sent(sell);
     expect(receipt.type).toBe(4);

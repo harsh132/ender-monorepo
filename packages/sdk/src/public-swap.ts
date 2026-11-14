@@ -141,11 +141,15 @@ export const createPublicSwap = ({
         details = { buy: sell ? null : venue.usdc, buySymbol: bought.symbol, buyDecimals: bought.decimals, quote: best.out.toString(), minOut: minOut.toString(), deadline, calls: [{ to: tx.to, data: tx.data, value: tx.value.toString() }], shield: [] };
       }
       if (batched) {
-        // Each allowance exactly the amount, and the swap uses both whole: none stays after the transaction.
+        // Each allowance exactly the amount, and both set to 0 after the swap: a partial fill takes
+        // less than the amount (SETTLE_ALL pays what the swap owes), and nothing may stay allowed.
+        // Permit2's expiration 0 is the block's time.
         const calls = [
           { to: getAddress(venue.usdc), data: ERC20.encodeFunctionData('approve', [PERMIT2, amount]), value: '0' },
           { to: getAddress(PERMIT2), data: PERMIT.encodeFunctionData('approve', [venue.usdc, venue.router, amount, deadline]), value: '0' },
           ...details!.calls,
+          { to: getAddress(venue.usdc), data: ERC20.encodeFunctionData('approve', [PERMIT2, 0n]), value: '0' },
+          { to: getAddress(PERMIT2), data: PERMIT.encodeFunctionData('approve', [venue.usdc, venue.router, 0n, 0]), value: '0' },
         ];
         const p = await batch!.preview({ network: n.key, from: draft.from, calls });
         return { ...p, kind: 'public-swap', to: getAddress(venue.router), token: sell, symbol: sold.symbol, builtIn: true, decimals: sold.decimals, amount: amount.toString(), swap: { ...details!, calls } };
