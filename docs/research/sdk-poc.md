@@ -458,7 +458,7 @@ On the phone (the release build, the POC's "Find a Sepolia broadcaster" check, n
 
 ## The wallet's name (2026-11-14)
 
-`bun test` in `packages/sdk` adds two tests: a name is one line without hidden characters, at most 24 characters (newlines and tabs become spaces first); the name stays in the app database for the next service that opens it; two renames end with the second; a failed write keeps the name; an empty name, and `clear`, remove it; a lock forgets it.
+`bun test` in `packages/sdk` adds two tests: a name is one line without hidden characters, at most 24 characters (newlines and tabs become spaces first); the name stays in the app database for the next service that opens it; two renames end with the second; a failed write keeps the name; an empty name, and `clear`, remove it; a lock forgets it. After the review, two more: 23 letters and an emoji keep the whole emoji, and a name of U+061C, U+200F, U+2066, U+00AD, U+3164 or U+FEFF alone is no name; a close drops an open whose read waits, and a close while the first of two renames waits ends after both, with the second on disk.
 
 On the phone (release build): "Account 1" before a name; "Phone  test wallet" became "Phone test wallet"; after a restart of the app the locked screen showed it, before the unlock. The extension e2e renames the wallet ("  E2E   wallet " shows as "E2E wallet") and finds the same name after the browser's restart; every check passed.
 

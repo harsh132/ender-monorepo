@@ -266,9 +266,13 @@ export default function App() {
             testID="reset"
             style={styles.button}
             onPress={() =>
-              session.reset().then(
-                // The name goes with the wallet; the app database stays (it has preferences).
-                () => walletName.clear().then(() => console.log('[poc]', 'reset done')),
+              // The name goes with the wallet, first: the app database stays (it has preferences), and
+              // after the reset the vault is gone, and this button with it. A failure stops both.
+              walletName
+                .clear()
+                .then(() => session.reset())
+                .then(
+                () => console.log('[poc]', 'reset done'),
                 (e) => console.log('[poc]', `reset failed: ${e instanceof Error ? e.message : String(e)}`),
               )
             }

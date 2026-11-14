@@ -14,8 +14,12 @@ export const MAX_WALLET_NAME = 24;
 
 /** One line, without hidden characters, at most `MAX_WALLET_NAME` characters. */
 export const normalizeWalletName = (value: string): string =>
-  // Whitespace first: HIDDEN takes newlines and tabs too, which would join the words.
-  value.replace(/\s+/g, ' ').replace(HIDDEN, '').replace(/ +/g, ' ').trim().slice(0, MAX_WALLET_NAME);
+  // Whitespace first: HIDDEN takes newlines and tabs too, which would join the words. The cut
+  // counts code points, so that it does not split a character outside the BMP (an emoji).
+  Array.from(value.replace(/\s+/g, ' ').replace(HIDDEN, '').replace(/ +/g, ' ').trim())
+    .slice(0, MAX_WALLET_NAME)
+    .join('')
+    .trim();
 
 export type WalletNameState = {
   /** Null before the app database opens, and when the user gave no name (a UI shows its default). */
@@ -38,21 +42,26 @@ export const createWalletName = (): WalletNameService => {
     for (const l of listeners) l();
   };
   let db: SharedSql | null = null;
-  /** One write at a time, in order: the last rename wins. */
+  /** Moves at each open and close: an open's read that ends after them shows nothing. */
+  let generation = 0;
+  /** One write at a time, in order: the last rename wins. `close` waits for the accepted ones. */
   let queue: Promise<unknown> = Promise.resolve();
   const serial = (job: () => Promise<void>): Promise<void> => {
     const done = queue.then(job, job);
     queue = done.catch(() => {});
     return done;
   };
-  const write = (next: string | null): Promise<void> =>
-    serial(async () => {
-      const d = db;
-      if (!d) throw new Error('The app database is not open.');
+  /** A write to the database open when it was asked for; its name shows if that database is still open. */
+  const write = (next: string | null): Promise<void> => {
+    const d = db;
+    const mine = generation;
+    if (!d) return Promise.reject(new Error('The app database is not open.'));
+    return serial(async () => {
       if (next) await writeSetting(d, SETTING.walletName, next);
       else await deleteSetting(d, SETTING.walletName);
-      if (db === d) set({ name: next });
+      if (mine === generation) set({ name: next });
     });
+  };
 
   return {
     getState: () => state,
@@ -60,16 +69,21 @@ export const createWalletName = (): WalletNameService => {
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    open: (d) =>
-      serial(async () => {
-        db = d;
+    open: (d) => {
+      db = d;
+      const mine = ++generation;
+      return serial(async () => {
         // A name that cannot be read is only for show: no name, not an error.
         const stored = await readSetting(d, SETTING.walletName).catch(() => null);
-        if (db === d) set({ name: stored === null ? null : normalizeWalletName(stored) || null });
-      }),
+        if (mine === generation) set({ name: stored === null ? null : normalizeWalletName(stored) || null });
+      });
+    },
     close: () => {
       db = null;
+      generation++;
       set({ name: null });
+      // The writes that were accepted end first (the session closes the database after this).
+      return queue.then(() => {});
     },
     rename: (next) => write(normalizeWalletName(next) || null),
     clear: () => write(null),
