@@ -2,7 +2,7 @@
 // Without anvil (Foundry) on the PATH, these tests are skipped.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { Interface, JsonRpcProvider, Wallet, parseEther, verifyMessage, verifyTypedData } from 'ethers';
+import { AbiCoder, Interface, JsonRpcProvider, Wallet, parseEther, verifyMessage, verifyTypedData } from 'ethers';
 
 import {
   ProviderError,
@@ -104,6 +104,21 @@ const TOKEN_CODE =
 
 /** Code that reverts with the data 0xdeadbeef: PUSH4 deadbeef, PUSH1 0, MSTORE, PUSH1 4, PUSH1 28, REVERT. */
 const REVERTS = '0x63deadbeef6000526004601cfd';
+
+/**
+ * A test NFT (solc 0.8.24, from this Solidity): token #7 is `to`'s; `transferFrom`, `burn`, `approve`
+ * with their events; `ownerOf` reverts for no owner; and a `balanceOf(who)` that writes: it gives #7
+ * back to `who` (a read that a preview must not let change what it finds).
+ *
+ *   constructor(address to) { owners[7] = to; emit Transfer(address(0), to, 7); }
+ *   function ownerOf(uint256 id) external view returns (address o) { o = owners[id]; require(o != address(0)); }
+ *   function balanceOf(address who) external returns (uint256) { owners[7] = who; return 1; }
+ *   function transferFrom(address from, address to, uint256 id) external { require(owners[id] == from && msg.sender == from); owners[id] = to; emit Transfer(from, to, id); }
+ *   function burn(uint256 id) external { require(owners[id] == msg.sender); owners[id] = address(0); emit Transfer(msg.sender, address(0), id); }
+ *   function approve(address to, uint256 id) external { require(owners[id] == msg.sender); emit Approval(msg.sender, to, id); }
+ */
+const NFT_CODE =
+  '0x608060405234801561001057600080fd5b5060405161052038038061052083398101604081905261002f916100a9565b6007600081815260208190527f870253054e3d98b71abec8fff9ebf8a15d167f15909091a800d4acaab9266d2b80546001600160a01b0319166001600160a01b0385169081179091556040519091907fddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef908290a4506100d9565b6000602082840312156100bb57600080fd5b81516001600160a01b03811681146100d257600080fd5b9392505050565b610438806100e86000396000f3fe608060405234801561001057600080fd5b50600436106100575760003560e01c8063095ea7b31461005c57806323b872dd1461007157806342966c68146100845780636352211e1461009757806370a08231146100c7575b600080fd5b61006f61006a36600461031e565b610131565b005b61006f61007f366004610348565b6101ac565b61006f610092366004610384565b610243565b6100aa6100a5366004610384565b6102b2565b6040516001600160a01b0390911681526020015b60405180910390f35b6101236100d536600461039d565b600760009081526020527f870253054e3d98b71abec8fff9ebf8a15d167f15909091a800d4acaab9266d2b80546001600160a01b0319166001600160a01b0392909216919091179055600190565b6040519081526020016100be565b6000818152602081905260409020546001600160a01b031633146101705760405162461bcd60e51b8152600401610167906103bf565b60405180910390fd5b60405181906001600160a01b0384169033907f8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b92590600090a45050565b6000818152602081905260409020546001600160a01b0384811691161480156101dd5750336001600160a01b038416145b6101f95760405162461bcd60e51b8152600401610167906103bf565b60008181526020819052604080822080546001600160a01b0319166001600160a01b0386811691821790925591518493918716916000805160206103e383398151915291a4505050565b6000818152602081905260409020546001600160a01b031633146102795760405162461bcd60e51b8152600401610167906103bf565b60008181526020819052604080822080546001600160a01b03191690555182919033906000805160206103e3833981519152908390a450565b6000818152602081905260409020546001600160a01b0316806103025760405162461bcd60e51b81526020600482015260086024820152673737903a37b5b2b760c11b6044820152606401610167565b919050565b80356001600160a01b038116811461030257600080fd5b6000806040838503121561033157600080fd5b61033a83610307565b946020939093013593505050565b60008060006060848603121561035d57600080fd5b61036684610307565b925061037460208501610307565b9150604084013590509250925092565b60006020828403121561039657600080fd5b5035919050565b6000602082840312156103af57600080fd5b6103b882610307565b9392505050565b6020808252600990820152686e6f7420796f75727360b81b60408201526060019056feddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3efa26469706673582212204f72870ca72854afdebb03a728a0e5fc45a19f964b052a55e1c81ad47e42e45764736f6c63430008180033';
 
 const it = ANVIL ? test : test.skip;
 /** The code and message of a request that must fail. */
@@ -458,4 +473,60 @@ it("site requests: an RPC whose pending count is late does not give a nonce that
   } finally {
     late.stop(true);
   }
+});
+
+it('preview: every run on one block, reads that change nothing, and an NFT that leaves or burns', async () => {
+  const deployer = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80', chain);
+  const holder = new Wallet('0x59c6995e998f97a5a0044966f0945389dc9c86dae88c7a7d8f2b0d6c06ad04e9', chain);
+  await chain.send('anvil_setBalance', [holder.address, `0x${parseEther('1').toString(16)}`]);
+  const other = Wallet.createRandom().address;
+  const erc20 = new Interface(['function transfer(address,uint256)']);
+  // Not at the deployer's first address (public.test.ts lists a token there).
+  await (await deployer.sendTransaction({ to: deployer.address })).wait();
+  const token = (await (await deployer.sendTransaction({ data: TOKEN_CODE })).wait())!.contractAddress!;
+  await (await deployer.sendTransaction({ to: token, data: erc20.encodeFunctionData('transfer', [holder.address, 500_000_000n]) })).wait();
+  // A proxy that mines a block before each simulation after the first (one at a time): 100 TST to the sender from another holder.
+  const credit = async () => void (await (await holder.sendTransaction({ to: token, data: erc20.encodeFunctionData('transfer', [deployer.address, 100_000_000n]) })).wait());
+  let sims = 0;
+  let queue: Promise<unknown> = Promise.resolve();
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const body = await req.text();
+      const forward = async () => (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text();
+      if ((JSON.parse(body) as { method: string }).method !== 'eth_simulateV1') return new Response(await forward(), { headers: { 'content-type': 'application/json' } });
+      const turn = queue.then(async () => {
+        if (sims++ > 0) await credit();
+        return forward();
+      });
+      queue = turn.catch(() => {});
+      return new Response(await turn, { headers: { 'content-type': 'application/json' } });
+    },
+  });
+  try {
+    const net = { ...ANVIL_NET, key: 'mining', rpcUrls: [`http://127.0.0.1:${proxy.port}`] };
+    const tag = `TST (unverified ${token.slice(0, 6)}…${token.slice(-4)})`;
+    // The blocks that come between the runs are in none of them: −1, not +99.
+    const debit = await previewCalls(net, deployer.address, [{ to: token, data: erc20.encodeFunctionData('transfer', [other, 1_000_000n]) }]);
+    expect(sims).toBeGreaterThan(1);
+    expect(debit).toMatchObject({ simulated: true, ok: true, changes: [{ text: `−1 ${tag}`, in: false }], warnings: [] });
+  } finally {
+    proxy.stop(true);
+  }
+
+  const nft = (await (await deployer.sendTransaction({ data: NFT_CODE + AbiCoder.defaultAbiCoder().encode(['address'], [deployer.address]).slice(2) })).wait())!.contractAddress!;
+  const nfts = new Interface(['function transferFrom(address,address,uint256)', 'function burn(uint256)', 'function approve(address,uint256)']);
+  const tag = `token (unverified ${nft.slice(0, 6)}…${nft.slice(-4)})`;
+  const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+  // Its balanceOf gives #7 back to the sender if it runs as a call: as a read, it changes nothing.
+  const moved = await previewCalls(ANVIL_NET, deployer.address, [{ to: nft, data: nfts.encodeFunctionData('transferFrom', [deployer.address, other, 7n]) }]);
+  expect(moved).toMatchObject({ simulated: true, ok: true, calls: [`Move ${tag} #7 from ${short(deployer.address)} to ${short(other)}`], changes: [{ text: `−${tag} #7`, in: false }], warnings: [] });
+  // A burn: ownerOf reverts after it, and the sender had it before.
+  const burned = await previewCalls(ANVIL_NET, deployer.address, [{ to: nft, data: nfts.encodeFunctionData('burn', [7n]) }]);
+  expect(burned).toMatchObject({ simulated: true, ok: true, changes: [{ text: `−${tag} #7`, in: false }], warnings: [] });
+  // An approval of one NFT: its event, as a danger.
+  const approved = await previewCalls(ANVIL_NET, deployer.address, [{ to: nft, data: nfts.encodeFunctionData('approve', [other, 7n]) }]);
+  expect(approved).toMatchObject({ simulated: true, ok: true, changes: [], warnings: [{ text: `${short(other)} can move ${tag} #7`, danger: true }] });
+  // Nothing was sent: #7 is still the deployer's.
+  expect((await chain.call({ to: nft, data: new Interface(['function ownerOf(uint256)']).encodeFunctionData('ownerOf', [7n]) })).slice(26)).toBe(deployer.address.slice(2).toLowerCase());
 });

@@ -1,4 +1,4 @@
-import { AbiCoder, Contract, Interface, JsonRpcProvider, formatUnits, getAddress, id } from 'ethers';
+import { AbiCoder, Contract, Interface, JsonRpcProvider, concat, formatUnits, getAddress, id } from 'ethers';
 
 import { BUILT_IN_TOKENS, type NetworkInfo } from './networks';
 import { providerFor } from './rpc';
@@ -157,23 +157,27 @@ const describe = async (token: (a: string) => Promise<Token>, native: Token, c: 
 
 type Log = { address: string; topics: string[]; data: string };
 type SimCall = { status: string; returnData?: string; logs?: Log[]; error?: { message?: string } };
+type SimBlock = { number: string; calls: SimCall[] };
 
-/** `eth_simulateV1` on the network's RPCs, in order (an RPC without it: the next one). */
-const simulateOn = async (n: NetworkInfo, calls: Record<string, unknown>[]): Promise<SimCall[]> => {
-  const params = [{ blockStateCalls: [{ calls }], traceTransfers: true, validation: false }, 'latest'];
-  let last: unknown;
-  for (const url of n.rpcUrls) {
-    const provider = new JsonRpcProvider(url, n.chainId, { staticNetwork: true, batchMaxCount: 1 });
-    try {
-      const result = (await provider.send('eth_simulateV1', params)) as { calls: SimCall[] }[];
-      return result?.[0]?.calls ?? [];
-    } catch (e) {
-      last = e;
-    } finally {
-      provider.destroy();
-    }
-  }
-  throw last instanceof Error ? last : new Error(String(last));
+/**
+ * Where the reads run: code that is there in the simulation only (a state override). It makes a
+ * STATICCALL to the address in the first 20 bytes of its calldata, with the rest, and returns (or
+ * reverts with) the answer. A read in a static call cannot write state: no read changes what the
+ * calls or the other reads find.
+ *
+ * PUSH1 20, CALLDATASIZE, SUB, DUP1, PUSH1 20, PUSH1 0, CALLDATACOPY; PUSH1 0, PUSH1 0, DUP3, PUSH1 0,
+ * PUSH1 0, CALLDATALOAD, PUSH1 96, SHR, GAS, STATICCALL; RETURNDATASIZE, PUSH1 0, PUSH1 0,
+ * RETURNDATACOPY; PUSH1 38, JUMPI; RETURNDATASIZE, PUSH1 0, REVERT; JUMPDEST, RETURNDATASIZE, PUSH1 0, RETURN.
+ */
+const PROBE = '0x00000000000000000000000000000000000e4de1';
+const PROBE_CODE = '0x601436038060146000376000600082600060003560601c5afa3d600060003e6026573d6000fd5b3d6000f3';
+
+/** One `eth_simulateV1` block on `tag`: all of its calls, or an error. */
+const simulate = async (provider: JsonRpcProvider, tag: string, calls: Record<string, unknown>[], stateOverrides?: Record<string, { code: string }>): Promise<SimBlock> => {
+  const result = (await provider.send('eth_simulateV1', [{ blockStateCalls: [{ calls, ...(stateOverrides && { stateOverrides }) }], traceTransfers: true, validation: false }, tag])) as SimBlock[];
+  const block = result?.[0];
+  if (!block || !Array.isArray(block.calls) || block.calls.length !== calls.length) throw new Error('the RPC did not simulate every call');
+  return block;
 };
 
 const hex = (v: string | bigint | number | null | undefined): string | undefined => (v == null ? undefined : `0x${BigInt(v).toString(16)}`);
@@ -206,29 +210,52 @@ export const previewCalls = async (n: NetworkInfo, from: string, calls: PreviewC
   const native: Token = { symbol: n.nativeCurrency.symbol, decimals: n.nativeCurrency.decimals, listed: true, label: n.nativeCurrency.symbol };
   const lines = await Promise.all(calls.map((c) => describe(token, native, c).catch(() => `Call on ${c.to ?? '?'}`)));
   const txCalls = calls.map((c) => asSimCall(from, c));
+  let provider: JsonRpcProvider | null = null;
   try {
-    // First the calls alone: which contracts log a token's moves for the sender.
-    const first = await simulateOn(n, txCalls);
+    // First the calls alone, on the first RPC that can: which contracts log a token's moves for the sender.
+    // Every run on one block: a block that comes between them would change what they compare.
+    let first: SimBlock | null = null;
+    let block = '';
+    let last: unknown;
+    for (const url of n.rpcUrls) {
+      const p = new JsonRpcProvider(url, n.chainId, { staticNetwork: true, batchMaxCount: 1 });
+      try {
+        block = hex((await p.send('eth_blockNumber', [])) as string)!;
+        first = await simulate(p, block, txCalls);
+        provider = p;
+        break;
+      } catch (e) {
+        last = e;
+        p.destroy();
+      }
+    }
+    if (!provider || !first) throw last instanceof Error ? last : new Error(String(last ?? 'no RPC'));
     const erc20 = new Set<string>([...(BUILT_IN_TOKENS[n.chainId] ?? []).map((t) => t.address)]);
     for (const c of calls) if (c.to && (c.data ?? '0x') !== '0x') erc20.add(c.to.toLowerCase());
+    /** The tokens that log a move of the sender's: a check of theirs that fails is said. */
+    const moved = new Set<string>();
     const nfts = new Map<string, { token: string; id: bigint }>();
-    for (const s of first)
+    for (const s of first.calls)
       for (const log of s.logs ?? []) {
         const at = log.address.toLowerCase();
         if (log.topics[0] !== TRANSFER || NATIVE_LOG.has(at)) continue;
+        const mine = log.topics.length >= 3 && (topicAddress(log.topics[1]!) === me || topicAddress(log.topics[2]!) === me);
         if (log.topics.length === 3) erc20.add(at);
-        if (log.topics.length === 4 && (topicAddress(log.topics[1]!) === me || topicAddress(log.topics[2]!) === me)) nfts.set(`${at}:${BigInt(log.topics[3]!)}`, { token: at, id: BigInt(log.topics[3]!) });
+        if (log.topics.length === 3 && mine) moved.add(at);
+        if (log.topics.length === 4 && mine) nfts.set(`${at}:${BigInt(log.topics[3]!)}`, { token: at, id: BigInt(log.topics[3]!) });
       }
-    // The sender's balances and the NFTs' owners, before (alone: a read runs the contract's code, which
-    // could change what the calls find) and after the same calls.
-    const reads = [
-      ...[...erc20].map((t) => ({ from: READER, to: t, data: READS.encodeFunctionData('balanceOf', [from]) })),
-      ...[...nfts.values()].map((x) => ({ from: READER, to: x.token, data: READS.encodeFunctionData('ownerOf', [x.id]) })),
+    // Then, on the same RPC and the same block: the reads, the calls, and the reads again. Each read
+    // is a static call (PROBE), so the reads change nothing that the calls or the others find.
+    const probes = [
+      ...[...erc20].map((t) => ({ from: READER, to: PROBE, data: concat([t, READS.encodeFunctionData('balanceOf', [from])]) })),
+      ...[...nfts.values()].map((x) => ({ from: READER, to: PROBE, data: concat([x.token, READS.encodeFunctionData('ownerOf', [x.id])]) })),
     ];
-    const [before, then] = await Promise.all([reads.length ? simulateOn(n, reads) : Promise.resolve([]), reads.length ? simulateOn(n, [...txCalls, ...reads]) : Promise.resolve([])]);
-    const after = then.slice(txCalls.length);
-    // Success, failures and events: the first run, of the calls alone.
-    const done = first;
+    const second = await simulate(provider, block, [...probes, ...txCalls, ...probes], { [PROBE]: { code: PROBE_CODE } });
+    if (second.number !== first.number) throw new Error('the RPC simulated another block');
+    const before = second.calls.slice(0, probes.length);
+    const done = second.calls.slice(probes.length, probes.length + txCalls.length);
+    const after = second.calls.slice(probes.length + txCalls.length);
+    if (done.some((s, i) => s.status !== first.calls[i]!.status)) throw new Error('the simulations do not agree');
 
     const changes: { text: string; in: boolean }[] = [];
     const warnings: { text: string; danger: boolean }[] = [];
@@ -242,22 +269,30 @@ export const previewCalls = async (n: NetworkInfo, from: string, calls: PreviewC
           if (topicAddress(log.topics[2]!) === me) nativeNet += v;
         }
     if (nativeNet !== 0n) changes.push({ text: `${nativeNet > 0n ? '+' : '−'}${amount(nativeNet, native)}`, in: nativeNet > 0n });
-    // Tokens: the balances before and after.
+    // Tokens: the balances before and after. An NFT collection's count is not shown: its IDs are, below.
+    const collections = new Set([...nfts.values()].map((x) => x.token));
     const list = [...erc20];
     for (const [i, t] of list.entries()) {
+      if (collections.has(t)) continue;
       const a = word(before[i], 'uint256');
       const b = word(after[i], 'uint256');
-      if (typeof a !== 'bigint' || typeof b !== 'bigint' || a === b) continue;
-      const v = b - a;
-      changes.push({ text: `${v > 0n ? '+' : '−'}${amount(v, await token(t))}`, in: v > 0n });
+      if (typeof a === 'bigint' && typeof b === 'bigint') {
+        if (a === b) continue;
+        const v = b - a;
+        changes.push({ text: `${v > 0n ? '+' : '−'}${amount(v, await token(t))}`, in: v > 0n });
+        // A contract that is not a token has no balance at all; else a check that failed is said.
+      } else if ((a === null) !== (b === null) || moved.has(t)) warnings.push({ text: `Could not check your ${(await token(t)).label} balance`, danger: false });
     }
-    // NFTs: their owners before and after.
+    // NFTs: their owners before and after. No owner (ownerOf reverts): not minted yet, or burned.
     for (const [j, x] of [...nfts.values()].entries()) {
       const a = word(before[list.length + j], 'address');
       const b = word(after[list.length + j], 'address');
-      if (typeof a !== 'string' || typeof b !== 'string') continue;
-      const had = a.toLowerCase() === me;
-      const has = b.toLowerCase() === me;
+      if (a === null && b === null) {
+        warnings.push({ text: `Could not check who owns ${(await token(x.token)).label} #${x.id}`, danger: false });
+        continue;
+      }
+      const had = typeof a === 'string' && a.toLowerCase() === me;
+      const has = typeof b === 'string' && b.toLowerCase() === me;
       if (had !== has) changes.push({ text: `${has ? '+' : '−'}${(await token(x.token)).label} #${x.id}`, in: has });
     }
     // Permissions that the calls give: their events (a false one only adds a warning).
@@ -276,8 +311,10 @@ export const previewCalls = async (n: NetworkInfo, from: string, calls: PreviewC
     const failed = done.map((s, i) => ({ s, i })).filter(({ s }) => s.status !== '0x1');
     for (const { s, i } of failed.reverse())
       warnings.unshift({ text: `${calls.length > 1 ? `Call ${i + 1} would fail` : 'Would fail'}${s.error?.message ? `: ${s.error.message.slice(0, 160)}` : ''}`, danger: true });
-    return { status: 'done', simulated: true, ok: failed.length === 0 && done.length === calls.length, calls: lines, changes, warnings };
+    return { status: 'done', simulated: true, ok: failed.length === 0, calls: lines, changes, warnings };
   } catch (e) {
     return { status: 'done', simulated: false, ok: null, calls: lines, changes: [], warnings: [{ text: `Could not simulate: ${(e instanceof Error ? e.message : String(e)).slice(0, 120)}`, danger: false }] };
+  } finally {
+    provider?.destroy();
   }
 };
