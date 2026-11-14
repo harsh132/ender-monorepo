@@ -10,6 +10,7 @@ import {
   createPublicBalances,
   createSend,
   createSession,
+  createSiteRequests,
   createSites,
   createShield,
   createSpend,
@@ -67,12 +68,14 @@ const balances = createBalances({
 });
 const publicBalances = createPublicBalances({ networks, accounts, tokens });
 const send = createSend({ networks, accounts, tokens });
+// The sample site's provider requests (a host would take them from its dapp browser or WalletConnect).
+const siteRequests = createSiteRequests({ sites, networks, send });
 const shield = createShield({ engine: channel.engine, networks, tokens, accounts, balances });
 /** Canon's hosted sponsor: it pays the gas of private spends on Sepolia, with no fee (testnet only). */
 const SPONSOR = { url: 'https://canon-sponsor.prakashharsh32.workers.dev', chainIds: [11155111] };
 // The sponsor through Nox too: it sees the calldata, which goes on chain anyway, but not the device's IP.
 const spend = createSpend({ engine: channel.engine, networks, tokens, accounts, balances, send, sponsor: SPONSOR, fetch: transport.fetch });
-const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, tokens, publicBalances, send, spend] });
+const session = createSession({ vault, openSql, deleteSql, services: [accounts, sites, balances, tokens, publicBalances, send, spend, siteRequests] });
 
 appDbKeyFrom(secrets)
   .then((key) => openAppDb(openSql, key))
@@ -159,6 +162,7 @@ export default function App() {
   const sess = useStore(session);
   const book = useStore(accounts);
   const siteList = useStore(sites);
+  const asked = useStore(siteRequests);
   const nets = useStore(networks);
   const rt = useStore(transport);
   const custom = nets.networks.find((n) => !n.builtIn);
@@ -396,6 +400,34 @@ export default function App() {
             <Text style={styles.buttonText}>Connect https://app.uniswap.org</Text>
           </Pressable>
         )}
+        {siteList.sites.some((x) => x.connected) && (
+          <Pressable
+            testID="site-ask-sign"
+            style={styles.button}
+            onPress={() => {
+              const address = siteList.sites.find((x) => x.connected)!.address;
+              siteRequests.request('https://app.uniswap.org', { method: 'personal_sign', params: ['0x68656c6c6f', address] }).then(
+                (r) => console.log('[poc]', `site-request personal_sign -> ${JSON.stringify(r)}`),
+                (e) => console.log('[poc]', `site-request personal_sign failed ${(e as { code?: number }).code} ${e instanceof Error ? e.message : String(e)}`),
+              );
+            }}
+          >
+            <Text style={styles.buttonText}>The site asks to sign "hello"</Text>
+          </Pressable>
+        )}
+        {asked.requests.map((r) => (
+          <View key={r.id}>
+            <Text style={styles.mono} testID="site-request">
+              {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value} fee ${r.fee}` : r.address}
+            </Text>
+            <Pressable testID="site-approve" style={styles.button} onPress={() => void siteRequests.approve(r.id).catch(() => {})}>
+              <Text style={styles.buttonText}>Approve</Text>
+            </Pressable>
+            <Pressable testID="site-reject" style={styles.button} onPress={() => siteRequests.reject(r.id)}>
+              <Text style={styles.buttonText}>Reject</Text>
+            </Pressable>
+          </View>
+        ))}
 
         <Text style={styles.line} testID="public">
           Public: {pub.phase}

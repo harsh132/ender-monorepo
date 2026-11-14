@@ -135,7 +135,7 @@ const App = () => {
     setTokenAddress('');
   }, [status]);
   if (!state) return <main className="dim">Connecting…</main>;
-  const { vault: v, session, accounts, sites, transport: rt, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
+  const { vault: v, session, accounts, sites, siteRequests, transport: rt, networks, tokens, balances: s, publicBalances: pb, send, spend, draft } = state;
   // The assets of index 0 on every network that shows: a send pays from index 0.
   const index0 = accounts.accounts.find((a) => a.index === 0)?.address ?? pb.balances[0]?.address;
   // An added token's symbol can copy a built-in one's: it shows "added" and its address.
@@ -257,6 +257,28 @@ const App = () => {
           Connect https://app.uniswap.org
         </button>
       )}
+      {sites.sites.some((x) => x.connected) && (
+        <button
+          id="site-ask-sign"
+          onClick={() => {
+            const address = sites.sites.find((x) => x.connected)!.address;
+            core.send({ type: 'site-ask', url: 'https://app.uniswap.org', method: 'personal_sign', params: ['0x68656c6c6f', address] });
+          }}
+        >
+          The site asks to sign "hello"
+        </button>
+      )}
+      {siteRequests.requests.map((r) => (
+        <div key={r.id} className="mono site-request">
+          {r.kind} {r.origin} {r.kind === 'sign' ? r.message : r.kind === 'transaction' ? `${r.to} ${r.value} fee ${r.fee}` : r.address}{' '}
+          <button className="site-approve" onClick={() => core.send({ type: 'site-answer', id: r.id, yes: true })}>
+            Approve
+          </button>
+          <button className="site-reject" onClick={() => core.send({ type: 'site-answer', id: r.id, yes: false })}>
+            Reject
+          </button>
+        </div>
+      ))}
       {networks.phase === 'ready' && (
         <button id="testnets" onClick={() => core.send({ type: 'testnets', on: !networks.showTestnets })}>
           {networks.showTestnets ? 'Hide testnets' : 'Show testnets'}

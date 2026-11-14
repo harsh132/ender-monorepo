@@ -93,6 +93,9 @@ export type SwapDetails = {
   shield: string[];
 };
 
+/** What `track` records of a transaction: a preview has these fields. */
+export type TrackEntry = Pick<TxRecord, 'chainId' | 'kind' | 'to' | 'token' | 'symbol' | 'decimals' | 'amount'>;
+
 /** A transaction that this wallet sent. The wallet database keeps it: no indexer knows of it. */
 export type TxRecord = {
   /** `chainId:hash`. */
@@ -137,10 +140,11 @@ export type SendService = Store<SendState> &
      */
     send(preview: SendPreview): Promise<string>;
     /**
-     * Records and watches a private spend that Ender's sponsor sent. The record comes after the
-     * sponsor's answer, as the hash comes only with it. `account`: the wallet's 0zk address.
+     * Records and watches a transaction that this service did not send: a private spend that Ender's
+     * sponsor sent (`account`: the wallet's 0zk address), or a site's request that its own address
+     * signed (`source: 'site'`). The record comes after the broadcast, as the hash comes only then.
      */
-    track(preview: SendPreview, hash: string, account: string): Promise<void>;
+    track(entry: TrackEntry, hash: string, account: string, source?: 'sponsor' | 'site'): Promise<void>;
   };
 
 export class SendError extends Error {
@@ -347,8 +351,8 @@ export const createSend = ({
     })();
   };
 
-  /** `source`: `local` (this wallet signed and broadcast it) or `sponsor` (Ender's sponsor sent it). */
-  const record = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' = 'local'): Promise<void> => {
+  /** `source`: `local` (this service signed and broadcast it), `sponsor` (Ender's sponsor sent it) or `site` (a site's request). */
+  const record = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' | 'site' = 'local'): Promise<void> => {
     // One transaction: a row without its asset would show as a send of nothing.
     await s.db.transaction(async (tx) => {
       await tx.run(
@@ -519,7 +523,7 @@ export const createSend = ({
       }
     },
 
-    track: async (p, hash, account) => {
+    track: async (p, hash, account, source = 'sponsor') => {
       const s = session;
       if (!s) throw new Error('Unlock the wallet first.');
       const r: TxRecord = {
@@ -538,9 +542,9 @@ export const createSend = ({
         confirmedAt: null,
         blockNumber: null,
       };
-      // ponytail: the sponsor sent it already; if this record fails, the spend is on chain but not in
-      // the history (the balances still show it). Record a "sent to the sponsor" row first if that is seen.
-      await track(record(s, r, 'sponsor'));
+      // ponytail: it is sent already; if this record fails, it is on chain but not in the history (the
+      // balances still show it). Record a "sent" row before the broadcast if that is seen.
+      await track(record(s, r, source));
       show(s, r);
       watch(s, r);
     },
