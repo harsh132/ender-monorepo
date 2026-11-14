@@ -408,7 +408,11 @@ export const createSiteRequests = ({
           const shown = { kind: 'transaction', origin, address: site.address, chainId, to: (tx.to as string | null) ?? null, value: String(tx.value), data: String(tx.data), fee: fee.toString(), preview: { status: 'pending' } } as const;
           // The simulation runs while the question waits, and fills its preview.
           return ask(url, since, shown, full, meta.signal, (id) => {
-            void previewCalls(n, site.address, [{ to: shown.to, value: tx.value as bigint, data: shown.data }])
+            // With the gas, fees and nonce that will be signed: a contract can act otherwise with others.
+            const f = full as { gasLimit?: bigint; gasPrice?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint; nonce?: number };
+            void previewCalls(n, site.address, [
+              { to: shown.to, value: tx.value as bigint, data: shown.data, gasLimit: f.gasLimit, gasPrice: f.gasPrice, maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas, nonce: f.nonce },
+            ])
               .catch((e): TxPreview => ({ status: 'done', simulated: false, ok: null, calls: [], changes: [], warnings: [{ text: `Could not simulate: ${e instanceof Error ? e.message : String(e)}`, danger: false }] }))
               .then((preview) => update(id, { preview } as Partial<SiteRequest>));
           });

@@ -7,6 +7,7 @@ import { Interface, JsonRpcProvider, Wallet, parseEther, verifyMessage, verifyTy
 import {
   ProviderError,
   createAccounts,
+  previewCalls,
   createSend,
   createSiteRequests,
   createSites,
@@ -237,11 +238,13 @@ it("site requests: a transaction is signed by the site address on the site's net
   await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
   const tokenPreview = (w.requests.getState().requests[0] as { preview: { calls: string[]; changes: unknown[]; ok: boolean } }).preview;
   expect(tokenPreview.ok).toBe(true);
-  expect(tokenPreview.calls[0]).toStartWith('Transfer 1.5 ');
+  // Not on the network's list: its symbol is its own claim, shown with its address. The change is its balance's.
+  const tag = `TST (unverified ${token.slice(0, 6)}…${token.slice(-4)})`;
+  expect(tokenPreview.calls[0]).toStartWith(`Transfer 1.5 ${tag} to `);
+  expect(tokenPreview.changes).toEqual([{ text: `−1.5 ${tag}`, in: false }]);
   w.requests.reject(w.requests.getState().requests[0]!.id);
   await sendingToken.catch(() => {});
-  // A contract that emits Transfer(caller, to, 1500000): the change comes from the simulation's logs
-  // (no symbol and no decimals: its address and the raw amount).
+  // A contract that only emits Transfer(caller, to, 1500000), with no balances: no change is claimed.
   const emitter = Wallet.createRandom().address;
   // PUSH3 1500000, PUSH1 0, MSTORE, PUSH20 to, CALLER, PUSH32 Transfer's topic, PUSH1 32, PUSH1 0, LOG3, STOP.
   const code = `0x6216e360600052${'73'}${to.slice(2).toLowerCase()}337fddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef60206000a300`;
@@ -252,7 +255,7 @@ it("site requests: a transaction is signed by the site address on the site's net
   expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toMatchObject({
     ok: true,
     calls: [`Call 0x12345678 on ${emitter.slice(0, 6)}…${emitter.slice(-4)}`],
-    changes: [{ text: `−1500000 ${emitter.slice(0, 6)}…${emitter.slice(-4)}`, in: false }],
+    changes: [],
   });
   w.requests.reject(w.requests.getState().requests[0]!.id);
   await emitting.catch(() => {});
@@ -273,6 +276,35 @@ it("site requests: a transaction is signed by the site address on the site's net
   // A transaction that reverts in the estimate: the RPC's error, with its data, and no question.
   const bad = Wallet.createRandom().address;
   await chain.send('anvil_setCode', [bad, REVERTS]);
+  // The simulation uses the transaction's own gas: a storage write (PUSH1 1, PUSH1 0, SSTORE) needs more than 25,000.
+  const writer = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [writer, '0x6001600055']);
+  const starved = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: writer, data: '0x01', gas: '0x61a8' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toMatchObject({ simulated: true, ok: false });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await starved.catch(() => {});
+
+  // And its own fees: a contract that reverts when GASPRICE is not 0 (GASPRICE, ISZERO, JUMPI to STOP, else REVERT)
+  // passes the estimate, which runs at no price, and the preview says that it would fail.
+  const priceful = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [priceful, '0x3a15600a5760006000fd5b00']);
+  const priced = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: priceful, data: '0x01' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  await until(() => (w.requests.getState().requests[0] as { preview: { status: string } }).preview.status === 'done');
+  expect((w.requests.getState().requests[0] as { preview: unknown }).preview).toMatchObject({ simulated: true, ok: false });
+  w.requests.reject(w.requests.getState().requests[0]!.id);
+  await priced.catch(() => {});
+
+  // Two calls, the second of which fails: the first one's change stays, and the failure is named.
+  const two = await previewCalls(ANVIL_NET, site.address, [{ to, value: 10n ** 16n }, { to: bad, data: '0x01', gasLimit: 100_000n }]);
+  expect(two).toMatchObject({ simulated: true, ok: false, changes: [{ text: '−0.01 ETH', in: false }], warnings: [{ text: expect.stringMatching(/^Call 2 would fail/), danger: true }] });
+  // An approve on a contract with no decimals: an NFT's approval, by its ID.
+  const approveNft = new Interface(['function approve(address,uint256)']).encodeFunctionData('approve', [to, 42n]);
+  const nft = await previewCalls(ANVIL_NET, site.address, [{ to: bad, data: approveNft }]);
+  expect(nft.calls[0]).toBe(`Allow ${to.slice(0, 6)}…${to.slice(-4)} to move token (unverified ${bad.slice(0, 6)}…${bad.slice(-4)}) #42`);
+
   // With its own gas, there is no estimate: the question shows, and its preview says that it would fail.
   const failing = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: bad, gas: '0x30000' }] });
   await until(() => w.requests.getState().requests.length === 1);
