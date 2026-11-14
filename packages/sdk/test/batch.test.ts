@@ -98,14 +98,57 @@ it('batch: an address with no code delegates in the same transaction; the next b
   expect([await chain.getBalance(a), await chain.getBalance(b)]).toEqual([parseEther('0.1'), parseEther('0.2')]);
   expect(delegationOf(await chain.getCode(w.address))).toBe('ours');
   expect(await w.batch.delegation('custom-31337', 0)).toBe('ours');
-  // Delegated: a plain transaction (type 2), with no authorization.
+  // Delegated: still a new authorization each time, so that the calls run on Simple7702Account's code
+  // whatever happened to the address since the preview.
   const second = await w.batch.preview({ network: 'custom-31337', from: 0, calls: [{ to: a, value: 1n }] });
-  expect(second.call).toEqual({ to: w.address, data: second.call!.data, value: '0' });
+  expect(second.call).toMatchObject({ to: w.address, value: '0', delegateTo: SIMPLE_7702_ACCOUNT });
+  // Cleared after the preview (another wallet set the code back to none): the authorization sets it again, and the calls run.
+  await chain.send('anvil_setCode', [w.address, '0x']);
   const again = (await chain.getTransaction(await w.send.send(second)))!;
-  expect(again.type).toBe(2);
+  expect(again.type).toBe(4);
   expect((await chain.waitForTransaction(again.hash))!.status).toBe(1);
   expect(await chain.getBalance(a)).toBe(parseEther('0.1') + 1n);
+  expect(delegationOf(await chain.getCode(w.address))).toBe('ours');
+  // Another delegation set after the preview: the send refuses, and nothing is sent.
+  const third = await w.batch.preview({ network: 'custom-31337', from: 0, calls: [{ to: a, value: 1n }] });
+  await chain.send('anvil_setCode', [w.address, `0xef0100${Wallet.createRandom().address.slice(2)}`]);
+  const nonce = await chain.getTransactionCount(w.address);
+  expect(await refused(w.send.send(third))).toBe("This address's code changed since the preview (another delegation, or a contract). Nothing was sent.");
+  expect(await chain.getTransactionCount(w.address)).toBe(nonce);
   expect(w.send.getState().transactions.map((t) => t.kind)).toEqual(['batch', 'batch']);
+});
+
+it('batch: no Simple7702Account on the chain, and an RPC that ignores the state override, are refused', async () => {
+  const w = await setup();
+  const ok = Wallet.createRandom().address;
+  const draft = { network: 'custom-31337', from: 0, calls: [{ to: ok, value: 1n }] };
+  // No code at its address (a chain where it is not deployed): a delegation would do nothing.
+  await chain.send('anvil_setCode', [SIMPLE_7702_ACCOUNT, '0x']);
+  try {
+    expect(await refused(w.batch.preview(draft))).toBe('Simple7702Account is not on Local: no batch runs there.');
+  } finally {
+    await chain.send('anvil_setCode', [SIMPLE_7702_ACCOUNT, ACCOUNT_CODE]);
+  }
+  // An RPC that drops the override (the third parameter): skipped for the next one; alone, refused.
+  const strip = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const call = (await req.json()) as { method: string; params: unknown[] };
+      if (call.method === 'eth_call' || call.method === 'eth_estimateGas') call.params = call.params.slice(0, 2);
+      return fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) });
+    },
+  });
+  try {
+    const both: NetworkInfo = { ...LOCAL, key: 'both', rpcUrls: [`http://127.0.0.1:${strip.port}`, RPC] };
+    const alone: NetworkInfo = { ...LOCAL, key: 'alone', rpcUrls: [`http://127.0.0.1:${strip.port}`] };
+    const batch = createBatch({ networks: store<NetworksState>({ phase: 'ready', networks: [both, alone], active: both, showTestnets: true, error: null }), accounts: { signer: () => ({ address: w.address }) as never } });
+    const p = await batch.preview({ ...draft, network: 'both' });
+    // The estimate of the account's calls (more than a call to an address with no code, 21,000 + calldata).
+    expect(BigInt(p.gasLimit) > ((21_000n + 25_000n) * 120n) / 100n + 5_000n).toBe(true);
+    expect(await refused(batch.preview({ ...draft, network: 'alone' }))).toBe('No RPC of this network takes a state override, which a batch needs for its estimate.');
+  } finally {
+    strip.stop(true);
+  }
 });
 
 it('batch: all or none, and the refusals', async () => {

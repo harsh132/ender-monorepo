@@ -1,28 +1,26 @@
-import { Interface, JsonRpcProvider, concat, getAddress } from 'ethers';
+import { AbiCoder, Interface, JsonRpcProvider, getAddress, keccak256 } from 'ethers';
 
 import type { AccountsService } from './accounts';
+import { ENTRY_POINT_V09, SIMPLE_7702_ACCOUNT, SIMPLE_7702_ACCOUNT_CODE_HASH, delegationOf, designator, type Delegation } from './eip7702';
 import type { NetworkInfo, NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import { SendError, fees, mapError, type SendPreview } from './send';
 
+export { SIMPLE_7702_ACCOUNT, delegationOf, type Delegation } from './eip7702';
+
 /**
  * Batches: calls that a public address makes in one transaction, all or none (Ender's
  * `src/lib/aa/`, with no bundler and no paymaster: the address sends and pays its own transaction).
- * The address is an EIP-7702 account of Simple7702Account (v0.9, the same address on each network):
- * the transaction goes to the address itself, with `executeBatch(calls)`, which only the account
- * itself or the EntryPoint may call. An address with no code delegates in the same transaction
- * (type 4; the send signs the authorization with the transaction's nonce + 1); one that delegates
- * to Simple7702Account already sends a plain transaction; one with other code is refused. A
+ * The address is an EIP-7702 account of Simple7702Account (v0.9, the same address and code on each
+ * network): the transaction goes to the address itself, with `executeBatch(calls)`, which only the
+ * account itself or the EntryPoint may call. Each batch is a type 4 transaction with a new
+ * authorization to Simple7702Account (the send signs it with the transaction's nonce + 1): the
+ * calls run on that code whatever happened to the address since the preview. An address with
+ * other code (another delegation, a contract) is refused, at the preview and at the send. A
  * delegation stays on chain (the address has code from then on), so the wallet asks for one only
  * for a batch.
  */
-
-/** Simple7702Account, built against EntryPoint v0.9; read on Ethereum, Arbitrum, Polygon and Sepolia on 2026-11-14. */
-export const SIMPLE_7702_ACCOUNT = '0xa46cc63eBF4Bd77888AA327837d20b23A63a56B5';
-
-/** What an address's code says: no code, a delegation to Simple7702Account, another delegation, or a contract. */
-export type Delegation = 'none' | 'ours' | 'foreign' | 'contract';
 
 export type BatchCall = { to: string; data?: string | null; value?: string | bigint | null };
 
@@ -40,27 +38,26 @@ export type BatchService = {
   preview(draft: BatchDraft): Promise<SendPreview>;
 };
 
-const ACCOUNT = new Interface(['function executeBatch((address target, uint256 value, bytes data)[] calls)']);
+const ACCOUNT = new Interface(['function executeBatch((address target, uint256 value, bytes data)[] calls)', 'function entryPoint() view returns (address)']);
 /** The gas of one authorization (EIP-7702's PER_EMPTY_ACCOUNT_COST): the estimate below does not have it. */
 const AUTHORIZATION_GAS = 25_000n;
 
-/** The code of an address that delegates to `delegate` (EIP-7702's designator). */
-const designator = (delegate: string): string => concat(['0xef0100', delegate]).toLowerCase();
-
-export const delegationOf = (code: string): Delegation => {
-  const c = code.toLowerCase();
-  if (c === '0x') return 'none';
-  if (c === designator(SIMPLE_7702_ACCOUNT)) return 'ours';
-  return c.startsWith('0xef0100') && c.length === 48 ? 'foreign' : 'contract';
-};
-
-/** `eth_estimateGas` with the address's code set to the delegation (a state override), on the network's RPCs in turn. */
+/**
+ * `eth_estimateGas` with the address's code set to the delegation (a state override), on the
+ * network's RPCs in turn. An RPC must show first that it applies the override: `entryPoint()` on the
+ * address answers EntryPoint v0.9 only on the account's code. One that ignores it would estimate a
+ * call to an address with no code, far too little for the batch.
+ */
 const estimateAsDelegated = async (n: NetworkInfo, tx: { from: string; to: string; data: string; value: string }): Promise<bigint> => {
-  let last: unknown = new Error('The network has no RPC.');
+  const override = { [tx.from]: { code: designator(SIMPLE_7702_ACCOUNT) } };
+  let last: unknown = new Error('No RPC of this network takes a state override, which a batch needs for its estimate.');
   for (const url of n.rpcUrls) {
     const p = new JsonRpcProvider(url, n.chainId, { staticNetwork: true, batchMaxCount: 1 });
     try {
-      return BigInt((await p.send('eth_estimateGas', [tx, 'latest', { [tx.from]: { code: designator(SIMPLE_7702_ACCOUNT) } }])) as string);
+      const probe = (await p.send('eth_call', [{ from: tx.from, to: tx.from, data: ACCOUNT.encodeFunctionData('entryPoint') }, 'latest', override])) as string;
+      const entry = probe.length === 66 ? (AbiCoder.defaultAbiCoder().decode(['address'], probe)[0] as string) : null;
+      if (entry !== ENTRY_POINT_V09) continue;
+      return BigInt((await p.send('eth_estimateGas', [tx, 'latest', override])) as string);
     } catch (e) {
       last = e;
     } finally {
@@ -70,13 +67,7 @@ const estimateAsDelegated = async (n: NetworkInfo, tx: { from: string; to: strin
   throw last;
 };
 
-export const createBatch = ({
-  networks,
-  accounts,
-}: {
-  networks: Store<NetworksState>;
-  accounts: Pick<AccountsService, 'signer'>;
-}): BatchService => {
+export const createBatch = ({ networks, accounts }: { networks: Store<NetworksState>; accounts: Pick<AccountsService, 'signer'> }): BatchService => {
   const network = (key: string) => {
     if (networks.getState().phase !== 'ready') throw new SendError('The network list is not open yet.', 'invalid');
     const n = networks.getState().networks.find((m) => m.key === key);
@@ -112,7 +103,10 @@ export const createBatch = ({
       const value = calls.reduce((sum, c) => sum + c.value, 0n);
       const provider = providerFor(n);
       try {
-        const state = delegationOf(await provider.getCode(fromAddress));
+        const [account, own] = await Promise.all([provider.getCode(SIMPLE_7702_ACCOUNT), provider.getCode(fromAddress)]);
+        // An address with no code, or other code, there: a delegation to it would do nothing, or something else.
+        if (keccak256(account) !== SIMPLE_7702_ACCOUNT_CODE_HASH) throw new SendError(`Simple7702Account is not on ${n.shortName}: no batch runs there.`, 'invalid');
+        const state = delegationOf(own);
         if (state === 'foreign') throw new SendError('This address delegates to a contract that this wallet did not set. Clear that delegation first.', 'invalid');
         if (state === 'contract') throw new SendError('This address has contract code: nothing can be signed for it safely.', 'invalid');
         const [f, balance] = await Promise.all([fees(provider), provider.getBalance(fromAddress)]);
@@ -120,12 +114,11 @@ export const createBatch = ({
         // Before the estimate: calls that send more than the balance fail there with a vaguer message.
         const short = new SendError(`There is not enough ${n.nativeCurrency.symbol} for the calls and the network fee.`, 'insufficient-funds');
         if (balance < value) throw short;
-        // The account's own calls, as if the address delegated already (a state override); the
-        // values leave the address's balance, so the transaction itself sends none.
-        const tx = { from: fromAddress, to: fromAddress, data, value: '0x0' };
-        const estimate = state === 'ours' ? await provider.estimateGas({ from: fromAddress, to: fromAddress, data }) : await estimateAsDelegated(n, tx);
-        // 20% more, as for a payment, and an authorization when the address delegates now.
-        const gasLimit = ((estimate + (state === 'none' ? AUTHORIZATION_GAS : 0n)) * 120n) / 100n;
+        // The account's own calls, as if the address delegated already; the values leave the
+        // address's balance, so the transaction itself sends none.
+        const estimate = await estimateAsDelegated(n, { from: fromAddress, to: fromAddress, data, value: '0x0' });
+        // 20% more, as for a payment, and the authorization that each batch carries.
+        const gasLimit = ((estimate + AUTHORIZATION_GAS) * 120n) / 100n;
         const maxFee = gasLimit * f.maxFeePerGas;
         if (balance < value + maxFee) throw short;
         return {
@@ -145,7 +138,7 @@ export const createBatch = ({
           maxPriorityFeePerGas: f.maxPriorityFeePerGas!.toString(),
           gasPrice: null,
           maxFee: maxFee.toString(),
-          call: { to: fromAddress, data, value: '0', ...(state === 'none' ? { delegateTo: SIMPLE_7702_ACCOUNT } : {}) },
+          call: { to: fromAddress, data, value: '0', delegateTo: SIMPLE_7702_ACCOUNT },
           railgunFee: null,
           spend: null,
         };

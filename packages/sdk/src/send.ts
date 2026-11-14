@@ -4,6 +4,7 @@ import type { AccountsService } from './accounts';
 import type { SharedSql } from './db';
 import type { NetworkInfo, NetworksState } from './networks';
 import type { Store } from './ports';
+import { delegationOf } from './eip7702';
 import { providerFor } from './rpc';
 import type { WalletService } from './session';
 import type { TokensState } from './tokens';
@@ -593,7 +594,13 @@ export const createSend = ({
               const tx = await signer.populateTransaction({ ...call(p), chainId: p.chainId, gasLimit: BigInt(p.gasLimit), ...fee });
               // The address is the authority and the sender: the chain takes the transaction's nonce
               // first, so the authorization carries the next one.
-              if (p.call?.delegateTo) tx.authorizationList = [await signer.authorize({ address: p.call.delegateTo, nonce: BigInt(tx.nonce!) + 1n, chainId: BigInt(p.chainId) })];
+              if (p.call?.delegateTo) {
+                // The address's code now: an authorization would replace another delegation, which
+                // someone else's software set after the preview.
+                const now = delegationOf(await provider.getCode(signer.address));
+                if (now !== 'none' && now !== 'ours') throw new SendError("This address's code changed since the preview (another delegation, or a contract). Nothing was sent.", 'invalid');
+                tx.authorizationList = [await signer.authorize({ address: p.call.delegateTo, nonce: BigInt(tx.nonce!) + 1n, chainId: BigInt(p.chainId) })];
+              }
               signed = await signer.signTransaction(tx);
             } catch (e) {
               throw mapError(e);
