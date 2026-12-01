@@ -26,7 +26,8 @@ for (const [kind, name] of [['commitments', 'Commitments'], ['nullifiers', 'Null
   failed ||= !same;
 }
 const fromId = `0x${from.toString(16).padStart(64, '0')}`;
-const tx = await r2TxidsSdk(chain, fromId, noSquid as never);
+// A short R2 page asks the Squid for the rows after the copy; the check compares only the copy.
+const tx = await r2TxidsSdk(chain, fromId, (() => ({ GetRailgunTransactionsAfterGraphID: async () => ({ transactions: [] }) })) as never);
 const r2tx = (await tx.GetRailgunTransactionsAfterGraphID!({ idLow: fromId })).transactions!.map((r) => r.id);
 const wantTx = (await squid(`{ transactions(orderBy: id_ASC, where: {id_gt: "${fromId}", blockNumber_lte: ${head.cursor}}, limit: 10000) { id } }`))
   .transactions.map((r: { id: string }) => r.id);

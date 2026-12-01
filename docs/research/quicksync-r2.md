@@ -21,7 +21,7 @@ Question: can Ender serve RAILGUN's QuickSync data from its own copy in Cloudfla
 
 ## Cron Worker
 
-`apps/quicksync` runs every 5 minutes. It gets the Squid's rows after the cursor and up to the Squid's height minus 64 blocks, writes them in a new tail file (`tail/<cursor>.ndjson`), and seals the tail as a chunk when it is about 5 MB compressed (the tail's size × the `ratio` of the last seal). It builds a chunk from the tail's text with no JSON parse, as a Worker has 128 MB. It writes `head.json` last, only if its ETag did not change, and deletes tail files older than 10 minutes. With no new rows, only the cursor moves.
+`apps/quicksync` runs every 5 minutes. It gets the Squid's rows after the cursor and up to the Squid's height minus 64 blocks, writes them in a new tail file (`tail/<cursor>.ndjson`), and seals the tail as a chunk when it is about 5 MB compressed (the tail's size × the `ratio` of the last seal). It builds a chunk from the tail's text with no JSON parse, as a Worker has 128 MB. It writes `head.json` last, only if its ETag did not change, and deletes tail files older than 10 minutes. With no new rows, only the cursor moves. One run reads at most 50,000 blocks, so a run after a long stop stays inside 128 MB.
 
 First runs: the first sealed chunk 0035 (5.1 MB, 12 s); a run with no rows moved the cursor; the deployed cron added 24 rows to a new tail. After them, `bun scripts/quicksync-check.ts` gave the same rows as the Squid.
 
@@ -35,5 +35,5 @@ First runs: the first sealed chunk 0035 (5.1 MB, 12 s); a run with no rows moved
 
 ## Not tested
 
-- The TXID path in the engine (a run on a real network).
+- The TXID path in the engine (a run on a real network). The engine asks for the next TXID page only after a full page of 10,000, so the reader fills a short R2 page with the Squid's rows after the copy.
 - A phone: 182 MB of JSON parsed in the WebView.

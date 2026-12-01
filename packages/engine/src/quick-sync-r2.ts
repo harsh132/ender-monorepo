@@ -107,9 +107,13 @@ export const r2TxidsSdk = async (chain: { type: number; id: number }, idLow: str
       let i = 0;
       while (i < rows.length && rows[i]!.id <= low) i++;
       const page = rows.slice(i, i + PAGE);
-      if (page.length) return { transactions: page };
+      if (page.length === PAGE) return { transactions: page };
+      // The engine asks for the next page only after a full one, so fill a short R2 page from
+      // the Squid, after the copy's last row.
       txids = undefined; // past the copy: free the rows
-      return squid().GetRailgunTransactionsAfterGraphID!(vars);
+      const after = page.length ? { ...vars, idLow: page.at(-1)!.id } : vars;
+      const more = (await squid().GetRailgunTransactionsAfterGraphID!(after)).transactions ?? [];
+      return { transactions: [...page, ...more].slice(0, PAGE) };
     },
   };
 };
