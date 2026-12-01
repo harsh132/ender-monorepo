@@ -27,9 +27,13 @@ First runs: the first sealed chunk 0035 (5.1 MB, 12 s); a run with no rows moved
 
 ## Custom domain
 
-`sync.ender.money` serves the bucket (`ender.money` zone). A Cache Rule (phase `http_request_cache_settings`, host `sync.ender.money`) makes every file eligible for cache and keeps the files' own TTLs; Smart Tiered Cache is on. The tails are `text/plain`, as Cloudflare compresses that (brotli) and not `application/x-ndjson`. A cold edge cache is slow: a first sync that misses fetches each chunk from R2 through the edge.
+`sync.ender.money` serves the bucket (`ender.money` zone). A Cache Rule (phase `http_request_cache_settings`, host `sync.ender.money`) makes every file eligible for cache and keeps the files' own TTLs; Smart Tiered Cache is on. The `r2.dev` URL is off. The tails are `text/plain`, as Cloudflare compresses that (brotli) and not `application/x-ndjson`. A cold edge cache is slow: a first sync that misses fetches each chunk from R2 through the edge.
+
+## Engine
+
+`NETWORK=ethereum bun scripts/e2e-private.mjs` in `poc/extension` (Chrome for Testing 151, a new phrase, a fork at block 26532259) passed every check. In the offscreen document, the R2 load of the history from block 14737691 took 11.6 s. Ethereum's first scan took about 275 s, from its start to "done" (the run's `firstScan`, 315 s, includes Sepolia's scan first); with the Squid it took about 9 minutes. The run did not use the TXID path: a fork build has no proof-of-innocence checks, so the engine does not sync the TXIDs.
 
 ## Not tested
 
-- The engine's first scan with the R2 data (`NETWORK=ethereum bun scripts/e2e-private.mjs` in `poc/extension`, which needs `CHROME` and `PHRASE_FILE`).
+- The TXID path in the engine (a run on a real network).
 - A phone: 182 MB of JSON parsed in the WebView.

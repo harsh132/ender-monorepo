@@ -99,7 +99,7 @@ Before each Chrome Web Store submission, read the MV3 policy on remotely hosted 
 
 The engine reads RAILGUN's QuickSync data (V2 events and TXIDs) from Ender's copy in the R2 bucket `ender-quicksync` (served at `https://sync.ender.money`, with a Cache Rule for that host and Smart Tiered Cache on the `ender.money` zone) first, and from RAILGUN's Squid when that fails (`packages/engine/src/quick-sync-r2.ts`). Only Ethereum has a copy.
 
-1. To start a network's copy, run `node scripts/quicksync-export.mjs <network> quicksync-out --upload ender-quicksync` (Ethereum: about 5 minutes from the Squid, about 180 MB). Then add the network to `NETWORKS` in `apps/quicksync/src/index.ts` and to `BASES` in `quick-sync-r2.ts`.
+1. To start a network's copy, run `node scripts/quicksync-export.mjs <network> quicksync-out --upload ender-quicksync` (Ethereum: about 5 minutes from the Squid, about 180 MB). The bucket's `r2.dev` URL is off: only the custom domain serves it. Then add the network to `NETWORKS` in `apps/quicksync/src/index.ts` and to `BASES` in `quick-sync-r2.ts`.
 2. To deploy the cron Worker (every 5 minutes), go to `apps/quicksync` and run `bun run deploy`. Its log is in the Cloudflare dashboard (Workers, `ender-quicksync`, Logs).
 3. To compare the copy with the Squid, run `bun scripts/quicksync-check.ts [blocksBack]`. It exits with 1 when the rows differ.
 
