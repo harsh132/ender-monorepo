@@ -125,7 +125,7 @@ if (bucket) {
     execFileSync('bunx', ['wrangler', 'r2', 'object', 'put', `${bucket}/${net.dir}/${file}`, '--file', join(out, file), '--content-type', type, '--cache-control', `"${cache}"`, '--remote'], { stdio: 'inherit', shell: true });
   const immutable = 'public, max-age=31536000, immutable';
   for (const c of chunks) put(c.file, 'application/gzip', immutable);
-  put(tailFile, 'application/x-ndjson', immutable);
+  put(tailFile, 'text/plain; charset=utf-8', immutable); // Cloudflare compresses text/plain, not x-ndjson
   put('head.json', 'application/json', 'public, max-age=60');
   console.log(`uploaded to ${bucket}/${net.dir}`);
 }

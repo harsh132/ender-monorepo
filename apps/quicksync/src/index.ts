@@ -21,6 +21,8 @@ const PAGE = 10000;
 const CHUNK_BYTES = 5 * 1024 * 1024; // compressed
 const OLD_TAIL_MS = 10 * 60 * 1000; // a client's cached head.json (60 s) can still name it
 const IMMUTABLE = 'public, max-age=31536000, immutable';
+// Cloudflare compresses text/plain for the client, not application/x-ndjson; a full tail is about 20 MB.
+const TAIL_TYPE = 'text/plain; charset=utf-8';
 
 const gql = async (url: string, query: string, variables: Record<string, string> = {}) => {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables }) });
@@ -85,13 +87,13 @@ const sync = async (env: Env, net: (typeof NETWORKS)[number]) => {
       const { gz, sha256, ratio } = await seal(old ? [...old.split('\n'), ...lines] : lines, head.tail.fromBlock, safe);
       const file = `chunks/${String(head.chunks.length).padStart(4, '0')}-${sha256.slice(0, 16)}.json.gz`;
       await env.BUCKET.put(`${net.dir}/${file}`, gz, { httpMetadata: { contentType: 'application/gzip', cacheControl: IMMUTABLE } });
-      await env.BUCKET.put(`${net.dir}/${tailFile}`, '', { httpMetadata: { contentType: 'application/x-ndjson', cacheControl: IMMUTABLE } });
+      await env.BUCKET.put(`${net.dir}/${tailFile}`, '', { httpMetadata: { contentType: TAIL_TYPE, cacheControl: IMMUTABLE } });
       next.ratio = ratio;
       next.chunks = [...head.chunks, { file, fromBlock: head.tail.fromBlock, toBlock: safe, bytes: gz.byteLength, sha256 }];
       next.tail = { file: tailFile, fromBlock: safe + 1, toBlock: safe };
       note = `${lines.length} rows; sealed ${file} (${(gz.byteLength / 1e6).toFixed(1)} MB)`;
     } else {
-      await env.BUCKET.put(`${net.dir}/${tailFile}`, old ? `${old}\n${added}` : added, { httpMetadata: { contentType: 'application/x-ndjson', cacheControl: IMMUTABLE } });
+      await env.BUCKET.put(`${net.dir}/${tailFile}`, old ? `${old}\n${added}` : added, { httpMetadata: { contentType: TAIL_TYPE, cacheControl: IMMUTABLE } });
       next.tail = { file: tailFile, fromBlock: head.tail.fromBlock, toBlock: safe };
       note = `${lines.length} rows; tail ${((old.length + added.length) / 1e6).toFixed(1)} MB`;
     }

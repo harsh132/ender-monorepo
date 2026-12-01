@@ -13,7 +13,7 @@ const squid = async (query: string) => {
   return body.data;
 };
 
-const head = await (await fetch('https://pub-a316012d71894544967a9231b0980312.r2.dev/eth/head.json')).json();
+const head = await (await fetch('https://sync.ender.money/eth/head.json')).json();
 const from = head.cursor - Number(process.argv[2] ?? 200000);
 const sdk = await r2EventsSdk(chain, from, noSquid as never);
 let failed = false;
