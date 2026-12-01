@@ -1,0 +1,41 @@
+// Checks Ender's R2 QuickSync copy against RAILGUN's Squid, and times a full first-sync load.
+//   bun scripts/quicksync-check.ts [blocksBack=200000]
+// The R2 rows from (cursor - blocksBack) to the cursor must equal the Squid's rows for the same
+// blocks, for each kind. Then it loads the full history from R2, as a first sync does.
+import { r2EventsSdk, r2TxidsSdk } from '../packages/engine/src/quick-sync-r2.ts';
+
+const SQUID = 'https://rail-squid.squids.live/squid-railgun-ethereum-v2/graphql';
+const chain = { type: 0, id: 1 };
+const noSquid = () => { throw new Error('the check must not fall back to the Squid'); };
+const squid = async (query: string) => {
+  const body = await (await fetch(SQUID, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query }) })).json();
+  if (body.errors) throw new Error(JSON.stringify(body.errors));
+  return body.data;
+};
+
+const head = await (await fetch('https://pub-a316012d71894544967a9231b0980312.r2.dev/eth/head.json')).json();
+const from = head.cursor - Number(process.argv[2] ?? 200000);
+const sdk = await r2EventsSdk(chain, from, noSquid as never);
+let failed = false;
+for (const [kind, name] of [['commitments', 'Commitments'], ['nullifiers', 'Nullifiers'], ['unshields', 'Unshields']] as const) {
+  const r2 = (await sdk[name]!({ blockNumber: String(from) }))[kind]!.map((r) => r.id).sort();
+  const want = (await squid(`{ ${kind}(where: {blockNumber_gte: ${from}, blockNumber_lte: ${head.cursor}}, limit: 100000) { id } }`))[kind]
+    .map((r: { id: string }) => r.id).sort();
+  const same = r2.length === want.length && r2.every((id, i) => id === want[i]);
+  console.log(`${kind}: R2 ${r2.length}, Squid ${want.length}${same ? '' : ' MISMATCH'}`);
+  failed ||= !same;
+}
+const fromId = `0x${from.toString(16).padStart(64, '0')}`;
+const tx = await r2TxidsSdk(chain, fromId, noSquid as never);
+const r2tx = (await tx.GetRailgunTransactionsAfterGraphID!({ idLow: fromId })).transactions!.map((r) => r.id);
+const wantTx = (await squid(`{ transactions(orderBy: id_ASC, where: {id_gt: "${fromId}", blockNumber_lte: ${head.cursor}}, limit: 10000) { id } }`))
+  .transactions.map((r: { id: string }) => r.id);
+const sameTx = r2tx.length === wantTx.length && r2tx.every((id, i) => id === wantTx[i]);
+console.log(`transactions: R2 ${r2tx.length}, Squid ${wantTx.length}${sameTx ? '' : ' MISMATCH'}`);
+failed ||= !sameTx;
+
+const started = Date.now();
+const full = await r2EventsSdk(chain, 0, noSquid as never);
+const n = (await full.Commitments!({ blockNumber: '0' })).commitments!.length;
+console.log(`full history from R2: ${n} commitments in ${Date.now() - started} ms`);
+process.exit(failed ? 1 : 0);

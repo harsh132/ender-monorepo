@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2023"],
+    "types": ["./worker-configuration.d.ts"],
+    "resolveJsonModule": true,
+    "noEmit": true
+  },
+  "include": ["src", "queries.json", "worker-configuration.d.ts"]
+}

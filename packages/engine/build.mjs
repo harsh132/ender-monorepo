@@ -61,17 +61,33 @@ export { ${exports.join(', ')} };
 export default () => __init(__bytes());
 `;
 
-// Quick sync pages are 13 MB against a hard-coded 20 s budget, too short on a phone. Raise it,
-// and fail the build if the call moves.
+// RAILGUN's QuickSync, patched at build. Each patch fails the build if its code moves.
+// - Quick sync pages are 13 MB against a hard-coded 20 s budget, too short on a phone. Raise it.
+// - The V2 events and the TXIDs come from Ender's R2 copy of the Squid first (`src/quick-sync-r2.ts`).
+const r2 = JSON.stringify(join(here, 'src', 'quick-sync-r2.ts'));
+const QUICK_SYNC_PATCHES = [
+  [/quick-sync[\\/]graph-query\.js$/, ", 20000, new Error('Timeout querying Graph", ", 300000, new Error('Timeout querying Graph"],
+  [
+    /quick-sync[\\/]V2[\\/]quick-sync-events-graph-v2\.js$/,
+    'const sdk = getBuiltGraphSDK(network.name);\n    const nullifiers',
+    `const sdk = await require(${r2}).r2EventsSdk(chain, Number(startingBlock), () => getBuiltGraphSDK(network.name));\n    const nullifiers`,
+  ],
+  [
+    /railgun-txids[\\/]railgun-txid-sync-graph-v2\.js$/,
+    'const sdk = getBuiltGraphSDK(network.name);\n    const railgunTransactions = (await (0, shared_models_1.promiseTimeout)(',
+    `const sdk = await require(${r2}).r2TxidsSdk(chain, latestGraphID, () => getBuiltGraphSDK(network.name));\n    const railgunTransactions = (await (0, shared_models_1.promiseTimeout)(`,
+  ],
+];
 const quickSyncPlugin = {
-  name: 'quick-sync-timeout',
+  name: 'quick-sync',
   setup(b) {
-    b.onLoad({ filter: /quick-sync[\\/]graph-query\.js$/ }, (args) => {
-      const src = readFileSync(args.path, 'utf8');
-      const needle = ", 20000, new Error('Timeout querying Graph";
-      if (!src.includes(needle)) throw new Error(`quick-sync timeout moved in ${args.path}`);
-      return { contents: src.replace(needle, ", 300000, new Error('Timeout querying Graph"), loader: 'js' };
-    });
+    for (const [filter, needle, replacement] of QUICK_SYNC_PATCHES) {
+      b.onLoad({ filter }, (args) => {
+        const src = readFileSync(args.path, 'utf8');
+        if (!src.includes(needle)) throw new Error(`quick-sync patch moved in ${args.path}`);
+        return { contents: src.replace(needle, replacement), loader: 'js' };
+      });
+    }
   },
 };
 

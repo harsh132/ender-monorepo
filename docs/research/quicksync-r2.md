@@ -1,0 +1,31 @@
+# QuickSync from R2 (spike, 2026-12-01)
+
+Question: can Ender serve RAILGUN's QuickSync data from its own copy in Cloudflare R2, and is a first sync faster?
+
+## Design
+
+- `scripts/quicksync-export.mjs` copies a network's history from RAILGUN's Squid with RAILGUN's own queries (commitments, nullifiers, unshields, TXID transactions), up to the Squid's height minus a finality depth (64 blocks on Ethereum). It writes sealed chunks (gzipped JSON, about 5 MB each, cut at a block boundary), one tail (NDJSON, one `[kind, row]` on each line) and `head.json` (the cursor, and each part's file, block range, size and SHA-256). With `--upload <bucket>`, it puts the data files first and `head.json` last.
+- `packages/engine/src/quick-sync-r2.ts` stands in for the Squid's GraphQL SDK inside RAILGUN's `quickSyncEventsGraphV2` and `quickSyncRailgunTransactionsV2` (two build patches, `packages/engine/build.mjs`). RAILGUN's code still pages, removes duplicates and formats the rows. The reader checks that the parts join with no gap, sends a block after the cursor and the TXIDs after the copy to the Squid, and uses the Squid when anything fails.
+- Bucket: `ender-quicksync`, public on `r2.dev` (no CDN cache), CORS GET from any origin. Chunks and tails: `public, max-age=31536000, immutable`; `head.json`: `public, max-age=60`.
+
+## Results (Ethereum)
+
+| | |
+|---|---|
+| Rows to block 26531827 | 319,060 commitments, with the nullifiers, unshields and TXIDs: 35 chunks and a tail of 23,056 rows |
+| Size | 182 MB compressed (the estimate before the spike was 100 MB); tail 21 MB uncompressed |
+| Download of the full history from the Squid (export script, no delays between pages) | 271 s |
+| Load of the full history from R2 (`r2.dev`, uncached, on a desktop link) | 15 s |
+| R2 against the Squid for the newest 200,000 blocks (`bun scripts/quicksync-check.ts`) | the same row IDs for each kind |
+
+## Cron Worker
+
+`apps/quicksync` runs every 5 minutes. It gets the Squid's rows after the cursor and up to the Squid's height minus 64 blocks, writes them in a new tail file (`tail/<cursor>.ndjson`), and seals the tail as a chunk when it is about 5 MB compressed (the tail's size × the `ratio` of the last seal). It builds a chunk from the tail's text with no JSON parse, as a Worker has 128 MB. It writes `head.json` last, only if its ETag did not change, and deletes tail files older than 10 minutes. With no new rows, only the cursor moves.
+
+First runs: the first sealed chunk 0035 (5.1 MB, 12 s); a run with no rows moved the cursor; the deployed cron added 24 rows to a new tail. After them, `bun scripts/quicksync-check.ts` gave the same rows as the Squid.
+
+## Not tested
+
+- The engine's first scan with the R2 data (`NETWORK=ethereum bun scripts/e2e-private.mjs` in `poc/extension`, which needs `CHROME` and `PHRASE_FILE`).
+- A phone: 182 MB of JSON parsed in the WebView.
+- A custom domain with the CDN cache.

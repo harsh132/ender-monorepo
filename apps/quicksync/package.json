@@ -1,0 +1,16 @@
+{
+  "name": "@ender/quicksync",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "node gen-queries.mjs && wrangler types && tsc --noEmit",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@railgun-community/wallet": "11.3.0",
+    "graphql": "16.15.0",
+    "typescript": "^6.0.0",
+    "wrangler": "4.152.0"
+  }
+}

@@ -7,7 +7,7 @@
   "action": { "default_title": "Ender POC" },
   "background": { "service_worker": "background.js", "type": "module" },
   "permissions": ["offscreen", "sidePanel"],
-  "host_permissions": ["https://rpc.ankr.com/*", "https://rail-squid.squids.live/*", "https://ppoi.fdi.network/*"],
+  "host_permissions": ["https://rpc.ankr.com/*", "https://rail-squid.squids.live/*", "https://pub-a316012d71894544967a9231b0980312.r2.dev/*", "https://ppoi.fdi.network/*"],
   "side_panel": { "default_path": "sidepanel.html" },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",

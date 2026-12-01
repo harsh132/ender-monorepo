@@ -94,3 +94,13 @@ Every RPC request goes through Nox, the Anon-RPC mixnet worker, unless the user 
 When Nox publishes a new worker, every build stops with "The Nox worker in this build is out of date" until a release ships it. To update: install the `@hisoka-io/anon-rpc-worker` version whose `dist/anon-rpc-worker.js.keccak256` equals the contract's new `workerHash()` (`cast call 0x35133267A8F7EC35046a83DCA0f4Ca8A6e1b7A9A 'workerHash()(bytes32)' --rpc-url https://ethereum-sepolia-rpc.publicnode.com`), build and release. Direct RPC still works meanwhile, if the user chooses it.
 
 Before each Chrome Web Store submission, read the MV3 policy on remotely hosted code again. Link the worker's source, provenance file and reproducible build ([nox-sdk](https://github.com/hisoka-io/nox-sdk)) in the review notes.
+
+## QuickSync copy in R2 (`apps/quicksync`)
+
+The engine reads RAILGUN's QuickSync data (V2 events and TXIDs) from Ender's copy in the R2 bucket `ender-quicksync` first, and from RAILGUN's Squid when that fails (`packages/engine/src/quick-sync-r2.ts`). Only Ethereum has a copy.
+
+1. To start a network's copy, run `node scripts/quicksync-export.mjs <network> quicksync-out --upload ender-quicksync` (Ethereum: about 5 minutes from the Squid, about 180 MB). Then add the network to `NETWORKS` in `apps/quicksync/src/index.ts` and to `BASES` in `quick-sync-r2.ts`.
+2. To deploy the cron Worker (every 5 minutes), go to `apps/quicksync` and run `bun run deploy`. Its log is in the Cloudflare dashboard (Workers, `ender-quicksync`, Logs).
+3. To compare the copy with the Squid, run `bun scripts/quicksync-check.ts [blocksBack]`. It exits with 1 when the rows differ.
+
+A RAILGUN wallet SDK update can change RAILGUN's queries. The Worker prints them from the installed SDK at each build (`gen-queries.mjs`), so deploy it again after an update. The engine build stops when a patched QuickSync line moves (`packages/engine/build.mjs`).
