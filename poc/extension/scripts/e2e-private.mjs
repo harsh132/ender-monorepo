@@ -119,7 +119,7 @@ const id = new URL(sw.url()).host;
 const core = await (await browser.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20_000 })).asPage();
 core.on('console', (m) => {
   const text = m.text();
-  if (/^\[poc\] (preview|sent|send failed|tx|private|proving)/.test(text) || /prover:/.test(text) || (m.type() === 'error' && /engine/.test(text))) console.log(at(), m.type() === 'error' ? text.split(/\r?\n/).filter((l, i) => i === 0 || /caused by|Error/.test(l)).join(' | ').slice(0, 1500) : text.slice(0, 260));
+  if (/^\[poc\] (preview|sent|send failed|tx|private|proving)/.test(text) || /prover:/.test(text) || /QuickSync R2/.test(text) || (m.type() === 'error' && /engine/.test(text))) console.log(at(), m.type() === 'error' ? text.split(/\r?\n/).filter((l, i) => i === 0 || /caused by|Error/.test(l)).join(' | ').slice(0, 1500) : text.slice(0, 260));
 });
 const page = await browser.newPage();
 await page.goto(`chrome-extension://${id}/sidepanel.html`);

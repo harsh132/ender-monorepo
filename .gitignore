@@ -17,3 +17,9 @@ poc/mobile/ios/
 
 # graphify knowledge graph: regenerable with `graphify update .`.
 graphify-out/
+
+# QuickSync copy (`scripts/quicksync-export.mjs`, `apps/quicksync`): output and generated files.
+quicksync-out/
+apps/quicksync/queries.json
+apps/quicksync/worker-configuration.d.ts
+.wrangler/
