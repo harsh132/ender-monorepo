@@ -15,11 +15,15 @@ type Part = { file: string; fromBlock: number; toBlock: number; bytes?: number; 
 type Head = { cursor: number; ratio?: number; chunks: Part[]; tail: Part };
 type Row = { id: string; blockNumber: string };
 
-const NETWORKS = [{ dir: 'eth', squid: 'squid-railgun-ethereum-v2', finality: 64 }];
+// maxBlocks: the most blocks that one run reads (days of rows), so a run after a long stop stays inside 128 MB.
+const NETWORKS = [
+  { dir: 'eth', squid: 'squid-railgun-ethereum-v2', finality: 64, maxBlocks: 50000 },
+  { dir: 'sepolia', squid: 'squid-railgun-eth-sepolia-v2', finality: 64, maxBlocks: 50000 },
+  { dir: 'arb', squid: 'squid-railgun-arbitrum-v2', finality: 1200, maxBlocks: 2000000 },
+];
 const KINDS: Kind[] = ['commitments', 'nullifiers', 'unshields', 'transactions'];
 const PAGE = 10000;
 const CHUNK_BYTES = 5 * 1024 * 1024; // compressed
-const MAX_BLOCKS = 50000;
 const OLD_TAIL_MS = 10 * 60 * 1000; // a client's cached head.json (60 s) can still name it
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 // Cloudflare compresses text/plain for the client, not application/x-ndjson; a full tail is about 20 MB.
@@ -71,8 +75,7 @@ const sync = async (env: Env, net: (typeof NETWORKS)[number]) => {
   if (!headObj) throw new Error(`${net.dir}: no head.json; run scripts/quicksync-export.mjs first`);
   const head = (await headObj.json()) as Head;
   const { squidStatus } = (await gql(url, '{ squidStatus { height } }')) as { squidStatus: { height: number } };
-  // At most about a week of blocks in one run, so a run after a long stop stays inside 128 MB.
-  const safe = Math.min(squidStatus.height - net.finality, head.cursor + MAX_BLOCKS);
+  const safe = Math.min(squidStatus.height - net.finality, head.cursor + net.maxBlocks);
   if (safe <= head.cursor) return `${net.dir}: at ${head.cursor}, Squid safe block ${safe}`;
 
   const lines = await newLines(url, head.cursor, safe);

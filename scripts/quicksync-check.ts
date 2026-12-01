@@ -1,11 +1,18 @@
 // Checks Ender's R2 QuickSync copy against RAILGUN's Squid, and times a full first-sync load.
-//   bun scripts/quicksync-check.ts [blocksBack=200000]
+//   bun scripts/quicksync-check.ts [network=ethereum] [blocksBack=200000]
 // The R2 rows from (cursor - blocksBack) to the cursor must equal the Squid's rows for the same
 // blocks, for each kind. Then it loads the full history from R2, as a first sync does.
 import { r2EventsSdk, r2TxidsSdk } from '../packages/engine/src/quick-sync-r2.ts';
 
-const SQUID = 'https://rail-squid.squids.live/squid-railgun-ethereum-v2/graphql';
-const chain = { type: 0, id: 1 };
+const NETWORKS = {
+  ethereum: { id: 1, dir: 'eth', squid: 'squid-railgun-ethereum-v2' },
+  sepolia: { id: 11155111, dir: 'sepolia', squid: 'squid-railgun-eth-sepolia-v2' },
+  arbitrum: { id: 42161, dir: 'arb', squid: 'squid-railgun-arbitrum-v2' },
+};
+const net = NETWORKS[(process.argv[2] ?? 'ethereum') as keyof typeof NETWORKS];
+if (!net) throw new Error(`unknown network: ${Object.keys(NETWORKS).join(', ')}`);
+const SQUID = `https://rail-squid.squids.live/${net.squid}/graphql`;
+const chain = { type: 0, id: net.id };
 const noSquid = () => { throw new Error('the check must not fall back to the Squid'); };
 const squid = async (query: string) => {
   const body = await (await fetch(SQUID, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query }) })).json();
@@ -13,8 +20,8 @@ const squid = async (query: string) => {
   return body.data;
 };
 
-const head = await (await fetch('https://sync.ender.money/eth/head.json')).json();
-const from = head.cursor - Number(process.argv[2] ?? 200000);
+const head = await (await fetch(`https://sync.ender.money/${net.dir}/head.json`)).json();
+const from = head.cursor - Number(process.argv[3] ?? 200000);
 const sdk = await r2EventsSdk(chain, from, noSquid as never);
 let failed = false;
 for (const [kind, name] of [['commitments', 'Commitments'], ['nullifiers', 'Nullifiers'], ['unshields', 'Unshields']] as const) {

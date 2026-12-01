@@ -33,6 +33,10 @@ First runs: the first sealed chunk 0035 (5.1 MB, 12 s); a run with no rows moved
 
 `NETWORK=ethereum bun scripts/e2e-private.mjs` in `poc/extension` (Chrome for Testing 151, a new phrase, a fork at block 26532259) passed every check. In the offscreen document, the R2 load of the history from block 14737691 took 11.6 s. Ethereum's first scan took about 275 s, from its start to "done" (the run's `firstScan`, 315 s, includes Sepolia's scan first); with the Squid it took about 9 minutes. The run did not use the TXID path: a fork build has no proof-of-innocence checks, so the engine does not sync the TXIDs.
 
+## Other networks (2026-12-02)
+
+Sepolia (`sepolia/`, chain 11155111) and Arbitrum (`arb/`, chain 42161, finality 1,200 blocks) have copies too: Sepolia is 1 chunk (3.1 MB) and a tail, exported in 7 s; Arbitrum is 16 chunks (82 MB) and a tail. `bun scripts/quicksync-check.ts sepolia` and `... arbitrum 2000000` gave the same rows as the Squid for each kind, and `bun scripts/e2e-private.mjs` (a Sepolia fork) passed every check with the R2 load of Sepolia's history in 1.8 s. The Worker keeps all three; its block cap for each run is set for each network (Arbitrum's blocks are many and nearly empty).
+
 ## Not tested
 
 - The TXID path in the engine (a run on a real network). The engine asks for the next TXID page only after a full page of 10,000, so the reader fills a short R2 page with the Squid's rows after the copy.

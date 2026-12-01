@@ -14,6 +14,8 @@ type Sdk = Record<string, (vars: Record<string, string>) => Promise<Record<strin
 /** The R2 folder of each chain ID. A chain that is not here uses the Squid. */
 const BASES: Record<number, string> = {
   1: 'https://sync.ender.money/eth',
+  11155111: 'https://sync.ender.money/sepolia',
+  42161: 'https://sync.ender.money/arb',
 };
 const PAGE = 10000;
 const EVENT_KINDS: Kind[] = ['commitments', 'nullifiers', 'unshields'];

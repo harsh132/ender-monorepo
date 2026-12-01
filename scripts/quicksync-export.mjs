@@ -121,8 +121,9 @@ console.log(`tail: ${open.rows.length} rows; ${chunks.length} chunks, ${(chunks.
 
 if (bucket) {
   // Data files first and head.json last, so that head.json never names a file that is not there.
+  // The shell splits the arguments, so the values with spaces are quoted.
   const put = (file, type, cache) =>
-    execFileSync('bunx', ['wrangler', 'r2', 'object', 'put', `${bucket}/${net.dir}/${file}`, '--file', join(out, file), '--content-type', type, '--cache-control', `"${cache}"`, '--remote'], { stdio: 'inherit', shell: true });
+    execFileSync('bunx', ['wrangler', 'r2', 'object', 'put', `${bucket}/${net.dir}/${file}`, '--file', join(out, file), '--content-type', `"${type}"`, '--cache-control', `"${cache}"`, '--remote'], { stdio: 'inherit', shell: true });
   const immutable = 'public, max-age=31536000, immutable';
   for (const c of chunks) put(c.file, 'application/gzip', immutable);
   put(tailFile, 'text/plain; charset=utf-8', immutable); // Cloudflare compresses text/plain, not x-ndjson
