@@ -58,11 +58,6 @@ button { cursor: pointer; }
 .icon-btn:hover { background: var(--surface-2); color: var(--fg); }
 .icon-btn:active { transform: scale(0.92); }
 
-.chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: var(--radius-pill); background: var(--surface); border: 1px solid var(--line); font: 500 11.5px/16px var(--font-ui); color: var(--fg-2); white-space: nowrap; }
-.chip-warning { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 36%, transparent); }
-.chip-accent { color: var(--accent); }
-.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-
 .card { border-radius: var(--radius-card); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-edge), var(--shadow-lift); padding: 4px 16px; }
 .kv { display: flex; justify-content: space-between; align-items: center; gap: 14px; min-height: 42px; border-bottom: 1px solid var(--line); font-size: 13.5px; line-height: 18px; }
 .kv:last-child { border-bottom: 0; }
@@ -403,7 +398,6 @@ button { cursor: pointer; }
 .trio { display: flex; gap: 8px; }
 .trio .btn { flex: 1; min-width: 0; padding: 0 8px; }
 .caption { font: 400 12.5px/17px var(--font-ui); color: var(--fg-2); }
-.balance { display: block; font-size: 40px; line-height: 46px; }
 
 /* ---------- the forms that pay: a payment, a move between the two balances, a swap ---------- */
 /* A choice at the top of a form, with what it means. */

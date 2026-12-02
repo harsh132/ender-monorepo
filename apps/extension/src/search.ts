@@ -2,7 +2,7 @@
  * The search of the wallet: what it can find, and how it ranks. It reads the wallet's own data only.
  * It asks the network nothing, also for a name.
  */
-import { addressKind, amount, short } from '@ender/design';
+import { addressKind, addressKindText, amount, short } from '@ender/design';
 import type { IconName } from '@ender/design';
 import type { NetworkInfo } from '@ender/sdk';
 
@@ -14,7 +14,7 @@ import { amountOf, networksUsed } from './wallet/holdings';
 /** A site that the search offers. It opens in a tab of its own. */
 export type SiteLink = { name: string; host: string; color: string };
 
-export const SITES: SiteLink[] = [
+const SITES: SiteLink[] = [
   { name: 'Uniswap', host: 'app.uniswap.org', color: '#ff007a' },
   { name: 'Aave', host: 'app.aave.com', color: '#8f8cf5' },
   { name: 'ENS', host: 'app.ens.domains', color: '#4b93f7' },
@@ -100,8 +100,6 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
   ];
 };
 
-const RECEIVER = { private: 'A private address', public: 'A public address', name: 'A name for a public address' } as const;
-
 /** The most results that the search shows. */
 const MOST = 6;
 
@@ -119,7 +117,7 @@ export const find = (index: Hit[], text: string): Hit[] => {
   const starts = (h: Hit): number => Number(h.title.toLowerCase().startsWith(first));
   const found = index.filter((h) => terms.every((term) => words(h).includes(term))).sort((a, b) => starts(b) - starts(a));
   const receiver = addressKind(typed);
-  return [...(receiver ? [sendTo(typed, RECEIVER[receiver])] : []), ...found].slice(0, MOST);
+  return [...(receiver ? [sendTo(typed, addressKindText[receiver])] : []), ...found].slice(0, MOST);
 };
 
 /**

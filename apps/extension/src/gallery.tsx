@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { icons, text, themes } from '@ender/design';
 import type { IconName, ThemeName } from '@ender/design';
 
-import { Amount, Button, Card, Checkbox, Chip, Disc, Disclosure, Eye, Fact, Field, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Stages, Switch, TokenMark, Veiled } from './ui';
+import { Amount, Button, Card, Checkbox, Disc, Disclosure, Eye, Fact, Field, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Stages, Switch, TokenMark, Veiled } from './ui';
 
 const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
 
@@ -80,10 +80,10 @@ const Components = ({ theme }: { theme: ThemeName }) => {
               {style === 'hero' || style === 'headline' ? '$9,648' : style === 'address' ? '0x4f2a…c81e' : `The ${style} style`}
             </span>
           ))}
-          <Amount className="balance">$9,648.79</Amount>
+          <Amount className="total">$9,648.79</Amount>
           {/* What the shut eye leaves. */}
           <HiddenProvider value>
-            <Amount className="balance">$9,648.79</Amount>
+            <Amount className="total">$9,648.79</Amount>
             <span>
               <Veiled unit="ETH">2.057</Veiled>
             </span>
@@ -119,17 +119,6 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Button size="lg" variant="secondary" block>
             Large, secondary
           </Button>
-        </div>
-      </Section>
-      <Section title="Chips">
-        <div className="gallery-row">
-          <Chip>Neutral</Chip>
-          <Chip tone="warning" dot>
-            Sepolia
-          </Chip>
-          <Chip tone="accent" icon="shield">
-            Private
-          </Chip>
         </div>
       </Section>
       <Section title="Fields">

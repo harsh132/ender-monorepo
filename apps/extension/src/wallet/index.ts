@@ -14,14 +14,14 @@ export type Vault = Store<VaultState> &
 export type AccountsState = {
   /** The public addresses, as the SDK's address book lists them. */
   accounts: Account[];
-  /** The `index` of the address that the wallet shows and that sites get. */
+  /** The `index` of the address in use: the first choice where a form needs one public address. No screen changes it. */
   active: number;
   /** The wallet's one private address (`0zk…`). */
   privateAddress: string;
 };
 
 export type Accounts = Store<AccountsState> & {
-  /** Makes another public address the one that the wallet shows. */
+  /** Makes another public address the one in use. */
   select(index: number): void;
   /** Adds the next public address. An empty label gives "Account n". */
   create(draft: { label: string; autoShield?: boolean }): Promise<Account>;
@@ -38,6 +38,7 @@ export type WalletName = Store<{ name: string | null }> & {
   rename(next: string): Promise<void>;
 };
 
+/** `active`: the network of a transaction that names none. No screen changes it: a form chooses the network with the token. */
 export type NetworksState = { networks: NetworkInfo[]; active: NetworkInfo };
 export type Networks = Store<NetworksState> & { select(key: string): void };
 

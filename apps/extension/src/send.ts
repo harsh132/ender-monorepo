@@ -1,6 +1,6 @@
 /**
  * The parts of a payment that come from the wallet's data: what can pay, what it has, and whom the
- * wallet paid before.
+ * wallet paid before. The rules that read no wallet data are in `@ender/design`.
  */
 import { addressKind } from '@ender/design';
 
@@ -67,17 +67,9 @@ export const paidTo = (activity: Activity[], to: string): { times: number; last:
   return { times: payments.length, last: payments.reduce<number | null>((last, a) => Math.max(last ?? 0, a.at), null) };
 };
 
-export const paidText = (times: number): string => (times === 0 ? 'Never paid' : times === 1 ? 'Paid one time' : `Paid ${times} times`);
-
 /** The receivers that the wallet paid, the last one first, each one time. Only those that a payment can go to again: a whole address, or a name. */
 export const receiversOf = (activity: Activity[]): string[] => {
   const found = new Map<string, string>();
   for (const a of activity) if (paid(a) && addressKind(a.counterparty) && !found.has(a.counterparty.toLowerCase())) found.set(a.counterparty.toLowerCase(), a.counterparty);
   return [...found.values()];
 };
-
-/**
- * The tokens for an amount of dollars: to 8 decimals, and never worth more than the dollars. The
- * user confirms the amount with all its digits, so it must be a number that a person can read.
- */
-export const tokensFor = (dollars: number, price: number): number => Math.floor((dollars / price) * 1e8 + 1e-6) / 1e8;

@@ -31,11 +31,11 @@ The mock wallet (`src/wallet/mock.ts`):
 - It keeps no recovery phrase, no password and no receiver's address. Every password opens it, except the word `wrong`, which shows the error. After the panel opens again, a payment that you made shows without its receiver.
 - The settings have a Developer part: it makes a sample site ask to connect or to sign 5 seconds later (close the side panel in that time to see the request's own window), and it resets the balances and the activity.
 - A transaction changes the sample balances and adds to the activity. A private one first shows the proof step. A payment to `0x000000000000000000000000000000000000dead` fails, to show the error.
-- Its data is in the extension's local storage. To start again, delete the wallet in the settings (Security).
+- Its data is in the extension's local storage. To start again, delete the wallet in the settings (Security). A build that changes the shape of the stored data has a new storage key (`KEY` in `mock.ts`): the wallet then starts at the setup.
 
 `gallery.html` (open `chrome-extension://<id>/gallery.html`) shows every component in both themes.
 
-`bun run smoke` walks the screens in headless Chromium, fails on a page error or a missing screen, and saves a picture of each screen in both themes to `.cache/shots`. It needs `CHROME`: a Chromium or Chrome for Testing binary, because branded Chrome does not load an unpacked extension from the command line. Run `bun run build` first.
+`bun run smoke` walks the screens and the flows in headless Chromium, as a user does: the setup, a payment from its form to its result, a move, a swap, the search, the public addresses and the settings. It fails on a page error, a missing screen or a wrong result, and saves a picture of each screen in both themes to `.cache/shots`. `VIEW=420x1500` takes the pictures in a panel of that size. It needs `CHROME`: a Chromium or Chrome for Testing binary, because branded Chrome does not load an unpacked extension from the command line. Run `bun run build` first.
 
 ## Mobile proof of concept (`poc/mobile`)
 

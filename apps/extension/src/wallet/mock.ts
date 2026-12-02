@@ -286,7 +286,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const perform = async (proof: boolean, asked: Transfer, apply: () => { holdings: Holding[]; activity: Omit<Activity, 'id' | 'at' | 'hash'> }): Promise<void> => {
     const { phase } = transfers.getState();
     if (phase === 'proving' || phase === 'sending') return;
-    // The place as it is at the start: the user can change the network or the address in use while it runs.
+    // The place as it is at the start: the network and the address in use can change while it runs.
     const draft = { ...asked, network: asked.network ?? saved.network, address: asked.address ?? activeAddress() };
     transfers.set({ draft, phase: proof ? 'proving' : 'sending', progress: proof ? 0 : null, error: null, activity: null });
     if (proof) {

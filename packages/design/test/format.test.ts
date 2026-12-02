@@ -1,7 +1,7 @@
 // `bun test` in packages/design: how the apps write amounts, addresses and times, and what they say the chain shows.
 import { expect, test } from 'bun:test';
 
-import { addressKind, amount, clock, day, parseAmount, plainAmount, short, usd, when } from '../src/format';
+import { addressKind, addressKindText, amount, clock, day, paidText, parseAmount, plainAmount, short, tokensFor, usd, when } from '../src/format';
 import { chainShowsMove, chainShowsSend, chainShowsSwap } from '../src/privacy';
 
 test('money and token amounts', () => {
@@ -87,6 +87,27 @@ test('the form of a receiver', () => {
   expect(addressKind('mira.eth')).toBe('name');
   expect(addressKind('pay.mira.eth')).toBe('name');
   for (const bad of ['', '0x4f2a', '0zk1short', 'mira', 'mira.com', '0x' + 'g'.repeat(40)]) expect(addressKind(bad)).toBeNull();
+});
+
+test('a payment says what its receiver is, and if the wallet paid it before', () => {
+  expect(addressKindText[addressKind('mira.eth')!]).toBe('A name for a public address');
+  expect([0, 1, 2].map(paidText)).toEqual(['Never paid', 'Paid one time', 'Paid 2 times']);
+});
+
+test('dollars give a token amount of 8 decimals, never worth more than the dollars', () => {
+  expect(tokensFor(0.29, 1)).toBe(0.29);
+  expect(tokensFor(250, 1)).toBe(250);
+  expect(tokensFor(100, 3412.5)).toBe(0.02930402);
+  for (const [dollars, price] of [
+    [100, 3412.5],
+    [0.01, 3412.5],
+    [1234.56, 0.9997],
+    [7, 3],
+  ] as const) {
+    const count = tokensFor(dollars, price);
+    expect(count * price).toBeLessThanOrEqual(dollars + 1e-9);
+    expect(count).toBe(Number(count.toFixed(8)));
+  }
 });
 
 test('each transaction says what the chain shows', () => {

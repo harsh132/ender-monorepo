@@ -4,17 +4,17 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
-import { amount, parseAmount, short, usd } from '@ender/design';
+import { amount, parseAmount, short, tokensFor, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { sourcesOf, tokensFor } from '../send';
+import { sourcesOf } from '../send';
 import type { Asset, Source } from '../send';
 import { Disc, Icon, Row, Sigil, TokenMark, lessMotion } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
 import { listedAddresses } from '../wallet/addresses';
 
 /** The names of the tokens and the networks, as a form writes them. */
-export const useNames = () => {
+const useNames = () => {
   const wallet = useWallet();
   const { tokens } = useStore(wallet.portfolio);
   const { networks } = useStore(wallet.networks);
@@ -181,7 +181,7 @@ export const AddressList = ({ addresses, chosen, onPick }: { addresses: { addres
 );
 
 /** A number for the amount field: at most `places` decimals, and no zeros at its end. */
-export const plain = (value: number, places: number): string => String(Number(value.toFixed(places)));
+const plain = (value: number, places: number): string => String(Number(value.toFixed(places)));
 
 /**
  * The amount of a form: the typed text, in dollars or in the token, and what it is for `asset`.

@@ -40,7 +40,8 @@ try {
    * A real mouse click on the control that shows `text`, inside `within`. It waits until the control
    * is on and in its place: a sheet or a screen that comes in has stopped. A motion without an end
    * (the eye) does not count. A control that the user cannot see or use is not found: the closed
-   * search keeps its tiles in the page.
+   * search keeps its tiles in the page. A row at the end of a list can be behind the dock: such a
+   * control comes to the middle of the screen first, as a user scrolls to it.
    */
   const click = async (text, tag = 'button', within = 'body') => {
     const found = await page.waitForFunction(
@@ -55,6 +56,11 @@ try {
       tag,
       within,
     );
+    await found.asElement().evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      if (!top || !el.contains(top)) el.scrollIntoView({ block: 'center' });
+    });
     await found.asElement().click();
   };
   /** A picture of the page in each theme. The blink can be in any frame: these are for people, not for a comparison. */
@@ -66,6 +72,47 @@ try {
       await target.screenshot({ path: join(shots, `${name}-${theme}.png`) });
     }
   };
+  const text = (selector) => page.$eval(selector, (el) => el.textContent.trim());
+  const dollars = async (selector) => Number((await text(selector)).replace(/[$,]/g, ''));
+  /** A view of the dock. */
+  const view = async (label, name) => {
+    await page.locator(`.dock button[aria-label="${label}"]`).click();
+    await screen(name);
+  };
+  /** Home's total: all the networks, the private balance and the public addresses. */
+  const total = () => dollars('.total');
+  /** What the public addresses have: their view shows the sum. */
+  const publicTotal = async () => {
+    await view('Public addresses', 'public');
+    const sum = await dollars('[data-balance="public"]');
+    await view('Home', 'home');
+    return sum;
+  };
+  const back = async (to = 'home') => {
+    await page.locator('button[aria-label="Back"]').click();
+    await screen(to);
+  };
+  /** A sheet, by the name of what it shows. One sheet is open at a time. */
+  const sheet = 'dialog[open]';
+  const sheetIs = (name) => page.waitForSelector(`${sheet} [data-sheet="${name}"]`, { visible: true });
+  const sheetGone = () => page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  // The forms that pay: the receiver of a payment, and the amount.
+  const receiverField = 'input[placeholder^="0zk"]';
+  const amountField = 'input[inputmode="decimal"]';
+  /** Chooses what pays, in its sheet. */
+  const payFrom = async (label) => {
+    await page.locator('[data-pick="source"]').click();
+    await sheetIs('source');
+    await click(label, 'button', sheet);
+    await sheetGone();
+  };
+  /** The amount is in dollars at the start: this types it in the token. */
+  const typeTokens = async (count) => {
+    if (!(await page.$('.amt-unit'))) await page.locator('[data-tool="flip"]').click();
+    await page.waitForSelector('.amt-unit');
+    await page.locator(amountField).fill(count);
+  };
+  const password = 'a long test password';
 
   /** From the welcome page to the passkey offer: the phrase, the password. */
   const toPasskeyOffer = async (pictures) => {
@@ -89,11 +136,11 @@ try {
     await click('I wrote the words down', 'label');
     await click('Continue');
     await screen('password');
-    await page.type('input[autocomplete="new-password"]', 'a long test password');
+    await page.type('input[autocomplete="new-password"]', password);
     // Tab goes to "Password again", not to the button that shows the password.
     await page.keyboard.press('Tab');
-    await page.keyboard.type('a long test password');
-    if ((await page.$eval('.field-wrap:nth-of-type(2) input', (el) => el.value)) !== 'a long test password') errors.push('Tab after the password does not go to "Password again"');
+    await page.keyboard.type(password);
+    if ((await page.$eval('.field-wrap:nth-of-type(2) input', (el) => el.value)) !== password) errors.push('Tab after the password does not go to "Password again"');
     await shot('password');
     await click('Create the wallet');
     await screen('quick');
@@ -125,7 +172,7 @@ try {
   await click('Unlock');
   await page.waitForSelector('[role="alert"]', { timeout: 10_000 });
   await shoot('unlock-refused');
-  await page.locator('input[type="password"]').fill('a long test password');
+  await page.locator('input[type="password"]').fill(password);
   await click('Unlock');
   await screen('home');
 
@@ -133,49 +180,12 @@ try {
   await page.reload();
   await screen('home');
 
-  // Receive: a code and the address, for each balance.
-  const text = (selector) => page.$eval(selector, (el) => el.textContent.trim());
-  const dollars = async (selector) => Number((await text(selector)).replace(/[$,]/g, ''));
-  /** A view of the dock. */
-  const view = async (label, name) => {
-    await page.locator(`.dock button[aria-label="${label}"]`).click();
-    await screen(name);
-  };
-  /** Home's total: all the networks, the private balance and the public addresses. */
-  const total = () => dollars('.total');
-  /** What the public addresses have: their view shows the sum. */
-  const publicTotal = async () => {
-    await view('Public addresses', 'public');
-    const sum = await dollars('[data-balance="public"]');
-    await view('Home', 'home');
-    return sum;
-  };
-  const back = async (to = 'home') => {
-    await page.locator('button[aria-label="Back"]').click();
-    await screen(to);
-  };
-  const sheetIs = (name) => page.waitForSelector(`dialog[open] [data-sheet="${name}"]`, { visible: true });
-  const sheetGone = () => page.waitForFunction(() => !document.querySelector('dialog[open]'));
-  // The form of a payment: the receiver, the source, and the amount in the token.
-  const receiverField = 'input[placeholder^="0zk"]';
-  const amountField = 'input[inputmode="decimal"]';
-  /** Chooses what pays, in its sheet. */
-  const payFrom = async (label) => {
-    await page.locator('[data-pick="source"]').click();
-    await sheetIs('source');
-    await click(label, 'button', 'dialog[open]');
-    await sheetGone();
-  };
-  /** The amount is in dollars at the start: this types it in the token. */
-  const typeTokens = async (count) => {
-    if (!(await page.$('.amt-unit'))) await page.locator('[data-tool="flip"]').click();
-    await page.waitForSelector('.amt-unit');
-    await page.locator(amountField).fill(count);
-  };
-  // The first show is over: the total does not count up now.
+  // The sums of the sample wallet. The first show is over: the total does not count up now.
   await page.waitForSelector('.home.settled');
   if ((await total()) !== 9648.79) errors.push(`the total of the sample wallet is ${await total()}`);
   if ((await publicTotal()) !== 1236.18) errors.push('the public addresses of the sample wallet do not have $1,236.18');
+
+  // Receive: the private address first, then one public address from the list, each as a code and as text.
   await click('Receive');
   await screen('receive');
   if (!(await text('[data-address="private"]')).startsWith('0zk1')) errors.push('receive does not show the private address');
@@ -466,18 +476,16 @@ try {
   await sheetGone();
 
   // A token opens in a sheet: its two parts, each network, and the public addresses that have it.
-  const sheetOf = (name) => page.waitForSelector(`dialog[open] [data-sheet="${name}"]`, { visible: true });
-  const noSheet = () => page.waitForFunction(() => !document.querySelector('dialog[open]'));
   await click('USD Coin');
-  await sheetOf('token');
+  await sheetIs('token');
   const usdc = await text('dialog[open]');
   for (const part of ['Private', 'Public', 'Ethereum', 'Arbitrum', 'app.uniswap.org', '316.29 USDC', 'Make private']) if (!usdc.includes(part)) errors.push(`the sheet of USDC does not show "${part}"`);
   await shoot('token-sheet');
   await page.keyboard.press('Escape');
-  await noSheet();
+  await sheetGone();
   // A token with no public part has no way to make it private. Its Send goes to the Send screen with the token.
   await click('Wrapped Ether');
-  await sheetOf('token');
+  await sheetIs('token');
   if ((await text('dialog[open] .sheet-acts')).includes('Make private')) errors.push('the sheet of a token with no public part offers "Make private"');
   await click('Send', 'button', 'dialog[open]');
   await screen('send');
@@ -547,11 +555,11 @@ try {
   // A screen that a button opens is new: it has nothing of its last time.
   await click('Send');
   await screen('send');
-  await page.type('input[placeholder^="0zk"]', 'typed and left');
+  await page.type(receiverField, 'typed and left');
   await back();
   await click('Send');
   await screen('send');
-  if ((await page.$eval('input[placeholder^="0zk"]', (el) => el.value)) !== '') errors.push('the Send screen, opened again, has the text of its last time');
+  if ((await page.$eval(receiverField, (el) => el.value)) !== '') errors.push('the Send screen, opened again, has the text of its last time');
   await back();
 
   // The search: "/" opens its field with the focus in it. Before the user types, it shows the last
@@ -594,10 +602,10 @@ try {
   await searchOpen();
   await find('usd');
   await page.keyboard.press('Enter');
-  await sheetOf('token');
+  await sheetIs('token');
   if (!(await text('dialog[open] .sheet-top')).includes('USD Coin')) errors.push('the search does not open the sheet of the token that it found');
   await page.keyboard.press('Escape');
-  await noSheet();
+  await sheetGone();
   // A public address opens in its sheet, on the view of the public addresses.
   await searchOpen();
   await find('payroll');
@@ -639,9 +647,7 @@ try {
   const opened = await page.evaluate(() => window.opened);
   if (opened?.[0] !== 'https://app.uniswap.org' || opened[1] !== '_blank' || !opened[2].includes('noreferrer')) errors.push(`the tile of a site opened ${opened}`);
 
-  // Settings: the theme, an account and its name, a network.
-  const password = 'a long test password';
-  const sheet = 'dialog[open]';
+  // Settings: the theme, the wallet's name, the networks.
   await view('Settings', 'settings');
   await shoot('settings');
   const forced = () => page.evaluate(() => document.documentElement.dataset.theme ?? null);
@@ -685,7 +691,7 @@ try {
   await page.locator(`${sheet} input[type="password"]`).fill(password);
   await click('Turn on the passkey', 'button', sheet);
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   // The answer comes after its sheet was closed and another one was opened: that one stays.
   await click('Delete the wallet from this browser');
   await click('I have my recovery phrase', 'label', sheet);
@@ -693,7 +699,7 @@ try {
   await new Promise((done) => setTimeout(done, 300));
   if (!(await page.$(`${sheet} input[type="checkbox"]:checked`))) errors.push('a late answer of the passkey closed the sheet that was opened after it');
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   // The same sheet opened again during its operation: the late answer leaves the new opening as it is.
   await click('Change the password');
   const fields = `${sheet} input[type="password"]`;
@@ -704,14 +710,14 @@ try {
   await fill([password, password, password]);
   await click('Change the password', 'button', sheet);
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   await click('Change the password');
   await fill(['typed in the new opening']);
   await page.waitForSelector('button[role="switch"][aria-checked="false"]');
   await new Promise((done) => setTimeout(done, 300));
   if ((await page.$eval(fields, (el) => el.value).catch(() => null)) !== 'typed in the new opening') errors.push('a late answer of the password change closed or cleared the sheet that was opened again');
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   await page.locator('button[role="switch"]').click();
   await page.type(fields, password);
   await click('Turn on the passkey', 'button', sheet);
@@ -722,7 +728,7 @@ try {
   await page.type(`${sheet} input[type="password"]`, password);
   await click('Show the phrase', 'button', sheet);
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   await new Promise((done) => setTimeout(done, 1200));
   await click('Show the recovery phrase');
   await page.waitForSelector(`${sheet} input[type="password"]`);
@@ -774,7 +780,7 @@ try {
   await page.waitForSelector(`${sheet} [data-request="sign"]`);
   await shoot('request-sheet');
   await click('Sign', 'button', sheet);
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   if ((await page.$$('[data-screen="sites"] .row')).length !== 2) errors.push('the connect request that Escape refused changed the connected sites');
   await click('Disconnect');
   await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] .row').length === 1);

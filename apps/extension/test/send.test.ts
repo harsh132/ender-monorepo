@@ -1,7 +1,7 @@
 // `bun test` in apps/extension: what a payment's form takes from the wallet's data.
 import { expect, test } from 'bun:test';
 
-import { assetOf, assetsOf, paidText, paidTo, receiversOf, sourceFor, sourcesOf, tokensFor } from '../src/send';
+import { assetOf, assetsOf, paidTo, receiversOf, sourceFor, sourcesOf } from '../src/send';
 import { PRIVATE } from '../src/wallet';
 import type { Activity, Holding } from '../src/wallet';
 
@@ -90,23 +90,6 @@ test('the wallet knows whom it paid before', () => {
   expect(paidTo(activity, 'MIRA.eth')).toEqual({ times: 1, last: 30 });
   // The sender of a payment to the wallet was not paid.
   expect(paidTo(activity, A1)).toEqual({ times: 0, last: null });
-  expect([0, 1, 2].map(paidText)).toEqual(['Never paid', 'Paid one time', 'Paid 2 times']);
   // Each receiver one time, the last one first. A text that is not a whole address is not a receiver.
   expect(receiversOf(activity)).toEqual([PAID.toLowerCase(), 'mira.eth', SECRET]);
-});
-
-test('dollars give a token amount of 8 decimals, never worth more than the dollars', () => {
-  expect(tokensFor(0.29, 1)).toBe(0.29);
-  expect(tokensFor(250, 1)).toBe(250);
-  expect(tokensFor(100, 3412.5)).toBe(0.02930402);
-  for (const [dollars, price] of [
-    [100, 3412.5],
-    [0.01, 3412.5],
-    [1234.56, 0.9997],
-    [7, 3],
-  ] as const) {
-    const count = tokensFor(dollars, price);
-    expect(count * price).toBeLessThanOrEqual(dollars + 1e-9);
-    expect(count).toBe(Number(count.toFixed(8)));
-  }
 });

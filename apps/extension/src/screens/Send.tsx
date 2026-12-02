@@ -4,11 +4,11 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { addressKind, amount, chainShowsSend, day, short } from '@ender/design';
+import { addressKind, addressKindText, amount, chainShowsSend, day, paidText, short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
-import { assetOf, paidText, paidTo, receiversOf, sameReceiver, sourceFor } from '../send';
+import { assetOf, paidTo, receiversOf, sameReceiver, sourceFor } from '../send';
 import type { Asset, Source } from '../send';
 import { Button, Fact, IconButton, Notice, Row, Sheet, Sigil } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
@@ -16,7 +16,6 @@ import type { SendDraft } from '../wallet';
 import { AmountInput, AssetList, AssetPick, ReviewAmount, ReviewLine, SourceList, SourcePick, useAmount, useSources } from './form';
 import { Screen } from './parts';
 
-const KIND = { private: 'A private address', public: 'A public address', name: 'A name for a public address' } as const;
 const SHEETS = { source: 'Pay from', asset: 'Token', review: 'Check the payment' } as const;
 
 /** A text that can still become an address or a name: the user is typing it. */
@@ -117,7 +116,7 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
               <Sigil seed={receiver} size={36} />
               <span className="row-main">
                 <span className="row-title">{own ? own.label : <span className="addr">{short(receiver)}</span>}</span>
-                <span className="row-meta">{own ? `Your address · ${short(receiver)}` : `${KIND[kind]} · ${paidText(paid.times)}`}</span>
+                <span className="row-meta">{own ? `Your address · ${short(receiver)}` : `${addressKindText[kind]} · ${paidText(paid.times)}`}</span>
               </span>
               <IconButton icon="close" label="Change the receiver" onClick={() => setTo('')} />
             </div>
@@ -154,7 +153,7 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
                     key={r}
                     leading={<Sigil seed={r} />}
                     title={<span className="addr">{short(r)}</span>}
-                    meta={KIND[addressKind(r) ?? 'public']}
+                    meta={addressKindText[addressKind(r) ?? 'public']}
                     end={<span className="row-value dim">{paidText(paidTo(activity, r).times)}</span>}
                     onClick={() => setTo(r)}
                   />

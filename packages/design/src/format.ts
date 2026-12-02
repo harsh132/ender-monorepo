@@ -78,3 +78,18 @@ export const addressKind = (text: string): AddressKind | null => {
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(typed)) return 'name';
   return null;
 };
+
+/** What a receiver is, in the words of a form and of the search. */
+export const addressKindText: Record<AddressKind, string> = { private: 'A private address', public: 'A public address', name: 'A name for a public address' };
+
+/**
+ * How many times the wallet paid a receiver before. The wallet says this before a payment: an
+ * address that was never paid can be a mistake, or one that only looks like a known one.
+ */
+export const paidText = (times: number): string => (times === 0 ? 'Never paid' : times === 1 ? 'Paid one time' : `Paid ${times} times`);
+
+/**
+ * The tokens for an amount of dollars: to 8 decimals, and never worth more than the dollars. The
+ * user confirms the amount with all its digits, so it must be a number that a person can read.
+ */
+export const tokensFor = (dollars: number, price: number): number => Math.floor((dollars / price) * 1e8 + 1e-6) / 1e8;

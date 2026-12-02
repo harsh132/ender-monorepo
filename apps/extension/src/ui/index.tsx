@@ -224,14 +224,6 @@ export const IconButton = ({ icon, label, className, ...rest }: ButtonHTMLAttrib
   </button>
 );
 
-export const Chip = ({ tone = 'neutral', dot, icon, children }: { tone?: 'neutral' | 'warning' | 'accent'; dot?: boolean; icon?: IconName; children: ReactNode }) => (
-  <span className={cx('chip', `chip-${tone}`)}>
-    {dot && <i className="dot" />}
-    {icon && <Icon name={icon} size={13} />}
-    {children}
-  </span>
-);
-
 export const Card = ({ children, className }: { children: ReactNode; className?: string }) => <div className={cx('card', className)}>{children}</div>;
 
 /** One line of a card: a label and its value. */
