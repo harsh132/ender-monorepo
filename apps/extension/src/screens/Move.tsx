@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { amount, chainShowsMove, parseAmount, short, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { amount, parseAmount, short, usd } from '../format';
-import { chainShowsMove } from '../privacy';
 import { Button, Card, Fact, KeyValue, Segmented } from '../ui';
 import { useWallet } from '../wallet';
 import type { Side } from '../wallet';

@@ -1,5 +1,5 @@
 /** The list rows that more than one screen shows. */
-import { amount, short, usd, when } from '../format';
+import { amount, short, usd, when } from '@ender/design';
 import { Disc, Row, Sigil, TokenMark } from '../ui';
 import type { Activity, Token } from '../wallet';
 

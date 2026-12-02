@@ -1,4 +1,4 @@
-/** How the screens write money, amounts, addresses and times. English only for now. */
+/** How the two apps write money, amounts, addresses and times. English only for now. */
 
 export const usd = (value: number): string => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 

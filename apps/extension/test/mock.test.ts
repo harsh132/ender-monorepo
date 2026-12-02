@@ -1,7 +1,7 @@
 // `bun test` in apps/extension: what the mock wallet must never do.
 import { expect, test } from 'bun:test';
 
-import { parseAmount, plainAmount } from '../src/format';
+import { parseAmount, plainAmount } from '@ender/design';
 
 const KEY = 'ender.mock.v4';
 const stored = new Map<string, string>();

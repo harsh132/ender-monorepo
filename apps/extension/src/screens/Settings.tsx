@@ -1,10 +1,10 @@
 /** The settings: the menu, and the screens for the accounts, the networks and the connected sites. */
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import type { MockRequest } from '../background';
-import { short } from '../format';
 import { useNav } from '../nav';
 import { setTheme, useTheme } from '../theme';
 import { Button, Disc, Eye, Field, Icon, Notice, Row, SectionHeader, Segmented, Sigil } from '../ui';

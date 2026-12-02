@@ -18,7 +18,7 @@ The SDK starts from the core of the Ender mobile app (`harsh132/ender-wallet`): 
 | `packages/sdk` | Services with state, actions and `subscribe`. The SQLite schema. No React, Expo or Chrome imports. | Mobile: Hermes. Extension: the offscreen document. |
 | `packages/engine` | The RAILGUN engine host: it runs the RAILGUN SDK and answers engine commands | A browser runtime. Mobile: a hidden WebView, because Hermes has no WebAssembly. Extension: a frame of the offscreen document. |
 | `packages/react` | React hooks over SDK services | Both apps |
-| `packages/design` | The design as data: colours, type scale, icons and the eye. No React. | Both apps |
+| `packages/design` | The design as data: colours, shadows, motion, type scale, icons and the eye. Also the rules and the texts that both apps must have the same: how an amount, an address and a time are written, and what each transaction says the chain shows. No React. | Both apps |
 
 Steps:
 
@@ -34,7 +34,7 @@ Steps:
 | `packages/engine` | The engine host for the commands that `balances`, `shield` and `spend` use (with `stop` and `reset`), the Nox worker that its requests and the SDK's go through, the snarkjs prover, its WebView entry, and the engine's store on encrypted SQLite (`sql-store.ts`). The host runs in a document of its own on both platforms, which a lock replaces. |
 | `packages/web-sqlite` | Encrypted SQLite (SQLite3 Multiple Ciphers over OPFS) in a worker, and its client for the `Sql` port. Used by the extension's offscreen document and by the mobile engine WebView. |
 | `packages/react` | `useStore` and `useBalances` |
-| `packages/design` | The dark and the light theme, the type scale, the icons, and the eye (32 and 16 pixels) with its blink, the sigils (the avatars of addresses), and the Dotrice font file (`fonts/`), which only the Instrument mock-up uses yet |
+| `packages/design` | The dark and the light theme with Instrument's materials (colours and shadows), the motion values, the type scale, the icons, the eye (32 and 16 pixels) with its blink, the sigils (the avatars of addresses), the Dotrice font file (`fonts/`), how the apps write amounts, addresses and times (`format.ts`), and what each transaction says the chain shows (`privacy.ts`). The extension's build has Instrument's values as CSS variables and the Dotrice font, and no screen uses them yet. |
 | `apps/extension` | Works in Chromium, on a mock wallet: sample data, no keys, no SDK. Its screens are in the Hearth design. It has the components, the setup flow (a new wallet or a recovery phrase, a password, the passkey offer), the lock screen, home, receive, send, make private and make public, swap, the token screen, the activity, the settings (accounts, networks, connected sites, security, theme) and the requests from sites (to connect, to sign), in the side panel and in both themes. A request shows in the side panel, or in its own small window when the panel is closed. |
 | `poc/mobile` | Works on an Android 14 phone: every check in [research/sdk-poc.md](research/sdk-poc.md) passes |
 | `poc/extension` | Works in Chromium: every check in [research/sdk-poc.md](research/sdk-poc.md) passes |

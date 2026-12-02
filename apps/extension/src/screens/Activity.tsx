@@ -1,9 +1,8 @@
 import { useState } from 'react';
+import { addressKind, amount, chainShowsMove, chainShowsSend, chainShowsSwap, short, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { addressKind, amount, short, usd } from '../format';
 import { useNav } from '../nav';
-import { chainShowsMove, chainShowsSend, chainShowsSwap } from '../privacy';
 import { Amount, Button, Card, Eye, Fact, KeyValue, Segmented } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity as Item } from '../wallet';

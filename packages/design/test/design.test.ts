@@ -89,6 +89,10 @@ test.each(Object.entries(themes))('%s: text has a contrast of 4.5 or more', (_na
     [t.fg2, t.surface2],
     [t.accentInk, t.accent],
     [t.accentInk, t.accentPress],
+    [t.accentInk, t.accentHover],
+    // Instrument's surfaces that have no alpha. The others lie on a blur, and the picture checks them.
+    ...([t.raised, t.sheet, t.thumb] as const).flatMap((on) => [t.fg, t.fg2, t.fg3].map((ink): [string, string] => [ink, on])),
+    [t.fg2, t.track],
   ];
   for (const [ink, on] of pairs) expect(`${ink} on ${on}: ${contrast(ink, on) >= 4.5}`).toBe(`${ink} on ${on}: true`);
 });

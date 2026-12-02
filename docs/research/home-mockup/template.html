@@ -1118,7 +1118,8 @@ FORM: pinned by the brief (the user's saved reference apps and the old wallet); 
       pay.over = false;
     };
     const setTo = (to) => { pay.to = to; toInput.value = to; };
-    const closeSend = () => { clearTimeout(pay.timer); B.classList.remove('send-open'); };
+    // The form stays in the page for the time of its way out. Without the blur, its field keeps the keys, and "/" does not open the search.
+    const closeSend = () => { clearTimeout(pay.timer); B.classList.remove('send-open'); if (flow.contains(document.activeElement)) document.activeElement.blur(); };
     // From home, the private balance pays. From a token, the source is the private balance if it
     // has the token, or else the public address with the most of it.
     const openSend = ({ token, source, to = '' } = {}) => {

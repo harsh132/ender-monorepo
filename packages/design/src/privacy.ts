@@ -3,7 +3,9 @@
  * is the reason for the two balances.
  */
 import type { AddressKind } from './format';
-import type { Side } from './wallet';
+
+/** The two balances of the wallet. */
+export type Side = 'private' | 'public';
 
 /** A payment. A name stands for a public address. */
 export const chainShowsSend = (from: Side, to: AddressKind): string => {

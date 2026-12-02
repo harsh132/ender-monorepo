@@ -25,15 +25,7 @@ const data = {
   eye32: EYE_32,
   colors: EYE_COLORS,
   blink: BLINK,
-  // These are not in the design package yet. They are drawn on its grid, with its stroke.
-  icons: {
-    ...icons,
-    search: [['circle', 11, 11, 7], ['path', 'M20 20l-3.6-3.6']],
-    archive: [['rect', 3, 4, 18, 5, 1.5], ['path', 'M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4']],
-    link: [['path', 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1']],
-    nodes: [['circle', 6, 6, 2.2], ['circle', 18, 6, 2.2], ['circle', 12, 18, 2.2], ['path', 'M8.2 6h7.6M7.1 7.9l3.8 8.2M16.9 7.9l-3.8 8.2']],
-    sync: [['path', 'M20 11a8 8 0 0 0-14.6-4M4 4v4h4M4 13a8 8 0 0 0 14.6 4M20 20v-4h-4']],
-  },
+  icons,
   // Sample addresses: no wallet has them.
   sigils: {
     to: sigil('0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0k4x9'),

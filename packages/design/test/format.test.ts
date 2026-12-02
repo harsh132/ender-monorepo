@@ -1,4 +1,4 @@
-// `bun test` in apps/extension: how the screens write amounts, addresses and times.
+// `bun test` in packages/design: how the apps write amounts, addresses and times, and what they say the chain shows.
 import { expect, test } from 'bun:test';
 
 import { addressKind, amount, parseAmount, plainAmount, short, usd, when } from '../src/format';

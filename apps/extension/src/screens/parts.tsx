@@ -1,9 +1,9 @@
 /** The parts that the screens of the open wallet share: the frame, the token choice, the amount, a transaction's progress. */
 import { useEffect, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
+import { amount, parseAmount, plainAmount, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { amount, parseAmount, plainAmount, usd } from '../format';
 import { useNav } from '../nav';
 import { Button, Card, Disclosure, Eye, Field, Icon, IconButton, Meter, Notice, Row, Sheet, TokenMark } from '../ui';
 import { useWallet } from '../wallet';

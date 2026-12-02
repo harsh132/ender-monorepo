@@ -4,6 +4,7 @@
  * document do, through proxies over a port.
  */
 import { createContext, useContext } from 'react';
+import type { Side } from '@ender/design';
 import type { Account, NetworkInfo, Store, VaultService, VaultState } from '@ender/sdk';
 
 /** The SDK's vault, without the parts that only the core calls. */
@@ -49,7 +50,7 @@ export type Sites = Store<SitesState> & {
 };
 
 /** One of the wallet's two balances. */
-export type Side = 'private' | 'public';
+export type { Side };
 
 /** One token with its two balances, in whole tokens. */
 export type Token = {

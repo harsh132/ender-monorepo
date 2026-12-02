@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { short } from '../format';
 import { Button, Eye, Field, IconButton } from '../ui';
 import { useWallet } from '../wallet';
 

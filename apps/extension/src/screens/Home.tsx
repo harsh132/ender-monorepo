@@ -1,6 +1,6 @@
+import { usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { usd } from '../format';
 import { useNav } from '../nav';
 import { Amount, Button, Chip, Icon, IconButton, SectionHeader, Sigil } from '../ui';
 import { useWallet } from '../wallet';

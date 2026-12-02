@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
+import { amount, chainShowsSwap, parseAmount, plainAmount, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { amount, parseAmount, plainAmount, usd } from '../format';
-import { chainShowsSwap } from '../privacy';
 import { Button, Card, Fact, IconButton, KeyValue, Segmented } from '../ui';
 import { useWallet } from '../wallet';
 import type { Quote, Side } from '../wallet';

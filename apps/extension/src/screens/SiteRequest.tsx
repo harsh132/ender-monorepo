@@ -1,5 +1,5 @@
 /** What a site asks for, and the user's answer: in a sheet over the side panel, or in the request's own window. */
-import { short } from '../format';
+import { short } from '@ender/design';
 import { Button, Card, Disc, Fact, KeyValue, Notice } from '../ui';
 import { useWallet } from '../wallet';
 import type { SiteRequest } from '../wallet';
