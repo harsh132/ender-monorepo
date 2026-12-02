@@ -837,6 +837,37 @@ try {
   await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
   await click('Done');
   await screen('home');
+
+  // The token of a form goes while the form is open: a payment that runs takes all of it. The form
+  // then shows another token, and the amount that the user typed was not for that one.
+  // The private balance has Dai on one network only: without it, the form has no Dai to show.
+  const payPayroll = async () => {
+    await click('Send', 'button', '.acts');
+    await screen('send');
+    await click('Payroll', 'button', '[aria-label="Your addresses"]');
+    await page.waitForSelector('.send-rest');
+    await page.locator('[data-pick="asset"]').click();
+    await sheetIs('asset');
+    await click('Dai', 'button', sheet);
+    await sheetGone();
+  };
+  await payPayroll();
+  await page.locator('[data-tool="max"]').click();
+  await click('Review');
+  await sheetIs('review');
+  await click('Send ', 'button', sheet);
+  await screen('send-running');
+  await click('Back to the wallet');
+  await screen('home');
+  await payPayroll();
+  await typeTokens('1');
+  const pays = await text('[data-pick="asset"] .row-title');
+  if (await page.$('[data-screen="home"] .seg .live')) {
+    await page.waitForFunction((pays) => document.querySelector('[data-pick="asset"] .row-title')?.textContent.trim() !== pays, { timeout: 20_000 }, pays);
+    const left = await page.$eval(amountField, (el) => el.value);
+    if (left !== '') errors.push(`the token of a form went, and the form gives the amount ${left} to ${await text('[data-pick="asset"] .row-title')}`);
+  } else errors.push('the payment was over before the form had its amount: the check of a token that goes did not run');
+  await back();
   await view('Settings', 'settings');
 
   // The end of the wallet on this browser: the setup starts again.

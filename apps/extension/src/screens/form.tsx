@@ -197,6 +197,16 @@ export const useAmount = (asset: Asset | undefined, price: number, start?: numbe
   const [unit, setUnit] = useState<'usd' | 'token'>(start === undefined ? 'usd' : 'token');
   const [text, setText] = useState(start === undefined ? '' : plain(start, 18));
   const [max, setMax] = useState(false);
+  // The amount is for one token. The token of a form can change with no choice of the user: the
+  // balance of the chosen token went while the form was open. The amount then starts again.
+  const [token, setToken] = useState(asset?.token);
+  if (asset?.token !== token) {
+    setToken(asset?.token);
+    if (token) {
+      setText('');
+      setMax(false);
+    }
+  }
   // A token without a price has no amount in dollars.
   const inUsd = unit === 'usd' && price > 0;
   const typed = parseAmount(text);
