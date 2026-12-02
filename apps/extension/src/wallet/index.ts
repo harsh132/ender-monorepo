@@ -52,17 +52,41 @@ export type Sites = Store<SitesState> & {
 /** One of the wallet's two balances. */
 export type { Side };
 
-/** One token with its two balances, in whole tokens. */
-export type Token = {
+/** A token that the wallet knows. */
+export type TokenInfo = {
   symbol: string;
   name: string;
   /** US dollars for one token. */
   price: number;
-  private: number;
-  public: number;
 };
 
-export type PortfolioState = { tokens: Token[] };
+/**
+ * One token with its two balances, in whole tokens, on the active network: the private balance, and
+ * the balance of the active public address. The Hearth screens read these two numbers. Instrument's
+ * screens read the holdings, which have every network and every address.
+ */
+export type Token = TokenInfo & { private: number; public: number };
+
+/** The `owner` of a holding that is in the private balance. Each other owner is a public address. */
+export const PRIVATE = 'private';
+
+/** What the wallet has of one token, on one network, in one place. */
+export type Holding = {
+  /** The token's symbol. */
+  token: string;
+  /** The network's `key`. */
+  network: string;
+  /** `PRIVATE`, or the public address that has it: one of the accounts, or the address of a site. */
+  owner: string;
+  /** In whole tokens, and more than zero. */
+  amount: number;
+};
+
+export type PortfolioState = {
+  /** Every token that the wallet knows, also one that it has nothing of on the active network. */
+  tokens: Token[];
+  holdings: Holding[];
+};
 
 export type Activity = {
   id: string;
@@ -78,18 +102,27 @@ export type Activity = {
   toAmount?: number;
   /** The value in US dollars at that time. */
   usd: number;
+  /** The `key` of the network that it is on. */
+  network: string;
+  /** The public address of the wallet that paid or received. Not for a transaction inside the private balance. */
+  address?: string;
   /** Milliseconds since 1970. */
   at: number;
   /** The transaction's hash. */
   hash: string;
 };
 
-/** A payment to an address, from one of the two balances. */
-export type SendDraft = { from: Side; to: string; token: string; amount: number };
-/** A move of the user's own funds into the other balance. */
-export type MoveDraft = { to: Side; token: string; amount: number };
-/** A swap inside one balance. */
-export type SwapDraft = { side: Side; from: string; to: string; amount: number };
+/**
+ * Where a transaction is. Without `network`: on the active network. Without `address`: the active
+ * public address is the one that pays or receives, when a side of the transaction is public.
+ */
+export type Place = { network?: string; address?: string };
+/** A payment to an address, from the private balance or from one public address. */
+export type SendDraft = Place & { from: Side; to: string; token: string; amount: number };
+/** A move of the user's own funds between the private balance and one public address. */
+export type MoveDraft = Place & { to: Side; token: string; amount: number };
+/** A swap inside the private balance, or inside one public address. */
+export type SwapDraft = Place & { side: Side; from: string; to: string; amount: number };
 
 export type Quote = {
   /** What the swap gives at the present rate. */

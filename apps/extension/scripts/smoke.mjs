@@ -96,7 +96,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v4'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v5'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
@@ -248,7 +248,7 @@ try {
   await click('Accounts');
   await screen('accounts');
   await click('Add an account');
-  await page.waitForFunction(() => document.querySelectorAll('[data-screen="accounts"] .row').length === 2);
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="accounts"] .row').length === 4);
   await page.locator('[data-screen="accounts"] input').fill('Savings');
   await click('Save');
   await page.waitForFunction(() => [...document.querySelectorAll('.row-title')].some((el) => el.textContent === 'Savings'));
@@ -343,7 +343,11 @@ try {
   await page.bringToFront();
   await click('Connected sites');
   await screen('sites');
-  await page.waitForFunction(() => document.querySelector('[data-screen="sites"] .row')?.textContent.includes('app.example.org'));
+  // The sample wallet has one site from the start. Each site has its own address.
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] .row').length === 2);
+  const siteRows = await page.$$eval('[data-screen="sites"] .row', (rows) => rows.map((row) => [row.querySelector('.row-title').textContent, row.querySelector('.row-meta').textContent]));
+  if (siteRows.map(([site]) => site).join() !== 'app.uniswap.org,app.example.org') errors.push(`the connected sites are ${siteRows.map(([site]) => site)}`);
+  if (siteRows[0][1] === siteRows[1][1]) errors.push(`two sites show the same address: ${siteRows[0][1]}`);
   await shoot('sites');
 
   // Two requests while the wallet's page is open: each comes over the screen. Escape says no to the
@@ -359,7 +363,9 @@ try {
   await shoot('request-sheet');
   await click('Sign', 'button', sheet);
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
-  if ((await page.$$('[data-screen="sites"] .row')).length !== 1) errors.push('the connect request that Escape refused changed the connected sites');
+  if ((await page.$$('[data-screen="sites"] .row')).length !== 2) errors.push('the connect request that Escape refused changed the connected sites');
+  await click('Disconnect');
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] .row').length === 1);
   await click('Disconnect');
   await page.waitForFunction(() => document.querySelector('[data-screen="sites"] .empty'));
   await back('settings');

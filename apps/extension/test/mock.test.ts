@@ -1,9 +1,12 @@
 // `bun test` in apps/extension: what the mock wallet must never do.
 import { expect, test } from 'bun:test';
 
-import { parseAmount, plainAmount } from '@ender/design';
+import { parseAmount, plainAmount, short } from '@ender/design';
 
-const KEY = 'ender.mock.v4';
+import { PRIVATE } from '../src/wallet';
+import { amountOf, holdingsOf, worthOf } from '../src/wallet/holdings';
+
+const KEY = 'ender.mock.v5';
 const stored = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
@@ -14,7 +17,7 @@ Object.assign(globalThis, {
 });
 /** This page hears that another page changed the wallet. The event can come late: the races below run without it too. */
 const hear = (): boolean => dispatchEvent(Object.assign(new Event('storage'), { key: KEY }));
-const THEIRS = { status: 'locked', quickUnlock: true, accounts: [{ index: 0, address: '0xabc', label: 'Theirs', autoShield: false, createdAt: 0, archived: false }], active: 0, network: 'sepolia', tokens: [], activity: [], sites: [], requests: [] };
+const THEIRS = { status: 'locked', quickUnlock: true, accounts: [{ index: 0, address: '0xabc', label: 'Theirs', autoShield: false, createdAt: 0, archived: false }], active: 0, network: 'sepolia', holdings: [], activity: [], sites: [], requests: [] };
 
 const { createMockWallet, FAILING_ADDRESS, WRONG_PASSWORD } = await import('../src/wallet/mock');
 
@@ -126,6 +129,8 @@ test('a payment of almost all leaves nothing, not dust', async () => {
 
 test('a small amount that comes in stays, and "use all" can move it again', async () => {
   const { wallet, settled, held } = await openWallet();
+  // The sample wallet has its WETH on Arbitrum.
+  wallet.networks.select('arbitrum');
   expect(held('WETH').public).toBe(0);
   wallet.transfers.move({ to: 'public', token: 'WETH', amount: 5e-10 });
   expect((await settled()).phase).toBe('done');
@@ -144,7 +149,11 @@ test('every balance that a transaction leaves can be typed, and none is below ze
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const symbols = ['ETH', 'USDC', 'WETH', 'DAI'];
   const sides = ['private', 'public'] as const;
-  for (let step = 0; step < 150; step++) {
+  let done = 0;
+  for (let step = 0; step < 300; step++) {
+    // The two networks and the two addresses that have funds in the sample wallet.
+    wallet.networks.select(pick(['ethereum', 'arbitrum']));
+    wallet.accounts.select(pick([0, 1]));
     const tokens = wallet.portfolio.getState().tokens;
     const side = pick(sides);
     const token = pick(tokens);
@@ -159,16 +168,16 @@ test('every balance that a transaction leaves can be typed, and none is below ze
     else wallet.transfers.swap({ side, from: token.symbol, to: pick(symbols.filter((s) => s !== token.symbol)), amount });
     expect(await settled()).toMatchObject({ phase: 'done', error: null });
     wallet.transfers.clear();
-    for (const t of wallet.portfolio.getState().tokens) {
-      for (const s of sides) {
-        expect(t[s]).toBeGreaterThanOrEqual(0);
-        if (t[s] === 0) continue;
-        // "Use all" of this balance is an amount that the form takes.
-        const all = parseAmount(plainAmount(t[s]));
-        expect(`${t.symbol} ${s} ${t[s]}: ${all !== null && all <= t[s]}`).toBe(`${t.symbol} ${s} ${t[s]}: true`);
-      }
+    done++;
+    for (const h of wallet.portfolio.getState().holdings) {
+      expect(h.amount).toBeGreaterThan(0);
+      // "Use all" of this holding is an amount that the form takes.
+      const all = parseAmount(plainAmount(h.amount));
+      expect(`${h.token} ${h.network} ${h.amount}: ${all !== null && all <= h.amount}`).toBe(`${h.token} ${h.network} ${h.amount}: true`);
     }
   }
+  // Most steps are a transaction: a step with a balance of nothing is none.
+  expect(done).toBeGreaterThan(100);
 });
 
 test('an activity names the balance that paid, whoever the receiver is', async () => {
@@ -188,14 +197,17 @@ test('a site connects only when the user says yes, with its own address, and onc
     wallet.mock!.request(kind);
     return wallet.sites.getState().requests.at(-1)!;
   };
+  // The sample wallet has one site from the start.
+  const sample = wallet.sites.getState().connected;
+  expect(sample).toMatchObject([{ origin: 'https://app.uniswap.org' }]);
   const refused = ask('connect');
   wallet.sites.answer(refused.id, false);
-  expect(wallet.sites.getState()).toEqual({ connected: [], requests: [] });
+  expect(wallet.sites.getState()).toEqual({ connected: sample, requests: [] });
 
   const signature = ask('sign');
   expect(signature).toMatchObject({ kind: 'sign', origin: 'https://app.example.org' });
   wallet.sites.answer(signature.id, true);
-  expect(wallet.sites.getState().connected).toEqual([]);
+  expect(wallet.sites.getState().connected).toEqual(sample);
 
   const first = ask('connect');
   const second = ask('connect');
@@ -205,12 +217,14 @@ test('a site connects only when the user says yes, with its own address, and onc
   wallet.sites.answer('no such request', true);
   const { connected, requests } = wallet.sites.getState();
   expect(requests).toEqual([]);
-  expect(connected).toMatchObject([{ origin: 'https://app.example.org', address: first.address }]);
+  expect(connected).toMatchObject([...sample, { origin: 'https://app.example.org', address: first.address }]);
   // Not one of the wallet's own accounts: a site's address is for that site only.
   expect(wallet.accounts.getState().accounts.map((a) => a.address)).not.toContain(first.address);
+  // Nor the address of another site, also as the list writes it.
+  expect(short(first.address)).not.toBe(short(sample[0]!.address));
 
   wallet.sites.disconnect('https://app.example.org');
-  expect(wallet.sites.getState().connected).toEqual([]);
+  expect(wallet.sites.getState().connected).toEqual(sample);
 });
 
 test('accounts and networks: add, name, choose', async () => {
@@ -218,9 +232,9 @@ test('accounts and networks: add, name, choose', async () => {
   await wallet.accounts.create('');
   await wallet.accounts.create('  Savings ');
   const { accounts, active } = wallet.accounts.getState();
-  expect(accounts.map((a) => a.label)).toEqual(['Account 1', 'Account 2', 'Savings']);
-  expect(new Set(accounts.map((a) => a.address)).size).toBe(3);
-  expect(active).toBe(2);
+  expect(accounts.map((a) => a.label)).toEqual(['Account 1', 'NFT drops', 'Payroll', 'Account 4', 'Savings']);
+  expect(new Set(accounts.map((a) => a.address)).size).toBe(5);
+  expect(active).toBe(4);
   await wallet.accounts.rename(1, 'Spending');
   await wallet.accounts.rename(1, '   ');
   expect(wallet.accounts.getState().accounts[1]!.label).toBe('Spending');
@@ -228,14 +242,14 @@ test('accounts and networks: add, name, choose', async () => {
   wallet.accounts.select(99);
   expect(wallet.accounts.getState().active).toBe(0);
 
-  expect(wallet.networks.getState().active.key).toBe('sepolia');
+  expect(wallet.networks.getState().active.key).toBe('ethereum');
   wallet.networks.select('arbitrum');
   wallet.networks.select('no such network');
   expect(wallet.networks.getState().active).toMatchObject({ key: 'arbitrum', chainId: 42161 });
   // The page opens again: the choices are still there.
   const again = createMockWallet(0);
   expect(again.networks.getState().active.key).toBe('arbitrum');
-  expect(again.accounts.getState().accounts.length).toBe(3);
+  expect(again.accounts.getState().accounts.length).toBe(5);
 });
 
 test('the sample data comes back, and the wallet stays', async () => {
@@ -247,11 +261,12 @@ test('the sample data comes back, and the wallet stays', async () => {
   wallet.sites.answer(wallet.sites.getState().requests[0]!.id, true);
   wallet.mock!.request('sign');
   wallet.mock!.reset();
-  expect(held('ETH').private).toBe(1.842);
+  expect(held('ETH').private).toBe(1.2);
   expect(wallet.activity.getState().length).toBe(5);
-  expect(wallet.sites.getState()).toEqual({ connected: [], requests: [] });
+  expect(wallet.sites.getState()).toMatchObject({ connected: [{ origin: 'https://app.uniswap.org' }], requests: [] });
+  expect(wallet.sites.getState().connected.length).toBe(1);
   expect(wallet.vault.getState().status).toBe('unlocked');
-  expect(wallet.accounts.getState().accounts.length).toBe(2);
+  expect(wallet.accounts.getState().accounts.length).toBe(4);
 });
 
 test('a refused payment and a payment of too much change nothing', async () => {
@@ -303,4 +318,91 @@ test('a second transaction does not start while one runs, and a locked wallet se
   wallet.vault.lock();
   expect(await settled()).toMatchObject({ phase: 'failed', error: 'The wallet is locked.' });
   expect(held('ETH').private).toBeCloseTo(before - 0.1, 9);
+});
+
+test('the sample wallet: each total is the exact sum of its parts, and each holder is the wallet\'s', async () => {
+  const { wallet } = await openWallet();
+  const { tokens, holdings } = wallet.portfolio.getState();
+  const cents = (dollars: number): number => Math.round(dollars * 100);
+  const total = worthOf(holdings, tokens);
+  expect(total).toBe(9648.79);
+  expect(cents(worthOf(holdings, tokens, { side: 'private' })) + cents(worthOf(holdings, tokens, { side: 'public' }))).toBe(cents(total));
+  const networks = wallet.networks.getState().networks.map((n) => n.key);
+  expect(networks.reduce((sum, network) => sum + cents(worthOf(holdings, tokens, { network })), 0)).toBe(cents(total));
+  expect(tokens.reduce((sum, t) => sum + cents(worthOf(holdings, tokens, { token: t.symbol })), 0)).toBe(cents(total));
+  // The parts of one token, as its sheet shows them: each network, and each side on it.
+  for (const t of tokens) {
+    const parts = networks.flatMap((network) => (['private', 'public'] as const).map((side) => cents(worthOf(holdings, tokens, { token: t.symbol, network, side }))));
+    expect(parts.reduce((sum, part) => sum + part, 0)).toBe(cents(worthOf(holdings, tokens, { token: t.symbol })));
+  }
+  expect(amountOf(holdings, { token: 'ETH' })).toBeCloseTo(2.057, 12);
+  expect(amountOf(holdings, { token: 'ETH', network: 'arbitrum', side: 'public' })).toBe(0.06587);
+
+  const own = new Set([PRIVATE, ...wallet.accounts.getState().accounts.map((a) => a.address), ...wallet.sites.getState().connected.map((s) => s.address)]);
+  for (const h of holdings) {
+    expect(own.has(h.owner)).toBe(true);
+    expect(networks).toContain(h.network);
+    expect(h.amount).toBeGreaterThan(0);
+  }
+  // No two holdings for one token in one place.
+  expect(new Set(holdings.map((h) => `${h.token} ${h.network} ${h.owner}`)).size).toBe(holdings.length);
+  // Each activity is on a network of the wallet.
+  for (const a of wallet.activity.getState()) expect(networks).toContain(a.network);
+});
+
+test('the two balances of the old screens are those of the active network and the active address', async () => {
+  const { wallet, held } = await openWallet();
+  expect(held('ETH')).toMatchObject({ private: 1.2, public: 0.15 });
+  // A site has the public USDC on Ethereum, and the active address has none.
+  expect(held('USDC')).toMatchObject({ private: 1000, public: 0 });
+  wallet.networks.select('arbitrum');
+  expect(held('ETH')).toMatchObject({ private: 0.64113, public: 0 });
+  wallet.accounts.select(1);
+  expect(held('ETH')).toMatchObject({ private: 0.64113, public: 0.06587 });
+  wallet.networks.select('sepolia');
+  for (const t of wallet.portfolio.getState().tokens) expect(t).toMatchObject({ private: 0, public: 0 });
+  // The holdings do not change with the choice.
+  expect(wallet.portfolio.getState().holdings.length).toBe(10);
+});
+
+test('a transaction is on the network and at the address that its draft names', async () => {
+  const { wallet, settled } = await openWallet();
+  const drops = wallet.accounts.getState().accounts[1]!.address;
+  const amount = (where: Parameters<typeof amountOf>[1]): number => amountOf(wallet.portfolio.getState().holdings, where);
+  const ethereum = JSON.stringify(holdingsOf(wallet.portfolio.getState().holdings, { network: 'ethereum' }));
+
+  wallet.transfers.send({ from: 'public', to: PRIVATE_RECEIVER, token: 'ETH', amount: 0.05, network: 'arbitrum', address: drops });
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'send', side: 'public', network: 'arbitrum', address: drops } });
+  expect(amount({ token: 'ETH', network: 'arbitrum', owner: drops })).toBeCloseTo(0.01587, 12);
+  wallet.transfers.clear();
+
+  // A move gives to the private balance of the same network.
+  wallet.transfers.move({ to: 'private', token: 'ETH', amount: 0.01, network: 'arbitrum', address: drops });
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'shield', side: 'public', network: 'arbitrum', address: drops } });
+  expect(amount({ token: 'ETH', network: 'arbitrum', owner: PRIVATE })).toBeCloseTo(0.65113, 12);
+  wallet.transfers.clear();
+
+  // A private payment has no public address of the wallet.
+  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'WETH', amount: 0.12, network: 'arbitrum' });
+  const paid = await settled();
+  expect(paid).toMatchObject({ phase: 'done', activity: { side: 'private', network: 'arbitrum' } });
+  expect(paid.activity!.address).toBeUndefined();
+  // All of it went: the wallet has no holding of WETH now.
+  expect(holdingsOf(wallet.portfolio.getState().holdings, { token: 'WETH' })).toEqual([]);
+  wallet.transfers.clear();
+
+  expect(JSON.stringify(holdingsOf(wallet.portfolio.getState().holdings, { network: 'ethereum' }))).toBe(ethereum);
+
+  // The same token on the other network cannot pay, and a place that is not the wallet's is refused.
+  const before = JSON.stringify(wallet.portfolio.getState().holdings);
+  for (const [draft, error] of [
+    [{ network: 'arbitrum' }, 'Not enough DAI in the private balance.'],
+    [{ network: 'no such network' }, 'The wallet does not have this network.'],
+    [{ address: '0x1111111111111111111111111111111111111111' }, 'The wallet does not have this address.'],
+  ] as const) {
+    wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'DAI', amount: 1, ...draft });
+    expect(await settled()).toMatchObject({ phase: 'failed', error });
+    wallet.transfers.clear();
+  }
+  expect(JSON.stringify(wallet.portfolio.getState().holdings)).toBe(before);
 });
