@@ -93,7 +93,15 @@ export const Transfer = () => {
               Done
             </Button>
             {activity && (
-              <Button size="lg" variant="secondary" block onClick={() => leave({ name: 'activity-detail', id: activity.id })}>
+              <Button
+                size="lg"
+                variant="secondary"
+                block
+                onClick={() => {
+                  leave();
+                  nav.open({ activity: activity.id });
+                }}
+              >
                 See the details
               </Button>
             )}

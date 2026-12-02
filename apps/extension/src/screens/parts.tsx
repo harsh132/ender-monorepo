@@ -64,11 +64,6 @@ export const Screen = ({ name, title, onBack, footer, children }: { name: string
   );
 };
 
-export const SIDE_OPTIONS = [
-  { value: 'private', label: 'Private' },
-  { value: 'public', label: 'Public' },
-] as const;
-
 /**
  * What a transaction says of itself, on its own screen and on home while it runs. `labelOf` gives
  * the name of an address that is the wallet's own, or the address cut short.

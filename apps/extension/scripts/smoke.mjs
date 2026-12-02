@@ -180,8 +180,13 @@ try {
   await screen('receive');
   if (!(await text('[data-address="private"]')).startsWith('0zk1')) errors.push('receive does not show the private address');
   await shoot('receive');
-  await click('Public', 'label');
+  await page.locator('[data-pick="address"]').click();
+  await sheetIs('receive-into');
+  if ((await page.$$('dialog[open] .row')).length !== 5) errors.push('receive does not offer the private balance and the four public addresses');
+  await click('Account 1', 'button', 'dialog[open]');
+  await sheetGone();
   if (!/^0x[0-9a-f]{40}$/.test(await text('[data-address="public"]'))) errors.push('receive does not show the public address');
+  if (!(await text('[data-pick="address"]')).includes('Account 1')) errors.push('receive does not name the public address that it shows');
   if (!(await page.$('.qr path'))) errors.push('receive shows no code');
   // The browser refuses the clipboard: the page says so, and has no error.
   await page.evaluate(() => (navigator.clipboard.writeText = () => Promise.reject(new DOMException('refused', 'NotAllowedError'))));
@@ -225,11 +230,13 @@ try {
   await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
   await shoot('send-done');
   await click('See the details');
-  await screen('activity-detail');
-  const details = await text('[data-screen="activity-detail"]');
+  await screen('home');
+  await sheetIs('activity');
+  const details = await text('dialog[open]');
   if (!details.includes('BalancePrivate')) errors.push('the details of a payment from the private balance do not name that balance');
   if (!details.includes('Not who sent it')) errors.push('the details of a payment do not say what the chain shows');
-  await back();
+  await page.keyboard.press('Escape');
+  await sheetGone();
 
   // The user leaves the screen of a payment that runs. Home shows it: a dot on the tab of the
   // activity, and the steps at the top of the list. No second transaction starts.
@@ -326,7 +333,16 @@ try {
   await sheetIs('address');
   if (!/^0x[0-9a-f]{40}$/.test(await text('dialog[open] .address'))) errors.push('the sheet of an address does not show the address');
   // An address with funds does not go to the archive.
-  if (!(await page.$eval('dialog[open] .part .btn:disabled', (el) => el.textContent.includes('Archive')).catch(() => false))) errors.push('an address with funds can go to the archive');
+  if (!(await page.$$eval('dialog[open] .btn:disabled', (buttons) => buttons.some((el) => el.textContent.includes('Archive'))))) errors.push('an address with funds can go to the archive');
+  // The name of the address, changed and changed back.
+  const sheetTitle = () => text('dialog[open] .sheet-top .row-title');
+  await page.locator('dialog[open] [data-part="name"] input').fill('Main');
+  await click('Save', 'button', 'dialog[open]');
+  await page.waitForFunction(() => document.querySelector('dialog[open] .sheet-top .row-title').textContent === 'Main');
+  await page.locator('dialog[open] [data-part="name"] input').fill('Account 1');
+  await click('Save', 'button', 'dialog[open]');
+  await page.waitForFunction(() => document.querySelector('dialog[open] .sheet-top .row-title').textContent === 'Account 1');
+  if ((await sheetTitle()) !== 'Account 1') errors.push('the name of an address does not change in its sheet');
   await page.locator('dialog[open] button[role="switch"]').click();
   await page.waitForSelector('dialog[open] button[role="switch"][aria-checked="true"]');
   await shoot('address-sheet');
@@ -443,9 +459,11 @@ try {
   await page.waitForSelector('[data-screen="swap-done"]', { timeout: 20_000 });
   if (!/^to [\d,.]+ USDC$/.test(await text('.run-where'))) errors.push('the result of a swap says "' + (await text('.run-where')) + '", not what it gave');
   await click('See the details');
-  await screen('activity-detail');
-  await shoot('activity-detail');
-  await back();
+  await sheetIs('activity');
+  if (!(await text('dialog[open]')).includes('Got') || !(await text('dialog[open]')).includes('A swap by RAILGUN')) errors.push('the details of a swap do not show what it gave, and what the chain shows');
+  await shoot('activity-sheet');
+  await page.keyboard.press('Escape');
+  await sheetGone();
 
   // A token opens in a sheet: its two parts, each network, and the public addresses that have it.
   const sheetOf = (name) => page.waitForSelector(`dialog[open] [data-sheet="${name}"]`, { visible: true });
@@ -511,11 +529,17 @@ try {
   await page.locator('.menu-btn').click();
   await click('All networks', '.menu label');
   await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 10 && !document.querySelector(':popover-open'));
-  // "Back" shows the view below as the user left it: the tab stays.
+  // A row of the activity opens its details in a sheet. The public address of the wallet that paid has its name.
   await click('mira.eth');
-  await screen('activity-detail');
+  await sheetIs('activity');
+  if (!(await text('dialog[open]')).includes('AddressAccount 1') || !(await text('dialog[open]')).includes('Tomira.eth')) errors.push('the details of a payment from a public address do not name the address and the receiver');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // "Back" shows the view below as the user left it: the tab stays.
+  await click('Receive', 'button', '.acts');
+  await screen('receive');
   await back();
-  if ((await tab()) !== 'Activity') errors.push(`after "Back" from a detail, the tab of home is "${await tab()}", not "Activity"`);
+  if ((await tab()) !== 'Activity') errors.push('after "Back" from a screen, the tab of home is "' + (await tab()) + '", not "Activity"');
   await click('NFTs', 'label');
   await list('nfts');
   await click('Tokens', 'label');
@@ -625,22 +649,30 @@ try {
   if ((await forced()) !== 'dark') errors.push('the dark theme is not set on the page');
   await click('System', 'label');
   if ((await forced()) !== null) errors.push('the system theme leaves a theme on the page');
-  await click('Accounts');
-  await screen('accounts');
-  await click('Add an account');
-  // The three accounts of the sample wallet, the one that the view of the public addresses made, and this one.
-  await page.waitForFunction(() => document.querySelectorAll('[data-screen="accounts"] .row').length === 5);
-  await page.locator('[data-screen="accounts"] input').fill('Savings');
-  await click('Save');
-  await page.waitForFunction(() => [...document.querySelectorAll('.row-title')].some((el) => el.textContent === 'Savings'));
-  await shoot('accounts');
-  await back('settings');
+  // The wallet's name: the bar of the views has it. A name with nothing in it takes the name away.
+  await click('Wallet name');
+  await sheetIs('wallet-name');
+  await page.keyboard.type('Cold storage');
+  await shoot('wallet-name');
+  await page.keyboard.press('Enter');
+  await sheetGone();
+  if ((await text('.wname')) !== 'Cold storage') errors.push('the bar does not show the new name of the wallet');
+  await click('Wallet name');
+  await sheetIs('wallet-name');
+  await page.keyboard.down('Control');
+  await page.keyboard.press('A');
+  await page.keyboard.up('Control');
+  await page.keyboard.press('Backspace');
+  await click('Save', 'button', 'dialog[open]');
+  await sheetGone();
+  if ((await text('.wname')) !== 'My wallet') errors.push('a wallet without a name is not "My wallet"');
+  // The networks: what the wallet has on each one. No network is "in use": a form chooses the network with the token.
   await click('Networks');
   await screen('networks');
-  await click('Arbitrum One');
-  await page.waitForFunction(() => document.querySelector('.row:has(.mark)')?.textContent.includes('Arbitrum One'));
+  const nets = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((row) => row.textContent));
+  if (nets.length !== 4 || !/^Ethereum MainnetChain 1\$[\d,]+\.\d\d$/.test(nets[0]) || !nets[3].endsWith('$0.00')) errors.push('the networks are ' + nets.join(' | '));
+  if (await page.$('[data-screen="networks"] button.row')) errors.push('a network is a choice, and the choice does nothing');
   await shoot('networks');
-  await click('Sepolia Testnet');
   await back('settings');
 
   // Security: the passkey needs the password; the phrase shows after it.

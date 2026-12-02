@@ -6,7 +6,7 @@ import { addressKind, amount, short } from '@ender/design';
 import type { IconName } from '@ender/design';
 import type { NetworkInfo } from '@ender/sdk';
 
-import type { Route, View } from './nav';
+import type { Target } from './nav';
 import type { Activity, Holding, TokenInfo } from './wallet';
 import type { PublicAddress } from './wallet/addresses';
 import { amountOf, networksUsed } from './wallet/holdings';
@@ -19,20 +19,6 @@ export const SITES: SiteLink[] = [
   { name: 'Aave', host: 'app.aave.com', color: '#8f8cf5' },
   { name: 'ENS', host: 'app.ens.domains', color: '#4b93f7' },
 ];
-
-/** What a result opens. */
-export type Target =
-  | { screen: Route }
-  | { view: View }
-  /** The sheet of a token. */
-  | { token: string }
-  /** The sheet of a public address, on the view of the public addresses. */
-  | { address: string }
-  /** Home's tokens, on this network only. */
-  | { network: string }
-  /** A site, in a new tab. */
-  | { url: string }
-  | { lock: true };
 
 /** The picture of a result: an icon, a token's mark, the sigil of an address, a network's colour, or a site's mark. */
 export type Lead = { icon: IconName } | { token: string } | { sigil: string } | { dot: string } | { site: SiteLink };
@@ -68,6 +54,7 @@ const CONNECTED = setting('Connected sites', 'link', { screen: { name: 'sites' }
 const SECURITY = setting('Security', 'lock', { screen: { name: 'security' } }, 'passkey password');
 const PHRASE = setting('Recovery phrase', 'lock', { screen: { name: 'security' } }, 'seed words backup');
 const THEME = setting('Theme', 'show', { view: 'settings' }, 'light dark look');
+const WALLET_NAME = setting('Wallet name', 'home', { view: 'settings' }, 'rename');
 const site = (s: SiteLink): Hit => ({ title: s.name, sub: s.host, kind: 'Site', keys: 'dapp', lead: { site: s }, open: { url: `https://${s.host}` } });
 
 /** What the search shows before the user types: a grid, 3 wide. */
@@ -106,6 +93,7 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
     SECURITY,
     PHRASE,
     THEME,
+    WALLET_NAME,
     // As in home's selector: the networks that the wallet has something on.
     ...networks.filter((n) => used.has(n.key)).map((n): Hit => ({ title: n.name, sub: 'Show this network only', kind: 'Network', keys: `${n.shortName} chain`, lead: { dot: n.color }, open: { network: n.key } })),
     ...SITES.map(site),

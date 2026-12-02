@@ -9,10 +9,10 @@ import { amount, chainShowsSwap } from '@ender/design';
 import { useNav } from '../nav';
 import { assetOf, sourceFor } from '../send';
 import type { Asset, Source } from '../send';
-import { Button, Fact, Icon, Notice, Row, Sheet, TokenMark } from '../ui';
+import { Button, Fact, Notice, Row, Sheet, TokenMark } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
 import type { Quote, Side, SwapDraft } from '../wallet';
-import { AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, useAmount, useSources } from './form';
+import { AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, chosenMark, useAmount, useSources } from './form';
 import { Screen } from './parts';
 
 const SHEETS = { source: 'Swap in', asset: 'You pay', get: 'You get', review: 'Check the swap' } as const;
@@ -34,7 +34,8 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   // The token to get. None: the first one that is not the token to pay.
   const [wanted, setWanted] = useState(again?.to);
   const [sheet, setSheet] = useState<keyof typeof SHEETS | null>(again ? 'review' : null);
-  const [quote, setQuote] = useState<Quote | null>(null);
+  // The last answer, with the question that it is for.
+  const [quoted, setQuoted] = useState<{ of: string; quote: Quote } | null>(null);
   const amountInput = useRef<HTMLInputElement>(null);
 
   const source: Source | undefined = sources.find((s) => s.owner === owner) ?? sources[0];
@@ -49,19 +50,21 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   const pay = asset?.token;
   const want = get?.symbol;
   const count = value.over || value.wrong ? 0 : value.count;
+  const asked = `${side} ${pay} ${want} ${count}`;
   useEffect(() => {
-    setQuote(null);
     if (!pay || !want || count <= 0) return;
     // A newer amount or pair makes this answer stale.
     let current = true;
     wallet.transfers.quote({ side, from: pay, to: want, amount: count }).then(
-      (q) => current && setQuote(q),
+      (quote) => current && setQuoted({ of: asked, quote }),
       () => {},
     );
     return () => {
       current = false;
     };
-  }, [wallet, side, pay, want, count]);
+  }, [wallet, side, pay, want, count, asked]);
+  // Only the answer to the present question shows: the answer for another pair has the wrong number, also for one moment.
+  const quote = quoted?.of === asked ? quoted.quote : null;
   // The amount is the first thing to type.
   useEffect(() => amountInput.current?.focus({ preventScroll: true }), []);
 
@@ -151,13 +154,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
                 leading={<TokenMark symbol={t.symbol} />}
                 title={t.name}
                 meta={t.symbol}
-                end={
-                  t.symbol === get?.symbol ? (
-                    <span className="mark" role="img" aria-label="Chosen">
-                      <Icon name="check" size={18} />
-                    </span>
-                  ) : undefined
-                }
+                end={t.symbol === get?.symbol ? chosenMark : undefined}
                 onClick={() => {
                   setWanted(t.symbol);
                   setSheet(null);

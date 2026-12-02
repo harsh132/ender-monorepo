@@ -65,7 +65,7 @@ const Running = ({ state, labelOf, onOpen }: { state: Live; labelOf: (address: s
 };
 
 /**
- * The frame keeps the list that shows, the chosen network and the open token: the search changes
+ * The frame keeps the list that shows and the chosen network: the search changes
  * them too. `network`: the key of a network, or an empty text for every network.
  */
 export const Home = ({
@@ -75,7 +75,6 @@ export const Home = ({
   onTab,
   network: chosen,
   onNetwork,
-  onToken,
 }: {
   hidden: boolean;
   onHide: () => void;
@@ -83,8 +82,6 @@ export const Home = ({
   onTab: (tab: HomeTab) => void;
   network: string;
   onNetwork: (network: string) => void;
-  /** Opens the sheet of a token. */
-  onToken: (symbol: string) => void;
 }) => {
   const wallet = useWallet();
   const nav = useNav();
@@ -182,7 +179,7 @@ export const Home = ({
             title={t.name}
             meta={<Veiled unit={t.symbol}>{amount(t.held)}</Veiled>}
             trailing={<Veiled>{usd(t.worth)}</Veiled>}
-            onClick={() => onToken(t.symbol)}
+            onClick={() => nav.open({ token: t.symbol })}
           />
         </div>
       ))
@@ -206,7 +203,7 @@ export const Home = ({
                 <h2>{name}</h2>
               </div>
               {rows.map((a) => (
-                <ActivityRow key={a.id} activity={a} grouped own={ownOf(a.counterparty)} onClick={() => nav.go({ name: 'activity-detail', id: a.id })} />
+                <ActivityRow key={a.id} activity={a} grouped own={ownOf(a.counterparty)} onClick={() => nav.open({ activity: a.id })} />
               ))}
             </section>
           ))}

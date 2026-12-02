@@ -24,16 +24,18 @@ export const describe = (a: Activity): { title: string; what: string; value: str
 /** The tokens of an activity, for the line below its value: what a swap gave, or what a payment or a move was in tokens. */
 const tokensOf = (a: Activity): { count: string; unit: string } => (a.kind === 'swap' && a.toToken ? { count: amount(a.toAmount ?? 0), unit: a.toToken } : { count: amount(a.amount), unit: a.token });
 
+/** The icon of an activity that has no other side to draw. */
+export const iconOf = (a: Activity) => (a.kind === 'swap' ? 'swap' : a.kind === 'send' ? 'send' : a.kind === 'receive' ? 'receive' : 'shield');
+
 /**
  * `grouped`: the row is below the head of its day, and has the hour only. `own`: the name of the
  * other side, when it is one of the wallet's addresses.
  */
 export const ActivityRow = ({ activity, grouped, own, onClick }: { activity: Activity; grouped?: boolean; own?: string; onClick?: () => void }) => {
   const d = describe(activity);
-  const icon = activity.kind === 'swap' ? 'swap' : activity.kind === 'send' ? 'send' : activity.kind === 'receive' ? 'receive' : 'shield';
   return (
     <Row
-      leading={activity.counterparty ? <Sigil seed={activity.counterparty} /> : <Disc icon={icon} />}
+      leading={activity.counterparty ? <Sigil seed={activity.counterparty} /> : <Disc icon={iconOf(activity)} />}
       // An address is in the font of addresses. A name is a word.
       title={own ?? (activity.counterparty && addressKind(activity.counterparty) !== 'name' ? <span className="addr">{d.title}</span> : d.title)}
       meta={`${d.what} · ${grouped ? clock(activity.at) : when(activity.at)}`}

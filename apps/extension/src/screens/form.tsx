@@ -52,7 +52,7 @@ export const useSources = () => {
 export const SourcePicture = ({ owner, size = 36 }: { owner: string; size?: number }) => (owner === PRIVATE ? <Disc icon="shield" size={size} /> : <Sigil seed={owner} size={size} />);
 
 /** The mark of the present choice in a list. */
-const chosenMark = (
+export const chosenMark = (
   <span className="mark" role="img" aria-label="Chosen">
     <Icon name="check" size={18} />
   </span>

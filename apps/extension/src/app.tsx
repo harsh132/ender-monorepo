@@ -4,8 +4,8 @@ import type { IconName } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { NavContext } from './nav';
-import type { Nav, Route, View } from './nav';
-import { ActivityDetail } from './screens/Activity';
+import type { Nav, Route, Target, View } from './nav';
+import { ActivitySheet } from './screens/ActivitySheet';
 import { Home } from './screens/Home';
 import type { HomeTab } from './screens/Home';
 import { Move } from './screens/Move';
@@ -13,7 +13,7 @@ import { Onboarding } from './screens/Onboarding';
 import { Public } from './screens/Public';
 import type { PublicSheet } from './screens/Public';
 import { Security } from './screens/Security';
-import { Accounts, Networks, Settings, Sites } from './screens/Settings';
+import { NO_NAME, Networks, Settings, Sites } from './screens/Settings';
 import { SiteRequestBody, requestTitle } from './screens/SiteRequest';
 import { Receive } from './screens/Receive';
 import { Search } from './screens/Search';
@@ -22,14 +22,13 @@ import { Swap } from './screens/Swap';
 import { TokenSheet } from './screens/TokenSheet';
 import { Transfer } from './screens/Transfer';
 import { Unlock } from './screens/Unlock';
-import type { Target } from './search';
 import { Eye, HiddenProvider, Icon, IconButton, Sheet, Sigil } from './ui';
 import { useWallet } from './wallet';
 
 const screenOf = (route: Route) => {
   switch (route.name) {
     case 'receive':
-      return <Receive />;
+      return <Receive address={route.address} />;
     case 'send':
       return <Send token={route.token} to={route.to} from={route.from} again={route.again} />;
     case 'transfer':
@@ -38,10 +37,6 @@ const screenOf = (route: Route) => {
       return <Move to={route.to} token={route.token} address={route.address} again={route.again} />;
     case 'swap':
       return <Swap from={route.from} again={route.again} />;
-    case 'activity-detail':
-      return <ActivityDetail id={route.id} />;
-    case 'accounts':
-      return <Accounts />;
     case 'networks':
       return <Networks />;
     case 'sites':
@@ -92,6 +87,10 @@ const Wallet = () => {
   const [network, setNetwork] = useState('');
   const [token, setToken] = useState<string | null>(null);
   const [sheet, setSheet] = useState<PublicSheet>(null);
+  // The activity whose details are open.
+  const [activity, setActivity] = useState<string | null>(null);
+  // `nav` does not change, and `open` reads the present view: the newest `open` is here.
+  const opener = useRef<(to: Target) => void>(() => {});
 
   const show = (to: View): void => {
     if (to === view) return;
@@ -114,6 +113,7 @@ const Wallet = () => {
         setView('home');
         setStack(then ? [layer(then)] : []);
       },
+      open: (to) => opener.current(to),
     }),
     [],
   );
@@ -122,11 +122,12 @@ const Wallet = () => {
     setHidden(!hidden);
   };
 
-  /** Opens what the user chose in the search. */
-  const open = (to: Target): void => {
+  /** Opens a target: a screen, a view, or a sheet over what shows now. */
+  opener.current = (to) => {
     if ('screen' in to) nav.go(to.screen);
     else if ('view' in to) show(to.view);
     else if ('token' in to) setToken(to.token);
+    else if ('activity' in to) setActivity(to.activity);
     else if ('address' in to) {
       show('public');
       setSheet({ kind: 'address', address: to.address });
@@ -162,7 +163,7 @@ const Wallet = () => {
             <header className="bar bar-top">
               <span className="wname">
                 <Sigil seed={privateAddress} size={30} />
-                <span>{name ?? 'My wallet'}</span>
+                <span>{name ?? NO_NAME}</span>
               </span>
               <span className="grow" />
               <IconButton icon="lock" label="Lock the wallet" onClick={() => wallet.vault.lock()} />
@@ -170,7 +171,7 @@ const Wallet = () => {
             {VIEWS.map((v) => (
               <section key={v.name} className="view" data-screen={v.name} aria-label={v.label} hidden={v.name !== view}>
                 {v.name === 'home' ? (
-                  <Home hidden={hidden} onHide={hide} tab={tab} onTab={setTab} network={network} onNetwork={setNetwork} onToken={setToken} />
+                  <Home hidden={hidden} onHide={hide} tab={tab} onTab={setTab} network={network} onNetwork={setNetwork} />
                 ) : v.name === 'public' ? (
                   <Public open={sheet} onOpen={setSheet} />
                 ) : (
@@ -190,9 +191,10 @@ const Wallet = () => {
               ))}
             </div>
           </nav>
-          <Search open={search} ready={based} onOpen={setSearch} onPick={open} />
+          <Search open={search} ready={based} onOpen={setSearch} />
         </div>
         <TokenSheet symbol={token} onClose={() => setToken(null)} />
+        <ActivitySheet id={activity} onClose={() => setActivity(null)} />
         {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
         <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => request && wallet.sites.answer(request.id, false)}>
           {request && <SiteRequestBody key={request.id} request={request} />}

@@ -1,0 +1,80 @@
+/** The details of one activity, in a sheet over the view that it was opened from. Home has the list. */
+import { addressKind, amount, chainShowsMove, chainShowsSend, chainShowsSwap, day, short, usd } from '@ender/design';
+import { useStore } from '@ender/react';
+
+import { Disc, Fact, Sheet, SheetTop, Sigil, Veiled } from '../ui';
+import { useWallet } from '../wallet';
+import type { Activity } from '../wallet';
+import { publicAddresses } from '../wallet/addresses';
+import { ReviewLine } from './form';
+import { CopyButton } from './parts';
+import { describe, iconOf } from './rows';
+
+const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public' };
+
+/** `id`: the activity to show. Null closes the sheet. */
+export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () => void }) => {
+  const wallet = useWallet();
+  const item = useStore(wallet.activity).find((a) => a.id === id);
+  const { networks } = useStore(wallet.networks);
+  const { accounts } = useStore(wallet.accounts);
+  const { sites } = useStore(wallet.sites);
+  if (!item) return <Sheet title="" open={false} onClose={onClose} children={null} />;
+
+  const d = describe(item);
+  /** An address of the wallet has its name. Another address is cut short. */
+  const named = (address: string) => publicAddresses(accounts, sites).find((a) => a.address.toLowerCase() === address.toLowerCase())?.label ?? <span className="mono">{short(address)}</span>;
+  // What the review said before the transaction. A payment whose receiver the wallet no longer knows has no such line.
+  const to = item.counterparty ? addressKind(item.counterparty) : null;
+  const shows =
+    item.kind === 'swap' ? chainShowsSwap(item.side) : item.kind === 'shield' ? chainShowsMove('private') : item.kind === 'unshield' ? chainShowsMove('public') : item.kind === 'send' && to ? chainShowsSend(item.side, to) : null;
+
+  return (
+    <Sheet
+      title={KIND[item.kind]}
+      open
+      onClose={onClose}
+      head={
+        <SheetTop
+          leading={item.counterparty ? <Sigil seed={item.counterparty} size={44} /> : <Disc icon={iconOf(item)} size={44} />}
+          title={KIND[item.kind]}
+          // The day only: the line is short, next to the value. The time is in the list below.
+          meta={day(item.at)}
+          value={<Veiled>{`${d.incoming ? '+' : item.kind === 'send' ? '−' : ''}${usd(item.usd)}`}</Veiled>}
+          onClose={onClose}
+        />
+      }
+    >
+      <div className="part" data-sheet="activity">
+        <ReviewLine label="Status">Confirmed</ReviewLine>
+        <ReviewLine label="Time">{new Date(item.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</ReviewLine>
+        <ReviewLine label="Balance">{item.kind === 'shield' ? 'Public to private' : item.kind === 'unshield' ? 'Private to public' : item.side === 'private' ? 'Private' : 'Public'}</ReviewLine>
+        {/* The public address of the wallet that paid or received. */}
+        {item.address && <ReviewLine label="Address">{named(item.address)}</ReviewLine>}
+        {item.counterparty && <ReviewLine label={item.kind === 'receive' ? 'From' : 'To'}>{named(item.counterparty)}</ReviewLine>}
+        <ReviewLine label={item.kind === 'swap' ? 'Paid' : 'Amount'}>
+          <Veiled unit={item.token}>{amount(item.amount, 6)}</Veiled>
+        </ReviewLine>
+        {item.toToken && item.toAmount !== undefined && (
+          <ReviewLine label="Got">
+            <Veiled unit={item.toToken}>{amount(item.toAmount, 6)}</Veiled>
+          </ReviewLine>
+        )}
+        <ReviewLine label="Network">{networks.find((n) => n.key === item.network)?.name ?? item.network}</ReviewLine>
+        <ReviewLine label="Transaction">
+          <span className="mono">{short(item.hash)}</span>
+        </ReviewLine>
+      </div>
+      {shows && (
+        <div className="part">
+          <Fact label="The chain shows">{shows}</Fact>
+        </div>
+      )}
+      <div className="sheet-pad">
+        <CopyButton text={item.hash} variant="secondary" block>
+          Copy the transaction hash
+        </CopyButton>
+      </div>
+    </Sheet>
+  );
+};

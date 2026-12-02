@@ -8,7 +8,8 @@ import type { CSSProperties, KeyboardEvent } from 'react';
 import { useStore } from '@ender/react';
 
 import { TILES, find, recentOf, searchIndex } from '../search';
-import type { Hit, Lead, Target } from '../search';
+import { useNav } from '../nav';
+import type { Hit, Lead } from '../search';
 import { Disc, Icon, IconButton, Sigil, TokenMark, Veiled } from '../ui';
 import { useWallet } from '../wallet';
 import { listedAddresses } from '../wallet/addresses';
@@ -41,16 +42,14 @@ export const Search = ({
   open,
   ready,
   onOpen,
-  onPick,
 }: {
   open: boolean;
   /** A view is on top, with no screen above it: the keys can open the search. */
   ready: boolean;
   onOpen: (open: boolean) => void;
-  /** The search is closed, and the wallet opens what the user chose. */
-  onPick: (target: Target) => void;
 }) => {
   const wallet = useWallet();
+  const nav = useNav();
   const { tokens, holdings } = useStore(wallet.portfolio);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
@@ -76,8 +75,9 @@ export const Search = ({
     button.current?.focus({ preventScroll: true });
   };
   const pick = (hit: Hit): void => {
+    // The search is closed, and the wallet opens what the user chose.
     close();
-    onPick(hit.open);
+    nav.open(hit.open);
   };
 
   // The field is in view only after the page has the open state: then it can take the focus.

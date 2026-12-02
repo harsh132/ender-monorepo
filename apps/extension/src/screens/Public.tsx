@@ -161,6 +161,7 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
           Copy the address
         </CopyButton>
       </div>
+      {account && <Rename index={account.index} label={account.label} />}
       {site && (
         <div className="part">
           <div className="kvrow">
@@ -222,6 +223,31 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
         {account && keeps && <p className="caption center">{keeps}</p>}
       </div>
     </div>
+  );
+};
+
+/** The name of an address of the address book. It is for the user only. */
+const Rename = ({ index, label }: { index: number; label: string }) => {
+  const wallet = useWallet();
+  const [text, setText] = useState(label);
+  const save = (e: FormEvent): void => {
+    e.preventDefault();
+    if (text.trim()) void wallet.accounts.rename(index, text);
+  };
+  return (
+    <form className="part" data-part="name" onSubmit={save}>
+      <Field
+        label="Name"
+        value={text}
+        onText={setText}
+        maxLength={32}
+        trailing={
+          <Button type="submit" variant="secondary" disabled={!text.trim() || text.trim() === label}>
+            Save
+          </Button>
+        }
+      />
+    </form>
   );
 };
 
