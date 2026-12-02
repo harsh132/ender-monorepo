@@ -15,7 +15,7 @@ import { listedAddresses } from '../wallet/addresses';
 import { Screen, labelIn, stagesOf, transferParts } from './parts';
 
 /** The form of a transaction again, with what the user asked for. */
-const againOf = (t: Asked): Route => (t.kind === 'send' ? { name: 'send', again: t } : t.kind === 'move' ? { name: 'move', to: t.to, token: t.token } : { name: 'swap', from: t.from });
+const againOf = (t: Asked): Route => (t.kind === 'send' ? { name: 'send', again: t } : t.kind === 'move' ? { name: 'move', to: t.to, again: t } : { name: 'swap', again: t });
 
 export const Transfer = () => {
   const wallet = useWallet();
@@ -60,7 +60,8 @@ export const Transfer = () => {
         <p className="run-amt" data-len={count.length + parts.token.length > 9 ? 'l' : 's'}>
           {count} <i>{parts.token}</i>
         </p>
-        <p className="run-where">{parts.where}</p>
+        {/* A swap says what it gave, when it has the answer. */}
+        <p className="run-where">{phase === 'done' && activity?.toToken && activity.toAmount !== undefined ? `to ${amount(activity.toAmount, 6)} ${activity.toToken}` : parts.where}</p>
         {/* A new element at each phase: its text comes in again. */}
         <div key={phase} className="run-text">
           <h1>

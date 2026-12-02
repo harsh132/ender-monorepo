@@ -1,151 +1,195 @@
-import { useEffect, useState } from 'react';
-import { amount, chainShowsSwap, parseAmount, plainAmount, usd } from '@ender/design';
-import { useStore } from '@ender/react';
+/**
+ * A swap of one token for another, inside the private balance or inside one public address. The
+ * form of a payment: what pays, the amount, then what comes back. The review is a sheet.
+ */
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { amount, chainShowsSwap } from '@ender/design';
 
-import { Button, Card, Fact, IconButton, KeyValue, Segmented } from '../ui';
-import { useWallet } from '../wallet';
-import type { Quote, Side } from '../wallet';
-import { SIDE_OPTIONS, Screen, TokenSelect, TransferProgress, amountError } from './parts';
+import { useNav } from '../nav';
+import { assetOf, sourceFor } from '../send';
+import type { Asset, Source } from '../send';
+import { Button, Fact, Icon, Notice, Row, Sheet, TokenMark } from '../ui';
+import { PRIVATE, useWallet } from '../wallet';
+import type { Quote, Side, SwapDraft } from '../wallet';
+import { AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, useAmount, useSources } from './form';
+import { Screen } from './parts';
 
-/** A swap inside one balance. Every fact is on the one page, so the button swaps. */
-export const Swap = ({ from: first }: { from?: string }) => {
+const SHEETS = { source: 'Swap in', asset: 'You pay', get: 'You get', review: 'Check the swap' } as const;
+
+/** What the form has at its start: the token to pay (`from`), or a whole swap to check again (`again`). */
+export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDraft }) => {
   const wallet = useWallet();
-  const { tokens } = useStore(wallet.portfolio);
-  const [running, setRunning] = useState(false);
-  const [side, setSide] = useState<Side>('private');
-  const [fromSymbol, setFromSymbol] = useState(first ?? tokens[0]?.symbol ?? '');
-  const [toSymbol, setToSymbol] = useState(tokens.find((t) => t.symbol !== (first ?? tokens[0]?.symbol))?.symbol ?? '');
-  const [text, setText] = useState('');
-  const [quote, setQuote] = useState<Quote | null>(null);
+  const nav = useNav();
+  const { sources, tokens, priceOf, networkName, busy } = useSources();
 
-  const value = parseAmount(text);
+  // The choices at the start. After that, the user's.
+  const [first] = useState(() => {
+    const owner = again ? (again.side === 'private' ? PRIVATE : again.address) : undefined;
+    const source = sourceFor(sources, { owner, token: again?.from ?? wantToken });
+    return { owner: source?.owner ?? PRIVATE, asset: assetOf(source?.assets ?? [], { token: again?.from ?? wantToken, network: again?.network }) };
+  });
+  const [owner, setOwner] = useState(first.owner);
+  const [chosen, setChosen] = useState<{ token: string; network: string } | undefined>(first.asset);
+  // The token to get. None: the first one that is not the token to pay.
+  const [wanted, setWanted] = useState(again?.to);
+  const [sheet, setSheet] = useState<keyof typeof SHEETS | null>(again ? 'review' : null);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const amountInput = useRef<HTMLInputElement>(null);
+
+  const source: Source | undefined = sources.find((s) => s.owner === owner) ?? sources[0];
+  const asset = assetOf(source?.assets ?? [], chosen);
+  const secret = source?.owner === PRIVATE;
+  const side: Side = secret ? 'private' : 'public';
+  const value = useAmount(asset, priceOf(asset?.token), again?.amount);
+  // One token cannot be on both sides.
+  const others = tokens.filter((t) => t.symbol !== asset?.token);
+  const get = others.find((t) => t.symbol === wanted) ?? others[0];
+
+  const pay = asset?.token;
+  const want = get?.symbol;
+  const count = value.over || value.wrong ? 0 : value.count;
   useEffect(() => {
     setQuote(null);
-    if (value === null || !fromSymbol || !toSymbol) return;
+    if (!pay || !want || count <= 0) return;
     // A newer amount or pair makes this answer stale.
     let current = true;
-    wallet.transfers.quote({ side, from: fromSymbol, to: toSymbol, amount: value }).then(
+    wallet.transfers.quote({ side, from: pay, to: want, amount: count }).then(
       (q) => current && setQuote(q),
       () => {},
     );
     return () => {
       current = false;
     };
-  }, [wallet, side, fromSymbol, toSymbol, value]);
+  }, [wallet, side, pay, want, count]);
+  // The amount is the first thing to type.
+  useEffect(() => amountInput.current?.focus({ preventScroll: true }), []);
 
-  const from = tokens.find((t) => t.symbol === fromSymbol);
-  const to = tokens.find((t) => t.symbol === toSymbol);
-  if (!from || !to) return <Screen name="swap" title="Swap">{null}</Screen>;
-
-  // One token cannot be on both sides: the other side takes the token that this side had.
-  const pick = (which: 'from' | 'to', symbol: string): void => {
-    if (which === 'from') {
-      if (symbol === toSymbol) setToSymbol(fromSymbol);
-      setFromSymbol(symbol);
-    } else {
-      if (symbol === fromSymbol) setFromSymbol(toSymbol);
-      setToSymbol(symbol);
-    }
+  const ready = !!asset && !!get && count > 0 && quote !== null;
+  const takeAsset = (next: Asset | undefined): void => {
+    next?.token === asset?.token ? value.keep() : value.clear();
+    // The other side takes the token that this side had.
+    if (next && next.token === get?.symbol) setWanted(asset?.token);
+    setChosen(next);
+    setSheet(null);
   };
-  const flip = (): void => {
-    setFromSymbol(toSymbol);
-    setToSymbol(fromSymbol);
-    setText(quote ? plainAmount(quote.toAmount) : '');
+  const pickSource = (next: Source): void => {
+    setOwner(next.owner);
+    takeAsset(assetOf(next.assets, asset));
+  };
+  const review = (e: FormEvent): void => {
+    e.preventDefault();
+    if (ready) setSheet('review');
+  };
+  const confirm = (): void => {
+    if (!asset || !source || !get || busy) return;
+    wallet.transfers.swap({ side, from: asset.token, to: get.symbol, amount: value.count, network: asset.network, ...(!secret && { address: source.owner }) });
+    // The transaction has its own screen, and the form is over.
+    nav.home({ name: 'transfer' });
   };
 
-  const held = from[side];
-  const error = amountError(text, held, from.symbol, side);
-  // One transaction at a time: the user can leave the screen of a payment that runs.
-  const { phase } = useStore(wallet.transfers);
-  const busy = !running && (phase === 'proving' || phase === 'sending');
-  const ready = value !== null && !error && quote !== null && !busy;
-  const got = quote ? amount(quote.toAmount, 6) : value === null ? '0' : '…';
-  // A long number gets smaller digits, so that it stays beside the token button. The limits are for
-  // the dot font in the narrowest panel (360 pixels): each of its characters is 0.62 of its size wide.
-  const long = (digits: string): 1 | 2 | undefined => (digits.length > 13 ? 2 : digits.length > 8 ? 1 : undefined);
-
-  if (running) {
-    return (
-      <TransferProgress
-        name="swap"
-        doneTitle="Swapped"
-        onAgain={() => setRunning(false)}
-        summary={
-          <>
-            <KeyValue label="Paid">
-              {amount(value ?? 0, 18)} {from.symbol}
-            </KeyValue>
-            <KeyValue label="Got">
-              {quote ? amount(quote.toAmount) : ''} {to.symbol}
-            </KeyValue>
-          </>
-        }
-      />
-    );
-  }
+  const gets = quote && get ? `${amount(quote.toAmount, 6)} ${get.symbol}` : null;
+  const rate = quote && asset && get ? `1 ${asset.token} = ${amount(quote.rate, 6)} ${get.symbol}` : '…';
+  const least = quote && get ? `${amount(quote.minimum, 6)} ${get.symbol}` : '…';
 
   return (
-    <Screen
-      name="swap"
-      title="Swap"
-      footer={
-        <Button
-          size="lg"
-          block
-          disabled={!ready}
-          onClick={() => {
-            if (value === null) return;
-            wallet.transfers.swap({ side, from: from.symbol, to: to.symbol, amount: value });
-            setRunning(true);
-          }}
-        >
-          {busy ? 'Another transaction runs' : value !== null && error ? `Not enough ${from.symbol}` : side === 'private' ? 'Swap privately' : 'Swap'}
-        </Button>
-      }
-    >
-      <div className="body" style={{ gap: 0 }}>
-        <Segmented label="Balance to swap in" options={SIDE_OPTIONS} value={side} onChange={setSide} />
-        <div className="swap-card" style={{ marginTop: 14 }}>
-          <div className="swap-top">
-            <span>You pay</span>
-            <span>
-              {amount(held)} {from.symbol}{' '}
-              {held > 0 && (
-                <button type="button" className="link" onClick={() => setText(plainAmount(held))}>
-                  Use all
-                </button>
-              )}
-            </span>
-          </div>
-          <div className="swap-row">
-            <input className="swap-amount" data-long={long(text)} aria-label="Amount to pay" inputMode="decimal" autoComplete="off" placeholder="0" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
-            <TokenSelect label="Token to pay" tokens={tokens} value={from.symbol} side={side} onChange={(s) => pick('from', s)} />
-          </div>
-          <div className="caption">{text && value === null ? 'Type an amount, such as 0.5.' : usd((value ?? 0) * from.price)}</div>
+    <form style={{ display: 'contents' }} onSubmit={review}>
+      <Screen
+        name="swap"
+        title="Swap"
+        footer={
+          asset && get ? (
+            <Button type="submit" size="lg" block disabled={!ready}>
+              Review
+            </Button>
+          ) : undefined
+        }
+      >
+        <h2 className="send-label">You pay</h2>
+        <div className="send-card">
+          {source && <SourcePick source={source} onClick={() => setSheet('source')} />}
+          {asset && <AssetPick asset={asset} onClick={() => setSheet('asset')} />}
         </div>
-        <div className="flip">
-          <IconButton icon="flip" label="Swap the two tokens" onClick={flip} />
-        </div>
-        <div className="swap-card">
-          <div className="swap-top">
-            <span>You get</span>
-            <span>To your {side} balance</span>
+        {!asset && <p className="send-hint">{sources.some((s) => s.assets.length > 0) ? 'This source has nothing. Choose another one.' : 'The wallet has nothing to swap. Receive a token first.'}</p>}
+        {asset && source && <AmountInput value={value} asset={asset} holder={secret ? 'The private balance' : source.label} inputRef={amountInput} />}
+        {asset && source && get && (
+          <>
+            <h2 className="send-label">You get</h2>
+            <div className="send-card">
+              <Pick
+                name="get"
+                picture={<TokenMark symbol={get.symbol} size={36} />}
+                title={get.name}
+                // The swap gives it where it takes the other one: the same source, on the same network.
+                meta={networkName(asset.network)}
+                end={
+                  <output className="bal" aria-label="Amount to get" data-quote={quote ? 'ready' : 'none'}>
+                    {gets ? `≈ ${gets}` : count > 0 ? '…' : ''}
+                  </output>
+                }
+                onClick={() => setSheet('get')}
+              />
+            </div>
+            <div className="send-facts">
+              <Fact label="The chain shows">{chainShowsSwap(side)}</Fact>
+              <ReviewLine label="Rate">{rate}</ReviewLine>
+              <ReviewLine label="At least">{least}</ReviewLine>
+              <ReviewLine label="Network fee">{wallet.transfers.fee(side)}</ReviewLine>
+            </div>
+          </>
+        )}
+      </Screen>
+
+      <Sheet title={sheet ? SHEETS[sheet] : ''} open={!!sheet} onClose={() => setSheet(null)}>
+        {sheet === 'source' && <SourceList sources={sources} chosen={source?.owner} onPick={pickSource} />}
+        {sheet === 'asset' && source && <AssetList source={source} chosen={asset} onPick={takeAsset} />}
+        {sheet === 'get' && (
+          <div data-sheet="get">
+            {others.map((t) => (
+              <Row
+                key={t.symbol}
+                leading={<TokenMark symbol={t.symbol} />}
+                title={t.name}
+                meta={t.symbol}
+                end={
+                  t.symbol === get?.symbol ? (
+                    <span className="mark" role="img" aria-label="Chosen">
+                      <Icon name="check" size={18} />
+                    </span>
+                  ) : undefined
+                }
+                onClick={() => {
+                  setWanted(t.symbol);
+                  setSheet(null);
+                }}
+              />
+            ))}
           </div>
-          <div className="swap-row">
-            <output className="swap-amount" data-long={long(got)} aria-label="Amount to get" data-quote={quote ? 'ready' : 'none'}>
-              {got}
-            </output>
-            <TokenSelect label="Token to get" tokens={tokens} value={to.symbol} side={side} onChange={(s) => pick('to', s)} />
+        )}
+        {sheet === 'review' && asset && source && get && (
+          <div data-sheet="review">
+            <ReviewAmount count={value.count} token={asset.token} worth={value.priced ? value.worth : undefined} />
+            <div className="part">
+              <ReviewLine label="You get">{gets ? `≈ ${gets}` : '…'}</ReviewLine>
+              <ReviewLine label="At least">{least}</ReviewLine>
+              <ReviewLine label="Rate">{rate}</ReviewLine>
+              <ReviewLine label="In">
+                {source.label} · {networkName(asset.network)}
+              </ReviewLine>
+              <ReviewLine label="Network fee">{wallet.transfers.fee(side)}</ReviewLine>
+            </div>
+            <div className="part">
+              <Fact label="The chain shows">{chainShowsSwap(side)}</Fact>
+            </div>
+            <div className="sheet-pad">
+              {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}
+              <Button size="lg" block disabled={busy || !ready} onClick={confirm}>
+                Swap {amount(value.count, 18)} {asset.token}
+              </Button>
+            </div>
           </div>
-          <div className="caption">{usd((quote?.toAmount ?? 0) * to.price)}</div>
-        </div>
-        <Card className="swap-facts">
-          <KeyValue label="Rate">{quote ? `1 ${from.symbol} = ${amount(quote.rate, 6)} ${to.symbol}` : '…'}</KeyValue>
-          <KeyValue label="At least">{quote ? `${amount(quote.minimum, 6)} ${to.symbol}` : '…'}</KeyValue>
-          <KeyValue label="Network fee">{wallet.transfers.fee(side)}</KeyValue>
-          <Fact label="The chain shows">{chainShowsSwap(side)}</Fact>
-        </Card>
-      </div>
-    </Screen>
+        )}
+      </Sheet>
+    </form>
   );
 };

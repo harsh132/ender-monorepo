@@ -35,9 +35,9 @@ const screenOf = (route: Route) => {
     case 'transfer':
       return <Transfer />;
     case 'move':
-      return <Move to={route.to} token={route.token} />;
+      return <Move to={route.to} token={route.token} address={route.address} again={route.again} />;
     case 'swap':
-      return <Swap from={route.from} />;
+      return <Swap from={route.from} again={route.again} />;
     case 'activity-detail':
       return <ActivityDetail id={route.id} />;
     case 'accounts':

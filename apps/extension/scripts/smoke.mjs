@@ -211,7 +211,7 @@ try {
   await shoot('send');
   await typeTokens('25');
   await page.waitForSelector('.amt.bad');
-  if (!(await text('#send-note')).includes('The private balance has')) errors.push('the form does not say what the source has, for an amount that is too large');
+  if (!(await text('#amount-note')).includes('The private balance has')) errors.push('the form does not say what the source has, for an amount that is too large');
   if (!(await page.$eval('.actions .btn', (el) => el.disabled))) errors.push('the form lets an amount that is too large go to the review');
   await typeTokens('0.1');
   await click('Review');
@@ -367,29 +367,81 @@ try {
   await sheetGone();
   if (!(await addressRows()).includes('Cold')) errors.push('the address that came back from the archive is not in the list');
 
-  // Make the public funds private, from the same view.
+  // Make the public funds of one address private, from the same view. The form is the form of a
+  // payment, with the private balance as the receiver. A public address pays: no proof.
   await click('Make private');
   await screen('move');
-  await click('Use all');
+  if (!(await text('[data-pick="source"]')).includes('Account 1') || !(await text('[data-pick="receiver"]')).includes('Private balance')) errors.push('"make private" does not start from the first address that has funds, to the private balance');
+  await page.locator('[data-tool="max"]').click();
   await shoot('move');
   await click('Review');
-  await screen('move-review');
-  await click('Make private');
+  await sheetIs('review');
+  const moved = await text('dialog[open] [data-sheet="review"]');
+  for (const part of ['0.15 ETH', 'FromAccount 1', 'ToPrivate balance', 'NetworkEthereum', 'After that, the funds are private']) if (!moved.includes(part)) errors.push('the review of "make private" does not show "' + part + '"');
+  await shoot('move-review');
+  await click('Make private', 'button', 'dialog[open]');
+  await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
+  if (!(await text('.run')).includes('from Account 1') || !(await text('.run')).includes('Now private')) errors.push('the result of "make private" does not name the address that paid');
+  await click('Done');
+  await screen('home');
+  const publicLess = await publicTotal();
+  if (!(publicLess < publicBefore)) errors.push('the public addresses did not go down after "make private"');
+  // A move between the two balances does not change the total.
+  if ((await total()) !== totalAfter) errors.push('"make private" changed the total');
+
+  // Make public: the private balance pays an address of the wallet, here from the sheet of that
+  // address. The other direction is one choice away on the same form.
+  await view('Public addresses', 'public');
+  await click('Cold');
+  await sheetIs('address');
+  await click('Top up from the private balance', 'button', 'dialog[open]');
+  await screen('move');
+  if ((await text('.bar h1')) !== 'Make public' || !(await text('[data-pick="receiver"]')).includes('Cold') || !(await text('[data-pick="source"]')).includes('Private balance')) errors.push('the top-up of an address is not "make public" to that address');
+  await click('Make private', 'label');
+  await page.waitForFunction(() => document.querySelector('.bar h1').textContent === 'Make private' && document.querySelector('[data-pick="receiver"]').textContent.includes('Private balance'));
+  await click('Make public', 'label');
+  await page.waitForFunction(() => document.querySelector('[data-pick="receiver"]').textContent.includes('Cold'));
+  await page.locator(amountField).fill('10');
+  await shoot('move-public');
+  await click('Review');
+  await sheetIs('review');
+  if (!(await text('dialog[open] [data-sheet="review"]')).includes('ToCold')) errors.push('the review of "make public" does not name the address that receives');
+  await click('Make public', 'button', 'dialog[open]');
+  // The private balance pays: the eye shuts for the proof.
+  await screen('move-running');
+  await page.waitForSelector('.run .stages li:nth-child(3)');
   await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
   await click('Done');
   await screen('home');
-  if (!((await publicTotal()) < publicBefore)) errors.push('the public addresses did not go down after "make private"');
-  // A move between the two balances does not change the total.
-  if ((await total()) !== totalAfter) errors.push('"make private" changed the total');
+  if ((await publicTotal()) !== Math.round((publicLess + 10) * 100) / 100) errors.push('the public addresses do not have 10 dollars more after "make public"');
+  if ((await total()) !== totalAfter) errors.push('"make public" changed the total');
 
   // A swap, and from its result to its details.
   await click('Swap');
   await screen('swap');
-  await page.type('input[aria-label="Amount to pay"]', '0.5');
+  await typeTokens('0.5');
   await page.waitForSelector('[data-quote="ready"]');
+  if (!(await text('[data-pick="get"]')).includes('USD Coin') || !(await text('.send-facts')).includes('1 ETH = ')) errors.push('the swap does not show what it gives, and at what rate');
   await shoot('swap');
-  await click('Swap privately');
+  // The token to get, from its list. Then the first one again.
+  await page.locator('[data-pick="get"]').click();
+  await sheetIs('get');
+  await click('Dai', 'button', 'dialog[open]');
+  await sheetGone();
+  await page.waitForFunction(() => document.querySelector('[data-pick="get"] [data-quote="ready"]')?.textContent.includes('DAI'));
+  await page.locator('[data-pick="get"]').click();
+  await sheetIs('get');
+  await click('USD Coin', 'button', 'dialog[open]');
+  await sheetGone();
+  await page.waitForFunction(() => document.querySelector('[data-pick="get"] [data-quote="ready"]')?.textContent.includes('USDC'));
+  await click('Review');
+  await sheetIs('review');
+  const swapped = await text('dialog[open] [data-sheet="review"]');
+  for (const part of ['0.5 ETH', 'You get≈ ', 'At least', 'InPrivate balance · Ethereum', 'A swap by RAILGUN']) if (!swapped.includes(part)) errors.push('the review of a swap does not show "' + part + '"');
+  await shoot('swap-review');
+  await click('Swap 0.5 ETH');
   await page.waitForSelector('[data-screen="swap-done"]', { timeout: 20_000 });
+  if (!/^to [\d,.]+ USDC$/.test(await text('.run-where'))) errors.push('the result of a swap says "' + (await text('.run-where')) + '", not what it gave');
   await click('See the details');
   await screen('activity-detail');
   await shoot('activity-detail');
@@ -447,7 +499,7 @@ try {
   await click('Activity', 'label');
   await list('activity');
   const rows = (await page.$$('[data-list="activity"] .row')).length;
-  if (rows !== 9) errors.push(`the activity list has ${rows} rows, not the 5 samples and 4 new ones`);
+  if (rows !== 10) errors.push(`the activity list has ${rows} rows, not the 5 samples and 5 new ones`);
   if ((await text('[data-list="activity"] .sec h2')) !== 'Today') errors.push('the activity is not in days, with today first');
   await shoot('activity');
   // The network selector is a filter on the lists, not on the total.
@@ -458,7 +510,7 @@ try {
   if ((await total()) !== afterSwap) errors.push('the network selector changed the total');
   await page.locator('.menu-btn').click();
   await click('All networks', '.menu label');
-  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 9 && !document.querySelector(':popover-open'));
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 10 && !document.querySelector(':popover-open'));
   // "Back" shows the view below as the user left it: the tab stays.
   await click('mira.eth');
   await screen('activity-detail');

@@ -4,7 +4,7 @@
  */
 import { createContext, useContext } from 'react';
 
-import type { SendDraft, Side } from './wallet';
+import type { MoveDraft, SendDraft, Side, SwapDraft } from './wallet';
 
 /** A view of the dock. */
 export type View = 'home' | 'public' | 'settings';
@@ -16,8 +16,10 @@ export type Route =
   | { name: 'send'; token?: string; to?: string; from?: string; again?: SendDraft }
   /** The transaction that runs, or its result. */
   | { name: 'transfer' }
-  | { name: 'move'; to: Side; token?: string }
-  | { name: 'swap'; from?: string }
+  /** `address`: the public address of the move, the one that pays or the one that receives. */
+  | { name: 'move'; to: Side; token?: string; address?: string; again?: MoveDraft }
+  /** `from`: the token to pay. */
+  | { name: 'swap'; from?: string; again?: SwapDraft }
   | { name: 'activity-detail'; id: string }
   | { name: 'accounts' }
   | { name: 'networks' }

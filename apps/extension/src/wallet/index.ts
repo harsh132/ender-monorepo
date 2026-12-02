@@ -75,14 +75,6 @@ export type TokenInfo = {
   price: number;
 };
 
-/**
- * One token with its two balances, in whole tokens, on the active network: the private balance, and
- * the balance of the active public address. The screens that still have Hearth's structure read
- * these two numbers: make private and make public, and swap. Home, a payment and the
- * public addresses read the holdings, which have every network and every address.
- */
-export type Token = TokenInfo & { private: number; public: number };
-
 /** The `owner` of a holding that is in the private balance. Each other owner is a public address. */
 export const PRIVATE = 'private';
 
@@ -99,8 +91,8 @@ export type Holding = {
 };
 
 export type PortfolioState = {
-  /** Every token that the wallet knows, also one that it has nothing of on the active network. */
-  tokens: Token[];
+  /** Every token that the wallet knows, also one that it has nothing of. */
+  tokens: TokenInfo[];
   holdings: Holding[];
 };
 

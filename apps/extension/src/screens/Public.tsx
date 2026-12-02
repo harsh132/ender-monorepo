@@ -8,6 +8,7 @@ import { amount, short, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
+import type { Route } from '../nav';
 import { Button, Field, Icon, IconButton, Row, Sheet, SheetTop, Sigil, Switch, TokenMark, Veiled } from '../ui';
 import { useWallet } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
@@ -147,6 +148,11 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
   const { account, site } = entry;
   // Only an empty address goes to the archive: what it has must not go out of view with it.
   const keeps = rows.length > 0 ? 'An address with funds cannot go to the archive.' : last ? 'The wallet keeps one address that is not in the archive.' : null;
+  /** The sheet goes away before the screen comes. */
+  const leaveTo = (route: Route): void => {
+    onClose();
+    nav.go(route);
+  };
   return (
     <div data-sheet="address">
       <div className="part stack">
@@ -198,30 +204,23 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
         ))}
         {rows.length === 0 && <p className="zero">Nothing.</p>}
       </div>
-      {(rows.length > 0 || account) && (
-        <div className="part stack">
-          {rows.length > 0 && (
-            <Button
-              variant="secondary"
-              icon="send"
-              block
-              onClick={() => {
-                // The sheet goes away before the screen comes.
-                onClose();
-                nav.go({ name: 'send', from: entry.address });
-              }}
-            >
-              Send from this address
-            </Button>
-          )}
-          {account && (
-            <Button variant="secondary" icon="archive" block disabled={!!keeps} onClick={() => void wallet.accounts.setArchived(account.index, true).then(onClose)}>
-              Archive this address
-            </Button>
-          )}
-          {account && keeps && <p className="caption center">{keeps}</p>}
-        </div>
-      )}
+      {/* What the user can do with the address. */}
+      <div className="part stack">
+        {rows.length > 0 && (
+          <Button variant="secondary" icon="send" block onClick={() => leaveTo({ name: 'send', from: entry.address })}>
+            Send from this address
+          </Button>
+        )}
+        <Button variant="secondary" icon="shield" block onClick={() => leaveTo({ name: 'move', to: 'public', address: entry.address })}>
+          Top up from the private balance
+        </Button>
+        {account && (
+          <Button variant="secondary" icon="archive" block disabled={!!keeps} onClick={() => void wallet.accounts.setArchived(account.index, true).then(onClose)}>
+            Archive this address
+          </Button>
+        )}
+        {account && keeps && <p className="caption center">{keeps}</p>}
+      </div>
     </div>
   );
 };

@@ -10,9 +10,8 @@
  */
 import type { Account, NetworkInfo, VaultState } from '@ender/sdk';
 
-import { amountOf } from './holdings';
 import { PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, Side, Site, SiteRequest, SitesState, SwapDraft, Token, TokenInfo, Transfer, TransferState, Wallet } from './index';
+import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
 
 const KEY = 'ender.mock.v7';
 
@@ -178,12 +177,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
   const networkOf = (): NetworkInfo => NETWORKS.find((n) => n.key === saved.network) ?? ETHEREUM;
   const activeAddress = (): string => (saved.accounts.find((a) => a.index === saved.active) ?? saved.accounts[0])?.address ?? '';
-  /** `Token`'s two balances: those on the active network, with the active address as the public one. */
-  const portfolioOf = (): PortfolioState => {
-    const network = networkOf().key;
-    const held = (token: string, owner: string): number => amountOf(saved.holdings, { token, network, owner });
-    return { tokens: TOKENS.map((t): Token => ({ ...t, private: held(t.symbol, PRIVATE), public: held(t.symbol, activeAddress()) })), holdings: saved.holdings };
-  };
+  const portfolioOf = (): PortfolioState => ({ tokens: TOKENS, holdings: saved.holdings });
   const networks = cell<NetworksState>({ networks: NETWORKS, active: networkOf() });
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests });
   const portfolio = cell<PortfolioState>(portfolioOf());

@@ -67,6 +67,18 @@ test.each([true, false])('an operation on a wallet that another page deleted fai
   expect(stored.has(KEY)).toBe(false);
 });
 
+/**
+ * What the place in use has of a token: the private balance and the address in use, on the network
+ * in use. A transaction with no place of its own is there.
+ */
+const inUse = (wallet: ReturnType<typeof createMockWallet>, symbol: string): { private: number; public: number } => {
+  const { holdings } = wallet.portfolio.getState();
+  const network = wallet.networks.getState().active.key;
+  const { accounts, active } = wallet.accounts.getState();
+  const address = accounts.find((a) => a.index === active)!.address;
+  return { private: amountOf(holdings, { token: symbol, network, owner: PRIVATE }), public: amountOf(holdings, { token: symbol, network, owner: address }) };
+};
+
 /** An open wallet with the sample balances, and a wait for its one transaction to end. */
 const openWallet = async () => {
   stored.clear();
@@ -76,7 +88,7 @@ const openWallet = async () => {
     while (!['done', 'failed'].includes(wallet.transfers.getState().phase)) await new Promise((next) => setTimeout(next, 1));
     return wallet.transfers.getState();
   };
-  const held = (symbol: string) => wallet.portfolio.getState().tokens.find((t) => t.symbol === symbol)!;
+  const held = (symbol: string) => inUse(wallet, symbol);
   return { wallet, settled, held };
 };
 const PRIVATE_RECEIVER = '0zk1' + 'q'.repeat(123);
@@ -157,7 +169,7 @@ test('every balance that a transaction leaves can be typed, and none is below ze
     const tokens = wallet.portfolio.getState().tokens;
     const side = pick(sides);
     const token = pick(tokens);
-    const held = token[side];
+    const held = inUse(wallet, token.symbol)[side];
     // What a user can type: all of it, a part of it, or a very small amount.
     const typed = pick([plainAmount(held), plainAmount(held * random()), '0.000000000000000001', '0.0000000005', plainAmount(random() / 1e6)]);
     const amount = parseAmount(typed);
@@ -405,7 +417,7 @@ test('the two balances of the old screens are those of the active network and th
   wallet.accounts.select(1);
   expect(held('ETH')).toMatchObject({ private: 0.64113, public: 0.06587 });
   wallet.networks.select('sepolia');
-  for (const t of wallet.portfolio.getState().tokens) expect(t).toMatchObject({ private: 0, public: 0 });
+  for (const t of wallet.portfolio.getState().tokens) expect(held(t.symbol)).toEqual({ private: 0, public: 0 });
   // The holdings do not change with the choice.
   expect(wallet.portfolio.getState().holdings.length).toBe(10);
 });
