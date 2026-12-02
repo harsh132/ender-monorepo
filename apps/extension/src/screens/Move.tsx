@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { amount, chainShowsMove, parseAmount, short, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { Button, Card, Fact, KeyValue, Segmented } from '../ui';
+import { Button, Card, Fact, KeyValue, Notice, Segmented } from '../ui';
 import { useWallet } from '../wallet';
 import type { Side } from '../wallet';
 import { AmountField, Screen, TransferProgress, amountError } from './parts';
@@ -24,6 +24,9 @@ export const Move = ({ to: firstTo, token: first }: { to: Side; token?: string }
   // Start on a token that the paying balance holds.
   const [symbol, setSymbol] = useState(first ?? tokens.find((t) => t[firstTo === 'private' ? 'public' : 'private'] > 0)?.symbol ?? tokens[0]?.symbol ?? '');
   const [text, setText] = useState('');
+  // One transaction at a time: the user can leave the screen of a payment that runs.
+  const { phase } = useStore(wallet.transfers);
+  const busy = step !== 'run' && (phase === 'proving' || phase === 'sending');
 
   const token = tokens.find((t) => t.symbol === symbol) ?? tokens[0];
   if (!token) return <Screen name="move" title="Move">{null}</Screen>;
@@ -62,6 +65,7 @@ export const Move = ({ to: firstTo, token: first }: { to: Side; token?: string }
           <Button
             size="lg"
             block
+            disabled={busy}
             onClick={() => {
               wallet.transfers.move({ to, token: token.symbol, amount: value });
               setStep('run');
@@ -72,6 +76,7 @@ export const Move = ({ to: firstTo, token: first }: { to: Side; token?: string }
         }
       >
         <div className="body">
+          {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}
           <Card>
             <KeyValue label="From">{where(from)}</KeyValue>
             <KeyValue label="To">{where(to)}</KeyValue>

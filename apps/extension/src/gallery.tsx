@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { icons, text, themes } from '@ender/design';
 import type { IconName, ThemeName } from '@ender/design';
 
-import { Amount, Button, Card, Checkbox, Chip, Disc, Disclosure, Eye, Fact, Field, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, TokenMark, Veiled } from './ui';
+import { Amount, Button, Card, Checkbox, Chip, Disc, Disclosure, Eye, Fact, Field, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Stages, Switch, TokenMark, Veiled } from './ui';
 
 const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
 
@@ -143,8 +143,8 @@ const Components = ({ theme }: { theme: ThemeName }) => {
             onChange={setBalance}
             options={[
               { value: 'all', label: 'All' },
-              { value: 'private', label: 'Private' },
-              { value: 'public', label: 'Public' },
+              { value: 'private', label: 'Private', signal: { label: 'A transaction runs' } },
+              { value: 'public', label: 'Public', signal: { label: 'A transaction did not go through', bad: true } },
             ]}
           />
           <Checkbox checked={checked} onChange={setChecked}>
@@ -167,12 +167,15 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Row leading={<Sigil seed="0x71c7656ec7ab88b098defb751b7401b5f6d89a3f" />} title="0x71c7…9a3f" meta="Received · 11:47" trailing={<span className="accent">+$1,200.00</span>} />
           <Row leading={<Disc icon="swap" />} title="ETH to USDC" meta="Private swap · Yesterday" trailing="0.3 ETH" />
           <Row title="Unlock with a passkey" meta="A setting with a switch" end={<Switch label="Unlock with a passkey" checked={checked} onChange={setChecked} />} />
+          <Row leading={<Sigil seed="0x2b7d6a1c9e4f8035b2d7c6e1a9f4083b5d2c0a17" />} title="Payroll" meta="A row that is not a choice now" end={<span className="row-value dim">Nothing to send</span>} disabled onClick={() => {}} />
         </div>
       </Section>
       <Section title="Meter and notices">
         <div className="stack">
           <Meter value={0.62} label="Progress" />
           <Meter value={0.5} label="Strength" tone="warning" />
+          <Stages steps={['Proof', 'Network', 'Confirmed']} at={1} />
+          <Stages steps={['Proof', 'Network', 'Confirmed']} at={0} note="40%" />
           <Notice>This build uses sample data.</Notice>
           <Notice tone="negative">The two passwords are different.</Notice>
           <Disclosure title="A row that opens">

@@ -89,6 +89,7 @@ button { cursor: pointer; }
 .row-btn { border: 0; background: none; text-align: left; transition: background-color var(--time-quick); }
 .row-btn:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
 .row-btn:active { background: color-mix(in srgb, var(--fg) 9%, transparent); }
+.row-btn:disabled { opacity: 0.5; cursor: default; background: none; }
 .row-main { flex: 1; min-width: 0; display: grid; }
 .row-end { display: grid; justify-items: end; flex: none; }
 .row-title { font: 600 14.5px/19px var(--font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -107,6 +108,21 @@ button { cursor: pointer; }
 .seg span { display: grid; place-items: center; height: 100%; border-radius: 15px; font: 600 13px/18px var(--font-ui); color: var(--fg-2); transition: color var(--time-state); }
 .seg label:hover span, .seg input:checked + span { color: var(--fg); }
 .seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A dot after a choice: something runs there. */
+.live { display: inline-block; width: 5px; height: 5px; margin: 0 0 6px 4px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+.live.bad { background: var(--negative); animation: none; }
+@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); } 60% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 0%, transparent); } }
+.seg label span:has(.live) { display: flex; align-items: center; justify-content: center; }
+
+/* The steps of a transaction: a dot for each, and a line between them. */
+.stages { display: flex; margin: 16px 0 0; padding: 0; list-style: none; }
+.stages li { flex: 1; position: relative; padding-top: 20px; text-align: center; color: var(--fg-3); font: 500 12px/16px var(--font-ui); }
+.stages li::before { content: ''; position: absolute; top: 4px; left: 50%; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; border: 1.5px solid var(--fg-3); background: var(--stage-ground, var(--surface)); z-index: 1; }
+.stages li + li::after { content: ''; position: absolute; top: 8px; right: 50%; width: 100%; height: 1.5px; background: var(--line-2); }
+.stages .done, .stages .now { color: var(--fg); }
+.stages .done::before { background: var(--accent); border-color: var(--accent); }
+.stages .done + li::after { background: var(--accent); }
+.stages .now::before { border-color: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
 
 .meter { height: 6px; border-radius: var(--radius-pill); background: var(--surface-2); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--accent); transition: width var(--time-state); }
@@ -286,6 +302,14 @@ button { cursor: pointer; }
 .void { display: grid; justify-items: center; text-align: center; padding: 48px 32px 0; }
 .void h2 { margin-top: 16px; font: 600 15px/20px var(--font-ui); }
 .void p { margin-top: 4px; max-width: 30ch; color: var(--fg-2); font: 400 13px/19px var(--font-ui); }
+/* A transaction that runs, at the top of the activity. */
+.prog { margin: 4px 16px 0; padding: 6px 6px 16px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-edge), var(--shadow-lift); }
+.prog.bad { border-color: color-mix(in srgb, var(--negative) 45%, transparent); }
+.prog-top { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: 16px; background: none; text-align: left; transition: background-color var(--time-quick); }
+.prog-top:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.prog .chev { color: var(--fg-3); flex: none; }
+.prog .stages { margin: 8px 10px 0; }
+.prog-note { padding: 4px 10px 0; color: var(--fg-2); font: 400 12.5px/17px var(--font-ui); }
 /* The first show of home: the eye opens, the total counts up, then the rest comes, one part after the other. */
 .stag, .home .row { --d: calc(var(--i, 0) * var(--stagger) + 120ms); transition: opacity var(--time-enter) var(--ease) var(--d), translate 0.6s var(--ease) var(--d), background-color var(--time-quick), transform var(--time-state) var(--ease); }
 .pre .stag, .pre .row { opacity: 0; translate: 0 10px; }
@@ -396,6 +420,83 @@ button { cursor: pointer; }
 .flip .icon-btn { margin-top: -14px; background: var(--bg); border: 1px solid var(--line-2); color: var(--fg); }
 .flip .icon-btn:hover { background: var(--surface-2); }
 
+/* ---------- Send ---------- */
+/* The form asks one thing at a time: to whom, then from where, then how much. */
+.send-label { padding: 14px 24px 8px; color: var(--fg-2); font: 600 13px/18px var(--font-ui); }
+.send-card { margin: 0 16px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-edge), var(--shadow-lift); transition: border-color var(--time-state); }
+.send-card:has(.to-input:focus-visible) { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.to-row { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 0 10px 0 14px; }
+.to-row:has(.to-input) { padding-left: 18px; }
+.to-row .row-title .addr { font: 500 13.5px/19px var(--font-mono); }
+.to-input { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; outline: 0; background: none; font: 500 13px/20px var(--font-mono); text-overflow: ellipsis; }
+.to-input::placeholder { color: var(--fg-3); font-family: var(--font-ui); font-size: 14px; opacity: 1; }
+.send-hint { padding: 8px 24px 0; color: var(--fg-2); font: 400 12.5px/18px var(--font-ui); }
+.send-hint:empty { display: none; }
+.send-hint.bad { color: var(--negative); }
+/* The source, then what it has: two rows of one card. */
+.pick { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 0 14px; border: 0; background: none; text-align: left; transition: background-color var(--time-quick); }
+.pick:first-child { border-radius: 21px 21px 0 0; }
+.pick:last-child { border-radius: 0 0 21px 21px; }
+.pick + .pick { border-top: 1px solid var(--line); }
+.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.pick:focus-visible { outline-offset: -2px; }
+.pick > .icon { color: var(--fg-3); }
+.bal { flex: none; color: var(--fg-2); font: 500 13px/18px var(--font-ui); }
+/* The amount: dollars or the token, and the other one on the switch. */
+.amt { display: grid; justify-items: center; padding: 24px 20px 0; }
+.amt-line { display: flex; align-items: baseline; justify-content: center; max-width: 100%; font: 400 56px/62px var(--font-dot); letter-spacing: -0.02em; }
+/* A long amount gets smaller. No digit is cut. */
+.amt-line[data-len='m'] { font-size: 44px; line-height: 52px; }
+.amt-line[data-len='l'] { font-size: 32px; line-height: 40px; }
+.amt-line[data-len='x'] { font-size: 23px; line-height: 32px; }
+.amt-cur { margin-right: 0.06em; color: var(--fg-3); }
+.amt-input { field-sizing: content; min-width: 0.72em; max-width: 100%; padding: 0; border: 0; outline: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--fg); caret-color: var(--accent); text-align: center; }
+.amt-input::placeholder { color: var(--fg-3); opacity: 1; }
+.amt-unit { margin-left: 10px; color: var(--fg-2); font: 600 15px/20px var(--font-ui); letter-spacing: 0; }
+.amt-tools { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; }
+.tool { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 12px; border-radius: var(--radius-pill); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lift); color: var(--fg-2); font: 500 13px/18px var(--font-ui); transition: background-color var(--time-quick), color var(--time-quick), transform var(--time-state) var(--ease); }
+.tool:hover { background: var(--surface-2); color: var(--fg); }
+.tool:active { transform: scale(0.96); }
+.amt-note { min-height: 18px; margin-top: 8px; color: var(--negative); font: 400 13px/18px var(--font-ui); text-align: center; }
+.amt.bad .amt-input, .amt.bad .amt-cur { color: var(--negative); }
+/* What follows from the choices, while the user makes them. */
+.send-facts { margin: 16px 24px 0; }
+.send-facts .fact { padding: 0 0 10px; border-bottom: 0; }
+.send-facts .kvrow { min-height: 30px; font-size: 13.5px; }
+/* The rest of the form comes when there is a receiver. */
+.send-rest > * { animation: rise var(--time-enter) var(--ease) both; }
+.send-rest > :nth-child(2) { animation-delay: 40ms; }
+.send-rest > :nth-child(3) { animation-delay: 100ms; }
+.send-rest > :nth-child(4) { animation-delay: 160ms; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+/* The sheets of the form: the source, the token, the review. */
+.sheet-lead { padding: 0 20px 8px; color: var(--fg-2); font: 400 12.5px/18px var(--font-ui); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 8px; }
+.chip-btn { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: var(--radius-pill); border: 1px solid var(--line); background: none; color: var(--fg-2); font: 600 12.5px/16px var(--font-ui); transition: background-color var(--time-quick), color var(--time-quick); }
+.chip-btn:hover { color: var(--fg); }
+.chip-btn[aria-pressed='true'] { background: var(--surface-2); border-color: var(--line-2); color: var(--fg); }
+.review-amt { padding: 2px 20px 16px; text-align: center; font: 400 38px/44px var(--font-dot); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.review-amt i, .run-amt i { margin-left: 2px; color: var(--fg-2); font: 600 15px/20px var(--font-ui); font-style: normal; letter-spacing: 0; }
+.review-amt[data-len='l'], .run-amt[data-len='l'] { font-size: 25px; line-height: 32px; }
+.review-amt small { display: block; margin-top: 2px; color: var(--fg-2); font: 400 13.5px/18px var(--font-ui); letter-spacing: 0; }
+.sheet .part .fact { padding: 0; border: 0; }
+
+/* A transaction on its own screen: the eye again, with the amount under it, then the steps and the result. */
+.run { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; padding: 0 22px 8px; text-align: center; --stage-ground: var(--bg); }
+.run > * { position: relative; flex: none; }
+.run .stage-bg { position: absolute; top: 0; }
+.run[data-phase='failed'] .stage-bg { opacity: 0.35; }
+.run[data-phase='sending'] .floor, .run[data-phase='failed'] .floor { opacity: 0.3; }
+.run-eye { display: grid; justify-items: center; margin-top: 72px; }
+.run-amt { margin-top: 4px; max-width: 100%; font: 400 40px/46px var(--font-dot); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.run-where { margin-top: 4px; color: var(--fg-2); font: 400 12.5px/18px var(--font-mono); }
+.run-text { margin-top: 30px; animation: rise var(--time-enter) var(--ease); }
+.run-text h1 { display: inline-flex; align-items: center; gap: 8px; font: 600 20px/26px var(--font-ui); letter-spacing: -0.2px; }
+.run-text h1 .icon { color: var(--accent); }
+.run-text p { max-width: 33ch; margin: 6px auto 0; color: var(--fg-2); font: 400 13.5px/20px var(--font-ui); }
+.run .stages { width: 100%; max-width: 320px; margin-top: 26px; }
+.run .card, .run .notice { width: 100%; margin-top: 22px; text-align: left; }
+
 /* A transaction's progress and result: the message in the middle of the height above the actions. */
 .result { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; justify-content: safe center; align-items: center; text-align: center; padding: 24px 22px 20px; }
 .result h1 { margin-top: 18px; font: 600 19px/24px var(--font-ui); }
@@ -435,6 +536,10 @@ button { cursor: pointer; }
   .view-head { padding-left: 20px; }
   .view-head h1 { font-size: 20px; }
   .sheet-acts .icon { display: none; }
+  .amt-line { font-size: 48px; line-height: 54px; }
+  .amt-line[data-len='m'] { font-size: 38px; line-height: 46px; }
+  .amt-line[data-len='l'] { font-size: 28px; line-height: 36px; }
+  .amt-line[data-len='x'] { font-size: 20px; line-height: 28px; }
   .nets th, .nets td { padding-left: 14px; }
 }
 

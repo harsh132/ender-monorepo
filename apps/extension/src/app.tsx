@@ -20,6 +20,7 @@ import { Search } from './screens/Search';
 import { Send } from './screens/Send';
 import { Swap } from './screens/Swap';
 import { TokenSheet } from './screens/TokenSheet';
+import { Transfer } from './screens/Transfer';
 import { Unlock } from './screens/Unlock';
 import type { Target } from './search';
 import { Eye, HiddenProvider, Icon, IconButton, Sheet, Sigil } from './ui';
@@ -30,7 +31,9 @@ const screenOf = (route: Route) => {
     case 'receive':
       return <Receive />;
     case 'send':
-      return <Send token={route.token} to={route.to} />;
+      return <Send token={route.token} to={route.to} from={route.from} again={route.again} />;
+    case 'transfer':
+      return <Transfer />;
     case 'move':
       return <Move to={route.to} token={route.token} />;
     case 'swap':

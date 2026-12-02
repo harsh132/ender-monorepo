@@ -55,7 +55,10 @@ export const Swap = ({ from: first }: { from?: string }) => {
 
   const held = from[side];
   const error = amountError(text, held, from.symbol, side);
-  const ready = value !== null && !error && quote !== null;
+  // One transaction at a time: the user can leave the screen of a payment that runs.
+  const { phase } = useStore(wallet.transfers);
+  const busy = !running && (phase === 'proving' || phase === 'sending');
+  const ready = value !== null && !error && quote !== null && !busy;
   const got = quote ? amount(quote.toAmount, 6) : value === null ? '0' : '…';
   // A long number gets smaller digits, so that it stays beside the token button. The limits are for
   // the dot font in the narrowest panel (360 pixels): each of its characters is 0.62 of its size wide.
@@ -96,7 +99,7 @@ export const Swap = ({ from: first }: { from?: string }) => {
             setRunning(true);
           }}
         >
-          {value !== null && error ? `Not enough ${from.symbol}` : side === 'private' ? 'Swap privately' : 'Swap'}
+          {busy ? 'Another transaction runs' : value !== null && error ? `Not enough ${from.symbol}` : side === 'private' ? 'Swap privately' : 'Swap'}
         </Button>
       }
     >

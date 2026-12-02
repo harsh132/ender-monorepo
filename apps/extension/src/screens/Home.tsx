@@ -5,10 +5,12 @@ import { amount, day, motion, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
-import { Amount, Button, Eye, Icon, Menu, Row, Segmented, TokenMark, Veiled, lessMotion } from '../ui';
+import { Amount, Button, Disc, Eye, Icon, Menu, Row, Segmented, Stages, TokenMark, Veiled, lessMotion } from '../ui';
 import { useWallet } from '../wallet';
-import type { Activity } from '../wallet';
+import type { Activity, TransferState } from '../wallet';
+import { listedAddresses } from '../wallet/addresses';
 import { amountOf, networksUsed, worthOf } from '../wallet/holdings';
+import { labelIn, stagesOf, transferParts } from './parts';
 import { ActivityRow } from './rows';
 
 const TABS = [
@@ -30,6 +32,37 @@ const COUNT = 1150;
 
 /** The place of a part in the order of the first show. */
 const nth = (i: number): CSSProperties => ({ '--i': i }) as CSSProperties;
+
+/** A transaction that the user must still see: one that runs, or one that did not go through. */
+type Live = TransferState & { draft: NonNullable<TransferState['draft']> };
+
+/** The transaction that runs, at the top of the activity. It opens the screen of the transaction. */
+const Running = ({ state, labelOf, onOpen }: { state: Live; labelOf: (address: string) => string; onOpen: () => void }) => {
+  const parts = transferParts(state.draft, labelOf);
+  const failed = state.phase === 'failed';
+  return (
+    <section aria-label={failed ? 'It did not go through' : 'In progress'}>
+      <div className="sec">
+        <h2>{failed ? 'It did not go through' : 'In progress'}</h2>
+      </div>
+      <div className={failed ? 'prog bad' : 'prog'} data-progress={state.phase}>
+        <button type="button" className="prog-top" onClick={onOpen}>
+          <Disc icon={parts.icon} />
+          <span className="row-main">
+            <span className="row-title">{parts.name}</span>
+            <span className="row-meta">
+              <Veiled unit={parts.token}>{amount(state.draft.amount)}</Veiled> {parts.where}
+            </span>
+          </span>
+          <span className="chev">
+            <Icon name="chevronRight" size={16} />
+          </span>
+        </button>
+        {failed ? <p className="prog-note">Nothing left your wallet. Open it to try again.</p> : <Stages {...stagesOf(state, parts.proof)} />}
+      </div>
+    </section>
+  );
+};
 
 /**
  * The frame keeps the list that shows, the chosen network and the open token: the search changes
@@ -58,6 +91,9 @@ export const Home = ({
   const { tokens, holdings } = useStore(wallet.portfolio);
   const activity = useStore(wallet.activity);
   const { networks } = useStore(wallet.networks);
+  const { accounts } = useStore(wallet.accounts);
+  const { sites } = useStore(wallet.sites);
+  const transfer = useStore(wallet.transfers);
 
   // 0: the eye is shut and the rest is not in view. 1: the eye opens. 2: the rest comes. 3: over.
   const [step, setStep] = useState(() => (lessMotion() ? 3 : 0));
@@ -113,6 +149,15 @@ export const Home = ({
   const days = new Map<string, Activity[]>();
   for (const a of activity.filter((a) => !network || a.network === network)) days.set(day(a.at), [...(days.get(day(a.at)) ?? []), a]);
 
+  // The user can leave the screen of a transaction. Home then shows it: in the activity, and as a dot on that tab.
+  const live: Live | null = transfer.draft && transfer.phase !== 'idle' && transfer.phase !== 'done' ? { ...transfer, draft: transfer.draft } : null;
+  const stopped = live?.phase === 'failed';
+  const tabs = TABS.map((t) => (t.value === 'activity' && live ? { ...t, signal: { label: stopped ? 'A transaction did not go through' : 'A transaction runs', bad: stopped } } : t));
+  const addresses = listedAddresses(accounts, sites, holdings);
+  const running = live && (!network || live.draft.network === network) ? <Running state={live} labelOf={labelIn(addresses)} onOpen={() => nav.go({ name: 'transfer' })} /> : null;
+  /** The name of the other side of an activity, when it is one of the wallet's addresses. */
+  const ownOf = (other?: string): string | undefined => addresses.find((a) => a.address.toLowerCase() === other?.toLowerCase())?.label;
+
   const lists: Record<HomeTab, ReactNode> = {
     tokens: empty ? (
       <>
@@ -150,19 +195,22 @@ export const Home = ({
       </div>
     ),
     activity:
-      days.size === 0 ? (
+      days.size === 0 && !running ? (
         <p className="list-note">{activity.length === 0 ? 'No activity yet.' : 'Nothing on this network yet.'}</p>
       ) : (
-        [...days].map(([name, rows]) => (
-          <section key={name} aria-label={name}>
-            <div className="sec">
-              <h2>{name}</h2>
-            </div>
-            {rows.map((a) => (
-              <ActivityRow key={a.id} activity={a} grouped onClick={() => nav.go({ name: 'activity-detail', id: a.id })} />
-            ))}
-          </section>
-        ))
+        <>
+          {running}
+          {[...days].map(([name, rows]) => (
+            <section key={name} aria-label={name}>
+              <div className="sec">
+                <h2>{name}</h2>
+              </div>
+              {rows.map((a) => (
+                <ActivityRow key={a.id} activity={a} grouped own={ownOf(a.counterparty)} onClick={() => nav.go({ name: 'activity-detail', id: a.id })} />
+              ))}
+            </section>
+          ))}
+        </>
       ),
   };
 
@@ -197,7 +245,7 @@ export const Home = ({
         </Button>
       </div>
       <div className="tabrow stag" style={nth(3)}>
-        <Segmented label="Lists" options={TABS} value={tab} onChange={onTab} />
+        <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />
         <Menu label="Network" options={networkOptions} value={network} onChange={onNetwork} />
       </div>
       <div ref={list} data-list={tab}>

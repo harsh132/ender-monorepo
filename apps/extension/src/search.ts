@@ -146,7 +146,8 @@ export const recentOf = (index: Hit[], activity: Activity[]): Hit[] => {
     if (hit && !found.has(key)) found.set(key, hit);
   };
   for (const a of activity) {
-    if (a.kind === 'send' && a.counterparty) add(a.counterparty, sendTo(a.counterparty));
+    // Only a receiver that the form of a payment can take: a whole address, or a name.
+    if (a.kind === 'send' && a.counterparty && addressKind(a.counterparty)) add(a.counterparty, sendTo(a.counterparty));
     for (const symbol of [a.token, a.toToken]) if (symbol) add(symbol, tokens.get(symbol));
   }
   return [...found.values()].slice(0, 5);

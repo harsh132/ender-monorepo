@@ -78,7 +78,7 @@ export type TokenInfo = {
 /**
  * One token with its two balances, in whole tokens, on the active network: the private balance, and
  * the balance of the active public address. The screens that still have Hearth's structure read
- * these two numbers: send, make private and make public, swap, and the token screen. Home and the
+ * these two numbers: make private and make public, and swap. Home, a payment and the
  * public addresses read the holdings, which have every network and every address.
  */
 export type Token = TokenInfo & { private: number; public: number };
@@ -149,8 +149,17 @@ export type Quote = {
   minimum: number;
 };
 
+/** A transaction that the wallet runs: one of the three drafts, with its kind. */
+export type Transfer = ({ kind: 'send' } & SendDraft) | ({ kind: 'move' } & MoveDraft) | ({ kind: 'swap' } & SwapDraft);
+
 /** The one transaction that runs now, or the last one. */
 export type TransferState = {
+  /**
+   * What runs now, or what ran last, with its network and its public address filled in. The user
+   * can leave the screen of a transaction that runs: home shows it from this. Null before the first
+   * one, and after `clear`.
+   */
+  draft: (Transfer & Required<Place>) | null;
   /** `proving`: the private proof, on this device. `sending`: on its way to the chain. */
   phase: 'idle' | 'proving' | 'sending' | 'done' | 'failed';
   /** 0 to 1 while the proof is made. */

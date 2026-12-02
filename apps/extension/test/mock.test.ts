@@ -6,7 +6,7 @@ import { parseAmount, plainAmount, short } from '@ender/design';
 import { PRIVATE } from '../src/wallet';
 import { amountOf, holdingsOf, worthOf } from '../src/wallet/holdings';
 
-const KEY = 'ender.mock.v6';
+const KEY = 'ender.mock.v7';
 const stored = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
@@ -464,4 +464,43 @@ test('the wallet has no name until the user gives one, and the name is one short
   await wallet.walletName.rename('Cold storage');
   await wallet.vault.destroy();
   expect(wallet.walletName.getState()).toEqual({ name: null });
+});
+
+test('the wallet says which transaction runs, with its place, and one runs at a time', async () => {
+  const { wallet, settled } = await openWallet();
+  const account = wallet.accounts.getState().accounts[0]!.address;
+  wallet.transfers.move({ to: 'private', token: 'ETH', amount: 0.01 });
+  // With no place given: on the network in use, at the address in use.
+  const draft = { kind: 'move', to: 'private', token: 'ETH', amount: 0.01, network: 'ethereum', address: account } as const;
+  expect(wallet.transfers.getState().draft).toEqual(draft);
+  // A second one does not start, and does not take the place of the first one.
+  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'ETH', amount: 0.5 });
+  expect(wallet.transfers.getState().draft).toEqual(draft);
+  expect(await settled()).toMatchObject({ phase: 'done', draft, activity: { kind: 'shield' } });
+  expect(wallet.activity.getState().length).toBe(6);
+  // A failure keeps what was asked for: the user can try it again.
+  wallet.transfers.send({ from: 'public', to: FAILING_ADDRESS, token: 'ETH', amount: 0.01 });
+  expect(await settled()).toMatchObject({ phase: 'failed', draft: { kind: 'send', to: FAILING_ADDRESS, amount: 0.01, address: account } });
+  wallet.transfers.clear();
+  expect(wallet.transfers.getState()).toMatchObject({ phase: 'idle', draft: null });
+});
+
+test('a payment to an address of the wallet moves the funds inside the wallet', async () => {
+  const { wallet, settled } = await openWallet();
+  const total = (): number => worthOf(wallet.portfolio.getState().holdings, wallet.portfolio.getState().tokens);
+  const payroll = wallet.accounts.getState().accounts[2]!.address;
+  const has = (owner: string): number => amountOf(wallet.portfolio.getState().holdings, { token: 'USDC', network: 'ethereum', owner });
+  const before = { total: total(), secret: has(PRIVATE) };
+  expect(has(payroll)).toBe(0);
+  wallet.transfers.send({ from: 'private', to: payroll, token: 'USDC', amount: 25, network: 'ethereum' });
+  expect((await settled()).phase).toBe('done');
+  expect(has(payroll)).toBe(25);
+  expect(has(PRIVATE)).toBe(before.secret - 25);
+  expect(total()).toBe(before.total);
+  // The same in the other direction: a public address pays the wallet's own private address.
+  wallet.transfers.send({ from: 'public', to: wallet.accounts.getState().privateAddress, token: 'USDC', amount: 5, network: 'ethereum', address: payroll });
+  expect((await settled()).phase).toBe('done');
+  expect(has(payroll)).toBe(20);
+  expect(has(PRIVATE)).toBe(before.secret - 20);
+  expect(total()).toBe(before.total);
 });

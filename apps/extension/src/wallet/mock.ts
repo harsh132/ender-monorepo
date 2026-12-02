@@ -12,9 +12,9 @@ import type { Account, NetworkInfo, VaultState } from '@ender/sdk';
 
 import { amountOf } from './holdings';
 import { PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, Side, Site, SiteRequest, SitesState, SwapDraft, Token, TokenInfo, TransferState, Wallet } from './index';
+import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, Side, Site, SiteRequest, SitesState, SwapDraft, Token, TokenInfo, Transfer, TransferState, Wallet } from './index';
 
-const KEY = 'ender.mock.v6';
+const KEY = 'ender.mock.v7';
 
 /** Shown as the new wallet's phrase, and by "show the recovery phrase". Sample words: not a wallet. */
 export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sketch tunnel maple dawn';
@@ -122,7 +122,7 @@ const sample = (): Saved => {
       { token: 'DAI', network: 'ethereum', owner: ACCOUNT_1, amount: 183.23 },
     ],
     activity: [
-      { id: 'a5', kind: 'send', side: 'private', counterparty: '0zk1qy8d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lk4x9', token: 'USDC', amount: 250, usd: 250, network: 'ethereum', at: now - 2 * HOUR, hash: '0x9c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f69' },
+      { id: 'a5', kind: 'send', side: 'private', counterparty: '0zk1qz7m4t9x2kd8w5ps0jc3vy6ha8ul4nf2re7gb5qx9d0wm3kt6sy8ph2cj4vn7la5zr9ex3gu6fd8wq2mb4tk7hs9yp5jc0vn3lx6ar8ze2gd4uf7wq9mk5tt7e2', token: 'USDC', amount: 250, usd: 250, network: 'ethereum', at: now - 2 * HOUR, hash: '0x9c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f69' },
       { id: 'a4', kind: 'receive', side: 'public', counterparty: '0x71c7656ec7ab88b098defb751b7401b5f6d89a3f', token: 'USDC', amount: 1200, usd: 1200, network: 'arbitrum', address: NFT_DROPS, at: now - 5 * HOUR, hash: '0x3be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d2' },
       { id: 'a3', kind: 'swap', side: 'private', token: 'ETH', amount: 0.3, toToken: 'USDC', toAmount: 1021.4, usd: 1023.75, network: 'ethereum', at: now - 26 * HOUR, hash: '0x71f0a3c6e9b2d5f8a1c4e7b0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1be4' },
       { id: 'a2', kind: 'shield', side: 'public', token: 'ETH', amount: 0.2148, usd: 733, network: 'ethereum', address: ACCOUNT_1, at: now - 30 * HOUR, hash: '0xe5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2' },
@@ -188,7 +188,8 @@ export const createMockWallet = (pace = 1): Wallet => {
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests });
   const portfolio = cell<PortfolioState>(portfolioOf());
   const activity = cell<Activity[]>(saved.activity);
-  const transfers = cell<TransferState>({ phase: 'idle', progress: null, error: null, activity: null });
+  const IDLE: TransferState = { draft: null, phase: 'idle', progress: null, error: null, activity: null };
+  const transfers = cell<TransferState>(IDLE);
 
   const setVault = (patch: Partial<VaultState>): void => vault.set({ ...vault.getState(), ...patch });
   /** Shows `saved` in every store. */
@@ -288,10 +289,12 @@ export const createMockWallet = (pace = 1): Wallet => {
    * One transaction: the proof for a private one, then the way to the chain, then `apply` changes
    * the balances and gives the activity. A real one takes longer: these times only show the steps.
    */
-  const perform = async (proof: boolean, apply: () => { holdings: Holding[]; activity: Omit<Activity, 'id' | 'at' | 'hash'> }): Promise<void> => {
+  const perform = async (proof: boolean, asked: Transfer, apply: () => { holdings: Holding[]; activity: Omit<Activity, 'id' | 'at' | 'hash'> }): Promise<void> => {
     const { phase } = transfers.getState();
     if (phase === 'proving' || phase === 'sending') return;
-    transfers.set({ phase: proof ? 'proving' : 'sending', progress: proof ? 0 : null, error: null, activity: null });
+    // The place as it is at the start: the user can change the network or the address in use while it runs.
+    const draft = { ...asked, network: asked.network ?? saved.network, address: asked.address ?? activeAddress() };
+    transfers.set({ draft, phase: proof ? 'proving' : 'sending', progress: proof ? 0 : null, error: null, activity: null });
     if (proof) {
       for (let step = 1; step <= 10; step++) {
         await sleep(260);
@@ -308,11 +311,14 @@ export const createMockWallet = (pace = 1): Wallet => {
       const done: Activity = { ...result.activity, id: `a${Date.now()}-${randomHash().slice(2, 8)}`, at: Date.now(), hash: randomHash() };
       if (done.counterparty) typed.add(done.id);
       save({ holdings: result.holdings, activity: [done, ...saved.activity] });
-      transfers.set({ phase: 'done', progress: null, error: null, activity: done });
+      transfers.set({ draft, phase: 'done', progress: null, error: null, activity: done });
     } catch (e) {
-      transfers.set({ phase: 'failed', progress: null, error: e instanceof Error ? e.message : String(e), activity: null });
+      transfers.set({ draft, phase: 'failed', progress: null, error: e instanceof Error ? e.message : String(e), activity: null });
     }
   };
+  /** The holder of an address that is the wallet's own: a payment to it moves the funds inside the wallet. */
+  const ownerOf = (to: string): string | null =>
+    to === PRIVATE_ADDRESS ? PRIVATE : ([...saved.accounts, ...saved.sites].find((a) => a.address.toLowerCase() === to.toLowerCase())?.address ?? null);
 
   return {
     vault: {
@@ -460,18 +466,21 @@ export const createMockWallet = (pace = 1): Wallet => {
       getState: transfers.getState,
       subscribe: transfers.subscribe,
       // Each activity has the wallet's public address only when a side of the transaction is public.
-      send: ({ from, to, token, amount, ...place }) =>
-        void perform(from === 'private', () => {
+      send: (draft) =>
+        void perform(draft.from === 'private', { kind: 'send', ...draft }, () => {
+          const { from, to, token, amount, ...place } = draft;
           if (to.toLowerCase() === FAILING_ADDRESS) throw new Error('The network refused the transaction.');
           const { network, address, owner } = placeOf(place);
+          const own = ownerOf(to);
           return {
-            holdings: moved(network, [{ symbol: token, owner: owner(from), by: -amount }]),
+            holdings: moved(network, [{ symbol: token, owner: owner(from), by: -amount }, ...(own ? [{ symbol: token, owner: own, by: amount }] : [])]),
             activity: { kind: 'send', side: from, counterparty: to, token, amount, usd: amount * tokenOf(token).price, network, ...(from === 'public' && { address }) },
           };
         }),
       // Only the way out of the private balance needs a proof.
-      move: ({ to, token, amount, ...place }) =>
-        void perform(to === 'public', () => {
+      move: (draft) =>
+        void perform(draft.to === 'public', { kind: 'move', ...draft }, () => {
+          const { to, token, amount, ...place } = draft;
           const { network, address, owner } = placeOf(place);
           const from: Side = to === 'private' ? 'public' : 'private';
           return {
@@ -482,8 +491,9 @@ export const createMockWallet = (pace = 1): Wallet => {
             activity: { kind: to === 'private' ? 'shield' : 'unshield', side: from, token, amount, usd: amount * tokenOf(token).price, network, address },
           };
         }),
-      swap: ({ network: on, address: at, ...draft }) =>
-        void perform(draft.side === 'private', () => {
+      swap: (asked) =>
+        void perform(asked.side === 'private', { kind: 'swap', ...asked }, () => {
+          const { network: on, address: at, ...draft } = asked;
           const { network, address, owner } = placeOf({ network: on, address: at });
           const { toAmount } = quote(draft);
           return {
@@ -501,7 +511,7 @@ export const createMockWallet = (pace = 1): Wallet => {
       fee: (side) => (side === 'private' ? 'Sponsored' : 'About $0.42'),
       clear: () => {
         const { phase } = transfers.getState();
-        if (phase === 'done' || phase === 'failed') transfers.set({ phase: 'idle', progress: null, error: null, activity: null });
+        if (phase === 'done' || phase === 'failed') transfers.set(IDLE);
       },
     },
   };

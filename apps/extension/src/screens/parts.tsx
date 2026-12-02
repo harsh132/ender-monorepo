@@ -1,13 +1,14 @@
 /** The parts that the screens of the open wallet share: the frame, the token choice, the amount, a transaction's progress. */
 import { useEffect, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
-import { amount, parseAmount, plainAmount, usd } from '@ender/design';
+import { addressKind, amount, chainShowsMove, chainShowsSend, chainShowsSwap, parseAmount, plainAmount, short, usd } from '@ender/design';
+import type { IconName } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import { Button, Card, Disclosure, Eye, Field, Icon, IconButton, Meter, Notice, Row, Sheet, TokenMark } from '../ui';
 import { useWallet } from '../wallet';
-import type { Side, Token } from '../wallet';
+import type { Place, Side, Token, Transfer, TransferState } from '../wallet';
 
 /**
  * A button that copies `text`. It says "Copied" for a short time. The browser can refuse the
@@ -136,6 +137,40 @@ export const AmountField = ({ tokens, token, side, text, onText, onToken }: { to
     />
   );
 };
+
+/**
+ * What a transaction says of itself, on its own screen and on home while it runs. `labelOf` gives
+ * the name of an address that is the wallet's own, or the address cut short.
+ */
+export const transferParts = (
+  t: Transfer & Required<Place>,
+  labelOf: (address: string) => string,
+): { name: string; done: string; icon: IconName; token: string; where: string; proof: boolean; shows: string } => {
+  switch (t.kind) {
+    case 'send':
+      // A name stands for a public address.
+      return { name: 'Send', done: 'Sent', icon: 'send', token: t.token, where: `to ${labelOf(t.to)}`, proof: t.from === 'private', shows: chainShowsSend(t.from, addressKind(t.to) ?? 'public') };
+    case 'move':
+      return t.to === 'private'
+        ? { name: 'Make private', done: 'Now private', icon: 'shield', token: t.token, where: `from ${labelOf(t.address)}`, proof: false, shows: chainShowsMove(t.to) }
+        : { name: 'Make public', done: 'Now public', icon: 'show', token: t.token, where: `to ${labelOf(t.address)}`, proof: true, shows: chainShowsMove(t.to) };
+    case 'swap':
+      return { name: 'Swap', done: 'Swapped', icon: 'swap', token: t.from, where: `to ${t.to}`, proof: t.side === 'private', shows: chainShowsSwap(t.side) };
+  }
+};
+
+/** The steps of a transaction that runs, for `Stages`. Only a private one has a proof. */
+export const stagesOf = ({ phase, progress }: Pick<TransferState, 'phase' | 'progress'>, proof: boolean): { steps: readonly string[]; at: number; note?: string } => ({
+  steps: proof ? ['Proof', 'Network', 'Confirmed'] : ['Network', 'Confirmed'],
+  at: phase === 'sending' && proof ? 1 : 0,
+  note: phase === 'proving' ? `${Math.round((progress ?? 0) * 100)}%` : undefined,
+});
+
+/** The name of an address for a line of text: the label of one of the wallet's own, or the address cut short. */
+export const labelIn =
+  (own: { address: string; label: string }[]) =>
+  (address: string): string =>
+    own.find((a) => a.address.toLowerCase() === address.toLowerCase())?.label ?? short(address);
 
 /**
  * A transaction from its start to its result, from the wallet's `transfers` state. No way back

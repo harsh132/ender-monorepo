@@ -143,6 +143,7 @@ type HoldingRow = { token: string; name: string; network: string; amount: number
 /** One address: the address itself, what it has, and for an account its two settings. */
 const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: boolean; rows: HoldingRow[]; onClose: () => void }) => {
   const wallet = useWallet();
+  const nav = useNav();
   const { account, site } = entry;
   // Only an empty address goes to the archive: what it has must not go out of view with it.
   const keeps = rows.length > 0 ? 'An address with funds cannot go to the archive.' : last ? 'The wallet keeps one address that is not in the archive.' : null;
@@ -197,12 +198,28 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
         ))}
         {rows.length === 0 && <p className="zero">Nothing.</p>}
       </div>
-      {account && (
+      {(rows.length > 0 || account) && (
         <div className="part stack">
-          <Button variant="secondary" icon="archive" block disabled={!!keeps} onClick={() => void wallet.accounts.setArchived(account.index, true).then(onClose)}>
-            Archive this address
-          </Button>
-          {keeps && <p className="caption center">{keeps}</p>}
+          {rows.length > 0 && (
+            <Button
+              variant="secondary"
+              icon="send"
+              block
+              onClick={() => {
+                // The sheet goes away before the screen comes.
+                onClose();
+                nav.go({ name: 'send', from: entry.address });
+              }}
+            >
+              Send from this address
+            </Button>
+          )}
+          {account && (
+            <Button variant="secondary" icon="archive" block disabled={!!keeps} onClick={() => void wallet.accounts.setArchived(account.index, true).then(onClose)}>
+              Archive this address
+            </Button>
+          )}
+          {account && keeps && <p className="caption center">{keeps}</p>}
         </div>
       )}
     </div>

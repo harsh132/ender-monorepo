@@ -17,7 +17,7 @@ bun install
 | `bun test` in `packages/sdk` | The service, session, address book, network list, channel and database tests, with `bun:sqlite` as the SQL port and a scripted engine. The public balance, send and NFT tests start `anvil` and deploy a test token or test NFTs; without `anvil` they are skipped. The WalletConnect test pairs a dapp's client with the wallet on WalletConnect's real relay; it needs `anvil` and a project ID in `WC_PROJECT_ID`, else it is skipped. The public swap's fork test runs real swaps on an `anvil` fork of Sepolia; it needs a Sepolia RPC in `SWAP_FORK_RPC` (for example `https://ethereum-sepolia-rpc.publicnode.com`), else it is skipped. |
 | `bun test` in `packages/engine` | The engine store tests, through RAILGUN's own `Database` class, with `bun:sqlite` as the SQL port |
 | `bun test` in `packages/design` | The eye's grids and blink, the sigils, the text contrast of each theme, how the apps write amounts, addresses and times, and what each transaction says the chain shows |
-| `bun test` in `apps/extension` | The sample wallet's holdings and their sums; the mock wallet's transactions, each on its network and at its address; what the mock must never do (keep a phrase, a password or a receiver that the user types; write over another page's wallet); and what the search finds, in what order |
+| `bun test` in `apps/extension` | The sample wallet's holdings and their sums; the mock wallet's transactions, each on its network and at its address; what the mock must never do (keep a phrase, a password or a receiver that the user types; write over another page's wallet); what the search finds, in what order; and what the form of a payment takes from the wallet's data |
 
 ## Extension (`apps/extension`)
 

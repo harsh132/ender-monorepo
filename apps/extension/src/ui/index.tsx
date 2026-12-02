@@ -302,9 +302,11 @@ type RowProps = {
   end?: ReactNode;
   /** With it, the row is a button. */
   onClick?: () => void;
+  /** A row that is a button, and is not a choice now. */
+  disabled?: boolean;
 };
 
-export const Row = ({ leading, title, meta, trailing, trailingMeta, end, onClick }: RowProps) => {
+export const Row = ({ leading, title, meta, trailing, trailingMeta, end, onClick, disabled }: RowProps) => {
   const body = (
     <>
       {leading}
@@ -322,7 +324,7 @@ export const Row = ({ leading, title, meta, trailing, trailingMeta, end, onClick
     </>
   );
   return onClick ? (
-    <button type="button" className="row row-btn" onClick={onClick}>
+    <button type="button" className="row row-btn" onClick={onClick} disabled={disabled}>
       {body}
     </button>
   ) : (
@@ -330,8 +332,11 @@ export const Row = ({ leading, title, meta, trailing, trailingMeta, end, onClick
   );
 };
 
+/** `signal`: a dot after the label, with what it says. `bad` gives it the colour of a failure, and no motion. */
+type SegmentedOption<T> = { value: T; label: string; signal?: { label: string; bad?: boolean } };
+
 /** One choice from a few, all in view. Radio inputs below: the arrow keys move the choice. A thumb goes to the choice. */
-export const Segmented = <T extends string>({ label, options, value, onChange }: { label: string; options: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void }) => {
+export const Segmented = <T extends string>({ label, options, value, onChange }: { label: string; options: readonly SegmentedOption<T>[]; value: T; onChange: (value: T) => void }) => {
   const name = useId();
   const chosen = Math.max(
     0,
@@ -344,7 +349,10 @@ export const Segmented = <T extends string>({ label, options, value, onChange }:
       {options.map((o) => (
         <label key={o.value}>
           <input type="radio" className="sr" name={name} checked={o.value === value} onChange={() => onChange(o.value)} />
-          <span>{o.label}</span>
+          <span>
+            {o.label}
+            {o.signal && <i className={cx('live', o.signal.bad && 'bad')} role="img" aria-label={o.signal.label} title={o.signal.label} />}
+          </span>
         </label>
       ))}
     </fieldset>
@@ -410,6 +418,21 @@ export const Meter = ({ value, label, tone = 'accent' }: { value: number; label:
   <div className={cx('meter', `meter-${tone}`)} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)}>
     <i style={{ width: `${Math.round(Math.min(1, Math.max(0, value)) * 100)}%` }} />
   </div>
+);
+
+/**
+ * The steps of a transaction, in their order. `at` is the place of the one that runs now: those
+ * before it are done. `note` goes after the name of that one, such as how far it is.
+ */
+export const Stages = ({ steps, at, note }: { steps: readonly string[]; at: number; note?: string }) => (
+  <ol className="stages">
+    {steps.map((step, i) => (
+      <li key={step} className={i < at ? 'done' : i === at ? 'now' : undefined} aria-current={i === at ? 'step' : undefined}>
+        {step}
+        {i === at && note ? ` ${note}` : ''}
+      </li>
+    ))}
+  </ol>
 );
 
 /** A short message in the page: a caution, or an error that belongs to no field. */
