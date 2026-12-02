@@ -8,16 +8,15 @@ import { useNav } from '../nav';
 import { Amount, Button, Eye, Icon, Menu, Row, Segmented, TokenMark, Veiled, lessMotion } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity } from '../wallet';
-import { amountOf, worthOf } from '../wallet/holdings';
+import { amountOf, networksUsed, worthOf } from '../wallet/holdings';
 import { ActivityRow } from './rows';
-import { TokenSheet } from './TokenSheet';
 
 const TABS = [
   { value: 'tokens', label: 'Tokens' },
   { value: 'nfts', label: 'NFTs' },
   { value: 'activity', label: 'Activity' },
 ] as const;
-type Tab = (typeof TABS)[number]['value'];
+export type HomeTab = (typeof TABS)[number]['value'];
 
 /** The network selector's value for every network. */
 const ALL = '';
@@ -32,16 +31,33 @@ const COUNT = 1150;
 /** The place of a part in the order of the first show. */
 const nth = (i: number): CSSProperties => ({ '--i': i }) as CSSProperties;
 
-export const Home = ({ hidden, onHide }: { hidden: boolean; onHide: () => void }) => {
+/**
+ * The frame keeps the list that shows, the chosen network and the open token: the search changes
+ * them too. `network`: the key of a network, or an empty text for every network.
+ */
+export const Home = ({
+  hidden,
+  onHide,
+  tab,
+  onTab,
+  network: chosen,
+  onNetwork,
+  onToken,
+}: {
+  hidden: boolean;
+  onHide: () => void;
+  tab: HomeTab;
+  onTab: (tab: HomeTab) => void;
+  network: string;
+  onNetwork: (network: string) => void;
+  /** Opens the sheet of a token. */
+  onToken: (symbol: string) => void;
+}) => {
   const wallet = useWallet();
   const nav = useNav();
   const { tokens, holdings } = useStore(wallet.portfolio);
   const activity = useStore(wallet.activity);
   const { networks } = useStore(wallet.networks);
-  const [tab, setTab] = useState<Tab>('tokens');
-  const [chosen, setChosen] = useState(ALL);
-  // The token whose sheet is open.
-  const [token, setToken] = useState<string | null>(null);
 
   // 0: the eye is shut and the rest is not in view. 1: the eye opens. 2: the rest comes. 3: over.
   const [step, setStep] = useState(() => (lessMotion() ? 3 : 0));
@@ -81,7 +97,7 @@ export const Home = ({ hidden, onHide }: { hidden: boolean; onHide: () => void }
   }, [tab]);
 
   // The selector has each network that the wallet has something on. It is a filter on the lists, not on the total.
-  const used = new Set([...holdings.map((h) => h.network), ...activity.map((a) => a.network)]);
+  const used = networksUsed(holdings, activity);
   const network = used.has(chosen) ? chosen : ALL;
   const where = network ? { network } : {};
   const networkOptions = [
@@ -97,7 +113,7 @@ export const Home = ({ hidden, onHide }: { hidden: boolean; onHide: () => void }
   const days = new Map<string, Activity[]>();
   for (const a of activity.filter((a) => !network || a.network === network)) days.set(day(a.at), [...(days.get(day(a.at)) ?? []), a]);
 
-  const lists: Record<Tab, ReactNode> = {
+  const lists: Record<HomeTab, ReactNode> = {
     tokens: empty ? (
       <>
         <div className="ghost">
@@ -121,7 +137,7 @@ export const Home = ({ hidden, onHide }: { hidden: boolean; onHide: () => void }
             title={t.name}
             meta={<Veiled unit={t.symbol}>{amount(t.held)}</Veiled>}
             trailing={<Veiled>{usd(t.worth)}</Veiled>}
-            onClick={() => setToken(t.symbol)}
+            onClick={() => onToken(t.symbol)}
           />
         </div>
       ))
@@ -181,14 +197,13 @@ export const Home = ({ hidden, onHide }: { hidden: boolean; onHide: () => void }
         </Button>
       </div>
       <div className="tabrow stag" style={nth(3)}>
-        <Segmented label="Lists" options={TABS} value={tab} onChange={setTab} />
-        <Menu label="Network" options={networkOptions} value={network} onChange={setChosen} />
+        <Segmented label="Lists" options={TABS} value={tab} onChange={onTab} />
+        <Menu label="Network" options={networkOptions} value={network} onChange={onNetwork} />
       </div>
       <div ref={list} data-list={tab}>
         {lists[tab]}
       </div>
       <div className="tail" />
-      <TokenSheet symbol={token} onClose={() => setToken(null)} />
     </div>
   );
 };

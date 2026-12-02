@@ -21,6 +21,9 @@ test('an address loses its middle, and a name stays whole', () => {
   expect(short(`0zk1qy8${'a'.repeat(100)}k4x9`)).toBe('0zk1qy8…k4x9');
   expect(short('mira.eth')).toBe('mira.eth');
   expect(short('0x4f2a')).toBe('0x4f2a');
+  expect(short('0x4f2a9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7c81e', true)).toBe('0x4f…c81e');
+  expect(short(`0zk1qy8${'a'.repeat(100)}k4x9`, true)).toBe('0zk1…k4x9');
+  expect(short('mira.eth', true)).toBe('mira.eth');
 });
 
 test('a time is the hour today, then the day, then the date', () => {

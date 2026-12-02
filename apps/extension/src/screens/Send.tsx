@@ -11,12 +11,13 @@ import { AmountField, SIDE_OPTIONS, Screen, TransferProgress, amountError } from
 const KIND_HINT = { private: 'A private address.', public: 'A public address.', name: 'A name. It stands for a public address.' } as const;
 
 /** A payment: the form, a review that says what the chain shows, then the transaction. */
-export const Send = ({ token: first }: { token?: string }) => {
+/** `token` and `to`: what the form has at its start. */
+export const Send = ({ token: first, to: receiverGiven = '' }: { token?: string; to?: string }) => {
   const wallet = useWallet();
   const { tokens } = useStore(wallet.portfolio);
   const [step, setStep] = useState<'form' | 'review' | 'run'>('form');
   const [from, setFrom] = useState<Side>('private');
-  const [to, setTo] = useState('');
+  const [to, setTo] = useState(receiverGiven);
   const [symbol, setSymbol] = useState(first ?? tokens[0]?.symbol ?? '');
   const [text, setText] = useState('');
 

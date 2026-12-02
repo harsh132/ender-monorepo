@@ -30,6 +30,9 @@ export const holdingsOf = (holdings: Holding[], where: Where): Holding[] => hold
 /** The amount of one token, in whole tokens. */
 export const amountOf = (holdings: Holding[], where: Where & { token: string }): number => holdingsOf(holdings, where).reduce((sum, h) => sum + h.amount, 0);
 
+/** The keys of the networks that the wallet has something on: a holding, or an activity. */
+export const networksUsed = (holdings: Holding[], activity: { network: string }[]): Set<string> => new Set([...holdings, ...activity].map((x) => x.network));
+
 /** The value in US dollars, to the cent. A token without a price counts as nothing. */
 export const worthOf = (holdings: Holding[], tokens: TokenInfo[], where: Where = {}): number => {
   const price = new Map(tokens.map((t) => [t.symbol, t.price]));

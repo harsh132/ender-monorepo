@@ -6,10 +6,13 @@ import { createContext, useContext } from 'react';
 
 import type { Side } from './wallet';
 
+/** A view of the dock. */
+export type View = 'home' | 'public' | 'settings';
+
 /** A screen above the views. */
 export type Route =
   | { name: 'receive' }
-  | { name: 'send'; token?: string }
+  | { name: 'send'; token?: string; to?: string }
   | { name: 'move'; to: Side; token?: string }
   | { name: 'swap'; from?: string }
   | { name: 'activity-detail'; id: string }

@@ -1,22 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { IconName } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { NavContext } from './nav';
-import type { Nav, Route } from './nav';
+import type { Nav, Route, View } from './nav';
 import { ActivityDetail } from './screens/Activity';
 import { Home } from './screens/Home';
+import type { HomeTab } from './screens/Home';
 import { Move } from './screens/Move';
 import { Onboarding } from './screens/Onboarding';
 import { Public } from './screens/Public';
+import type { PublicSheet } from './screens/Public';
 import { Security } from './screens/Security';
 import { Accounts, Networks, Settings, Sites } from './screens/Settings';
 import { SiteRequestBody, requestTitle } from './screens/SiteRequest';
 import { Receive } from './screens/Receive';
+import { Search } from './screens/Search';
 import { Send } from './screens/Send';
 import { Swap } from './screens/Swap';
+import { TokenSheet } from './screens/TokenSheet';
 import { Unlock } from './screens/Unlock';
+import type { Target } from './search';
 import { Eye, HiddenProvider, Icon, IconButton, Sheet, Sigil } from './ui';
 import { useWallet } from './wallet';
 
@@ -25,7 +30,7 @@ const screenOf = (route: Route) => {
     case 'receive':
       return <Receive />;
     case 'send':
-      return <Send token={route.token} />;
+      return <Send token={route.token} to={route.to} />;
     case 'move':
       return <Move to={route.to} token={route.token} />;
     case 'swap':
@@ -48,8 +53,7 @@ const VIEWS = [
   { name: 'home', label: 'Home', icon: 'home' },
   { name: 'public', label: 'Public addresses', icon: 'globe' },
   { name: 'settings', label: 'Settings', icon: 'settings' },
-] as const satisfies readonly { name: string; label: string; icon: IconName }[];
-type View = (typeof VIEWS)[number]['name'];
+] as const satisfies readonly { name: View; label: string; icon: IconName }[];
 const place = (view: View): number => VIEWS.findIndex((v) => v.name === view);
 
 /** One screen on the stack. The number is its React key: a screen that is opened again is a new one. */
@@ -79,8 +83,12 @@ const Wallet = () => {
   // The content is below the bar: the bar gets a ground.
   const [scrolled, setScrolled] = useState(false);
   const scroller = useRef<HTMLElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
-  const searchButton = useRef<HTMLButtonElement>(null);
+  // What the views show, and the search can change: home's list and its network (none: all of them),
+  // the token whose sheet is open, and the sheet of the public addresses.
+  const [tab, setTab] = useState<HomeTab>('tokens');
+  const [network, setNetwork] = useState('');
+  const [token, setToken] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<PublicSheet>(null);
 
   const show = (to: View): void => {
     if (to === view) return;
@@ -111,32 +119,24 @@ const Wallet = () => {
     setHidden(!hidden);
   };
 
-  const closeSearch = (): void => {
-    if (searchInput.current) searchInput.current.value = '';
-    setSearch(false);
-    searchButton.current?.focus({ preventScroll: true });
+  /** Opens what the user chose in the search. */
+  const open = (to: Target): void => {
+    if ('screen' in to) nav.go(to.screen);
+    else if ('view' in to) show(to.view);
+    else if ('token' in to) setToken(to.token);
+    else if ('address' in to) {
+      show('public');
+      setSheet({ kind: 'address', address: to.address });
+    } else if ('network' in to) {
+      show('home');
+      setTab('tokens');
+      setNetwork(to.network);
+    } else if ('url' in to) {
+      // The site does not learn where the user came from, and gets no handle on this page.
+      window.open(to.url, '_blank', 'noopener,noreferrer');
+    } else wallet.vault.lock();
   };
-  // The field is in view only after the page has the open state: then it can take the focus.
-  useEffect(() => {
-    if (search) searchInput.current?.focus({ preventScroll: true });
-  }, [search]);
-  // The keys of the search: "/" or Ctrl+K opens it from a view, and Escape closes it.
   const based = stack.length === 0;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        if (search) closeSearch();
-        return;
-      }
-      const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '');
-      const asks = (e.key === '/' && !typing) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k');
-      if (!asks || !based || document.querySelector('dialog[open], :popover-open')) return;
-      e.preventDefault();
-      setSearch(true);
-    };
-    addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
-  }, [search, based]);
 
   const name = useStore(wallet.walletName).name;
   const { privateAddress } = useStore(wallet.accounts);
@@ -166,13 +166,17 @@ const Wallet = () => {
             </header>
             {VIEWS.map((v) => (
               <section key={v.name} className="view" data-screen={v.name} aria-label={v.label} hidden={v.name !== view}>
-                {v.name === 'home' ? <Home hidden={hidden} onHide={hide} /> : v.name === 'public' ? <Public /> : <Settings />}
+                {v.name === 'home' ? (
+                  <Home hidden={hidden} onHide={hide} tab={tab} onTab={setTab} network={network} onNetwork={setNetwork} onToken={setToken} />
+                ) : v.name === 'public' ? (
+                  <Public open={sheet} onOpen={setSheet} />
+                ) : (
+                  <Settings />
+                )}
               </section>
             ))}
           </main>
           <div className="scrim" />
-          {/* A click on the view behind the search closes the search. Escape and the field's own button do the same. */}
-          <div className="veil" onClick={closeSearch} />
           <nav className="dock" aria-label="Wallet">
             <div className="capsule" style={{ '--i': place(view) } as CSSProperties} inert={search}>
               <i className="lens" />
@@ -182,16 +186,10 @@ const Wallet = () => {
                 </button>
               ))}
             </div>
-            <button ref={searchButton} type="button" className="search-btn" aria-label="Search" title="Search ( / )" aria-expanded={search} tabIndex={search ? -1 : 0} onClick={() => setSearch(true)}>
-              <Icon name="search" size={22} />
-            </button>
-            <div className="search-bar" role="search">
-              <Icon name="search" size={20} />
-              <input ref={searchInput} type="text" placeholder="Search Ender" aria-label="Search the wallet" autoComplete="off" autoCapitalize="off" spellCheck={false} />
-              <IconButton icon="close" label="Close the search" onClick={closeSearch} />
-            </div>
           </nav>
+          <Search open={search} ready={based} onOpen={setSearch} onPick={open} />
         </div>
+        <TokenSheet symbol={token} onClose={() => setToken(null)} />
         {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
         <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => request && wallet.sites.answer(request.id, false)}>
           {request && <SiteRequestBody key={request.id} request={request} />}

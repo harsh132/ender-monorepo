@@ -10,30 +10,29 @@ import { useStore } from '@ender/react';
 import { useNav } from '../nav';
 import { Button, Field, Icon, IconButton, Row, Sheet, SheetTop, Sigil, Switch, TokenMark, Veiled } from '../ui';
 import { useWallet } from '../wallet';
-import { publicAddresses } from '../wallet/addresses';
+import { listedAddresses, publicAddresses } from '../wallet/addresses';
 import type { PublicAddress } from '../wallet/addresses';
 import { holdingsOf, worthOf } from '../wallet/holdings';
 import { CopyButton } from './parts';
 
 /** What is open over the view: one address, the form for a new one, or the archive. */
-type Open = { kind: 'address'; address: string } | { kind: 'new' } | { kind: 'archive' } | null;
+export type PublicSheet = { kind: 'address'; address: string } | { kind: 'new' } | { kind: 'archive' } | null;
 
 const TITLES = { address: 'Public address', new: 'New address', archive: 'Archived addresses' };
 
-export const Public = () => {
+/** The frame keeps what is open: the search opens an address too. */
+export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (sheet: PublicSheet) => void }) => {
   const wallet = useWallet();
   const nav = useNav();
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
   const { tokens, holdings } = useStore(wallet.portfolio);
   const { networks } = useStore(wallet.networks);
-  const [open, setOpen] = useState<Open>(null);
   const close = (): void => setOpen(null);
 
   const all = publicAddresses(accounts, sites);
   const worth = (address: string): number => worthOf(holdings, tokens, { owner: address });
-  // An archived account is in the archive. A site that is not connected now is here while its address has funds.
-  const shown = all.filter((a) => (a.account ? !a.account.archived : a.site?.connected || worth(a.address) > 0));
+  const shown = listedAddresses(accounts, sites, holdings);
   const archived = accounts.filter((a) => a.archived);
   const entry = open?.kind === 'address' ? all.find((a) => a.address === open.address) : undefined;
 

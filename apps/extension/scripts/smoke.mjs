@@ -39,14 +39,16 @@ try {
   /**
    * A real mouse click on the control that shows `text`, inside `within`. It waits until the control
    * is on and in its place: a sheet or a screen that comes in has stopped. A motion without an end
-   * (the eye) does not count.
+   * (the eye) does not count. A control that the user cannot see or use is not found: the closed
+   * search keeps its tiles in the page.
    */
   const click = async (text, tag = 'button', within = 'body') => {
     const found = await page.waitForFunction(
       (text, tag, within) => {
         const moves = (el) => el.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect.getComputedTiming().endTime));
         const inPlace = (el) => !el || (!moves(el) && inPlace(el.parentElement));
-        return [...document.querySelectorAll(`${within} ${tag}`)].find((el) => el.textContent.trim().includes(text) && !el.disabled && el.checkVisibility() && inPlace(el)) ?? false;
+        const usable = (el) => !el.disabled && !el.closest('[inert]') && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        return [...document.querySelectorAll(`${within} ${tag}`)].find((el) => el.textContent.trim().includes(text) && usable(el) && inPlace(el)) ?? false;
       },
       { timeout: 10_000 },
       text,
@@ -351,12 +353,90 @@ try {
   if ((await page.$eval('input[placeholder^="0zk"]', (el) => el.value)) !== '') errors.push('the Send screen, opened again, has the text of its last time');
   await back();
 
-  // The search: "/" opens its field with the focus in it, and Escape closes it.
-  await page.keyboard.press('/');
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search the wallet');
+  // The search: "/" opens its field with the focus in it. Before the user types, it shows the last
+  // receivers and tokens, and the grid.
+  const searchOpen = async () => {
+    await page.keyboard.press('/');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search the wallet');
+  };
+  const searchGone = () => page.waitForFunction(() => !document.querySelector('.search-open'));
+  /** Types into the open search, and waits for what it finds. */
+  const find = async (typed) => {
+    await page.keyboard.type(typed);
+    await page.waitForSelector('.search-results');
+  };
+  /** The titles of the results, from the field up. ">" is before the chosen one. */
+  const results = () => page.$$eval('[role="option"]', (options) => options.map((el) => `${el.getAttribute('aria-selected') === 'true' ? '>' : ''}${el.querySelector('.row-title').textContent}`));
+  await searchOpen();
+  const recent = await page.$$eval('.search-recent button', (buttons) => buttons.map((el) => el.lastElementChild.textContent));
+  if (recent.length !== 5 || !['0zk1…k4x9', 'mira.eth', 'USDC'].every((name) => recent.includes(name))) errors.push(`the search shows these recent ones: ${recent}`);
+  if ((await page.$$('.search-grid button')).length !== 9) errors.push('the grid of the search does not have nine tiles');
   await shoot('search');
+  // Escape closes it, and the focus goes back to its button.
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search' && !document.querySelector('.search-open'));
+  // The best result is next to the field. "Up" goes to the next one, and Enter opens the chosen
+  // one: here, home's lists on one network.
+  await searchOpen();
+  await find('eth');
+  if ((await results()).join() !== '>Ether,Ethereum Mainnet,Wrapped Ether') errors.push(`"eth" finds ${await results()}`);
+  await shoot('search-results');
+  await page.keyboard.press('ArrowUp');
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]')[1]?.getAttribute('aria-selected') === 'true');
+  await page.keyboard.press('Enter');
+  await searchGone();
+  await page.waitForFunction(() => document.querySelector('.menu-btn').textContent.includes('Ethereum'));
+  await page.locator('.menu-btn').click();
+  await click('All networks', '.menu label');
+  await page.waitForFunction(() => !document.querySelector(':popover-open'));
+  // A token opens in its sheet.
+  await searchOpen();
+  await find('usd');
+  await page.keyboard.press('Enter');
+  await sheetOf('token');
+  if (!(await text('dialog[open] .sheet-top')).includes('USD Coin')) errors.push('the search does not open the sheet of the token that it found');
+  await page.keyboard.press('Escape');
+  await noSheet();
+  // A public address opens in its sheet, on the view of the public addresses.
+  await searchOpen();
+  await find('payroll');
+  await page.keyboard.press('Enter');
+  await screen('public');
+  await sheetIs('address');
+  if (!(await text('dialog[open] .sheet-top')).includes('Payroll')) errors.push('the search does not open the sheet of the address that it found');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // A whole address is a receiver: the form of the payment has it.
+  const receiver = '0x2222222222222222222222222222222222222222';
+  await searchOpen();
+  await find(receiver);
+  if ((await results())[0] !== '>Send to 0x2222…2222') errors.push(`a typed address finds ${await results()}`);
+  await page.keyboard.press('Enter');
+  await screen('send');
+  if ((await page.$eval('input[placeholder^="0zk"]', (el) => el.value)) !== receiver) errors.push('Send from the search does not have the receiver');
+  // A screen is above the views: "/" does not open the search.
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('/');
+  if (await page.$('.search-open')) errors.push('the search opens over a screen');
+  await back('public');
+  await view('Home', 'home');
+  // Nothing matches. A click on the view behind closes the search.
+  await searchOpen();
+  await find('zzzz');
+  if (!(await text('.search-results')).includes('Nothing in this wallet matches')) errors.push('the search does not say that nothing matches');
+  await page.locator('.veil').click({ offset: { x: 40, y: 40 } });
+  await searchGone();
+  // A tile of the grid opens its place. The tile of a site opens the site in a tab of its own.
+  await searchOpen();
+  await click('Networks', 'button', '.search-grid');
+  await screen('networks');
+  await back();
+  await page.evaluate(() => (window.open = (...args) => void (window.opened = args)));
+  await searchOpen();
+  await click('Uniswap', 'button', '.search-grid');
+  await searchGone();
+  const opened = await page.evaluate(() => window.opened);
+  if (opened?.[0] !== 'https://app.uniswap.org' || opened[1] !== '_blank' || !opened[2].includes('noreferrer')) errors.push(`the tile of a site opened ${opened}`);
 
   // Settings: the theme, an account and its name, a network.
   const password = 'a long test password';

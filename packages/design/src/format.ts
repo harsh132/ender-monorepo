@@ -8,10 +8,13 @@ export const usd = (value: number): string => value.toLocaleString('en-US', { st
  */
 export const amount = (value: number, places = 4): string => value.toLocaleString('en-US', { maximumFractionDigits: places });
 
-/** An address with its middle cut out. A name such as `mira.eth` stays whole. */
-export const short = (address: string): string => {
+/**
+ * An address with its middle cut out. A name such as `mira.eth` stays whole. `tight`: four
+ * characters at each end, for a narrow place such as the name below a small picture.
+ */
+export const short = (address: string, tight = false): string => {
   const head = address.startsWith('0zk') ? 7 : address.startsWith('0x') ? 6 : 0;
-  return head && address.length > head + 5 ? `${address.slice(0, head)}…${address.slice(-4)}` : address;
+  return head && address.length > head + 5 ? `${address.slice(0, tight ? 4 : head)}…${address.slice(-4)}` : address;
 };
 
 const DAY = 86_400_000;
