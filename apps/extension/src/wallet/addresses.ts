@@ -20,8 +20,10 @@ export const publicAddresses = (accounts: Account[], sites: Site[]): PublicAddre
 ];
 
 /**
- * The ones that the list of the public addresses shows. An archived account is in the archive. A
- * site that is not connected now is in the list while its address has funds.
+ * The ones that the list of the public addresses shows, and that a form offers. Not an archived
+ * account, and not a site that is not connected now, but each of these is there while its address
+ * has funds: funds can arrive after the archive or the disconnect, and they must be in a row, where
+ * the wallet can move them.
  */
 export const listedAddresses = (accounts: Account[], sites: Site[], holdings: Holding[]): PublicAddress[] =>
-  publicAddresses(accounts, sites).filter((a) => (a.account ? !a.account.archived : a.site?.connected || holdings.some((h) => h.owner === a.address)));
+  publicAddresses(accounts, sites).filter((a) => (a.account ? !a.account.archived : a.site?.connected) || holdings.some((h) => h.owner === a.address));

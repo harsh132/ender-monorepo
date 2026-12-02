@@ -123,9 +123,14 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
   );
 };
 
-/** The marks of an address in the list: its site is connected, and it makes what comes in private. */
+/** The marks of an address in the list: it is in the archive, its site is connected, and it makes what comes in private. */
 const Marks = ({ entry }: { entry: PublicAddress }) => (
   <span className="marks">
+    {entry.account?.archived && (
+      <span role="img" aria-label="In the archive" title="In the archive. It is in the list while it has funds.">
+        <Icon name="archive" size={15} />
+      </span>
+    )}
     {entry.site?.connected && (
       <span role="img" aria-label="The site is connected" title={`Connected: ${entry.label}`}>
         <Icon name="link" size={15} />
@@ -146,8 +151,15 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
   const wallet = useWallet();
   const nav = useNav();
   const { account, site } = entry;
-  // Only an empty address goes to the archive: what it has must not go out of view with it.
-  const keeps = rows.length > 0 ? 'An address with funds cannot go to the archive.' : last ? 'The wallet keeps one address that is not in the archive.' : null;
+  // Only an empty address goes to the archive: what it has must not go out of view with it. Funds
+  // that arrive after that bring the address back into the list, until they leave.
+  const keeps = account?.archived
+    ? 'This address is in the archive. It is in the list while it has funds.'
+    : rows.length > 0
+      ? 'An address with funds cannot go to the archive.'
+      : last
+        ? 'The wallet keeps one address that is not in the archive.'
+        : null;
   /** The sheet goes away before the screen comes. */
   const leaveTo = (route: Route): void => {
     onClose();
@@ -215,7 +227,12 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
         <Button variant="secondary" icon="shield" block onClick={() => leaveTo({ name: 'move', to: 'public', address: entry.address })}>
           Top up from the private balance
         </Button>
-        {account && (
+        {account?.archived && (
+          <Button variant="secondary" icon="archive" block onClick={() => void wallet.accounts.setArchived(account.index, false)}>
+            Restore from the archive
+          </Button>
+        )}
+        {account && !account.archived && (
           <Button variant="secondary" icon="archive" block disabled={!!keeps} onClick={() => void wallet.accounts.setArchived(account.index, true).then(onClose)}>
             Archive this address
           </Button>

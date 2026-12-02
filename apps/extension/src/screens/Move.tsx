@@ -61,8 +61,12 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
     setTo(next);
   };
   const pickSource = (next: Source): void => {
-    assetOf(next.assets, asset)?.token === asset?.token ? value.keep() : value.clear();
+    // The new address keeps the token if it has it. If not, the amount was for another token. The
+    // token of the form is the choice from now on: the next address must not go back to an older one.
+    const has = assetOf(next.assets, asset);
+    has?.token === asset?.token ? value.keep() : value.clear();
     setPayer(next.owner);
+    setChosen(has ?? {});
     setSheet(null);
   };
   const pickAsset = (next: Asset): void => {

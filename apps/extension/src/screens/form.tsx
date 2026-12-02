@@ -180,12 +180,18 @@ export const AddressList = ({ addresses, chosen, onPick }: { addresses: { addres
   </div>
 );
 
-/** A number for the amount field: at most `places` decimals, and no zeros at its end. */
-const plain = (value: number, places: number): string => String(Number(value.toFixed(places)));
+/**
+ * A number for the amount field: at most `places` decimals, no zeros at its end, and no exponent.
+ * JavaScript's own text of a number has an exponent below one millionth, which the field cannot read.
+ */
+const plain = (value: number, places: number): string => value.toLocaleString('en-US', { maximumFractionDigits: places, useGrouping: false });
+/** A token amount for the field: 8 decimals. A smaller one has all its digits: 8 decimals would show nothing. */
+const inToken = (value: number): string => (plain(value, 8) === '0' ? plain(value, 18) : plain(value, 8));
 
 /**
  * The amount of a form: the typed text, in dollars or in the token, and what it is for `asset`.
- * "Max" is the whole of what the source has, to its last unit, whatever the field shows.
+ * "Max" is the whole of what the source has, to its last unit, whatever the field shows: the text
+ * of "Max" can be `0.00`, for a balance that is worth less than a cent.
  */
 export const useAmount = (asset: Asset | undefined, price: number, start?: number) => {
   const [unit, setUnit] = useState<'usd' | 'token'>(start === undefined ? 'usd' : 'token');
@@ -201,8 +207,8 @@ export const useAmount = (asset: Asset | undefined, price: number, start?: numbe
     /** In whole tokens. */
     count,
     worth: !asset ? 0 : max ? asset.worth : count * price,
-    /** The text is not a number. */
-    wrong: text.trim() !== '' && typed === null,
+    /** The text is not a number. The text of "Max" is not read. */
+    wrong: !max && text.trim() !== '' && typed === null,
     /** More than the source has. */
     over: !!asset && count > asset.amount * (1 + 1e-9),
     priced: price > 0,
@@ -220,13 +226,13 @@ export const useAmount = (asset: Asset | undefined, price: number, start?: numbe
     keep: (): void => setMax(false),
     /** The same amount, in the other unit. */
     flip: (): void => {
-      if (count > 0) setText(inUsd ? plain(count, 8) : (count * price).toFixed(2));
+      if (count > 0) setText(inUsd ? inToken(count) : (count * price).toFixed(2));
       setUnit(inUsd ? 'token' : 'usd');
     },
     all: (): void => {
       if (!asset) return;
       setMax(true);
-      setText(inUsd ? asset.worth.toFixed(2) : plain(asset.amount, 8));
+      setText(inUsd ? asset.worth.toFixed(2) : inToken(asset.amount));
     },
   };
 };

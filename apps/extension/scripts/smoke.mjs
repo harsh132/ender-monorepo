@@ -398,6 +398,17 @@ try {
   await click('Make private');
   await screen('move');
   if (!(await text('[data-pick="source"]')).includes('Account 1') || !(await text('[data-pick="receiver"]')).includes('Private balance')) errors.push('"make private" does not start from the first address that has funds, to the private balance');
+  // An address without the chosen token pays with what it has. The amount is for that token: back
+  // at the first address, the token stays, and does not go back to the choice before it.
+  await page.locator('[data-pick="asset"]').click();
+  await sheetIs('asset');
+  await click('Dai', 'button', sheet);
+  await sheetGone();
+  await payFrom('NFT drops');
+  if (!(await text('[data-pick="asset"]')).includes('EtherArbitrum')) errors.push(`an address without the chosen token pays with ${await text('[data-pick="asset"]')}`);
+  await typeTokens('0.01');
+  await payFrom('Account 1');
+  if (!(await text('[data-pick="asset"]')).includes('EtherEthereum') || (await page.$eval(amountField, (el) => el.value)) !== '0.01') errors.push(`after a change of the address that pays, the form has ${await page.$eval(amountField, (el) => el.value)} of ${await text('[data-pick="asset"]')}`);
   await page.locator('[data-tool="max"]').click();
   await shoot('move');
   await click('Review');
@@ -792,6 +803,40 @@ try {
   const afterDisconnect = await page.$$eval('[data-screen="public"] > .row .row-title:first-child', (titles) => titles.map((el) => el.textContent));
   if (!afterDisconnect.includes('app.uniswap.org') || afterDisconnect.includes('app.example.org')) errors.push(`after the two disconnects, the public addresses are ${afterDisconnect}`);
   if (await page.$('[data-screen="public"] .marks [aria-label="The site is connected"]')) errors.push('a site that is not connected has the mark of a connected site');
+
+  // A balance that is too small for the amount field: an address gets a very small amount, and
+  // "Max" moves all of it. In dollars the field shows nothing of it, and in the token all its digits.
+  const dust = '0.000000000001';
+  await click('Account 1');
+  await sheetIs('address');
+  await click('Send from this address', 'button', sheet);
+  await screen('send');
+  await click('Payroll', 'button', '[aria-label="Your addresses"]');
+  await page.waitForSelector('.send-rest');
+  await typeTokens(dust);
+  await click('Review');
+  await sheetIs('review');
+  await click('Send ', 'button', sheet);
+  await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
+  await click('Done');
+  await screen('home');
+  await view('Public addresses', 'public');
+  await click('Make private');
+  await screen('move');
+  await payFrom('Payroll');
+  const reviewOff = () => page.$eval('.actions .btn', (el) => el.disabled);
+  await page.locator('[data-tool="max"]').click();
+  if ((await page.$eval(amountField, (el) => el.value)) !== '0.00' || (await page.$('.amt.bad')) || (await reviewOff())) errors.push('"Max" of a balance that is worth less than a cent does not go to the review');
+  await page.locator('[data-tool="flip"]').click();
+  await page.waitForSelector('.amt-unit');
+  if ((await page.$eval(amountField, (el) => el.value)) !== dust || (await page.$('.amt.bad')) || (await reviewOff())) errors.push(`"Max" of a very small balance shows ${await page.$eval(amountField, (el) => el.value)} in the token`);
+  await click('Review');
+  await sheetIs('review');
+  if (!(await text(`${sheet} [data-sheet="review"]`)).includes(`${dust} DAI`)) errors.push('the review of "Max" of a very small balance does not show all its digits');
+  await click('Make private', 'button', sheet);
+  await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
+  await click('Done');
+  await screen('home');
   await view('Settings', 'settings');
 
   // The end of the wallet on this browser: the setup starts again.

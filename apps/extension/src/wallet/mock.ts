@@ -253,7 +253,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     return token;
   };
   /** The network of a transaction, and the holder on each of its two sides. It refuses a network or an address that is not the wallet's. */
-  const placeOf = ({ network = saved.network, address = activeAddress() }: Place) => {
+  const placeOf = ({ network, address }: Required<Place>) => {
     if (!NETWORKS.some((n) => n.key === network)) throw new Error('The wallet does not have this network.');
     if (![...saved.accounts, ...saved.sites].some((a) => a.address === address)) throw new Error('The wallet does not have this address.');
     return { network, address, owner: (side: Side): string => (side === 'private' ? PRIVATE : address) };
@@ -281,12 +281,14 @@ export const createMockWallet = (pace = 1): Wallet => {
 
   /**
    * One transaction: the proof for a private one, then the way to the chain, then `apply` changes
-   * the balances and gives the activity. A real one takes longer: these times only show the steps.
+   * the balances at the transaction's place and gives the activity. A real one takes longer: these
+   * times only show the steps.
    */
-  const perform = async (proof: boolean, asked: Transfer, apply: () => { holdings: Holding[]; activity: Omit<Activity, 'id' | 'at' | 'hash'> }): Promise<void> => {
+  const perform = async (proof: boolean, asked: Transfer, apply: (at: ReturnType<typeof placeOf>) => { holdings: Holding[]; activity: Omit<Activity, 'id' | 'at' | 'hash'> }): Promise<void> => {
     const { phase } = transfers.getState();
     if (phase === 'proving' || phase === 'sending') return;
     // The place as it is at the start: the network and the address in use can change while it runs.
+    // The screens show this place, so the balances change there and in no other place.
     const draft = { ...asked, network: asked.network ?? saved.network, address: asked.address ?? activeAddress() };
     transfers.set({ draft, phase: proof ? 'proving' : 'sending', progress: proof ? 0 : null, error: null, activity: null });
     if (proof) {
@@ -301,7 +303,7 @@ export const createMockWallet = (pace = 1): Wallet => {
       // As in `run`: on what the storage holds now.
       reread();
       if (saved.status !== 'unlocked') throw new Error('The wallet is locked.');
-      const result = apply();
+      const result = apply(placeOf(draft));
       const done: Activity = { ...result.activity, id: `a${Date.now()}-${randomHash().slice(2, 8)}`, at: Date.now(), hash: randomHash() };
       if (done.counterparty) typed.add(done.id);
       save({ holdings: result.holdings, activity: [done, ...saved.activity] });
@@ -461,10 +463,9 @@ export const createMockWallet = (pace = 1): Wallet => {
       subscribe: transfers.subscribe,
       // Each activity has the wallet's public address only when a side of the transaction is public.
       send: (draft) =>
-        void perform(draft.from === 'private', { kind: 'send', ...draft }, () => {
-          const { from, to, token, amount, ...place } = draft;
+        void perform(draft.from === 'private', { kind: 'send', ...draft }, ({ network, address, owner }) => {
+          const { from, to, token, amount } = draft;
           if (to.toLowerCase() === FAILING_ADDRESS) throw new Error('The network refused the transaction.');
-          const { network, address, owner } = placeOf(place);
           const own = ownerOf(to);
           return {
             holdings: moved(network, [{ symbol: token, owner: owner(from), by: -amount }, ...(own ? [{ symbol: token, owner: own, by: amount }] : [])]),
@@ -473,9 +474,8 @@ export const createMockWallet = (pace = 1): Wallet => {
         }),
       // Only the way out of the private balance needs a proof.
       move: (draft) =>
-        void perform(draft.to === 'public', { kind: 'move', ...draft }, () => {
-          const { to, token, amount, ...place } = draft;
-          const { network, address, owner } = placeOf(place);
+        void perform(draft.to === 'public', { kind: 'move', ...draft }, ({ network, address, owner }) => {
+          const { to, token, amount } = draft;
           const from: Side = to === 'private' ? 'public' : 'private';
           return {
             holdings: moved(network, [
@@ -485,10 +485,8 @@ export const createMockWallet = (pace = 1): Wallet => {
             activity: { kind: to === 'private' ? 'shield' : 'unshield', side: from, token, amount, usd: amount * tokenOf(token).price, network, address },
           };
         }),
-      swap: (asked) =>
-        void perform(asked.side === 'private', { kind: 'swap', ...asked }, () => {
-          const { network: on, address: at, ...draft } = asked;
-          const { network, address, owner } = placeOf({ network: on, address: at });
+      swap: (draft) =>
+        void perform(draft.side === 'private', { kind: 'swap', ...draft }, ({ network, address, owner }) => {
           const { toAmount } = quote(draft);
           return {
             holdings: moved(network, [

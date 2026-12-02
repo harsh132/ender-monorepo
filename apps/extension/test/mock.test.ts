@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test';
 import { parseAmount, plainAmount, short } from '@ender/design';
 
 import { PRIVATE } from '../src/wallet';
+import { listedAddresses } from '../src/wallet/addresses';
 import { amountOf, holdingsOf, worthOf } from '../src/wallet/holdings';
 
 const KEY = 'ender.mock.v7';
@@ -462,6 +463,41 @@ test('a transaction is on the network and at the address that its draft names', 
     wallet.transfers.clear();
   }
   expect(JSON.stringify(wallet.portfolio.getState().holdings)).toBe(before);
+});
+
+test('a transaction with no place stays at the place in use at its start', async () => {
+  const { wallet, settled } = await openWallet();
+  const [first, drops] = wallet.accounts.getState().accounts.map((a) => a.address);
+  const eth = (network: string, owner: string): number => amountOf(wallet.portfolio.getState().holdings, { token: 'ETH', network, owner });
+  wallet.transfers.move({ to: 'private', token: 'ETH', amount: 0.01 });
+  // The network and the address in use change while it runs.
+  wallet.networks.select('arbitrum');
+  wallet.accounts.select(1);
+  expect(await settled()).toMatchObject({ phase: 'done', draft: { network: 'ethereum', address: first }, activity: { network: 'ethereum', address: first } });
+  expect(eth('ethereum', first!)).toBeCloseTo(0.14, 12);
+  expect(eth('ethereum', PRIVATE)).toBeCloseTo(1.21, 12);
+  expect(eth('arbitrum', drops!)).toBe(0.06587);
+  expect(eth('arbitrum', PRIVATE)).toBe(0.64113);
+});
+
+test('funds that reach an archived address are in the list of the public addresses, and can leave', async () => {
+  const { wallet, settled } = await openWallet();
+  const payroll = wallet.accounts.getState().accounts[2]!;
+  const listed = (): string[] => listedAddresses(wallet.accounts.getState().accounts, wallet.sites.getState().sites, wallet.portfolio.getState().holdings).map((a) => a.label);
+  expect(listed()).toEqual(['Account 1', 'NFT drops', 'Payroll', 'app.uniswap.org']);
+  // A top-up of the address runs, and the address goes to the archive while it has nothing.
+  wallet.transfers.move({ to: 'public', token: 'USDC', amount: 25, network: 'ethereum', address: payroll.address });
+  await wallet.accounts.setArchived(payroll.index, true);
+  expect(wallet.transfers.getState().phase).toBe('proving');
+  expect(listed()).toEqual(['Account 1', 'NFT drops', 'app.uniswap.org']);
+  expect((await settled()).phase).toBe('done');
+  // The funds are in a row, in the archive or not: the user sees them, and the address can pay.
+  expect(wallet.accounts.getState().accounts[2]!.archived).toBe(true);
+  expect(listed()).toEqual(['Account 1', 'NFT drops', 'Payroll', 'app.uniswap.org']);
+  wallet.transfers.clear();
+  wallet.transfers.move({ to: 'private', token: 'USDC', amount: 25, network: 'ethereum', address: payroll.address });
+  expect((await settled()).phase).toBe('done');
+  expect(listed()).toEqual(['Account 1', 'NFT drops', 'app.uniswap.org']);
 });
 
 test('the wallet has no name until the user gives one, and the name is one short line', async () => {
