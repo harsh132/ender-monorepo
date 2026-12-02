@@ -61,6 +61,8 @@ const PRIVATE_ADDRESS = '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6t
 type Saved = {
   status: 'none' | 'locked' | 'unlocked';
   quickUnlock: boolean;
+  /** Not in a wallet that an older build stored: then the wallet has no name. */
+  name?: string | null;
   accounts: Account[];
   active: number;
   network: string;
@@ -95,6 +97,7 @@ const sample = (): Saved => {
   return {
     status: 'none',
     quickUnlock: false,
+    name: null,
     accounts: [
       { index: 0, address: ACCOUNT_1, label: 'Account 1', autoShield: false, createdAt: now, archived: false },
       { index: 1, address: NFT_DROPS, label: 'NFT drops', autoShield: false, createdAt: now, archived: false },
@@ -171,10 +174,11 @@ export const createMockWallet = (pace = 1): Wallet => {
 
   const address = (): string | null => (saved.status === 'none' ? null : (saved.accounts[0]?.address ?? null));
   const vault = cell<VaultState>({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock, busy: null, progress: null, error: null });
+  const walletName = cell<{ name: string | null }>({ name: saved.name ?? null });
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
   const networkOf = (): NetworkInfo => NETWORKS.find((n) => n.key === saved.network) ?? ETHEREUM;
   const activeAddress = (): string => (saved.accounts.find((a) => a.index === saved.active) ?? saved.accounts[0])?.address ?? '';
-  /** What the Hearth screens show: the two balances on the active network, with the active address as the public one. */
+  /** `Token`'s two balances: those on the active network, with the active address as the public one. */
   const portfolioOf = (): PortfolioState => {
     const network = networkOf().key;
     const held = (token: string, owner: string): number => amountOf(saved.holdings, { token, network, owner });
@@ -190,6 +194,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   /** Shows `saved` in every store. */
   const publish = (): void => {
     setVault({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock });
+    walletName.set({ name: saved.name ?? null });
     accounts.set({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
     networks.set({ networks: NETWORKS, active: networkOf() });
     portfolio.set(portfolioOf());
@@ -360,6 +365,15 @@ export const createMockWallet = (pace = 1): Wallet => {
       destroy: () => run('destroy', 300, () => save(sample())),
     },
     newPhrase: async () => SAMPLE_PHRASE,
+    walletName: {
+      getState: walletName.getState,
+      subscribe: walletName.subscribe,
+      rename: async (next) => {
+        reread();
+        // ponytail: the SDK's `normalizeWalletName` also takes out hidden characters and counts code points.
+        save({ name: next.replace(/\s+/g, ' ').trim().slice(0, 24).trim() || null });
+      },
+    },
     // The settings' changes are small and at once. Each reads the storage first, as the vault's do.
     accounts: {
       getState: accounts.getState,

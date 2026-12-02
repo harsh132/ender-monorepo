@@ -48,7 +48,8 @@ export const Settings = () => {
   };
 
   return (
-    <Screen name="settings" title="Settings">
+    <>
+      <h1 className="view-title">Settings</h1>
       <SectionHeader title="Wallet" />
       <Row title="Accounts" end={opens(accounts.find((a) => a.index === active)?.label)} onClick={() => nav.go({ name: 'accounts' })} />
       <Row title="Networks" end={opens(network.shortName)} onClick={() => nav.go({ name: 'networks' })} />
@@ -56,7 +57,7 @@ export const Settings = () => {
       <Row title="Security" meta="Passkey, password, recovery phrase" end={opens(vault.quickUnlock ? 'Passkey on' : undefined)} onClick={() => nav.go({ name: 'security' })} />
 
       <SectionHeader title="Look" />
-      <div style={{ padding: '4px 14px 2px' }}>
+      <div style={{ padding: '4px 16px 2px' }}>
         <Segmented label="Theme" options={THEMES} value={theme} onChange={setTheme} />
       </div>
 
@@ -73,7 +74,7 @@ export const Settings = () => {
               setNote('The balances and the activity are reset.');
             }}
           />
-          <div style={{ padding: '6px 14px 0' }} aria-live="polite">
+          <div style={{ padding: '6px 16px 0' }} aria-live="polite">
             {note && <Notice>{note}</Notice>}
           </div>
         </>
@@ -81,7 +82,8 @@ export const Settings = () => {
 
       <SectionHeader title="About" />
       <Row title="Ender Wallet" end={<span className="dim">{chrome.runtime.getManifest().version}</span>} />
-    </Screen>
+      <div className="tail" />
+    </>
   );
 };
 

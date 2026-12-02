@@ -406,3 +406,17 @@ test('a transaction is on the network and at the address that its draft names', 
   }
   expect(JSON.stringify(wallet.portfolio.getState().holdings)).toBe(before);
 });
+
+test('the wallet has no name until the user gives one, and the name is one short line', async () => {
+  const { wallet } = await openWallet();
+  expect(wallet.walletName.getState()).toEqual({ name: null });
+  await wallet.walletName.rename('  Cold \n storage   2026, the long name of it  ');
+  expect(wallet.walletName.getState()).toEqual({ name: 'Cold storage 2026, the l' });
+  expect(createMockWallet(0).walletName.getState().name).toBe('Cold storage 2026, the l');
+  await wallet.walletName.rename('   ');
+  expect(wallet.walletName.getState()).toEqual({ name: null });
+  // The name goes with the wallet.
+  await wallet.walletName.rename('Cold storage');
+  await wallet.vault.destroy();
+  expect(wallet.walletName.getState()).toEqual({ name: null });
+});

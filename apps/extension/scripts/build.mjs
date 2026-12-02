@@ -16,13 +16,12 @@ cpSync(join(app, 'public'), dist, { recursive: true });
 
 // The fonts come with the extension: a wallet must not tell a font host when it opens.
 const FONT_FILES = {
-  display: ['@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2', '200 800'],
   ui: ['@fontsource-variable/geist/files/geist-latin-wght-normal.woff2', '100 900'],
   mono: ['@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2', '100 900'],
   // An OpenType file: the mobile app loads the same one, and React Native does not read WOFF2.
   dot: ['@ender/design/fonts/Dotrice-Regular.otf', '400'],
 };
-const FALLBACK = { display: 'Georgia,serif', ui: 'system-ui,sans-serif', mono: 'ui-monospace,monospace', dot: "'Geist Mono',ui-monospace,monospace" };
+const FALLBACK = { ui: 'system-ui,sans-serif', mono: 'ui-monospace,monospace', dot: "'Geist Mono',ui-monospace,monospace" };
 mkdirSync(join(dist, 'fonts'));
 const faces = Object.entries(FONT_FILES).map(([key, [file, weights]]) => {
   const type = extname(file).slice(1);
@@ -33,7 +32,8 @@ const faces = Object.entries(FONT_FILES).map(([key, [file, weights]]) => {
 // The design's values as CSS. The theme follows the system; `data-theme` on an element sets one.
 const kebab = (key) => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
 const colors = (name) =>
-  [`color-scheme:${name}`, ...Object.entries(themes[name]).map(([k, v]) => `--${kebab(k)}:${v}`), ...Object.entries(shadows[name]).map(([k, v]) => `--shadow-${kebab(k)}:${v}`)].join(';');
+  // `--light` is 1 or 0: for the few rules that need a number of their own in each theme.
+  [`color-scheme:${name}`, `--light:${name === 'light' ? 1 : 0}`, ...Object.entries(themes[name]).map(([k, v]) => `--${kebab(k)}:${v}`), ...Object.entries(shadows[name]).map(([k, v]) => `--shadow-${kebab(k)}:${v}`)].join(';');
 const moves = [`--ease:cubic-bezier(${motion.ease.join(',')})`, ...Object.entries(motion.time).map(([k, v]) => `--time-${k}:${v}ms`), `--stagger:${motion.stagger}ms`];
 const tokens = [
   ...faces,
@@ -43,7 +43,7 @@ const tokens = [
   `[data-theme=light]{${colors('light')}}`,
   `[data-theme=dark]{${colors('dark')}}`,
   ...Object.entries(text).map(
-    ([name, s]) => `.t-${name}{font:${s.weight} ${s.size}px/${s.line}px var(--font-${s.font});letter-spacing:${s.tracking ?? 0}px${s.uppercase ? ';text-transform:uppercase' : ''}}`,
+    ([name, s]) => `.t-${name}{font:${s.weight} ${s.size}px/${s.line}px var(--font-${s.font});letter-spacing:${s.tracking ?? 0}px}`,
   ),
 ];
 writeFileSync(join(dist, 'ui.css'), `${tokens.join('\n')}\n${readFileSync(join(app, 'src', 'ui', 'ui.css'), 'utf8')}`);

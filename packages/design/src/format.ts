@@ -17,14 +17,20 @@ export const short = (address: string): string => {
 const DAY = 86_400_000;
 const midnight = (at: number): number => new Date(at).setHours(0, 0, 0, 0);
 
-/** A time for a list: the hour today, then "Yesterday", the weekday in the last week, then the date. */
-export const when = (at: number, now = Date.now()): string => {
+/** The hour of a time, from `00:00` to `23:59`. */
+export const clock = (at: number): string => new Date(at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** The day of a time, for the head of a group in a list: "Today", "Yesterday", the weekday in the last week, then the date. */
+export const day = (at: number, now = Date.now()): string => {
   const days = Math.round((midnight(now) - midnight(at)) / DAY);
-  if (days <= 0) return new Date(at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (days <= 0) return 'Today';
   if (days === 1) return 'Yesterday';
   if (days < 7) return new Date(at).toLocaleDateString('en-US', { weekday: 'long' });
   return new Date(at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 };
+
+/** A time for a list without groups: the hour today, then the day. */
+export const when = (at: number, now = Date.now()): string => (midnight(at) >= midnight(now) ? clock(at) : day(at, now));
 
 /**
  * A typed amount as a number: digits with at most one point and at most 18 decimals (no token has

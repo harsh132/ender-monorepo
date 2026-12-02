@@ -5,9 +5,15 @@ import { createRoot } from 'react-dom/client';
 import { icons, text, themes } from '@ender/design';
 import type { IconName, ThemeName } from '@ender/design';
 
-import { Amount, Button, Card, Checkbox, Chip, Disc, Disclosure, Eye, Fact, Field, Icon, IconButton, KeyValue, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, TokenMark } from './ui';
+import { Amount, Button, Card, Checkbox, Chip, Disc, Disclosure, Eye, Fact, Field, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, TokenMark, Veiled } from './ui';
 
 const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
+
+const NETWORKS = [
+  { value: '', label: 'All networks', short: 'All', leading: <Icon name="globe" size={16} /> },
+  { value: 'ethereum', label: 'Ethereum', leading: <i className="net-dot" style={{ background: '#627EEA' }} /> },
+  { value: 'arbitrum', label: 'Arbitrum', leading: <i className="net-dot" style={{ background: '#28A0F0' }} /> },
+];
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
   <section>
@@ -18,6 +24,7 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
 
 const Components = ({ theme }: { theme: ThemeName }) => {
   const [balance, setBalance] = useState<'all' | 'private' | 'public'>('all');
+  const [network, setNetwork] = useState('');
   const [checked, setChecked] = useState(true);
   const [sheet, setSheet] = useState(false);
   const [name, setName] = useState('');
@@ -41,6 +48,18 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Eye size={32} />
           <Eye size={16} />
         </div>
+        {/* Shut, where it hides the balances. At rest, where a list is empty. */}
+        <div className="gallery-row" style={{ marginTop: 10 }}>
+          <Eye size={64} shut />
+          <Eye size={48} still shut={0.375} />
+        </div>
+      </Section>
+      <Section title="Token marks">
+        <div className="gallery-row">
+          {['ETH', 'WETH', 'USDC', 'DAI', 'XYZ'].map((symbol) => (
+            <TokenMark key={symbol} symbol={symbol} />
+          ))}
+        </div>
       </Section>
       <Section title="Sigils">
         <div className="gallery-row">
@@ -62,6 +81,13 @@ const Components = ({ theme }: { theme: ThemeName }) => {
             </span>
           ))}
           <Amount className="balance">$9,648.79</Amount>
+          {/* What the shut eye leaves. */}
+          <HiddenProvider value>
+            <Amount className="balance">$9,648.79</Amount>
+            <span>
+              <Veiled unit="ETH">2.057</Veiled>
+            </span>
+          </HiddenProvider>
         </div>
       </Section>
       <Section title="Icons">
@@ -135,9 +161,9 @@ const Components = ({ theme }: { theme: ThemeName }) => {
         </Card>
       </Section>
       <Section title="Rows">
-        <div style={{ margin: '0 -14px' }}>
-          <SectionHeader title="Tokens" action={<button className="link">See all</button>} />
-          <Row leading={<TokenMark symbol="ETH" />} title="Ether" meta="2.057 ETH · 90% private" trailing="$7,019.51" trailingMeta="72.8%" onClick={() => {}} />
+        <div style={{ margin: '0 -16px' }}>
+          <SectionHeader title="Today" action={<Menu label="Network" options={NETWORKS} value={network} onChange={setNetwork} />} />
+          <Row leading={<TokenMark symbol="ETH" />} title="Ether" meta="2.057 ETH" trailing="$7,019.52" onClick={() => {}} />
           <Row leading={<Sigil seed="0x71c7656ec7ab88b098defb751b7401b5f6d89a3f" />} title="0x71c7…9a3f" meta="Received · 11:47" trailing={<span className="accent">+$1,200.00</span>} />
           <Row leading={<Disc icon="swap" />} title="ETH to USDC" meta="Private swap · Yesterday" trailing="0.3 ETH" />
           <Row title="Unlock with a passkey" meta="A setting with a switch" end={<Switch label="Unlock with a passkey" checked={checked} onChange={setChecked} />} />

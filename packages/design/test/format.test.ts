@@ -1,7 +1,7 @@
 // `bun test` in packages/design: how the apps write amounts, addresses and times, and what they say the chain shows.
 import { expect, test } from 'bun:test';
 
-import { addressKind, amount, parseAmount, plainAmount, short, usd, when } from '../src/format';
+import { addressKind, amount, clock, day, parseAmount, plainAmount, short, usd, when } from '../src/format';
 import { chainShowsMove, chainShowsSend, chainShowsSwap } from '../src/privacy';
 
 test('money and token amounts', () => {
@@ -31,6 +31,15 @@ test('a time is the hour today, then the day, then the date', () => {
   expect(when(at(9, 9), now)).toBe('Monday');
   expect(when(at(6, 9), now)).toBe('Friday');
   expect(when(at(5, 9), now)).toBe('Nov 5, 2026');
+  // A list in groups: the day is the head of the group, and each row has its hour.
+  expect(day(at(12, 9), now)).toBe('Today');
+  expect(day(at(11, 23), now)).toBe('Yesterday');
+  expect(day(at(9, 9), now)).toBe('Monday');
+  expect(day(at(5, 9), now)).toBe('Nov 5, 2026');
+  expect(clock(at(12, 9))).toBe('09:05');
+  // The hour after midnight is 00, not 24.
+  expect(clock(at(12, 0))).toBe('00:05');
+  expect(clock(at(12, 23))).toBe('23:05');
 });
 
 test('a typed amount', () => {

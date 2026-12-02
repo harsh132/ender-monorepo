@@ -28,6 +28,12 @@ export type Accounts = Store<AccountsState> & {
   rename(index: number, label: string): Promise<void>;
 };
 
+/** The wallet's name, only for show. Null: the user gave none, and each screen shows its own default. */
+export type WalletName = Store<{ name: string | null }> & {
+  /** One line of at most 24 characters. A name with nothing in it removes the name. */
+  rename(next: string): Promise<void>;
+};
+
 export type NetworksState = { networks: NetworkInfo[]; active: NetworkInfo };
 export type Networks = Store<NetworksState> & { select(key: string): void };
 
@@ -62,8 +68,9 @@ export type TokenInfo = {
 
 /**
  * One token with its two balances, in whole tokens, on the active network: the private balance, and
- * the balance of the active public address. The Hearth screens read these two numbers. Instrument's
- * screens read the holdings, which have every network and every address.
+ * the balance of the active public address. The screens that still have Hearth's structure read
+ * these two numbers: send, make private and make public, swap, and the token screen. Home and the
+ * public addresses read the holdings, which have every network and every address.
  */
 export type Token = TokenInfo & { private: number; public: number };
 
@@ -160,6 +167,7 @@ export type Wallet = {
   vault: Vault;
   /** A new recovery phrase for the create flow. The vault keeps it only at `vault.create`. */
   newPhrase(): Promise<string>;
+  walletName: WalletName;
   accounts: Accounts;
   networks: Networks;
   portfolio: Store<PortfolioState>;

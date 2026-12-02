@@ -179,9 +179,7 @@ export const motion = {
 
 /** The font families. Each app loads the files and maps a weight to its own font name. */
 export const fonts = {
-  /** Amounts and large headings of the Hearth screens. Weight 500 only. It goes with the last of those screens. */
-  display: 'Newsreader',
-  /** The total and the amount that the user types or confirms. One weight. The file is in `fonts/`. */
+  /** Amounts of money and of tokens that are the subject of a screen: the total, a typed amount. One weight. The file is in `fonts/`. */
   dot: 'Dotrice',
   /** The interface. Weights 400 to 700. */
   ui: 'Geist',
@@ -196,20 +194,24 @@ export type TextStyle = {
   line: number;
   weight: 400 | 500 | 600 | 700;
   tracking?: number;
-  uppercase?: true;
 };
 
 /** The type scale at phone size. Numbers in amounts use tabular figures. */
 export const text = {
-  hero: { font: 'display', size: 56, line: 62, weight: 500, tracking: -1.1 },
-  headline: { font: 'display', size: 34, line: 40, weight: 500, tracking: -0.4 },
-  title: { font: 'ui', size: 26, line: 32, weight: 700 },
-  section: { font: 'ui', size: 19, line: 24, weight: 600 },
-  body: { font: 'ui', size: 16, line: 22, weight: 500 },
-  meta: { font: 'ui', size: 14, line: 20, weight: 400 },
+  /** The total, and the amount that the user types. */
+  hero: { font: 'dot', size: 56, line: 62, weight: 400, tracking: -1.1 },
+  /** The amount in a review and in a result. */
+  headline: { font: 'dot', size: 38, line: 44, weight: 400, tracking: -0.8 },
+  /** The name of a view: "Public addresses", "Settings". */
+  title: { font: 'ui', size: 24, line: 30, weight: 600, tracking: -0.3 },
+  /** The title of a bar and of a sheet. */
+  section: { font: 'ui', size: 15, line: 20, weight: 600 },
+  /** The first line of a row. */
+  body: { font: 'ui', size: 14.5, line: 19, weight: 600 },
+  /** The second line of a row. */
+  meta: { font: 'ui', size: 12.5, line: 17, weight: 400 },
   caption: { font: 'ui', size: 12, line: 16, weight: 500 },
-  overline: { font: 'ui', size: 11.5, line: 16, weight: 500, tracking: 0.6, uppercase: true },
-  address: { font: 'mono', size: 13, line: 18, weight: 400 },
+  address: { font: 'mono', size: 13.5, line: 19, weight: 500 },
 } satisfies Record<string, TextStyle>;
 
 /** Corner radii in points. Buttons, chips and the dock are pills. */

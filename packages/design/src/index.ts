@@ -6,7 +6,7 @@ export { BLINK, EYE_16, EYE_32, EYE_COLORS, blinkClosure, eyeRows, eyeRuns } fro
 export type { PixelArt, Run } from './eye';
 export { sigilSvg } from './sigil';
 export type { SigilOptions } from './sigil';
-export { addressKind, amount, parseAmount, plainAmount, short, usd, when } from './format';
+export { addressKind, amount, clock, day, parseAmount, plainAmount, short, usd, when } from './format';
 export type { AddressKind } from './format';
 export { chainShowsMove, chainShowsSend, chainShowsSwap } from './privacy';
 export type { Side } from './privacy';

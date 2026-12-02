@@ -57,8 +57,9 @@ export const Swap = ({ from: first }: { from?: string }) => {
   const error = amountError(text, held, from.symbol, side);
   const ready = value !== null && !error && quote !== null;
   const got = quote ? amount(quote.toAmount, 6) : value === null ? '0' : '…';
-  // A long number gets smaller digits, so that it stays beside the token button.
-  const long = (digits: string): 1 | 2 | undefined => (digits.length > 15 ? 2 : digits.length > 11 ? 1 : undefined);
+  // A long number gets smaller digits, so that it stays beside the token button. The limits are for
+  // the dot font in the narrowest panel (360 pixels): each of its characters is 0.62 of its size wide.
+  const long = (digits: string): 1 | 2 | undefined => (digits.length > 13 ? 2 : digits.length > 8 ? 1 : undefined);
 
   if (running) {
     return (

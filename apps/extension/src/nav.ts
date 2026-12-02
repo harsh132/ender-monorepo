@@ -1,18 +1,19 @@
-/** Where the unlocked wallet is: a stack of screens. The side panel has no address bar, so this is all the routing. */
+/**
+ * Where the unlocked wallet is: one of the three views of the dock, with a stack of screens above
+ * it. The side panel has no address bar, so this is all the routing.
+ */
 import { createContext, useContext } from 'react';
 
 import type { Side } from './wallet';
 
+/** A screen above the views. */
 export type Route =
-  | { name: 'home' }
   | { name: 'receive' }
   | { name: 'send'; token?: string }
   | { name: 'move'; to: Side; token?: string }
   | { name: 'swap'; from?: string }
   | { name: 'token'; symbol: string }
-  | { name: 'activity' }
   | { name: 'activity-detail'; id: string }
-  | { name: 'settings' }
   | { name: 'accounts' }
   | { name: 'networks' }
   | { name: 'sites' }
@@ -23,7 +24,7 @@ export type Nav = {
   go(route: Route): void;
   /** Closes the present screen. The one below shows as the user left it. */
   back(): void;
-  /** Leaves every screen: a new home, or a new home with one screen on it. */
+  /** Leaves every screen: home, or home with one screen on it. */
   home(then?: Route): void;
 };
 

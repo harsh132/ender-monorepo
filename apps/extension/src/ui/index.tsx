@@ -2,9 +2,9 @@
  * The extension's components: React DOM and CSS (`ui.css`). The mobile app has its own set in React
  * Native, with the same names and props. What both draw comes from `@ender/design`.
  */
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import qrcode from 'qrcode-generator';
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, ReactNode } from 'react';
 import { BLINK, EYE_16, EYE_32, blinkClosure, eyeRuns, icons, sigilSvg } from '@ender/design';
 import type { IconName, IconShape } from '@ender/design';
 
@@ -26,34 +26,55 @@ export const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => 
   </svg>
 );
 
+/** The system asks for less motion. Read at each use: the user can change it while the wallet is open. */
+export const lessMotion = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** The times of the lids when the eye shuts to hide the balances, and when it opens again, in milliseconds. */
+const SHUT = 170;
+const OPEN = 260;
+
 /**
  * The eye. `size` must be a multiple of 16: a multiple of 32 uses the large drawing, and the other
  * sizes the small one. `fluid` in place of a size: half of the width that it is in, for the large eye
- * of a page. It blinks unless `still` is set or the system asks for less motion.
+ * of a page. It blinks unless `still` is set or the system asks for less motion. `shut` closes the
+ * lids, and they stay closed. A number from 0 to 1 closes them that far: an eye at rest.
  */
-export const Eye = ({ size = 64, fluid = false, still = false, label }: { size?: number; fluid?: boolean; still?: boolean; label?: string }) => {
+export const Eye = ({ size = 64, fluid = false, still = false, shut = false, label }: { size?: number; fluid?: boolean; still?: boolean; shut?: boolean | number; label?: string }) => {
   const eye = fluid || size % 32 === 0 ? EYE_32 : EYE_16;
   const half = eye.size / 2;
+  const to = Number(shut);
   // The lid in whole rows, so that a frame that moves no row draws nothing.
-  const [lid, setLid] = useState(0);
+  const [lid, setLid] = useState(Math.round(to * half));
+  // The same number, for a move that starts where the last one stopped.
+  const at = useRef(lid);
   useEffect(() => {
-    if (still || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const set = (rows: number): void => {
+      at.current = rows;
+      setLid(rows);
+    };
+    if (lessMotion()) return set(Math.round(to * half));
     let frame = 0;
-    const blink = (): void => {
+    /** Moves the lids for `total` milliseconds. `closure` gives how far they are shut, 0 to 1, at each time. */
+    const run = (closure: (ms: number) => number, total: number): void => {
       const start = performance.now();
       const step = (now: number): void => {
-        setLid(Math.round(blinkClosure(now - start) * half));
-        if (now - start < BLINK.close + BLINK.hold + BLINK.open) frame = requestAnimationFrame(step);
+        const ms = Math.min(now - start, total);
+        set(Math.round(closure(ms) * half));
+        if (ms < total) frame = requestAnimationFrame(step);
       };
+      cancelAnimationFrame(frame);
       frame = requestAnimationFrame(step);
     };
-    const timer = setInterval(blink, BLINK.every);
+    const from = at.current / half;
+    const time = to > from ? SHUT : OPEN;
+    if (from !== to) run((ms) => from + (to - from) * (ms / time), time);
+    // Only an open eye blinks.
+    const timer = to > 0 || still ? undefined : setInterval(() => run(blinkClosure, BLINK.close + BLINK.hold + BLINK.open), BLINK.every);
     return () => {
       clearInterval(timer);
       cancelAnimationFrame(frame);
-      setLid(0);
     };
-  }, [still, half]);
+  }, [to, still, half]);
   const runs = useMemo(() => eyeRuns(eye, lid / half), [eye, lid, half]);
   return (
     <svg className={fluid ? 'eye eye-fluid' : 'eye'} width={fluid ? undefined : size} height={fluid ? undefined : size} viewBox={`0 0 ${eye.size} ${eye.size}`} shapeRendering="crispEdges" role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
@@ -68,33 +89,113 @@ export const Eye = ({ size = 64, fluid = false, still = false, label }: { size?:
  * The avatar of an address or a name. The picture is a square in a disc: at 0.62 of the disc's
  * width, its corners stay in the disc.
  */
-export const Sigil = ({ seed, size = 28 }: { seed: string; size?: number }) => {
+export const Sigil = ({ seed, size = 40 }: { seed: string; size?: number }) => {
   // The picture's text comes from `@ender/design`: the seed chooses the symbols, and no part of it goes into the text.
   const svg = useMemo(() => sigilSvg(seed, { size: Math.round(size * 0.62), foreground: 'currentColor', background: 'var(--surface-2)' }), [seed, size]);
   return <span className="disc sigil" style={{ width: size, height: size }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 };
 
 /** A round holder for an icon, where a row has no sigil. */
-export const Disc = ({ icon, size = 28 }: { icon: IconName; size?: number }) => (
+export const Disc = ({ icon, size = 40 }: { icon: IconName; size?: number }) => (
   <span className="disc" style={{ width: size, height: size }}>
-    <Icon name={icon} size={Math.round(size * 0.54)} />
+    <Icon name={icon} size={Math.round(size * 0.45)} />
   </span>
 );
 
-/** A token's mark: its first letter, until the wallet has token images. */
-export const TokenMark = ({ symbol, size = 28 }: { symbol: string; size?: number }) => (
+const gem = (light: string, dark: string): ReactNode => (
+  <>
+    <path d="M20 6 11 20.5l9 5z" fill={light} />
+    <path d="M20 6l9 14.5-9 5z" fill={dark} />
+    <path d="M20 34 11 22.6l9 5z" fill={light} />
+    <path d="M20 34l9-11.4-9 5z" fill={dark} />
+  </>
+);
+/**
+ * The marks of the tokens that the wallet knows, drawn for Ender on a 40-pixel square. They are in
+ * the build: a wallet must not tell an image host which tokens it shows.
+ */
+const TOKEN_MARKS: Record<string, ReactNode> = {
+  ETH: (
+    <>
+      <rect width="40" height="40" fill="#23272c" />
+      {gem('#f2f0e8', '#b9b7ad')}
+    </>
+  ),
+  WETH: (
+    <>
+      <rect width="40" height="40" fill="#e9e6db" />
+      {gem('#2b2f35', '#5b6068')}
+    </>
+  ),
+  USDC: (
+    <>
+      <rect width="40" height="40" fill="#2775ca" />
+      <path d="M15.5 9.6a11 11 0 0 0 0 20.8M24.5 9.6a11 11 0 0 1 0 20.8" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" />
+      <text x="20" y="26.6" textAnchor="middle" fontFamily="Geist" fontWeight="600" fontSize="18" fill="#fff">
+        $
+      </text>
+    </>
+  ),
+  DAI: (
+    <>
+      <rect width="40" height="40" fill="#f5ac37" />
+      <path d="M14 11.5h6.5a8.5 8.5 0 0 1 0 17H14zM10 17.6h20M10 22.4h20" fill="none" stroke="#fff" strokeWidth="2.3" strokeLinejoin="round" />
+    </>
+  ),
+};
+
+/** A token's mark: its drawing, or its first letter for a token that has none. */
+export const TokenMark = ({ symbol, size = 40 }: { symbol: string; size?: number }) => (
   <span className="disc token-mark" style={{ width: size, height: size, fontSize: Math.round(size * 0.43) }} aria-hidden="true">
-    {symbol.slice(0, 1)}
+    {TOKEN_MARKS[symbol] ? <svg viewBox="0 0 40 40">{TOKEN_MARKS[symbol]}</svg> : symbol.slice(0, 1)}
   </span>
 );
 
-/** A money amount in the display font, with the part after the decimal point smaller and dimmer. */
+const HiddenContext = createContext(false);
+/** Above the screens: true while the eye hides the balances. */
+export const HiddenProvider = HiddenContext.Provider;
+
+const Dots = ({ count }: { count: number }) => (
+  <span className="mdots" role="img" aria-label="Hidden">
+    {Array.from({ length: count }, (_, i) => (
+      <i key={i} />
+    ))}
+  </span>
+);
+
+/**
+ * A balance in the text of its place. While the eye hides the balances, dots are in its place, and
+ * `unit` stays: "•••• ETH". At each change, the new content comes out of a blur.
+ */
+export const Veiled = ({ children, unit, dots = 4 }: { children: ReactNode; unit?: string; dots?: number }) => {
+  const hidden = useContext(HiddenContext);
+  const ref = useRef<HTMLSpanElement>(null);
+  const was = useRef(hidden);
+  useEffect(() => {
+    if (was.current === hidden) return;
+    was.current = hidden;
+    if (!lessMotion()) ref.current?.animate([{ filter: 'blur(7px)', opacity: 0 }, {}], { duration: 300 });
+  }, [hidden]);
+  return (
+    <span ref={ref}>
+      {hidden ? <Dots count={dots} /> : children}
+      {unit && ` ${unit}`}
+    </span>
+  );
+};
+
+/** The marks between the digits (`,` and `.`), each in an element of its own: the dot font sets them close. */
+const tight = (text: string): ReactNode => text.split(/([,.])/).map((part, i) => (i % 2 ? <span key={i} className="pt">{part}</span> : part));
+
+/** An amount of money in the dot font, with the cents dimmer. The eye hides it. */
 export const Amount = ({ children, className }: { children: string; className?: string }) => {
   const point = children.lastIndexOf('.');
   return (
     <span className={cx('amount', className)}>
-      {point < 0 ? children : children.slice(0, point)}
-      {point >= 0 && <span className="amount-cents">{children.slice(point)}</span>}
+      <Veiled dots={6}>
+        {tight(point < 0 ? children : children.slice(0, point))}
+        {point >= 0 && <span className="amount-cents">{tight(children.slice(point))}</span>}
+      </Veiled>
     </span>
   );
 };
@@ -229,12 +330,17 @@ export const Row = ({ leading, title, meta, trailing, trailingMeta, end, onClick
   );
 };
 
-/** One choice from a few, all in view. Radio inputs below: the arrow keys move the choice. */
+/** One choice from a few, all in view. Radio inputs below: the arrow keys move the choice. A thumb goes to the choice. */
 export const Segmented = <T extends string>({ label, options, value, onChange }: { label: string; options: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void }) => {
   const name = useId();
+  const chosen = Math.max(
+    0,
+    options.findIndex((o) => o.value === value),
+  );
   return (
-    <fieldset className="seg">
+    <fieldset className="seg" style={{ '--n': options.length, '--i': chosen } as CSSProperties}>
       <legend className="sr">{label}</legend>
+      <i className="thumb" />
       {options.map((o) => (
         <label key={o.value}>
           <input type="radio" className="sr" name={name} checked={o.value === value} onChange={() => onChange(o.value)} />
@@ -242,6 +348,60 @@ export const Segmented = <T extends string>({ label, options, value, onChange }:
         </label>
       ))}
     </fieldset>
+  );
+};
+
+type MenuOption<T> = {
+  value: T;
+  /** In the list. */
+  label: string;
+  /** On the button, where it is not the label. */
+  short?: string;
+  leading: ReactNode;
+};
+
+/**
+ * One choice from a list that opens below its button. The list is the browser's popover: Escape or a
+ * click outside closes it, and the focus goes back to the button. Radio inputs below, as in `Segmented`.
+ */
+export const Menu = <T extends string>({ label, options, value, onChange }: { label: string; options: readonly MenuOption<T>[]; value: T; onChange: (value: T) => void }) => {
+  const id = useId();
+  const list = useRef<HTMLDivElement>(null);
+  // The list is at its own button: each menu has an anchor name of its own.
+  const anchor = `--menu-${id.replace(/W/g, '')}`;
+  const chosen = options.find((o) => o.value === value) ?? options[0];
+  return (
+    <>
+      <button type="button" className={cx('menu-btn', chosen !== options[0] && 'on')} popoverTarget={id} aria-label={`${label}: ${chosen?.label}`} style={{ anchorName: anchor } as CSSProperties}>
+        {chosen?.leading}
+        {chosen?.short ?? chosen?.label}
+        <Icon name="chevronDown" size={14} />
+      </button>
+      <div ref={list} id={id} popover="auto" className="menu" style={{ positionAnchor: anchor } as CSSProperties}>
+        <fieldset>
+          <legend className="sr">{label}</legend>
+          {options.map((o) => (
+            <label key={o.value}>
+              <input
+                type="radio"
+                className="sr"
+                name={id}
+                checked={o.value === value}
+                onChange={() => onChange(o.value)}
+                // A click closes the list, also on the choice that is chosen already. An arrow key
+                // makes a click with no count: the list stays open while the keys go through it.
+                onClick={(e) => e.detail > 0 && list.current?.hidePopover()}
+              />
+              <span>
+                {o.leading}
+                {o.label}
+                <Icon name="check" size={16} />
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      </div>
+    </>
   );
 };
 

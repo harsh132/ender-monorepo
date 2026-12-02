@@ -36,10 +36,18 @@ try {
 
   // Visible: the screens below the top one stay in the page, hidden.
   const screen = (name) => page.waitForSelector(`[data-screen="${name}"]`, { visible: true, timeout: 10_000 });
-  /** A real mouse click on the control that shows `text`, inside `within`. It waits until the control is on. */
+  /**
+   * A real mouse click on the control that shows `text`, inside `within`. It waits until the control
+   * is on and in its place: a sheet or a screen that comes in has stopped. A motion without an end
+   * (the eye) does not count.
+   */
   const click = async (text, tag = 'button', within = 'body') => {
     const found = await page.waitForFunction(
-      (text, tag, within) => [...document.querySelectorAll(`${within} ${tag}`)].find((el) => el.textContent.trim().includes(text) && !el.disabled && el.checkVisibility()) ?? false,
+      (text, tag, within) => {
+        const moves = (el) => el.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect.getComputedTiming().endTime));
+        const inPlace = (el) => !el || (!moves(el) && inPlace(el.parentElement));
+        return [...document.querySelectorAll(`${within} ${tag}`)].find((el) => el.textContent.trim().includes(text) && !el.disabled && el.checkVisibility() && inPlace(el)) ?? false;
+      },
       { timeout: 10_000 },
       text,
       tag,
@@ -101,9 +109,11 @@ try {
   await toPasskeyOffer(false);
   await click('Not now');
   await screen('home');
-  const balance = await page.$eval('.balance', (el) => el.textContent);
-  if (!/^\$[\d,]+\.\d\d$/.test(balance)) errors.push(`the balance reads "${balance}"`);
-  if ((await page.$$('.row')).length < 5) errors.push('home shows fewer than five rows');
+  // The first show of home: the eye opens, the total counts up, then the rest comes.
+  await page.waitForSelector('.home.settled');
+  const balance = await page.$eval('.total', (el) => el.textContent);
+  if (!/^\$[\d,]+\.\d\d$/.test(balance)) errors.push(`the total reads "${balance}"`);
+  if ((await page.$$('[data-screen="home"] .row')).length !== 4) errors.push('home does not show the four tokens of the sample wallet');
   await shoot('home');
 
   // Lock, a refused password, then the right one.
@@ -123,11 +133,29 @@ try {
 
   // Receive: a code and the address, for each balance.
   const text = (selector) => page.$eval(selector, (el) => el.textContent.trim());
-  const dollars = async (side) => Number((await text(`[data-balance="${side}"]`)).replace(/[$,]/g, ''));
+  const dollars = async (selector) => Number((await text(selector)).replace(/[$,]/g, ''));
+  /** A view of the dock. */
+  const view = async (label, name) => {
+    await page.locator(`.dock button[aria-label="${label}"]`).click();
+    await screen(name);
+  };
+  /** Home's total: all the networks, the private balance and the public addresses. */
+  const total = () => dollars('.total');
+  /** What the public addresses have: their view shows the sum. */
+  const publicTotal = async () => {
+    await view('Public addresses', 'public');
+    const sum = await dollars('[data-balance="public"]');
+    await view('Home', 'home');
+    return sum;
+  };
   const back = async (to = 'home') => {
     await page.locator('button[aria-label="Back"]').click();
     await screen(to);
   };
+  // The first show is over: the total does not count up now.
+  await page.waitForSelector('.home.settled');
+  if ((await total()) !== 9648.79) errors.push(`the total of the sample wallet is ${await total()}`);
+  if ((await publicTotal()) !== 1236.18) errors.push('the public addresses of the sample wallet do not have $1,236.18');
   await click('Receive');
   await screen('receive');
   if (!(await text('[data-address="private"]')).startsWith('0zk1')) errors.push('receive does not show the private address');
@@ -144,7 +172,7 @@ try {
 
   // A payment from the private balance to a public address: the form refuses too much, then the
   // review, the proof, the result, and details that name the balance that paid.
-  const privateBefore = await dollars('private');
+  const totalBefore = await total();
   await click('Send');
   await screen('send');
   await page.type('input[placeholder^="0zk"]', '0x1111111111111111111111111111111111111111');
@@ -166,11 +194,11 @@ try {
   if (!details.includes('BalancePrivate')) errors.push('the details of a payment from the private balance do not name that balance');
   if (!details.includes('Not who sent it')) errors.push('the details of a payment do not say what the chain shows');
   await back();
-  const privateAfter = await dollars('private');
-  if (!(privateAfter < privateBefore)) errors.push(`the private balance did not go down after a payment: ${privateBefore} to ${privateAfter}`);
+  const totalAfter = await total();
+  if (!(totalAfter < totalBefore)) errors.push(`the total did not go down after a payment: ${totalBefore} to ${totalAfter}`);
 
   // A payment that the network refuses: the error, and nothing leaves.
-  const publicBefore = await dollars('public');
+  const publicBefore = await publicTotal();
   await click('Send');
   await screen('send');
   await click('Public', 'label');
@@ -182,9 +210,11 @@ try {
   await shoot('send-failed');
   await click('Close');
   await screen('home');
-  if ((await dollars('public')) !== publicBefore) errors.push('a refused payment changed the public balance');
+  if ((await publicTotal()) !== publicBefore || (await total()) !== totalAfter) errors.push('a refused payment changed a balance');
 
-  // Make the public funds private.
+  // Make the public funds private, from the view of the public addresses.
+  await view('Public addresses', 'public');
+  await shoot('public');
   await click('Make private');
   await screen('move');
   await click('Use all');
@@ -195,7 +225,9 @@ try {
   await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
   await click('Done');
   await screen('home');
-  if (!((await dollars('public')) < publicBefore)) errors.push('the public balance did not go down after "make private"');
+  if (!((await publicTotal()) < publicBefore)) errors.push('the public addresses did not go down after "make private"');
+  // A move between the two balances does not change the total.
+  if ((await total()) !== totalAfter) errors.push('"make private" changed the total');
 
   // A swap, and from its result to its details.
   await click('Swap');
@@ -215,30 +247,69 @@ try {
   await screen('token');
   await shoot('token');
   await back();
-  await click('See all');
-  await screen('activity');
-  const rows = (await page.$$('[data-screen="activity"] .row')).length;
+  // The lists of home: the hidden balances, the activity in days, one network.
+  const list = (name) => page.waitForSelector(`[data-list="${name}"]`, { visible: true });
+  const tab = () => page.$eval('[data-screen="home"] .seg label:has(input:checked)', (el) => el.textContent);
+  const totalText = () => text('.total');
+  const afterSwap = await total();
+  await page.locator('.stage-eye').click();
+  await page.waitForFunction(() => !/\d/.test(document.querySelector('.total').textContent));
+  const dots = (await page.$$('[data-screen="home"] [aria-label="Hidden"]')).length;
+  if (dots !== 9) errors.push(`the shut eye hides ${dots} amounts of home, not the total and the two amounts of each of the four tokens`);
+  await shoot('home-hidden');
+  // The choice stays when the page opens again.
+  await page.reload();
+  await screen('home');
+  if (!(await page.$('.stage-eye[aria-pressed="true"]')) || /\d/.test(await totalText())) errors.push('the balances show again after the page opens again');
+  await page.locator('.stage-eye').click();
+  await page.waitForSelector('.home.settled');
+  await page.waitForFunction(() => /\d/.test(document.querySelector('.total').textContent));
+  if ((await total()) !== afterSwap) errors.push('the total is not the same after the eye opens again');
+  await click('Activity', 'label');
+  await list('activity');
+  const rows = (await page.$$('[data-list="activity"] .row')).length;
   if (rows !== 8) errors.push(`the activity list has ${rows} rows, not the 5 samples and 3 new ones`);
+  if ((await text('[data-list="activity"] .sec h2')) !== 'Today') errors.push('the activity is not in days, with today first');
   await shoot('activity');
-  // "Back" shows the screen below as the user left it: the filter stays.
-  const filter = () => page.$eval('[data-screen="activity"] .seg label:has(input:checked)', (el) => el.textContent);
-  await click('Public', 'label');
+  // The network selector is a filter on the lists, not on the total.
+  await page.locator('.menu-btn').click();
+  await shoot('networks-menu');
+  await click('Arbitrum', '.menu label');
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 1 && !document.querySelector(':popover-open'));
+  if ((await total()) !== afterSwap) errors.push('the network selector changed the total');
+  await page.locator('.menu-btn').click();
+  await click('All networks', '.menu label');
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 8 && !document.querySelector(':popover-open'));
+  // "Back" shows the view below as the user left it: the tab stays.
   await click('mira.eth');
   await screen('activity-detail');
-  await back('activity');
-  if ((await filter()) !== 'Public') errors.push(`after "Back" from a detail, the activity filter is "${await filter()}", not "Public"`);
   await back();
+  if ((await tab()) !== 'Activity') errors.push(`after "Back" from a detail, the tab of home is "${await tab()}", not "Activity"`);
+  await click('NFTs', 'label');
+  await list('nfts');
+  await click('Tokens', 'label');
+  await list('tokens');
   // A screen that a button opens is new: it has nothing of its last time.
-  await click('See all');
-  await screen('activity');
-  if ((await filter()) !== 'All') errors.push(`the activity screen, opened again, has the filter "${await filter()}"`);
+  await click('Send');
+  await screen('send');
+  await page.type('input[placeholder^="0zk"]', 'typed and left');
   await back();
+  await click('Send');
+  await screen('send');
+  if ((await page.$eval('input[placeholder^="0zk"]', (el) => el.value)) !== '') errors.push('the Send screen, opened again, has the text of its last time');
+  await back();
+
+  // The search: "/" opens its field with the focus in it, and Escape closes it.
+  await page.keyboard.press('/');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search the wallet');
+  await shoot('search');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search' && !document.querySelector('.search-open'));
 
   // Settings: the theme, an account and its name, a network.
   const password = 'a long test password';
   const sheet = 'dialog[open]';
-  await page.locator('button[aria-label="Settings"]').click();
-  await screen('settings');
+  await view('Settings', 'settings');
   await shoot('settings');
   const forced = () => page.evaluate(() => document.documentElement.dataset.theme ?? null);
   await click('Dark', 'label');
@@ -323,15 +394,14 @@ try {
   await click('Done', 'button', sheet);
   await shoot('security');
   await back('settings');
-  await back();
+  await view('Home', 'home');
   await page.locator('button[aria-label="Lock the wallet"]').click();
   await screen('unlock');
   await click('Unlock with a passkey');
   await screen('home');
 
   // A site asks to connect. This page is a tab, not the side panel, so the request gets its own window.
-  await page.locator('button[aria-label="Settings"]').click();
-  await screen('settings');
+  await view('Settings', 'settings');
   await click('A site asks to connect');
   const popup = await (await browser.waitForTarget((t) => t.url().includes('/request.html'), { timeout: 20_000 })).asPage();
   popup.on('pageerror', (e) => errors.push(`request window error: ${e.message}`));
