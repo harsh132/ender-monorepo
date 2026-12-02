@@ -104,7 +104,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v5'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v6'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
@@ -212,9 +212,47 @@ try {
   await screen('home');
   if ((await publicTotal()) !== publicBefore || (await total()) !== totalAfter) errors.push('a refused payment changed a balance');
 
-  // Make the public funds private, from the view of the public addresses.
+  // The public addresses: one address in its sheet, a new address, the archive.
   await view('Public addresses', 'public');
   await shoot('public');
+  const addressRows = () => page.$$eval('[data-screen="public"] > .row .row-title:first-child', (titles) => titles.map((el) => el.textContent));
+  if ((await addressRows()).join() !== 'Account 1,NFT drops,Payroll,app.uniswap.org') errors.push(`the public addresses are ${await addressRows()}`);
+  if ((await page.$$('[data-screen="public"] .marks [role="img"]')).length !== 2) errors.push('the list does not mark the address of the connected site and the address that makes incoming funds private');
+  const sheetIs = (name) => page.waitForSelector(`dialog[open] [data-sheet="${name}"]`, { visible: true });
+  const sheetGone = () => page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await click('Account 1');
+  await sheetIs('address');
+  if (!/^0x[0-9a-f]{40}$/.test(await text('dialog[open] .address'))) errors.push('the sheet of an address does not show the address');
+  // An address with funds does not go to the archive.
+  if (!(await page.$eval('dialog[open] .part .btn:disabled', (el) => el.textContent.includes('Archive')).catch(() => false))) errors.push('an address with funds can go to the archive');
+  await page.locator('dialog[open] button[role="switch"]').click();
+  await page.waitForSelector('dialog[open] button[role="switch"][aria-checked="true"]');
+  await shoot('address-sheet');
+  await page.locator('dialog[open] button[role="switch"]').click();
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await click('New');
+  await sheetIs('new');
+  await page.keyboard.type('Cold');
+  await shoot('new-address');
+  await click('Make the address', 'button', 'dialog[open]');
+  await sheetGone();
+  if (!(await addressRows()).includes('Cold')) errors.push('the new address is not in the list');
+  await click('Cold');
+  await sheetIs('address');
+  await click('Archive this address', 'button', 'dialog[open]');
+  await sheetGone();
+  if ((await addressRows()).includes('Cold')) errors.push('the archived address is still in the list');
+  await page.locator('button[aria-label="Archived addresses"]').click();
+  await sheetIs('archive');
+  await shoot('archive');
+  await click('Restore', 'button', 'dialog[open]');
+  await page.waitForFunction(() => document.querySelector('dialog[open] .sheet-note'));
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  if (!(await addressRows()).includes('Cold')) errors.push('the address that came back from the archive is not in the list');
+
+  // Make the public funds private, from the same view.
   await click('Make private');
   await screen('move');
   await click('Use all');
@@ -242,10 +280,24 @@ try {
   await shoot('activity-detail');
   await back();
 
-  // A token, and the activity list.
-  await click('Ether');
-  await screen('token');
-  await shoot('token');
+  // A token opens in a sheet: its two parts, each network, and the public addresses that have it.
+  const sheetOf = (name) => page.waitForSelector(`dialog[open] [data-sheet="${name}"]`, { visible: true });
+  const noSheet = () => page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await click('USD Coin');
+  await sheetOf('token');
+  const usdc = await text('dialog[open]');
+  for (const part of ['Private', 'Public', 'Ethereum', 'Arbitrum', 'app.uniswap.org', '316.29 USDC', 'Make private']) if (!usdc.includes(part)) errors.push(`the sheet of USDC does not show "${part}"`);
+  await shoot('token-sheet');
+  await page.keyboard.press('Escape');
+  await noSheet();
+  // A token with no public part has no way to make it private. Its Send goes to the Send screen with the token.
+  await click('Wrapped Ether');
+  await sheetOf('token');
+  if ((await text('dialog[open] .sheet-acts')).includes('Make private')) errors.push('the sheet of a token with no public part offers "Make private"');
+  await click('Send', 'button', 'dialog[open]');
+  await screen('send');
+  if (await page.$('dialog[open]')) errors.push('the sheet of the token stays open over the Send screen');
+  if (!(await text('[data-screen="send"] .token-btn')).includes('WETH')) errors.push('Send from the sheet of a token does not have the token');
   await back();
   // The lists of home: the hidden balances, the activity in days, one network.
   const list = (name) => page.waitForSelector(`[data-list="${name}"]`, { visible: true });
@@ -319,7 +371,8 @@ try {
   await click('Accounts');
   await screen('accounts');
   await click('Add an account');
-  await page.waitForFunction(() => document.querySelectorAll('[data-screen="accounts"] .row').length === 4);
+  // The three accounts of the sample wallet, the one that the view of the public addresses made, and this one.
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="accounts"] .row').length === 5);
   await page.locator('[data-screen="accounts"] input').fill('Savings');
   await click('Save');
   await page.waitForFunction(() => [...document.querySelectorAll('.row-title')].some((el) => el.textContent === 'Savings'));
@@ -439,6 +492,12 @@ try {
   await click('Disconnect');
   await page.waitForFunction(() => document.querySelector('[data-screen="sites"] .empty'));
   await back('settings');
+  // A site that is not connected keeps its address. The address is in the list while it has funds.
+  await view('Public addresses', 'public');
+  const afterDisconnect = await page.$$eval('[data-screen="public"] > .row .row-title:first-child', (titles) => titles.map((el) => el.textContent));
+  if (!afterDisconnect.includes('app.uniswap.org') || afterDisconnect.includes('app.example.org')) errors.push(`after the two disconnects, the public addresses are ${afterDisconnect}`);
+  if (await page.$('[data-screen="public"] .marks [aria-label="The site is connected"]')) errors.push('a site that is not connected has the mark of a connected site');
+  await view('Settings', 'settings');
 
   // The end of the wallet on this browser: the setup starts again.
   await click('Security');

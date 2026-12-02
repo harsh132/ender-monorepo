@@ -35,7 +35,7 @@ export const Settings = () => {
   const nav = useNav();
   const { accounts, active } = useStore(wallet.accounts);
   const network = useStore(wallet.networks).active;
-  const sites = useStore(wallet.sites).connected;
+  const sites = useStore(wallet.sites).sites.filter((s) => s.connected);
   const vault = useStore(wallet.vault);
   const theme = useTheme();
   // What the last action of the developer rows did.
@@ -102,7 +102,11 @@ export const Accounts = () => {
   const add = (): void => {
     setAdding(true);
     setName(null);
-    void wallet.accounts.create('').finally(() => setAdding(false));
+    // The new account is the one in use: its name is in the field below.
+    void wallet.accounts
+      .create({ label: '' })
+      .then((made) => wallet.accounts.select(made.index))
+      .finally(() => setAdding(false));
   };
 
   return (
@@ -118,7 +122,9 @@ export const Accounts = () => {
       <p className="caption" style={{ padding: '12px 14px 4px' }}>
         Each account is a public address from your recovery phrase. Your private balance is one, for all of them.
       </p>
-      {accounts.map((a) => (
+      {accounts
+        .filter((a) => !a.archived)
+        .map((a) => (
         <Row
           key={a.index}
           leading={<Sigil seed={a.address} />}
@@ -173,7 +179,7 @@ export const Networks = () => {
 
 export const Sites = () => {
   const wallet = useWallet();
-  const sites = useStore(wallet.sites).connected;
+  const sites = useStore(wallet.sites).sites.filter((s) => s.connected);
   return (
     <Screen name="sites" title="Connected sites">
       {sites.length > 0 && (

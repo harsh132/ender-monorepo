@@ -185,6 +185,13 @@ button { cursor: pointer; }
 .wname > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view { position: relative; }
 .view-title { padding: 8px 24px 14px; font: 600 24px/30px var(--font-ui); letter-spacing: -0.3px; }
+/* A title with its actions. */
+.view-head { display: flex; align-items: center; gap: 8px; padding: 4px 16px 14px 24px; }
+.view-head h1 { flex: 1; min-width: 0; font: 600 24px/30px var(--font-ui); letter-spacing: -0.3px; }
+.icon-btn.ring { width: 40px; height: 40px; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow-lift); }
+.icon-btn.ring:hover { background: var(--surface-2); }
+.marks { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--accent); }
+.marks > span { display: grid; }
 /* The room that the dock takes at the end of a view. */
 .tail { height: 118px; }
 
@@ -301,6 +308,38 @@ button { cursor: pointer; }
 .sheet-head { display: flex; align-items: center; height: 48px; padding: 0 10px 0 20px; }
 .sheet-head h2 { flex: 1; font: 600 15px/20px var(--font-ui); }
 .sheet-pad { padding: 4px 20px 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.sheet-note { padding: 8px 20px 12px; color: var(--fg-2); font: 400 13px/19px var(--font-ui); }
+/* On paper, a sheet has the colour of a card: what lies on it is one step lighter. On black, a card on a sheet is as on the page. */
+.sheet-body { --on-sheet: light-dark(var(--raised), var(--surface)); }
+.sheet .btn-secondary, .sheet .field, .sheet .card, .sheet .address, .sheet .message, .sheet .notice, .sheet .words li { background: var(--on-sheet); }
+.sheet .btn-secondary:not(:disabled):hover { background: var(--surface-2); }
+/* A sheet about one thing: its mark, its name, its value. */
+.sheet-top { display: flex; align-items: center; gap: 12px; padding: 10px 10px 14px 20px; }
+.sheet-top .row-title { font-size: 17px; line-height: 22px; }
+.sheet-value { flex: none; font: 600 17px/22px var(--font-ui); }
+/* A part of a sheet, below a hairline. */
+.part { margin: 0 20px; padding: 12px 0; border-top: 1px solid var(--line); }
+.part-title { padding-bottom: 4px; color: var(--fg-3); font: 500 12px/16px var(--font-ui); }
+.kvrow { display: flex; align-items: center; gap: 10px; min-height: 34px; font: 500 14px/20px var(--font-ui); }
+.kvrow .k { display: inline-flex; align-items: center; gap: 8px; flex: 1; color: var(--fg-2); }
+.kvrow .k .icon { color: var(--fg-3); }
+.kvrow .k.private .icon { color: var(--accent); }
+.q { font: 600 13.5px/18px var(--font-ui); }
+.kvrow .q { font-size: 14px; line-height: 20px; }
+.kvrow .usd { width: 84px; text-align: right; color: var(--fg-2); font: 400 13px/18px var(--font-ui); }
+.zero { color: var(--fg-3); font-weight: 400; }
+/* What a token is on each network: the network, then the two amounts. */
+.nets { width: 100%; border-collapse: collapse; font: 500 13.5px/18px var(--font-ui); }
+.nets th, .nets td { padding: 6px 0 6px 22px; text-align: right; white-space: nowrap; }
+.nets thead th { padding-top: 0; color: var(--fg-3); font: 500 12px/16px var(--font-ui); }
+.nets th:first-child { width: 100%; padding-left: 0; text-align: left; font-weight: 500; }
+.nets th span { display: inline-flex; align-items: center; gap: 9px; }
+.nets td { min-width: 62px; }
+/* A short row in a part: an address, a holding, a setting. */
+.arow { display: flex; align-items: center; gap: 10px; min-height: 46px; }
+.sheet-acts { display: flex; gap: 8px; padding: 14px 20px 4px; }
+.sheet-acts .btn { flex: 1; min-width: 0; height: 46px; padding: 0 6px; font-size: 14px; }
+.sheet-acts .btn-primary { flex: 1.5; }
 .qr { display: block; border-radius: 18px; }
 
 /* ---------- the screens of the open wallet ---------- */
@@ -312,12 +351,6 @@ button { cursor: pointer; }
 .trio .btn { flex: 1; min-width: 0; padding: 0 8px; }
 .caption { font: 400 12.5px/17px var(--font-ui); color: var(--fg-2); }
 .balance { display: block; font-size: 40px; line-height: 46px; }
-.summary { padding: 8px 16px 2px; display: grid; gap: 14px; }
-.split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.cell { border-radius: 18px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-edge), var(--shadow-lift); padding: 11px 14px; min-width: 0; }
-.cell-label { display: flex; align-items: center; gap: 5px; font: 500 12px/16px var(--font-ui); color: var(--fg-2); }
-.cell-value { margin-top: 2px; font: 600 15px/20px var(--font-ui); }
-.cell .link { margin-top: 4px; }
 .token-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px 0 5px; border-radius: var(--radius-pill); background: var(--surface-2); border: 1px solid var(--line); font: 600 13px/18px var(--font-ui); color: var(--fg); flex: none; transition: border-color var(--time-quick); }
 .token-btn:hover { border-color: var(--fg-3); }
 .swap-card { border-radius: var(--radius-card); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-edge), var(--shadow-lift); padding: 12px 16px 14px; transition: border-color var(--time-state); }
@@ -370,6 +403,10 @@ button { cursor: pointer; }
   .acts .btn { gap: 6px; font-size: 13.5px; }
   .seg span { font-size: 12.5px; }
   .menu-btn { padding: 0 9px 0 11px; gap: 5px; }
+  .view-head { padding-left: 20px; }
+  .view-head h1 { font-size: 20px; }
+  .sheet-acts .icon { display: none; }
+  .nets th, .nets td { padding-left: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

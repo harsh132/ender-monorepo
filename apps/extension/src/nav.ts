@@ -12,7 +12,6 @@ export type Route =
   | { name: 'send'; token?: string }
   | { name: 'move'; to: Side; token?: string }
   | { name: 'swap'; from?: string }
-  | { name: 'token'; symbol: string }
   | { name: 'activity-detail'; id: string }
   | { name: 'accounts' }
   | { name: 'networks' }

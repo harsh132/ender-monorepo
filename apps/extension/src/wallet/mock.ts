@@ -14,7 +14,7 @@ import { amountOf } from './holdings';
 import { PRIVATE } from './index';
 import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, Side, Site, SiteRequest, SitesState, SwapDraft, Token, TokenInfo, TransferState, Wallet } from './index';
 
-const KEY = 'ender.mock.v5';
+const KEY = 'ender.mock.v6';
 
 /** Shown as the new wallet's phrase, and by "show the recovery phrase". Sample words: not a wallet. */
 export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sketch tunnel maple dawn';
@@ -105,7 +105,7 @@ const sample = (): Saved => {
     ],
     active: 0,
     network: ETHEREUM.key,
-    sites: [{ origin: UNISWAP_SITE, address: UNISWAP, since: now - 400 * HOUR }],
+    sites: [{ origin: UNISWAP_SITE, address: UNISWAP, since: now - 400 * HOUR, connected: true }],
     requests: [],
     // Two networks, the private balance on each, and three public addresses that have funds. Payroll
     // has none: what arrives there goes to the private balance.
@@ -185,7 +185,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     return { tokens: TOKENS.map((t): Token => ({ ...t, private: held(t.symbol, PRIVATE), public: held(t.symbol, activeAddress()) })), holdings: saved.holdings };
   };
   const networks = cell<NetworksState>({ networks: NETWORKS, active: networkOf() });
-  const sites = cell<SitesState>({ connected: saved.sites, requests: saved.requests });
+  const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests });
   const portfolio = cell<PortfolioState>(portfolioOf());
   const activity = cell<Activity[]>(saved.activity);
   const transfers = cell<TransferState>({ phase: 'idle', progress: null, error: null, activity: null });
@@ -199,7 +199,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     networks.set({ networks: NETWORKS, active: networkOf() });
     portfolio.set(portfolioOf());
     activity.set(saved.activity);
-    sites.set({ connected: saved.sites, requests: saved.requests });
+    sites.set({ sites: saved.sites, requests: saved.requests });
   };
   // The payments that this page made. Their receivers were typed: they stay in this page's memory,
   // and the stored copy has the payment without its receiver.
@@ -382,16 +382,29 @@ export const createMockWallet = (pace = 1): Wallet => {
         reread();
         if (saved.accounts.some((a) => a.index === index)) save({ active: index });
       },
-      create: async (label) => {
+      create: async ({ label, autoShield = false }) => {
         await sleep(200);
         reread();
         const index = saved.accounts.length;
-        const made: Account = { index, address: fakeAddress(`account ${index}`), label: label.trim() || `Account ${index + 1}`, autoShield: false, createdAt: Date.now(), archived: false };
-        save({ accounts: [...saved.accounts, made], active: index });
+        const made: Account = { index, address: fakeAddress(`account ${index}`), label: label.trim() || `Account ${index + 1}`, autoShield, createdAt: Date.now(), archived: false };
+        save({ accounts: [...saved.accounts, made] });
+        return made;
       },
       rename: async (index, label) => {
         reread();
         if (label.trim()) save({ accounts: saved.accounts.map((a) => (a.index === index ? { ...a, label: label.trim() } : a)) });
+      },
+      setArchived: async (index, archived) => {
+        reread();
+        const accounts = saved.accounts.map((a) => (a.index === index ? { ...a, archived } : a));
+        const open = accounts.filter((a) => !a.archived);
+        if (open.length === 0) throw new Error('The wallet keeps one address that is not archived.');
+        // The address in use is never an archived one.
+        save({ accounts, active: open.some((a) => a.index === saved.active) ? saved.active : open[0]!.index });
+      },
+      setAutoShield: async (index, autoShield) => {
+        reread();
+        save({ accounts: saved.accounts.map((a) => (a.index === index ? { ...a, autoShield } : a)) });
       },
     },
     networks: {
@@ -409,15 +422,22 @@ export const createMockWallet = (pace = 1): Wallet => {
         reread();
         const request = saved.requests.find((r) => r.id === id);
         if (!request) return;
-        const connects = approve && request.kind === 'connect' && !saved.sites.some((s) => s.origin === request.origin);
+        const connects = approve && request.kind === 'connect';
+        // A site that was connected before has its address already.
+        const known = saved.sites.some((s) => s.origin === request.origin);
         save({
           requests: saved.requests.filter((r) => r.id !== id),
-          sites: connects ? [...saved.sites, { origin: request.origin, address: request.address, since: Date.now() }] : saved.sites,
+          sites: !connects
+            ? saved.sites
+            : known
+              ? saved.sites.map((s) => (s.origin === request.origin ? { ...s, connected: true } : s))
+              : [...saved.sites, { origin: request.origin, address: request.address, since: Date.now(), connected: true }],
         });
       },
       disconnect: (origin) => {
         reread();
-        save({ sites: saved.sites.filter((s) => s.origin !== origin) });
+        // The site keeps its address: it can have funds, and the site gets it again at its next connect.
+        save({ sites: saved.sites.map((s) => (s.origin === origin ? { ...s, connected: false } : s)) });
       },
     },
     mock: {

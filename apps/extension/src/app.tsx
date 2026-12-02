@@ -16,7 +16,6 @@ import { SiteRequestBody, requestTitle } from './screens/SiteRequest';
 import { Receive } from './screens/Receive';
 import { Send } from './screens/Send';
 import { Swap } from './screens/Swap';
-import { TokenScreen } from './screens/TokenScreen';
 import { Unlock } from './screens/Unlock';
 import { Eye, HiddenProvider, Icon, IconButton, Sheet, Sigil } from './ui';
 import { useWallet } from './wallet';
@@ -31,8 +30,6 @@ const screenOf = (route: Route) => {
       return <Move to={route.to} token={route.token} />;
     case 'swap':
       return <Swap from={route.from} />;
-    case 'token':
-      return <TokenScreen symbol={route.symbol} />;
     case 'activity-detail':
       return <ActivityDetail id={route.id} />;
     case 'accounts':

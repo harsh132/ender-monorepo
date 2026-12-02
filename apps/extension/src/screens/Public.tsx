@@ -1,22 +1,51 @@
-/** The public addresses of the wallet, with what each one has: the accounts, and the address of each site. */
-import { short, usd } from '@ender/design';
+/**
+ * The public addresses of the wallet, with what each one has: the accounts, and the address of each
+ * site. One address opens in a sheet. The archive and a new address are sheets too.
+ */
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { amount, short, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
-import { Button, Row, Sigil, Veiled } from '../ui';
+import { Button, Field, Icon, IconButton, Row, Sheet, SheetTop, Sigil, Switch, TokenMark, Veiled } from '../ui';
 import { useWallet } from '../wallet';
-import { worthOf } from '../wallet/holdings';
+import { publicAddresses } from '../wallet/addresses';
+import type { PublicAddress } from '../wallet/addresses';
+import { holdingsOf, worthOf } from '../wallet/holdings';
+import { CopyButton } from './parts';
+
+/** What is open over the view: one address, the form for a new one, or the archive. */
+type Open = { kind: 'address'; address: string } | { kind: 'new' } | { kind: 'archive' } | null;
+
+const TITLES = { address: 'Public address', new: 'New address', archive: 'Archived addresses' };
 
 export const Public = () => {
   const wallet = useWallet();
   const nav = useNav();
   const { accounts } = useStore(wallet.accounts);
-  const sites = useStore(wallet.sites).connected;
+  const { sites } = useStore(wallet.sites);
   const { tokens, holdings } = useStore(wallet.portfolio);
-  const addresses = [...accounts.filter((a) => !a.archived).map((a) => ({ address: a.address, label: a.label })), ...sites.map((s) => ({ address: s.address, label: new URL(s.origin).host }))];
+  const { networks } = useStore(wallet.networks);
+  const [open, setOpen] = useState<Open>(null);
+  const close = (): void => setOpen(null);
+
+  const all = publicAddresses(accounts, sites);
+  const worth = (address: string): number => worthOf(holdings, tokens, { owner: address });
+  // An archived account is in the archive. A site that is not connected now is here while its address has funds.
+  const shown = all.filter((a) => (a.account ? !a.account.archived : a.site?.connected || worth(a.address) > 0));
+  const archived = accounts.filter((a) => a.archived);
+  const entry = open?.kind === 'address' ? all.find((a) => a.address === open.address) : undefined;
+
   return (
     <>
-      <h1 className="view-title">Public addresses</h1>
+      <div className="view-head">
+        <h1>Public addresses</h1>
+        <IconButton icon="archive" label="Archived addresses" className="ring" onClick={() => setOpen({ kind: 'archive' })} />
+        <Button icon="plus" onClick={() => setOpen({ kind: 'new' })}>
+          New
+        </Button>
+      </div>
       <div className="sum">
         <div className="grow">
           <div className="sum-value" data-balance="public">
@@ -28,10 +57,186 @@ export const Public = () => {
           Make private
         </Button>
       </div>
-      {addresses.map((a) => (
-        <Row key={a.address} leading={<Sigil seed={a.address} />} title={a.label} meta={<span className="mono">{short(a.address)}</span>} trailing={<Veiled>{usd(worthOf(holdings, tokens, { owner: a.address }))}</Veiled>} />
+      {shown.map((a) => (
+        <Row
+          key={a.address}
+          leading={<Sigil seed={a.address} />}
+          title={a.label}
+          meta={<span className="mono">{short(a.address)}</span>}
+          end={
+            <>
+              <Marks entry={a} />
+              <span className="row-title">
+                <Veiled>{usd(worth(a.address))}</Veiled>
+              </span>
+              <span className="chev">
+                <Icon name="chevronRight" size={16} />
+              </span>
+            </>
+          }
+          onClick={() => setOpen({ kind: 'address', address: a.address })}
+        />
       ))}
       <div className="tail" />
+
+      <Sheet
+        title={entry?.label ?? (open ? TITLES[open.kind] : '')}
+        open={!!open && (open.kind !== 'address' || !!entry)}
+        onClose={close}
+        head={entry && <SheetTop leading={<Sigil seed={entry.address} size={44} />} title={entry.label} meta={<span className="mono">{short(entry.address)}</span>} value={<Veiled>{usd(worth(entry.address))}</Veiled>} onClose={close} />}
+      >
+        {entry && (
+          <Address
+            entry={entry}
+            // The wallet keeps one address that is not archived.
+            last={accounts.length - archived.length === 1}
+            rows={holdingsOf(holdings, { owner: entry.address }).map((h) => ({
+              ...h,
+              name: tokens.find((t) => t.symbol === h.token)?.name ?? h.token,
+              network: networks.find((n) => n.key === h.network)?.shortName ?? h.network,
+              worth: worthOf([h], tokens),
+            }))}
+            onClose={close}
+          />
+        )}
+        {open?.kind === 'new' && <NewAddress next={`Account ${accounts.length + 1}`} onClose={close} />}
+        {open?.kind === 'archive' && (
+          <div data-sheet="archive">
+            {archived.map((a) => (
+              <Row
+                key={a.address}
+                leading={<Sigil seed={a.address} />}
+                title={a.label}
+                meta={<span className="mono">{short(a.address)}</span>}
+                end={
+                  <button type="button" className="link" onClick={() => void wallet.accounts.setArchived(a.index, false)}>
+                    Restore
+                  </button>
+                }
+              />
+            ))}
+            {archived.length === 0 && <p className="sheet-note">Nothing is in the archive. An address that you archive goes out of the list, and stays yours.</p>}
+          </div>
+        )}
+      </Sheet>
     </>
+  );
+};
+
+/** The marks of an address in the list: its site is connected, and it makes what comes in private. */
+const Marks = ({ entry }: { entry: PublicAddress }) => (
+  <span className="marks">
+    {entry.site?.connected && (
+      <span role="img" aria-label="The site is connected" title={`Connected: ${entry.label}`}>
+        <Icon name="link" size={15} />
+      </span>
+    )}
+    {entry.account?.autoShield && (
+      <span role="img" aria-label="It makes what comes in private" title="What comes in goes to the private balance">
+        <Icon name="shield" size={15} />
+      </span>
+    )}
+  </span>
+);
+
+type HoldingRow = { token: string; name: string; network: string; amount: number; worth: number };
+
+/** One address: the address itself, what it has, and for an account its two settings. */
+const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: boolean; rows: HoldingRow[]; onClose: () => void }) => {
+  const wallet = useWallet();
+  const { account, site } = entry;
+  // Only an empty address goes to the archive: what it has must not go out of view with it.
+  const keeps = rows.length > 0 ? 'An address with funds cannot go to the archive.' : last ? 'The wallet keeps one address that is not in the archive.' : null;
+  return (
+    <div data-sheet="address">
+      <div className="part stack">
+        <code className="address">{entry.address}</code>
+        <CopyButton text={entry.address} variant="secondary" block>
+          Copy the address
+        </CopyButton>
+      </div>
+      {site && (
+        <div className="part">
+          <div className="kvrow">
+            <span className="k">
+              <Icon name="link" size={15} />
+              The address of this site
+            </span>
+            <span className={site.connected ? 'q' : 'zero'}>{site.connected ? 'Connected' : 'Not connected'}</span>
+          </div>
+        </div>
+      )}
+      {account && (
+        <div className="part">
+          <div className="arow">
+            <span className="row-main">
+              <span className="row-title">Make incoming private</span>
+              <span className="row-meta">What arrives here goes into the private balance</span>
+            </span>
+            <Switch label="Make incoming private" checked={account.autoShield} onChange={(on) => void wallet.accounts.setAutoShield(account.index, on)} />
+          </div>
+        </div>
+      )}
+      <div className="part">
+        <div className="part-title">What it has</div>
+        {rows.map((h) => (
+          <div key={`${h.token} ${h.network}`} className="arow">
+            <TokenMark symbol={h.token} size={32} />
+            <span className="row-main">
+              <span className="row-title">{h.name}</span>
+              <span className="row-meta">{h.network}</span>
+            </span>
+            <span className="row-end">
+              <span className="q">
+                <Veiled>{usd(h.worth)}</Veiled>
+              </span>
+              <span className="row-meta">
+                <Veiled unit={h.token}>{amount(h.amount)}</Veiled>
+              </span>
+            </span>
+          </div>
+        ))}
+        {rows.length === 0 && <p className="zero">Nothing.</p>}
+      </div>
+      {account && (
+        <div className="part stack">
+          <Button variant="secondary" icon="archive" block disabled={!!keeps} onClick={() => void wallet.accounts.setArchived(account.index, true).then(onClose)}>
+            Archive this address
+          </Button>
+          {keeps && <p className="caption center">{keeps}</p>}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** The next address of the address book, with a name and the choice to make what comes in private. */
+const NewAddress = ({ next, onClose }: { next: string; onClose: () => void }) => {
+  const wallet = useWallet();
+  const [label, setLabel] = useState('');
+  const [autoShield, setAutoShield] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const make = (e: FormEvent): void => {
+    e.preventDefault();
+    setBusy(true);
+    void wallet.accounts
+      .create({ label, autoShield })
+      .then(onClose)
+      .finally(() => setBusy(false));
+  };
+  return (
+    <form className="sheet-pad" data-sheet="new" onSubmit={make}>
+      <Field label="Name" placeholder={next} value={label} onText={setLabel} maxLength={32} data-autofocus hint="A name for you only." />
+      <div className="arow">
+        <span className="row-main">
+          <span className="row-title">Make incoming private</span>
+          <span className="row-meta">What arrives here goes into the private balance</span>
+        </span>
+        <Switch label="Make incoming private" checked={autoShield} onChange={setAutoShield} />
+      </div>
+      <Button type="submit" size="lg" block busy={busy}>
+        Make the address
+      </Button>
+    </form>
   );
 };

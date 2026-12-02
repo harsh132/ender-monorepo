@@ -10,6 +10,7 @@ import { useWallet } from '../wallet';
 import type { Activity } from '../wallet';
 import { amountOf, worthOf } from '../wallet/holdings';
 import { ActivityRow } from './rows';
+import { TokenSheet } from './TokenSheet';
 
 const TABS = [
   { value: 'tokens', label: 'Tokens' },
@@ -39,6 +40,8 @@ export const Home = ({ hidden, onHide }: { hidden: boolean; onHide: () => void }
   const { networks } = useStore(wallet.networks);
   const [tab, setTab] = useState<Tab>('tokens');
   const [chosen, setChosen] = useState(ALL);
+  // The token whose sheet is open.
+  const [token, setToken] = useState<string | null>(null);
 
   // 0: the eye is shut and the rest is not in view. 1: the eye opens. 2: the rest comes. 3: over.
   const [step, setStep] = useState(() => (lessMotion() ? 3 : 0));
@@ -118,7 +121,7 @@ export const Home = ({ hidden, onHide }: { hidden: boolean; onHide: () => void }
             title={t.name}
             meta={<Veiled unit={t.symbol}>{amount(t.held)}</Veiled>}
             trailing={<Veiled>{usd(t.worth)}</Veiled>}
-            onClick={() => nav.go({ name: 'token', symbol: t.symbol })}
+            onClick={() => setToken(t.symbol)}
           />
         </div>
       ))
@@ -185,6 +188,7 @@ export const Home = ({ hidden, onHide }: { hidden: boolean; onHide: () => void }
         {lists[tab]}
       </div>
       <div className="tail" />
+      <TokenSheet symbol={token} onClose={() => setToken(null)} />
     </div>
   );
 };

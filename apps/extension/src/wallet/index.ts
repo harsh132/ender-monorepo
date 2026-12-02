@@ -24,8 +24,12 @@ export type Accounts = Store<AccountsState> & {
   /** Makes another public address the one that the wallet shows. */
   select(index: number): void;
   /** Adds the next public address. An empty label gives "Account n". */
-  create(label: string): Promise<void>;
+  create(draft: { label: string; autoShield?: boolean }): Promise<Account>;
   rename(index: number, label: string): Promise<void>;
+  /** An archived address stays in the book and keeps its index. The wallet keeps one address that is not archived. */
+  setArchived(index: number, archived: boolean): Promise<void>;
+  /** With it, what arrives at the address goes into the private balance. */
+  setAutoShield(index: number, autoShield: boolean): Promise<void>;
 };
 
 /** The wallet's name, only for show. Null: the user gave none, and each screen shows its own default. */
@@ -37,20 +41,25 @@ export type WalletName = Store<{ name: string | null }> & {
 export type NetworksState = { networks: NetworkInfo[]; active: NetworkInfo };
 export type Networks = Store<NetworksState> & { select(key: string): void };
 
-/** A site that the wallet is connected to. Each site gets its own public address, so that two sites cannot tell that one person uses both. */
-export type Site = { origin: string; address: string; since: number };
+/**
+ * A site that the wallet connected to. Each site gets its own public address, so that two sites
+ * cannot tell that one person uses both. After a disconnect the site keeps its address, which can
+ * still have funds, and gets it again at its next connect.
+ */
+export type Site = { origin: string; address: string; since: number; connected: boolean };
 
 /** What a site asks the user for. */
 export type SiteRequest = { id: string; origin: string } & ({ kind: 'connect'; address: string } | { kind: 'sign'; address: string; message: string });
 
 export type SitesState = {
-  connected: Site[];
+  /** The sites that are not connected now, too. */
+  sites: Site[];
   /** The oldest first: the wallet shows one at a time. */
   requests: SiteRequest[];
 };
 
 export type Sites = Store<SitesState> & {
-  /** The user's answer. A `connect` that is approved adds the site. */
+  /** The user's answer. A `connect` that is approved adds the site, or connects it again. */
   answer(id: string, approve: boolean): void;
   disconnect(origin: string): void;
 };

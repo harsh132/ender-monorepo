@@ -433,13 +433,20 @@ export const Checkbox = ({ checked, onChange, children }: { checked: boolean; on
  * `open` alone opens and closes it. Escape and a click outside only ask, through `onClose`: the
  * owner can then show something else in the same sheet. The content is on the page only while the
  * sheet is open, so what it holds is gone when it closes.
+ *
+ * `head` takes the place of the line with the title: a `SheetTop`, for a sheet about one thing.
  */
-export const Sheet = ({ title, open, onClose, children }: { title: string; open: boolean; onClose: () => void; children: ReactNode }) => {
+export const Sheet = ({ title, head, open, onClose, children }: { title: string; head?: ReactNode; open: boolean; onClose: () => void; children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      // The browser gives the focus to the first control, which is the way out. A field that the
+      // sheet is for takes it: React's `autoFocus` comes before the dialog is open, and does nothing.
+      dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    }
     if (!open && dialog.open) dialog.close();
   }, [open]);
   return (
@@ -457,16 +464,31 @@ export const Sheet = ({ title, open, onClose, children }: { title: string; open:
     >
       {open && (
         <div className="sheet-body">
-          <div className="sheet-head">
-            <h2>{title}</h2>
-            <IconButton icon="close" label="Close" onClick={onClose} />
-          </div>
+          {head || (
+            <div className="sheet-head">
+              <h2>{title}</h2>
+              <IconButton icon="close" label="Close" onClick={onClose} />
+            </div>
+          )}
           {children}
         </div>
       )}
     </dialog>
   );
 };
+
+/** The head of a sheet about one thing, a token or an address: its mark, its name with a line below, its value, and the way out. */
+export const SheetTop = ({ leading, title, meta, value, onClose }: { leading: ReactNode; title: string; meta: ReactNode; value: ReactNode; onClose: () => void }) => (
+  <div className="sheet-top">
+    {leading}
+    <span className="row-main">
+      <h2 className="row-title">{title}</h2>
+      <span className="row-meta">{meta}</span>
+    </span>
+    <span className="sheet-value">{value}</span>
+    <IconButton icon="close" label="Close" onClick={onClose} />
+  </div>
+);
 
 /** A QR code. Always dark on white, in both themes: a camera reads it best that way. */
 export const Qr = ({ text, size = 200, label }: { text: string; size?: number; label: string }) => {

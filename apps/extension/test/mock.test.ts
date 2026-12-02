@@ -6,7 +6,7 @@ import { parseAmount, plainAmount, short } from '@ender/design';
 import { PRIVATE } from '../src/wallet';
 import { amountOf, holdingsOf, worthOf } from '../src/wallet/holdings';
 
-const KEY = 'ender.mock.v5';
+const KEY = 'ender.mock.v6';
 const stored = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
@@ -198,16 +198,16 @@ test('a site connects only when the user says yes, with its own address, and onc
     return wallet.sites.getState().requests.at(-1)!;
   };
   // The sample wallet has one site from the start.
-  const sample = wallet.sites.getState().connected;
-  expect(sample).toMatchObject([{ origin: 'https://app.uniswap.org' }]);
+  const sample = wallet.sites.getState().sites;
+  expect(sample).toMatchObject([{ origin: 'https://app.uniswap.org', connected: true }]);
   const refused = ask('connect');
   wallet.sites.answer(refused.id, false);
-  expect(wallet.sites.getState()).toEqual({ connected: sample, requests: [] });
+  expect(wallet.sites.getState()).toEqual({ sites: sample, requests: [] });
 
   const signature = ask('sign');
   expect(signature).toMatchObject({ kind: 'sign', origin: 'https://app.example.org' });
   wallet.sites.answer(signature.id, true);
-  expect(wallet.sites.getState().connected).toEqual(sample);
+  expect(wallet.sites.getState().sites).toEqual(sample);
 
   const first = ask('connect');
   const second = ask('connect');
@@ -215,22 +215,67 @@ test('a site connects only when the user says yes, with its own address, and onc
   wallet.sites.answer(first.id, true);
   wallet.sites.answer(second.id, true);
   wallet.sites.answer('no such request', true);
-  const { connected, requests } = wallet.sites.getState();
+  const { sites, requests } = wallet.sites.getState();
   expect(requests).toEqual([]);
-  expect(connected).toMatchObject([...sample, { origin: 'https://app.example.org', address: first.address }]);
+  expect(sites).toMatchObject([...sample, { origin: 'https://app.example.org', address: first.address, connected: true }]);
   // Not one of the wallet's own accounts: a site's address is for that site only.
   expect(wallet.accounts.getState().accounts.map((a) => a.address)).not.toContain(first.address);
   // Nor the address of another site, also as the list writes it.
   expect(short(first.address)).not.toBe(short(sample[0]!.address));
 
+  // After a disconnect the site keeps its address, and gets it again at its next connect.
   wallet.sites.disconnect('https://app.example.org');
-  expect(wallet.sites.getState().connected).toEqual(sample);
+  expect(wallet.sites.getState().sites).toMatchObject([...sample, { origin: 'https://app.example.org', address: first.address, connected: false }]);
+  const again = ask('connect');
+  expect(again.address).toBe(first.address);
+  wallet.sites.answer(again.id, true);
+  expect(wallet.sites.getState().sites).toMatchObject([...sample, { origin: 'https://app.example.org', address: first.address, connected: true }]);
+});
+
+test('the funds at the address of a site stay the wallet\'s after a disconnect', async () => {
+  const { wallet, settled } = await openWallet();
+  const uniswap = wallet.sites.getState().sites[0]!;
+  const usdc = (): number => amountOf(wallet.portfolio.getState().holdings, { token: 'USDC', network: 'ethereum', owner: uniswap.address });
+  expect(usdc()).toBe(316.29);
+  wallet.sites.disconnect(uniswap.origin);
+  expect(wallet.sites.getState().sites).toMatchObject([{ origin: uniswap.origin, address: uniswap.address, connected: false }]);
+  expect(usdc()).toBe(316.29);
+  // The wallet can still move them.
+  wallet.transfers.move({ to: 'private', token: 'USDC', amount: 316.29, network: 'ethereum', address: uniswap.address });
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'shield', address: uniswap.address } });
+  expect(usdc()).toBe(0);
+});
+
+test('an address goes to the archive and comes back, and the wallet keeps one that is not there', async () => {
+  const { wallet } = await openWallet();
+  const made = await wallet.accounts.create({ label: 'Savings', autoShield: true });
+  expect(made).toMatchObject({ index: 3, label: 'Savings', autoShield: true, archived: false });
+  // A new address is not the address in use.
+  expect(wallet.accounts.getState().active).toBe(0);
+  await wallet.accounts.setAutoShield(3, false);
+  await wallet.accounts.setAutoShield(0, true);
+  expect(wallet.accounts.getState().accounts.map((a) => a.autoShield)).toEqual([true, false, true, false]);
+
+  // The address in use goes to the archive: the next one that is not there is in use.
+  await wallet.accounts.setArchived(0, true);
+  expect(wallet.accounts.getState()).toMatchObject({ active: 1, accounts: [{ archived: true }, { archived: false }, { archived: false }, { archived: false }] });
+  await wallet.accounts.setArchived(2, true);
+  await wallet.accounts.setArchived(3, true);
+  await expect(wallet.accounts.setArchived(1, true)).rejects.toThrow('The wallet keeps one address that is not archived.');
+  expect(wallet.accounts.getState().accounts.map((a) => a.archived)).toEqual([true, false, true, true]);
+  // It keeps its index and its address, and comes back.
+  const before = wallet.accounts.getState().accounts[0]!;
+  await wallet.accounts.setArchived(0, false);
+  expect(wallet.accounts.getState().accounts[0]).toEqual({ ...before, archived: false });
+  expect(wallet.accounts.getState().active).toBe(1);
+  // The page opens again: the archive is the same.
+  expect(createMockWallet(0).accounts.getState().accounts.map((a) => a.archived)).toEqual([false, false, true, true]);
 });
 
 test('accounts and networks: add, name, choose', async () => {
   const { wallet } = await openWallet();
-  await wallet.accounts.create('');
-  await wallet.accounts.create('  Savings ');
+  await wallet.accounts.create({ label: '' });
+  wallet.accounts.select((await wallet.accounts.create({ label: '  Savings ' })).index);
   const { accounts, active } = wallet.accounts.getState();
   expect(accounts.map((a) => a.label)).toEqual(['Account 1', 'NFT drops', 'Payroll', 'Account 4', 'Savings']);
   expect(new Set(accounts.map((a) => a.address)).size).toBe(5);
@@ -254,7 +299,7 @@ test('accounts and networks: add, name, choose', async () => {
 
 test('the sample data comes back, and the wallet stays', async () => {
   const { wallet, settled, held } = await openWallet();
-  await wallet.accounts.create('Savings');
+  await wallet.accounts.create({ label: 'Savings' });
   wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: 'ETH', amount: 1 });
   await settled();
   wallet.mock!.request('connect');
@@ -263,8 +308,8 @@ test('the sample data comes back, and the wallet stays', async () => {
   wallet.mock!.reset();
   expect(held('ETH').private).toBe(1.2);
   expect(wallet.activity.getState().length).toBe(5);
-  expect(wallet.sites.getState()).toMatchObject({ connected: [{ origin: 'https://app.uniswap.org' }], requests: [] });
-  expect(wallet.sites.getState().connected.length).toBe(1);
+  expect(wallet.sites.getState()).toMatchObject({ sites: [{ origin: 'https://app.uniswap.org', connected: true }], requests: [] });
+  expect(wallet.sites.getState().sites.length).toBe(1);
   expect(wallet.vault.getState().status).toBe('unlocked');
   expect(wallet.accounts.getState().accounts.length).toBe(4);
 });
@@ -338,7 +383,7 @@ test('the sample wallet: each total is the exact sum of its parts, and each hold
   expect(amountOf(holdings, { token: 'ETH' })).toBeCloseTo(2.057, 12);
   expect(amountOf(holdings, { token: 'ETH', network: 'arbitrum', side: 'public' })).toBe(0.06587);
 
-  const own = new Set([PRIVATE, ...wallet.accounts.getState().accounts.map((a) => a.address), ...wallet.sites.getState().connected.map((s) => s.address)]);
+  const own = new Set([PRIVATE, ...wallet.accounts.getState().accounts.map((a) => a.address), ...wallet.sites.getState().sites.map((s) => s.address)]);
   for (const h of holdings) {
     expect(own.has(h.owner)).toBe(true);
     expect(networks).toContain(h.network);
