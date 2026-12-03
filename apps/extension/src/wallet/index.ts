@@ -153,8 +153,9 @@ export type Portfolio = Store<PortfolioState> & {
 
 export type Activity = {
   id: string;
-  kind: 'send' | 'receive' | 'swap' | 'shield' | 'unshield';
-  /** The balance that paid. For a `receive`: the balance that got it. A `shield` pays from the public one, an `unshield` from the private one. */
+  /** `approve`: a public address let RAILGUN move a token, before a make private (`amount` is the allowance). */
+  kind: 'send' | 'receive' | 'swap' | 'shield' | 'unshield' | 'approve';
+  /** The balance that paid. For a `receive`: the balance that got it. A `shield` and an `approve` pay from the public one, an `unshield` from the private one. */
   side: Side;
   /** An address or a name. Not for a swap or a move between the two balances. */
   counterparty?: string;
@@ -197,17 +198,31 @@ export type Place = { network?: string; address?: string };
 export type SendDraft = Place & { from: Side; to: string; token: string | null; amount: string; max?: boolean };
 
 /**
- * What the review of a payment shows: the payment as the wallet will send it, after its checks and
- * with the network's fee. The wallet keeps the payment itself; `transfers.send` sends it by `id`.
+ * What the review of a payment or a move shows: the transaction as the wallet will send it, after
+ * its checks and with the network's fee. The wallet keeps the transaction itself; `transfers.send`
+ * sends it by `id`.
  */
-export type SendReview = {
+export type Review = {
   id: string;
-  /** The address that gets the payment: for a name, the address that the name gave. */
+  /**
+   * `send`: a payment. `shield`: a make private. `unshield`: a make public. `approve`: the first
+   * transaction of a make private of a token: it lets RAILGUN move exactly `amount` of it (0: it
+   * sets an old allowance to 0 first, as some tokens require). The make private comes after it, with
+   * its own review.
+   */
+  kind: 'send' | 'approve' | 'shield' | 'unshield';
+  /** The address that the transaction goes to: the receiver of a payment (for a name, the address that it gave), or RAILGUN's contract. */
   to: string;
-  /** Decimal text in whole tokens: what the receiver gets. */
+  /** The public address that pays, and pays the network fee. Null: the private balance pays. */
+  from: string | null;
+  /** Decimal text in whole tokens: what leaves the source. For an `approve`, the allowance. */
   amount: string;
   /** The most that the network fee can be: decimal text in the network's native currency. Null: the wallet does not pay it (a sponsor does). */
   fee: string | null;
+  /** RAILGUN's fee, in the token: it comes off `amount`, and the rest arrives. Null: none. */
+  railgunFee: string | null;
+  /** The transactions that are left, this one too: 1, or 2 or 3 when approves of a token come first. */
+  left: number;
 };
 
 /**
@@ -216,7 +231,7 @@ export type SendReview = {
  */
 export class NotYet extends Error {}
 /** A move of the user's own funds between the private balance and one public address. */
-export type MoveDraft = Place & { to: Side; token: string | null; amount: string };
+export type MoveDraft = Place & { to: Side; token: string | null; amount: string; max?: boolean };
 /** A swap inside the private balance, or inside one public address. */
 export type SwapDraft = Place & { side: Side; from: string | null; to: string | null; amount: string };
 
@@ -231,6 +246,8 @@ export type Quote = {
 
 /** A transaction that the wallet runs: one of the three drafts, with its kind. */
 export type Transfer = ({ kind: 'send' } & SendDraft) | ({ kind: 'move' } & MoveDraft) | ({ kind: 'swap' } & SwapDraft);
+/** A transaction that has a review: a payment or a move. A swap has its quote. */
+export type Reviewed = Exclude<Transfer, { kind: 'swap' }>;
 
 /** The one transaction that runs now, or the last one. */
 export type TransferState = {
@@ -251,17 +268,27 @@ export type TransferState = {
   error: string | null;
   /** The activity of the transaction, from `pending`. A failed one has it when it failed on the chain. */
   activity: Activity | null;
+  /**
+   * Not null: this transaction is an approve, the first step of a make private of a token (`draft`).
+   * The allowance that it sets, in whole tokens: 0 sets an old allowance to 0 first. When it is
+   * done, the next step is a new review of the same draft.
+   */
+  approve: string | null;
 };
 
 export type Transfers = Store<TransferState> & {
   /**
-   * Checks a payment and gets its fee. Nothing is sent. It fails with a message for the user: a
-   * `NotYet` for a payment that the wallet cannot make yet.
+   * Checks a payment or a move and gets its fees. Nothing is sent. It fails with a message for the
+   * user: a `NotYet` for a transaction that the wallet cannot make yet.
    */
-  review(draft: SendDraft): Promise<SendReview>;
-  /** Each starts a transaction and returns at once: the state shows how it goes. One at a time. `send` sends the payment of a review. */
-  send(review: string): void;
-  move(draft: MoveDraft): void;
+  review(draft: Reviewed): Promise<Review>;
+  /**
+   * Sends the transaction of a review. It returns when the transaction starts, and fails when it
+   * cannot start (a review that is not valid any more, another transaction on its way): the state
+   * shows how it goes. One at a time.
+   */
+  send(review: string): Promise<void>;
+  /** Starts a swap and returns at once: the state shows how it goes. */
   swap(draft: SwapDraft): void;
   quote(draft: SwapDraft): Promise<Quote>;
   /** The line "Network fee" of a form, before its review: the review gives the payment's own fee. */

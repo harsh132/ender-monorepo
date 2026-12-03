@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { addressKind, addressKindText, chainShowsSend, day, exactAmount, paidText, short, usd } from '@ender/design';
+import { addressKind, addressKindText, chainShowsSend, day, exactAmount, paidText, short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
@@ -12,9 +12,9 @@ import { assetOf, paidTo, receiversOf, sameAsset, sameReceiver, sourceFor, wantO
 import type { Asset, Source, Want } from '../send';
 import { Button, Fact, IconButton, Notice, Row, Sheet, Sigil, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
-import type { SendDraft, SendReview } from '../wallet';
+import type { Review, SendDraft } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
-import { AmountInput, AssetList, AssetPick, ReviewAmount, ReviewLine, SourceList, SourcePick, useAmount, useSources } from './form';
+import { AmountInput, AssetList, AssetPick, ReviewAmount, ReviewLine, SourceList, SourcePick, feeText, useAmount, useSources } from './form';
 import { Screen } from './parts';
 
 const SHEETS = { source: 'Pay from', asset: 'Token', review: 'Check the payment' } as const;
@@ -52,7 +52,7 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
   const amountInput = useRef<HTMLInputElement>(null);
   const fail = useFail();
   /** The check of the payment for its review, with the draft that it is for: `review` or the error, in words for the user. */
-  const [checked, setChecked] = useState<{ key: string; review?: SendReview; problem?: string } | null>(null);
+  const [checked, setChecked] = useState<{ key: string; review?: Review; problem?: string } | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
 
   const source: Source | undefined = sources.find((s) => s.owner === owner) ?? sources[0];
@@ -108,7 +108,7 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
     if (!draft || checking === key) return;
     setChecking(key);
     wallet.transfers
-      .review(draft)
+      .review({ kind: 'send', ...draft })
       .then(
         (r) => {
           setChecked({ key, review: r });
@@ -134,13 +134,10 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
   });
   const confirm = (): void => {
     if (!review || busy) return;
-    wallet.transfers.send(review.id);
     // The transaction has its own screen, and the form is over.
-    nav.home({ name: 'transfer' });
+    wallet.transfers.send(review.id).then(() => nav.home({ name: 'transfer' }), fail);
   };
   const native = asset && tokens.find((t) => t.network === asset.token.network && t.address === null);
-  const feeText = (fee: string | null): string =>
-    fee === null ? 'Sponsored' : `At most ${exactAmount(fee)} ${native?.symbol ?? ''}${native?.price ? ` · ${usd(Number(fee) * native.price)}` : ''}`;
 
   const receivers = receiversOf(activity).slice(0, 5);
   const hint = receiver && !kind && !UNFINISHED.test(receiver) ? 'This is not an address or a name.' : self ? 'This address pays. Choose another receiver, or another source.' : null;
@@ -260,7 +257,7 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
               <ReviewLine label="From">
                 {source.label} · {networkName(asset.token.network)}
               </ReviewLine>
-              <ReviewLine label="Network fee">{feeText(review.fee)}</ReviewLine>
+              <ReviewLine label="Network fee">{feeText(review.fee, native)}</ReviewLine>
             </div>
             <div className="part">
               <Fact label="The chain shows">{chainShowsSend(side, kind)}</Fact>

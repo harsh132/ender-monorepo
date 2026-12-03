@@ -12,7 +12,7 @@ import { fromUnits, toUnits } from '@ender/design';
 import type { Account, NetworkInfo, SessionState, VaultState } from '@ender/sdk';
 
 import { PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, SendDraft, SendReview, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
+import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, Review, Reviewed, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
 
 const KEY = 'ender.mock.v9';
 
@@ -24,6 +24,8 @@ export const WRONG_PASSWORD = 'wrong';
 export const FAILING_ADDRESS = '0x000000000000000000000000000000000000dead';
 /** The most network fee of a public transaction, in the native currency: a fixed value. The mock takes no fee from a balance. */
 export const MOCK_FEE = '0.000123';
+/** RAILGUN's fee on a make private, in parts of 10 000, as on the real networks (0.25%). It comes off what arrives. */
+export const MOCK_RAILGUN_BPS = 25n;
 
 /** The SDK's four built-in networks, without their RPCs: the mock calls none. */
 const network = (key: string, chainId: number, name: string, shortName: string, symbol: string, color: string, isTestnet = false): NetworkInfo => ({
@@ -96,6 +98,8 @@ const fakeAddress = (text: string): string => {
   }
   return `0x${hex.slice(0, 40)}`;
 };
+/** The RAILGUN contract that a move of the mock names: an address that the mock makes. */
+const RAILGUN = fakeAddress('RAILGUN');
 
 // The sample wallet's public addresses: three accounts, and the address of the one site that it is
 // connected to. Each site has its own address: it comes from the site's name.
@@ -205,7 +209,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests });
   const portfolio = cell<PortfolioState>(portfolioOf());
   const activity = cell<Activity[]>(saved.activity);
-  const IDLE: TransferState = { draft: null, phase: 'idle', progress: null, error: null, activity: null };
+  const IDLE: TransferState = { draft: null, phase: 'idle', progress: null, error: null, activity: null, approve: null };
   const transfers = cell<TransferState>(IDLE);
 
   const setVault = (patch: Partial<VaultState>): void => vault.set({ ...vault.getState(), ...patch });
@@ -327,7 +331,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     // The place as it is at the start: the network and the address in use can change while it runs.
     // The screens show this place, so the balances change there and in no other place.
     const draft = { ...asked, network: asked.network ?? saved.network, address: asked.address ?? activeAddress() };
-    transfers.set({ draft, phase: proof ? 'proving' : 'sending', progress: proof ? 0 : null, error: null, activity: null });
+    transfers.set({ ...IDLE, draft, phase: proof ? 'proving' : 'sending', progress: proof ? 0 : null });
     if (proof) {
       for (let step = 1; step <= 10; step++) {
         await sleep(260);
@@ -345,9 +349,9 @@ export const createMockWallet = (pace = 1): Wallet => {
       sent = { ...result.activity, id: `a${Date.now()}-${randomHash().slice(2, 8)}`, at: Date.now(), hash: randomHash(), status: 'pending' };
       if (sent.counterparty) typed.add(sent.id);
       save({ holdings: result.holdings, activity: [sent, ...saved.activity] });
-      transfers.set({ draft, phase: 'pending', progress: null, error: null, activity: sent });
+      transfers.set({ ...IDLE, draft, phase: 'pending', activity: sent });
     } catch (e) {
-      transfers.set({ draft, phase: 'failed', progress: null, error: e instanceof Error ? e.message : String(e), activity: null });
+      transfers.set({ ...IDLE, draft, phase: 'failed', error: e instanceof Error ? e.message : String(e) });
       return;
     }
     // A block: another transaction can start while this one waits for it.
@@ -355,10 +359,10 @@ export const createMockWallet = (pace = 1): Wallet => {
     reread();
     const done: Activity = { ...sent, status: 'confirmed' };
     save({ activity: saved.activity.map((a) => (a.id === sent.id ? done : a)) });
-    if (transfers.getState().draft === draft) transfers.set({ draft, phase: 'done', progress: null, error: null, activity: done });
+    if (transfers.getState().draft === draft) transfers.set({ ...IDLE, draft, phase: 'done', activity: done });
   };
-  /** The payments that the user checked, by the ID of their review: what `send` sends. */
-  const reviews = new Map<string, SendDraft>();
+  /** The transactions that the user checked, by the ID of their review: what `send` sends, with the amount of the review and RAILGUN's fee in base units. */
+  const reviews = new Map<string, Reviewed & Required<Place> & { railgunFee: bigint }>();
   /** The holder of an address that is the wallet's own: a payment to it moves the funds inside the wallet. */
   const ownerOf = (to: string): string | null =>
     to === PRIVATE_ADDRESS ? PRIVATE : ([...saved.accounts, ...saved.sites].find((a) => a.address.toLowerCase() === to.toLowerCase())?.address ?? null);
@@ -510,31 +514,68 @@ export const createMockWallet = (pace = 1): Wallet => {
       getState: transfers.getState,
       subscribe: transfers.subscribe,
       // The checks of a real review, with a fixed fee. A payment to `FAILING_ADDRESS` passes them,
-      // and fails on its way to the network.
+      // and fails on its way to the network. A make private of a token is one transaction here: the
+      // approve before it is the real wallet's, and its check proves it.
       review: async (draft) => {
         await sleep(300);
         reread();
         const { network, address, owner } = placeOf({ network: draft.network ?? saved.network, address: draft.address ?? activeAddress() });
         const info = tokenOf(network, draft.token);
-        const fee = draft.from === 'public' ? MOCK_FEE : null;
+        const from: Side = draft.kind === 'send' ? draft.from : draft.to === 'private' ? 'public' : 'private';
+        const fee = from === 'public' ? MOCK_FEE : null;
         let units = unitsOf(info, draft.amount);
         // "Max" of the native currency from a public address: its fee comes out of the same balance.
         if (draft.max && fee !== null && draft.token === null) units -= toUnits(fee, info.decimals)!;
         if (units <= 0n) throw new Error(`There is not enough ${info.symbol} to pay the network fee.`);
-        moved(network, [{ token: draft.token, owner: owner(draft.from), by: -units }]);
+        moved(network, [{ token: draft.token, owner: owner(from), by: -units }]);
         const amount = fromUnits(units, info.decimals);
+        const railgunFee = draft.kind === 'move' && draft.to === 'private' ? (units * MOCK_RAILGUN_BPS) / 10_000n : 0n;
         const id = `r${Date.now()}-${randomHash().slice(2, 8)}`;
-        reviews.set(id, { ...draft, amount, network, address });
-        // A name stands for an address: the mock's is made from the name.
-        const review: SendReview = { id, to: /\.eth$/i.test(draft.to) ? fakeAddress(draft.to) : draft.to, amount, fee };
+        reviews.set(id, { ...draft, amount, network, address, railgunFee });
+        const review: Review =
+          draft.kind === 'send'
+            ? // A name stands for an address: the mock's is made from the name.
+              { id, kind: 'send', to: /\.eth$/i.test(draft.to) ? fakeAddress(draft.to) : draft.to, from: from === 'public' ? address : null, amount, fee, railgunFee: null, left: 1 }
+            : {
+                id,
+                kind: draft.to === 'private' ? 'shield' : 'unshield',
+                to: RAILGUN,
+                from: from === 'public' ? address : null,
+                amount,
+                fee,
+                railgunFee: railgunFee ? fromUnits(railgunFee, info.decimals) : null,
+                left: 1,
+              };
         return review;
       },
       // Each activity has the wallet's public address only when a side of the transaction is public.
-      send: (id) => {
+      send: async (id) => {
         const draft = reviews.get(id);
-        if (!draft) return;
+        const { phase } = transfers.getState();
+        if (!draft) throw new Error('This review is not valid any more. Check it again.');
+        if (phase === 'proving' || phase === 'sending') throw new Error('Another transaction is on its way. Wait until it is over.');
         reviews.delete(id);
-        void perform(draft.from === 'private', { kind: 'send', ...draft }, ({ network, address, owner }) => {
+        if (draft.kind === 'move') {
+          const { railgunFee, ...move } = draft;
+          // Only the way out of the private balance needs a proof.
+          void perform(draft.to === 'public', move, ({ network, address, owner }) => {
+            const { to, token, amount } = draft;
+            const info = tokenOf(network, token);
+            const units = unitsOf(info, amount);
+            const from: Side = to === 'private' ? 'public' : 'private';
+            return {
+              holdings: moved(network, [
+                { token, owner: owner(from), by: -units },
+                // RAILGUN's fee does not arrive.
+                { token, owner: owner(to), by: units - railgunFee },
+              ]),
+              activity: { kind: to === 'private' ? 'shield' : 'unshield', side: from, token, amount: fromUnits(units, info.decimals), usd: usdOf(info, amount), network, address },
+            };
+          });
+          return;
+        }
+        const { railgunFee: _, ...payment } = draft;
+        void perform(draft.from === 'private', payment, ({ network, address, owner }) => {
           const { from, to, token, amount } = draft;
           if (to.toLowerCase() === FAILING_ADDRESS) throw new Error('The network refused the transaction.');
           const info = tokenOf(network, token);
@@ -546,21 +587,6 @@ export const createMockWallet = (pace = 1): Wallet => {
           };
         });
       },
-      // Only the way out of the private balance needs a proof.
-      move: (draft) =>
-        void perform(draft.to === 'public', { kind: 'move', ...draft }, ({ network, address, owner }) => {
-          const { to, token, amount } = draft;
-          const info = tokenOf(network, token);
-          const units = unitsOf(info, amount);
-          const from: Side = to === 'private' ? 'public' : 'private';
-          return {
-            holdings: moved(network, [
-              { token, owner: owner(from), by: -units },
-              { token, owner: owner(to), by: units },
-            ]),
-            activity: { kind: to === 'private' ? 'shield' : 'unshield', side: from, token, amount: fromUnits(units, info.decimals), usd: usdOf(info, amount), network, address },
-          };
-        }),
       swap: (draft) =>
         void perform(draft.side === 'private', { kind: 'swap', ...draft }, ({ network, address, owner }) => {
           const placed = { ...draft, network };

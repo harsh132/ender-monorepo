@@ -355,6 +355,10 @@ export const ReviewAmount = ({ count, token, worth }: { count: string; token: To
   </p>
 );
 
+/** The network fee of a review: the most that it can be, in the native currency (`native`), and in dollars when it has a price. Null: a sponsor pays. */
+export const feeText = (fee: string | null, native: TokenInfo | undefined): string =>
+  fee === null ? 'Sponsored' : `At most ${exactAmount(fee)} ${native?.symbol ?? ''}${native?.price ? ` · ${usd(Number(fee) * native.price)}` : ''}`;
+
 /** A line of a review: a name and its value. */
 export const ReviewLine = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="kvrow">

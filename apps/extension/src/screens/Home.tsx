@@ -34,17 +34,19 @@ const COUNT = 1150;
 /** The place of a part in the order of the first show. */
 const nth = (i: number): CSSProperties => ({ '--i': i }) as CSSProperties;
 
-/** A transaction that the user must still see: one that runs, or one that did not go through. */
+/** A transaction that the user must still see: one that runs, one that did not go through, or an approve whose make private is next. */
 type Live = TransferState & { draft: NonNullable<TransferState['draft']> };
 
 /** The transaction that runs, at the top of the activity. It opens the screen of the transaction. */
 const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (address: string) => string; tokens: TokenInfo[]; onOpen: () => void }) => {
-  const parts = transferParts(state.draft, labelOf, tokens);
+  const parts = transferParts(state.draft, labelOf, tokens, state.approve);
   const failed = state.phase === 'failed';
+  const next = state.phase === 'done';
+  const head = failed ? 'It did not go through' : next ? 'Next step' : 'In progress';
   return (
-    <section aria-label={failed ? 'It did not go through' : 'In progress'}>
+    <section aria-label={head}>
       <div className="sec">
-        <h2>{failed ? 'It did not go through' : 'In progress'}</h2>
+        <h2>{head}</h2>
       </div>
       <div className={failed ? 'prog bad' : 'prog'} data-progress={state.phase}>
         <button type="button" className="prog-top" onClick={onOpen}>
@@ -52,14 +54,20 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
           <span className="row-main">
             <span className="row-title">{parts.name}</span>
             <span className="row-meta">
-              <Veiled unit={parts.token.symbol}>{amount(state.draft.amount)}</Veiled> {parts.where}
+              <Veiled unit={parts.token.symbol}>{amount(state.approve ?? state.draft.amount)}</Veiled> {parts.where}
             </span>
           </span>
           <span className="chev">
             <Icon name="chevronRight" size={16} />
           </span>
         </button>
-        {failed ? <p className="prog-note">{state.activity ? 'It failed on the chain.' : 'Nothing left your wallet.'} Open it to try again.</p> : <Stages {...stagesOf(state, parts.proof)} />}
+        {failed ? (
+          <p className="prog-note">{state.activity ? 'It failed on the chain.' : 'Nothing left your wallet.'} Open it to try again.</p>
+        ) : next ? (
+          <p className="prog-note">The approve is done. Open it to make the funds private.</p>
+        ) : (
+          <Stages {...stagesOf(state, parts.proof)} />
+        )}
       </div>
     </section>
   );
@@ -202,7 +210,7 @@ export const Home = ({
   for (const a of activity.filter((a) => !network || a.network === network)) days.set(day(a.at), [...(days.get(day(a.at)) ?? []), a]);
 
   // The user can leave the screen of a transaction. Home then shows it: in the activity, and as a dot on that tab.
-  const live: Live | null = transfer.draft && transfer.phase !== 'idle' && transfer.phase !== 'done' ? { ...transfer, draft: transfer.draft } : null;
+  const live: Live | null = transfer.draft && transfer.phase !== 'idle' && (transfer.phase !== 'done' || transfer.approve !== null) ? { ...transfer, draft: transfer.draft } : null;
   const stopped = live?.phase === 'failed';
   const tabs = TABS.map((t) => (t.value === 'activity' && live ? { ...t, signal: { label: stopped ? 'A transaction did not go through' : 'A transaction runs', bad: stopped } } : t));
   // Every address of the wallet has its name, also one that the list of the public addresses does not show.

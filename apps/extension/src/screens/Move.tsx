@@ -5,23 +5,26 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { chainShowsMove, short } from '@ender/design';
+import { chainShowsMove, exactAmount, fromUnits, short, toUnits } from '@ender/design';
 
 import { useNav } from '../nav';
 import { assetOf, sameAsset, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
-import { Button, Fact, Notice, Segmented, Sheet, Sigil } from '../ui';
-import { PRIVATE, useWallet } from '../wallet';
-import type { MoveDraft, Side } from '../wallet';
+import { Button, Fact, Notice, Segmented, Sheet, Sigil, Stages, useFail } from '../ui';
+import { NotYet, PRIVATE, useWallet } from '../wallet';
+import type { MoveDraft, Review, Side } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
-import { AddressList, AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, SourcePicture, useAmount, useSources } from './form';
-import { Screen } from './parts';
+import { AddressList, AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, SourcePicture, feeText, useAmount, useSources } from './form';
+import { APPROVE_SHOWS, Screen } from './parts';
 
 const DIRECTIONS = [
   { value: 'private', label: 'Make private' },
   { value: 'public', label: 'Make public' },
 ] as const;
 const SHEETS = { source: 'From', asset: 'Token', receiver: 'To', review: 'Check the move' } as const;
+
+/** The transactions of a make private of a token, as the review shows them: `left` of them are left. */
+const STEPS = { 2: ['Approve', 'Make private'], 3: ['Approve 0', 'Approve', 'Make private'] } as const;
 
 /**
  * What the form has at its start: the direction, an asset (`token`: an `assetKey`), the public address of the move (the one
@@ -41,23 +44,32 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
   const [payer, setPayer] = useState(() => sourceFor(publics, { owner: again?.address ?? wantAddress, asset: want })?.owner);
   const [receiver, setReceiver] = useState(() => again?.address ?? wantAddress ?? inUse);
   const [chosen, setChosen] = useState<Partial<Want> | undefined>({ asset: want, network: again?.network });
-  const [sheet, setSheet] = useState<keyof typeof SHEETS | null>(again ? 'review' : null);
+  const [sheet, setSheet] = useState<keyof typeof SHEETS | null>(null);
   const amountInput = useRef<HTMLInputElement>(null);
+  const fail = useFail();
+  /** The check of the move for its review, with the draft that it is for: `review` or the error, in words for the user. */
+  const [checked, setChecked] = useState<{ key: string; review?: Review; problem?: string } | null>(null);
+  const [checking, setChecking] = useState<string | null>(null);
 
   const source: Source | undefined = to === 'private' ? (publics.find((s) => s.owner === payer) ?? publics.find((s) => s.assets.length > 0) ?? publics[0]) : secret;
   const asset = assetOf(source?.assets ?? [], chosen);
   const value = useAmount(source?.owner, asset, again?.amount);
-  // The review is of an amount: when the amount starts again, the review is over.
-  const amountGone = sheet === 'review' && value.count === null;
-  useEffect(() => {
-    if (amountGone) setSheet(null);
-  }, [amountGone]);
   // The public side of the move. The address that receives stays the choice when the list has it no more.
   const other = to === 'private' ? addresses.find((a) => a.address === source?.owner) : (addressOf(receiver) ?? addresses[0]);
   // The side that pays the network fee.
   const from: Side = to === 'private' ? 'public' : 'private';
   const title = to === 'private' ? 'Make private' : 'Make public';
   const ready = !!asset && !!other && value.count !== null && !value.over && !value.wrong;
+  const draft: MoveDraft | null =
+    ready && asset && other && value.count !== null ? { to, token: asset.token.address, amount: value.count, network: asset.token.network, address: other.address, ...(value.max && { max: true }) } : null;
+  const key = JSON.stringify(draft);
+  // A review is of one draft: when the direction, the address, the token or the amount changes, it is over.
+  const review = checked?.key === key ? checked.review : undefined;
+  const problem = checked?.key === key ? checked.problem : undefined;
+  const reviewGone = sheet === 'review' && !review;
+  useEffect(() => {
+    if (reviewGone) setSheet(null);
+  }, [reviewGone]);
 
   // The amount is the one thing to type.
   useEffect(() => amountInput.current?.focus({ preventScroll: true }), []);
@@ -81,27 +93,58 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
     setChosen(wantOf(next));
     setSheet(null);
   };
-  const review = (e: FormEvent): void => {
-    e.preventDefault();
-    if (ready) setSheet('review');
+  /**
+   * The check of the move: the balance with the fees, and the next transaction (for a token, an
+   * approve comes first). A fault shows in the form; a move that the wallet cannot make yet, in a toast.
+   */
+  const check = (): void => {
+    if (!draft || checking === key) return;
+    setChecking(key);
+    wallet.transfers
+      .review({ kind: 'move', ...draft })
+      .then(
+        (r) => {
+          setChecked({ key, review: r });
+          setSheet('review');
+        },
+        (e: unknown) => {
+          if (e instanceof NotYet) fail(e);
+          else setChecked({ key, problem: e instanceof Error ? e.message : String(e) });
+        },
+      )
+      .finally(() => setChecking((k) => (k === key ? null : k)));
   };
+  const submit = (e: FormEvent): void => {
+    e.preventDefault();
+    check();
+  };
+  // A move to try again, or the next step of a make private, opens at its review.
+  const checkAgain = useRef(!!again);
+  useEffect(() => {
+    if (!checkAgain.current || !draft) return;
+    checkAgain.current = false;
+    check();
+  });
   const confirm = (): void => {
-    if (!asset || !other || value.count === null || busy) return;
-    wallet.transfers.move({ to, token: asset.token.address, amount: value.count, network: asset.token.network, address: other.address });
+    if (!review || busy) return;
     // The transaction has its own screen, and the form is over.
-    nav.home({ name: 'transfer' });
+    wallet.transfers.send(review.id).then(() => nav.home({ name: 'transfer' }), fail);
   };
   const named = other ? `${other.label} · ${short(other.address)}` : '';
+  const native = asset && tokens.find((t) => t.network === asset.token.network && t.address === null);
+  // What arrives in the other balance: the amount less RAILGUN's fee, exact.
+  const arrives = review?.railgunFee && asset ? fromUnits(toUnits(review.amount, asset.token.decimals)! - toUnits(review.railgunFee, asset.token.decimals)!, asset.token.decimals) : null;
+  const symbol = asset?.token.symbol ?? '';
 
   return (
-    <form style={{ display: 'contents' }} onSubmit={review}>
+    <form style={{ display: 'contents' }} onSubmit={submit}>
       <Screen
         name="move"
         title={title}
         footer={
           asset && other ? (
-            <Button type="submit" size="lg" block disabled={!ready}>
-              Review
+            <Button type="submit" size="lg" block disabled={!ready || checking === key}>
+              {checking === key ? 'Checking…' : 'Review'}
             </Button>
           ) : undefined
         }
@@ -133,6 +176,11 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
           <Fact label="The chain shows">{chainShowsMove(to)}</Fact>
           <ReviewLine label="Network fee">{wallet.transfers.fee(from)}</ReviewLine>
         </div>
+        {problem && (
+          <div data-problem role="alert">
+            <Notice tone="negative">{problem}</Notice>
+          </div>
+        )}
       </Screen>
 
       <Sheet title={sheet ? SHEETS[sheet] : ''} open={!!sheet} onClose={() => setSheet(null)}>
@@ -148,22 +196,50 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
             }}
           />
         )}
-        {sheet === 'review' && asset && other && (
-          <div data-sheet="review">
-            <ReviewAmount count={value.count ?? '0'} token={asset.token} worth={value.worth} />
+        {sheet === 'review' && review && asset && other && (
+          <div data-sheet="review" data-kind={review.kind}>
+            {/* An approve's amount is the allowance. "Max" of the native currency leaves the network fee. */}
+            <ReviewAmount count={review.amount} token={asset.token} worth={review.kind === 'approve' || asset.token.price === null ? null : Number(review.amount) * asset.token.price} />
+            {review.left > 1 && (
+              <div className="part" data-steps={review.left}>
+                <p className="sheet-lead">
+                  {review.left === 3
+                    ? `Making ${symbol} private takes 3 transactions. This token must have its old allowance set to 0 first. Then an approve lets RAILGUN move exactly ${exactAmount(draft?.amount ?? '')} ${symbol}, and the last one makes it private.`
+                    : `Making ${symbol} private takes 2 transactions. This approve lets RAILGUN move exactly ${exactAmount(review.amount)} ${symbol}, and the next one makes it private.`}{' '}
+                  Each one has its own network fee, and you confirm each one.
+                </p>
+                <Stages steps={STEPS[review.left as 2 | 3]} at={0} />
+              </div>
+            )}
             <div className="part">
-              <ReviewLine label="From">{to === 'private' ? named : 'Private balance'}</ReviewLine>
+              {/* The address that pays, as the wallet checked it. */}
+              <ReviewLine label="From">{review.from ? `${other.label} · ${short(review.from)}` : 'Private balance'}</ReviewLine>
               <ReviewLine label="To">{to === 'private' ? 'Private balance' : named}</ReviewLine>
+              {review.kind === 'approve' && (
+                <ReviewLine label="RAILGUN may move">
+                  {exactAmount(review.amount)} {symbol} · <span className="mono">{short(review.to)}</span>
+                </ReviewLine>
+              )}
+              {review.railgunFee !== null && (
+                <>
+                  <ReviewLine label="RAILGUN fee">
+                    {exactAmount(review.railgunFee)} {symbol}
+                  </ReviewLine>
+                  <ReviewLine label={to === 'private' ? 'Arrives private' : 'Arrives'}>
+                    {exactAmount(arrives ?? '')} {symbol}
+                  </ReviewLine>
+                </>
+              )}
               <ReviewLine label="Network">{networkName(asset.token.network)}</ReviewLine>
-              <ReviewLine label="Network fee">{wallet.transfers.fee(from)}</ReviewLine>
+              <ReviewLine label="Network fee">{feeText(review.fee, native)}</ReviewLine>
             </div>
             <div className="part">
-              <Fact label="The chain shows">{chainShowsMove(to)}</Fact>
+              <Fact label="The chain shows">{review.kind === 'approve' ? APPROVE_SHOWS : chainShowsMove(to)}</Fact>
             </div>
             <div className="sheet-pad">
               {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}
-              <Button size="lg" block disabled={busy || !ready} onClick={confirm}>
-                {title}
+              <Button size="lg" block disabled={busy} onClick={confirm}>
+                {review.kind !== 'approve' ? title : review.left === 3 ? 'Approve 0' : `Approve ${exactAmount(review.amount)} ${symbol}`}
               </Button>
             </div>
           </div>
