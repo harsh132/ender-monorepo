@@ -93,11 +93,33 @@ export const questionLimit = () => {
  */
 export const hideQuestions = (q: SiteQuestions, hideKeys: (text: string) => string): SiteQuestions => JSON.parse(hideKeys(JSON.stringify(q))) as SiteQuestions;
 
-/** `hideKeys` for these URLs: each one is named by its host only. */
-export const keyHider =
-  (urls: readonly string[]) =>
-  (text: string): string =>
-    urls.reduce((t, url) => t.split(url).join(new URL(url).host), text);
+/**
+ * The host of an RPC's URL: what a page may know of it. A key is in the path or the query most of
+ * the time. A text that is no URL gives no host.
+ */
+export const hostOf = (url: string): string => {
+  try {
+    return new URL(url).host || 'that URL';
+  } catch {
+    return 'that URL';
+  }
+};
+
+/** `hideKeys` for these URLs: each one is named by its host only. The longest first: a URL can start with another one. */
+export const keyHider = (urls: readonly string[]) => {
+  const all = [...new Set(urls.filter(Boolean))].sort((a, b) => b.length - a.length);
+  return (text: string): string => all.reduce((t, url) => t.split(url).join(hostOf(url)), text);
+};
+
+/**
+ * The error of a network's add, for the page that sent the draft: the SDK quotes the URLs that it
+ * refused, and the page does not get a URL back. Each one of the draft's URLs is its host, also as
+ * the user typed it (the SDK trims it, and an explorer's last slash), and ethers' detail block goes.
+ */
+export const draftError = (e: unknown, urls: readonly unknown[]): Error => {
+  const text = (e instanceof Error ? e.message : String(e)).replace(/ \(\w+=[\s\S]*$/, '');
+  return new Error(keyHider(urls.filter((u): u is string => typeof u === 'string').flatMap((u) => [u, u.trim(), u.trim().replace(/\/+$/, '')]))(text));
+};
 
 /** The wallet's pages that show a site's questions. */
 export type Surface = 'panel' | 'window';

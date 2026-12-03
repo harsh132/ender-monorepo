@@ -294,6 +294,7 @@ button { cursor: pointer; }
 .is-hidden .floor { opacity: calc(0.15 + 0.45 * var(--light)); }
 .is-hidden .stage-eye .eye { animation: none; }
 .total { display: block; position: relative; margin-top: 4px; text-align: center; font-size: 56px; line-height: 62px; }
+.total-note { position: relative; margin: 2px 24px 0; text-align: center; }
 .total-none { position: relative; padding: 10px 32px 0; text-align: center; }
 .total-none h2 { font: 600 16px/22px var(--font-ui); }
 .total-none p { margin: 4px auto 0; max-width: 30ch; color: var(--fg-2); font: 400 13.5px/20px var(--font-ui); }

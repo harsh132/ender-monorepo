@@ -10,7 +10,7 @@ import { Amount, Button, Disc, Eye, Icon, Menu, Meter, Notice, Row, Segmented, S
 import { useWallet } from '../wallet';
 import type { Activity, Holding, NetworksState, Scan, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
-import { amountOf, assetKey, holdingsOf, networksUsed, tokenAt, worthOf } from '../wallet/holdings';
+import { amountOf, assetKey, holdingsOf, networksUsed, notCounted, tokenAt, unpriced, worthOf } from '../wallet/holdings';
 import { OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
 import { ActivityRow, claimed, dayOf } from './rows';
 
@@ -266,6 +266,7 @@ export const Home = ({
             />
           </div>
         ))}
+
         {waiting.length > 0 && (
           <section aria-label="Not spendable yet" data-pending>
             <div className="sec">
@@ -338,6 +339,7 @@ export const Home = ({
       <p>
         <Amount className="total">{usd(step < 2 ? 0 : step === 2 ? counted : total)}</Amount>
       </p>
+      {notCounted(unpriced(holdings, tokens)) && <p className="caption total-note">{notCounted(unpriced(holdings, tokens))}</p>}
       {empty && !reading && (
         <div className="total-none">
           <h2>Nothing here yet</h2>
@@ -364,6 +366,7 @@ export const Home = ({
       <div ref={list} data-list={tab}>
         {lists[tab]}
       </div>
+      {tab === 'tokens' && !reading && <Row leading={<Disc icon="plus" />} title="Add a token" meta="By its contract" onClick={() => nav.go({ name: 'add-token', ...(network && { network }) })} />}
       <div className="tail" />
     </div>
   );

@@ -143,7 +143,7 @@ export const SourceList = ({ sources, chosen, why, onPick }: { sources: Source[]
           meta={s.owner === PRIVATE ? 'Hides who pays' : <span className="mono">{short(s.owner)}</span>}
           end={
             <>
-              <span className="row-value dim">{reason ?? usd(s.worth)}</span>
+              <span className="row-value dim">{reason ?? s.worth}</span>
               {s.owner === chosen && chosenMark}
             </>
           }

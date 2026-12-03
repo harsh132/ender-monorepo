@@ -4,12 +4,12 @@
  * link (`../link.ts`) and the registry at the end of this file.
  */
 import { fromUnits } from '@ender/design';
-import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type ShieldDraft, type SpendDraft, type Store } from '@ender/sdk';
+import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type NetworkInfo, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type ShieldDraft, type SpendDraft, type Store } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
 import { ask, expose, serve } from '../link';
-import { hideQuestions, keyHider, serveSites } from './site';
+import { draftError, hideQuestions, hostOf, keyHider, serveSites } from './site';
 import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
 
 /**
@@ -184,11 +184,17 @@ accounts.subscribe(() => {
 const view = <S, T>(store: Store<S>, change: (state: S) => T): Store<T> => ({ getState: () => change(store.getState()), subscribe: store.subscribe });
 
 /**
- * The keyed RPCs are build secrets: no state that goes to a page names one. The networks go without
- * their RPCs, which no screen shows, and an error of the engine, which can quote the URL that
- * failed, names only its host.
+ * The keyed RPCs are build secrets, and the RPC of a network that the user added can have a key too:
+ * no state that goes to a page names one. The networks go without their RPCs, and an error, which can
+ * quote the URL that failed, names only its host. The user's URLs stay in this set after a remove,
+ * until the core closes: a late error can still quote one.
  */
-const hideKeyed = keyHider(Object.values(keyed).filter(Boolean));
+const userUrls = new Set<string>();
+networks.subscribe(() => {
+  for (const n of networks.getState().networks) if (!n.builtIn) for (const url of n.rpcUrls) userUrls.add(url);
+});
+const buildKeys = Object.values(keyed).filter(Boolean);
+const hideKeyed = (text: string): string => keyHider([...buildKeys, ...userUrls])(text);
 const hideKeys = (text: string | null): string | null => (text === null ? null : hideKeyed(text));
 
 /** The provider requests of the pages of the web, and the questions that wait for the user (`./site.ts`). */
@@ -238,6 +244,9 @@ send.subscribe(() => {
   previews.clear();
   if (running !== IDLE) setRunning(IDLE);
 });
+
+/** A network as a page gets it: no RPC URL, and for a network that the user added, the host that it reads from. */
+const forPage = (n: NetworkInfo) => ({ ...n, rpcUrls: [], rpcHost: n.builtIn ? null : hostOf(n.rpcUrls[0] ?? '') });
 
 /** The networks list, with its RPCs: only the core reads it. */
 const networkOf = (key: string) => {
@@ -515,13 +524,22 @@ const registry = (page: chrome.runtime.Port) => ({
     rename: (index: number, label: string) => accounts.rename(index, label),
     setArchived: (index: number, archived: boolean) => accounts.setArchived(index, archived),
   }),
-  // `add` and `remove` have no screen yet: the e2e check adds a local chain with them.
-  networks: expose(
-    view(networks, (s) => ({ ...s, networks: s.networks.map((n) => ({ ...n, rpcUrls: [] })), active: { ...s.active, rpcUrls: [] } })),
-    { add: (draft: NetworkDraft) => networks.add(draft).then((n) => n.key), remove: (key: string) => networks.remove(key) },
-  ),
-  // `add` has no screen yet (step 8): the e2e check adds its test token with it, as a user adds a token by its contract.
-  tokens: expose(tokens, { add: (chainId: number, address: string) => tokens.add(chainId, address).then((t) => t.address) }),
+  // The networks with no RPC URL: the host of a user's network only, which the core makes. The add
+  // gives the key, and its error names each URL of the draft by its host: the page does not get a URL
+  // back. No action reads or changes a built-in network's RPCs.
+  networks: expose(view(networks, (s) => ({ ...s, networks: s.networks.map(forPage), active: forPage(s.active) })), {
+    add: (draft: NetworkDraft) =>
+      networks.add(draft).then(
+        (n) => n.key,
+        (e: unknown) => Promise.reject(draftError(e, [...(Array.isArray(draft?.rpcUrls) ? draft.rpcUrls : []), draft?.blockExplorer])),
+      ),
+    remove: (key: string) => hidden(networks.remove(key)),
+  }),
+  // A token by its contract: the SDK reads its words on its chain. The page gets them, to show what was read.
+  tokens: expose(tokens, {
+    add: (chainId: number, address: string) => hidden(tokens.add(chainId, address)),
+    remove: (chainId: number, address: string) => hidden(tokens.remove(chainId, address)),
+  }),
   prices: expose(prices, { refresh: () => prices.refresh() }),
   publicBalances: expose(publicBalances, { refresh: () => publicBalances.refresh() }),
   balances: expose(

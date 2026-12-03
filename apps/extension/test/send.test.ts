@@ -50,10 +50,10 @@ test('a source has each token on each network, the largest value first', () => {
     { token: USDC_1, amount: '500', worth: 500 },
   ]);
   expect(sources.map((s) => [s.label, s.worth, s.assets.length])).toEqual([
-    ['Private balance', 5000, 3],
-    ['Account 1', 20, 2],
-    ['Savings', 120, 2],
-    ['New', 0, 0],
+    ['Private balance', '$5,000.00', 3],
+    ['Account 1', '$20.00', 2],
+    ['Savings', '$120.00', 2],
+    ['New', '$0.00', 0],
   ]);
 });
 

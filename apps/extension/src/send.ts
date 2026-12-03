@@ -4,16 +4,18 @@
  */
 import { addressKind, parseAmount, toUnits, tokensFor } from '@ender/design';
 
-import { PRIVATE } from './wallet';
+import type { NetworkInfo } from '@ender/sdk';
+
+import { PRIVATE, hasPrivate } from './wallet';
 import type { Activity, Holding, TokenInfo } from './wallet';
 import type { PublicAddress } from './wallet/addresses';
-import { assetKey, holdingsOf, tokenAt, worthOf } from './wallet/holdings';
+import { assetKey, holdingsOf, tokenAt, worthOf, worthText } from './wallet/holdings';
 
 /** One thing that a source has: a token on a network. `amount` is the holding's exact text; `worth` is 0 for a token with no price. */
 export type Asset = { token: TokenInfo; amount: string; worth: number };
 
-/** What can pay: the private balance (`PRIVATE`), or one public address. */
-export type Source = { owner: string; label: string; worth: number; assets: Asset[] };
+/** What can pay: the private balance (`PRIVATE`), or one public address. `worth`: null when each of its assets has no price. */
+export type Source = { owner: string; label: string; worth: string | null; assets: Asset[] };
 
 /** What one owner has, the largest value first. */
 export const assetsOf = (holdings: Holding[], tokens: TokenInfo[], owner: string): Asset[] =>
@@ -25,9 +27,15 @@ export const assetsOf = (holdings: Holding[], tokens: TokenInfo[], owner: string
 export const sourcesOf = (holdings: Holding[], tokens: TokenInfo[], addresses: PublicAddress[]): Source[] =>
   [{ owner: PRIVATE, label: 'Private balance' }, ...addresses.map((a) => ({ owner: a.address, label: a.label }))].map((s) => ({
     ...s,
-    worth: worthOf(holdings, tokens, { owner: s.owner }),
+    worth: worthText(holdings, tokens, { owner: s.owner }),
     assets: assetsOf(holdings, tokens, s.owner),
   }));
+
+/**
+ * The sources with only their assets on a network that has the private balance and the swap: what a
+ * make private and a swap can offer. A network that the user added has neither (`hasPrivate`).
+ */
+export const onPrivateNetworks = (sources: Source[], networks: NetworkInfo[]): Source[] => sources.map((s) => ({ ...s, assets: s.assets.filter((a) => hasPrivate(networks, a.token.network)) }));
 
 /** What a form keeps of its chosen asset, so that another source can give the same one: its `assetKey` and its network. */
 export type Want = { asset: string; network: string };

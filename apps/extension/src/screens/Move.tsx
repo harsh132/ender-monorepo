@@ -8,7 +8,7 @@ import type { FormEvent } from 'react';
 import { chainShowsMove, exactAmount, short } from '@ender/design';
 
 import { useNav } from '../nav';
-import { assetOf, sameAsset, sourceFor, wantOf } from '../send';
+import { assetOf, onPrivateNetworks, sameAsset, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
 import { Button, Fact, Notice, Segmented, Sheet, Sigil, Stages, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
@@ -34,9 +34,10 @@ const STEPS = { 2: ['Approve', 'Make private'], 3: ['Approve 0', 'Approve', 'Mak
 export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, again }: { to: Side; token?: string; address?: string; again?: MoveDraft }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { sources, addresses, addressOf, tokens, networkName, inUse, busy } = useSources();
+  const { sources, addresses, addressOf, tokens, networks, networkName, inUse, busy } = useSources();
   const secret = sources.find((s) => s.owner === PRIVATE);
-  const publics = sources.filter((s) => s.owner !== PRIVATE);
+  // A make private pays from a public address, on a network with a private balance: not on a network that the user added.
+  const publics = onPrivateNetworks(sources.filter((s) => s.owner !== PRIVATE), networks);
 
   const [to, setTo] = useState<Side>(again?.to ?? firstTo);
   const [want] = useState(() => (again ? assetKey(tokenAt(tokens, again.network ?? '', again.token)) : wantToken));

@@ -6,9 +6,8 @@
  * their questions (a connect, a signature, a transaction and a batch of calls), both balances with their prices, a payment and a make
  * private from a public address, make public and a payment from the private balance, a swap in the
  * private balance or in an account, the activity (their records, joined with the private history),
- * and the transaction that runs, which the core keeps (the mapping is in `adapt.ts`). The other
- * parts come in later steps. Until then each one is empty, and each of their actions fails with an
- * error that says so.
+ * the user's tokens and networks (an add and a removal of each), and the transaction that runs,
+ * which the core keeps (the mapping is in `adapt.ts`). The NFTs come in a later step.
  */
 import { addressKind } from '@ender/design';
 import { checkAddress, generateMnemonic, isName, type SessionState, type Store, type VaultState } from '@ender/sdk';
@@ -16,7 +15,7 @@ import { checkAddress, generateMnemonic, isName, type SessionState, type Store, 
 import type { CoreServices, PasskeyAsk } from '../core/offscreen';
 import { IDLE } from '../core/payment';
 import { connect } from '../link';
-import { PRIVATE_RECEIVER, accountsOf, activityOf, historyOf, joinActivity, networksOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf, swapAskOf } from './adapt';
+import { PRIVATE_RECEIVER, accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf, swapAskOf, tokenInfoOf } from './adapt';
 import { NotYet } from './index';
 import type { Accounts, Networks, Portfolio, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
 import { answerPasskey } from './passkey';
@@ -27,14 +26,6 @@ const NO_NAME = { name: null };
 
 /** A store whose state does not change. */
 const fixed = <S>(state: S): Store<S> => ({ getState: () => state, subscribe: () => () => {} });
-
-/** The error of a part that the wallet does not have yet. */
-const notYet = (part: string): Error => new Error(`${part}: this part of the wallet is not connected yet.`);
-const refuse =
-  (part: string) =>
-  (): never => {
-    throw notYet(part);
-  };
 
 /**
  * A store made from the core's states: `make` runs again only when one of them changed, so that a
@@ -149,14 +140,22 @@ export const createRemoteWallet = (): Wallet => {
 
   const accounts: Accounts = {
     ...derive([book, balances], () => accountsOf(book.getState(), balances.getState())),
-    // No screen changes the address in use: it is the first one that is not archived.
-    select: refuse('Addresses'),
     create: ({ label, autoShield }) => (autoShield ? Promise.reject(new Error(NO_AUTO_SHIELD)) : book.call('create', label)),
     rename: (index, label) => book.call('rename', index, label),
     setArchived: (index, archived) => book.call('setArchived', index, archived),
     setAutoShield: (_index, on) => (on ? Promise.reject(new Error(NO_AUTO_SHIELD)) : Promise.resolve()),
   };
-  const networks: Networks = { ...derive([nets], () => networksOf(nets.getState())), select: refuse('Networks') };
+  const networks: Networks = {
+    ...derive([nets], () => networksOf(nets.getState())),
+    add: (form) => nets.call('add', networkDraftOf(form)),
+    remove: (key) => nets.call('remove', key),
+  };
+  /** The chain ID of a network of the list, for the SDK's token actions. */
+  const chainOf = (network: string): number => {
+    const n = nets.getState()?.networks.find((x) => x.key === network);
+    if (!n) throw new Error('That network is not in the list.');
+    return n.chainId;
+  };
   const sites: Sites = {
     ...derive([siteList, siteAsks, nets], () => sitesOf(siteList.getState(), siteAsks.getState(), nets.getState())),
     // The core gives the network's refusal of a transaction; its words have no key.
@@ -176,6 +175,8 @@ export const createRemoteWallet = (): Wallet => {
     ),
     // A new read of the private balance reads its activity again too.
     refresh: () => Promise.all([publicBalances.call('refresh'), balances.call('refresh'), prices.call('refresh')]).then(() => {}),
+    addToken: async (network, address) => tokenInfoOf(await tokens.call('add', chainOf(network), address), network),
+    removeToken: async (network, address) => tokens.call('remove', chainOf(network), address),
   };
   const name: WalletName = {
     getState: () => walletName.getState() ?? NO_NAME,

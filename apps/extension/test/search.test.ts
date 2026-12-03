@@ -67,7 +67,7 @@ test('a symbol, a kind and another word find a result', () => {
   // A part of a word matches: "unshield" has "shield" in it.
   expect(titles('shield')).toEqual(['Make private', 'Make public']);
   expect(titles('unshield')).toEqual(['Make public']);
-  expect(titles('token')).toEqual(['Ether', 'USD Coin', 'Wrapped Ether']);
+  expect(titles('token')).toEqual(['Tokens', 'Add a token', 'Ether', 'USD Coin', 'Wrapped Ether']);
   expect(titles('passkey')).toEqual(['Security']);
 });
 
@@ -96,7 +96,7 @@ test('the search finds the addresses that the list shows, and no other', () => {
 });
 
 test('a network shows only when the wallet has something on it', () => {
-  expect(titles('chain')).toEqual(['Networks', 'Ethereum', 'Arbitrum One']);
+  expect(titles('chain')).toEqual(['Add a network', 'Networks', 'Ethereum', 'Arbitrum One']);
   expect(find(index, 'arb')[0]?.open).toEqual({ network: 'arbitrum' });
 });
 

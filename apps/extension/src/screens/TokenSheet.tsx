@@ -1,12 +1,13 @@
 /** One token, in a sheet over home: its private and its public part, on each network, the public addresses that have it, and what to do with it. */
+import { useEffect, useState } from 'react';
 import { amount, short, sumAmounts, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
-import { Button, Icon, Sheet, SheetTop, Sigil, TokenMark, Veiled } from '../ui';
-import { useWallet } from '../wallet';
+import { Button, Icon, Sheet, SheetTop, Sigil, TokenMark, Veiled, useFail } from '../ui';
+import { hasPrivate, useWallet } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, tokenAt, worthOf } from '../wallet/holdings';
 import type { Where } from '../wallet/holdings';
@@ -26,6 +27,10 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
   const { networks } = useStore(wallet.networks);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
+  const fail = useFail();
+  // The removal asks first: the question replaces the actions.
+  const [removing, setRemoving] = useState<'ask' | 'busy' | null>(null);
+  useEffect(() => setRemoving(null), [asset]);
   const token = tokens.find((t) => assetKey(t) === asset);
   if (!token || !asset) return <Sheet title="" open={false} onClose={onClose} children={null} />;
 
@@ -44,6 +49,26 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
   const go = (route: Route): void => {
     onClose();
     nav.go(route);
+  };
+  // A user's network has no private balance and no swap: only the token's parts on a built-in network can go there.
+  const onPrivateNetwork = (where: Where): boolean => networks.some((n) => hasPrivate(networks, n.key) && count({ ...where, network: n.key }) !== '0');
+  const swappable = token.builtIn || hasPrivate(networks, token.network);
+  // Only a token that is not built in can leave the list. A private balance that holds it brings it back at the next unlock: the sheet does not offer that.
+  const removable = !token.builtIn && token.address !== null;
+  const heldPrivately = privately !== '0' || held.length > 0;
+  const remove = (): void => {
+    if (!token.address) return;
+    setRemoving('busy');
+    wallet.portfolio.removeToken(token.network, token.address).then(
+      () => {
+        setRemoving(null);
+        onClose();
+      },
+      (e: unknown) => {
+        setRemoving('ask');
+        fail(e);
+      },
+    );
   };
 
   return (
@@ -172,19 +197,50 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
           ))}
         </div>
       )}
-      <div className="sheet-acts">
-        <Button variant="secondary" icon="send" onClick={() => go({ name: 'send', token: asset })}>
-          Send
-        </Button>
-        <Button variant="secondary" icon="swap" onClick={() => go({ name: 'swap', from: asset })}>
-          Swap
-        </Button>
-        {publicly !== '0' && (
-          <Button icon="shield" onClick={() => go({ name: 'move', to: 'private', token: asset })}>
-            Make private
-          </Button>
-        )}
-      </div>
+      {removing ? (
+        <div className="part stack" data-part="remove">
+          <p className="caption">
+            The funds stay on the chain, at the contract <span className="mono">{short(token.address ?? '')}</span>. The lists do not show them any more. To see them again, add the token by its contract.
+          </p>
+          <div className="sheet-acts">
+            <Button variant="secondary" disabled={removing === 'busy'} onClick={() => setRemoving(null)}>
+              Keep it
+            </Button>
+            <Button variant="danger" busy={removing === 'busy'} onClick={remove}>
+              Remove it
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="sheet-acts">
+            <Button variant="secondary" icon="send" onClick={() => go({ name: 'send', token: asset })}>
+              Send
+            </Button>
+            {swappable && (
+              <Button variant="secondary" icon="swap" onClick={() => go({ name: 'swap', from: asset })}>
+                Swap
+              </Button>
+            )}
+            {onPrivateNetwork({ side: 'public' }) && (
+              <Button icon="shield" onClick={() => go({ name: 'move', to: 'private', token: asset })}>
+                Make private
+              </Button>
+            )}
+          </div>
+          {removable && (
+            <div className="part" data-part="remove">
+              {heldPrivately ? (
+                <p className="caption">Your private balance holds this token, so it stays in the list.</p>
+              ) : (
+                <button type="button" className="link" onClick={() => setRemoving('ask')}>
+                  Remove it from the list
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      )}
     </Sheet>
   );
 };

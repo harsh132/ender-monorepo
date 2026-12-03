@@ -25,6 +25,11 @@ export type Route =
   /** `from`: the asset to pay, by its `assetKey`. */
   | { name: 'swap'; from?: string; again?: SwapDraft }
   | { name: 'networks' }
+  | { name: 'add-network' }
+  /** The tokens that are not built in. */
+  | { name: 'tokens' }
+  /** `network`: the network that the form starts with. */
+  | { name: 'add-token'; network?: string }
   | { name: 'sites' }
   | { name: 'security' };
 
