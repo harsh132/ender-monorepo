@@ -4,12 +4,12 @@
  * link (`../link.ts`) and the registry at the end of this file.
  */
 import { fromUnits } from '@ender/design';
-import { SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type Store } from '@ender/sdk';
+import { SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type ShieldDraft, type Store } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
 import { ask, expose, serve } from '../link';
-import { maxPreview, reviewOf } from './payment';
+import { IDLE, clearable, maxPreview, maxShield, reviewOf, roomFor, runningOf, type Kept, type Running } from './payment';
 
 /**
  * ethers' async scrypt pauses on a timer every few milliseconds to report progress, and Chrome
@@ -152,7 +152,7 @@ const wallet = createWallet({
   showTestnets: true,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
-const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, sites, send } = wallet;
+const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, sites, send, shield } = wallet;
 vault.load().catch(() => {});
 
 /**
@@ -186,13 +186,35 @@ const hideKeys = (text: string | null): string | null => (text === null ? null :
 const hidden = <T>(p: Promise<T>): Promise<T> => p.catch((e: unknown) => Promise.reject(new Error(hideKeys(e instanceof Error ? e.message : String(e)) ?? '')));
 
 /**
- * The previews of public payments, by a random ID. A page gets what its review shows and the ID,
+ * The previews of public transactions, by a random ID. A page gets what its review shows and the ID,
  * and confirms by the ID: the core sends only its own previews, never an object that a page gives.
  * One use each. A lock forgets them: a preview is for the keys of one unlock.
  */
-const previews = new Map<string, SendPreview>();
+const previews = new Map<string, Kept>();
+
+/**
+ * The transaction that runs, or the last one. It is the core's: a page can close while it runs (a
+ * make private of a token is two transactions), and each page, also one that opens later, shows it.
+ * The result stays until a page clears it. A lock ends it: the next unlock can be of another wallet,
+ * and the record of what was sent is in the activity.
+ */
+let running: Running = IDLE;
+const runningListeners = new Set<() => void>();
+const runningStore: Store<Running> = {
+  getState: () => running,
+  subscribe: (l) => {
+    runningListeners.add(l);
+    return () => runningListeners.delete(l);
+  },
+};
+const setRunning = (next: Running): void => {
+  running = next;
+  for (const l of runningListeners) l();
+};
 send.subscribe(() => {
-  if (send.getState().phase === 'locked') previews.clear();
+  if (send.getState().phase !== 'locked') return;
+  previews.clear();
+  if (running !== IDLE) setRunning(IDLE);
 });
 
 /** The networks list, with its RPCs: only the core reads it. */
@@ -202,6 +224,23 @@ const networkOf = (key: string) => {
   return n;
 };
 
+/** Keeps a preview for its confirmation, and gives its review. `amount`: of the move that an approve is for. */
+const keep = (p: SendPreview, amount: string, nativeDecimals: number) => {
+  const id = crypto.randomUUID();
+  previews.set(id, { preview: p, amount });
+  return reviewOf(id, p, nativeDecimals);
+};
+
+/** The balance of the native currency at an address, as the network has it now. */
+const balanceAt = async (n: ReturnType<typeof networkOf>, address: string): Promise<bigint> => {
+  const provider = providerFor(n);
+  try {
+    return await provider.getBalance(address);
+  } finally {
+    provider.destroy();
+  }
+};
+
 /** A public payment's preview. "Max" of the native currency leaves the most fee at the address (`maxPreview`). */
 const previewPayment = async (draft: SendDraft, max: boolean) => {
   const n = networkOf(draft.network);
@@ -209,45 +248,77 @@ const previewPayment = async (draft: SendDraft, max: boolean) => {
   if (max && draft.token === null) {
     // The gas and the fees, with the smallest amount; then the balance as the network has it now.
     const first = await send.preview({ ...draft, amount: fromUnits(1n, n.nativeCurrency.decimals) });
-    const provider = providerFor(n);
-    try {
-      p = maxPreview(first, await provider.getBalance(first.fromAddress!));
-    } finally {
-      provider.destroy();
-    }
+    p = maxPreview(first, await balanceAt(n, first.fromAddress!));
   } else p = await send.preview(draft);
-  const id = crypto.randomUUID();
-  previews.set(id, p);
-  return reviewOf(id, p, n.nativeCurrency.decimals);
+  return keep(p, fromUnits(BigInt(p.amount), p.decimals), n.nativeCurrency.decimals);
 };
 
-/** One payment is signed and sent at a time: two at once would take the same nonce. */
+/**
+ * The next transaction of a make private: for a token, an approve first (`shield.preview` gives
+ * it). "Max" of the native currency leaves the most fee at the address (`maxShield`).
+ */
+const previewShield = async (draft: ShieldDraft, max: boolean) => {
+  const n = networkOf(draft.network);
+  const decimals = n.nativeCurrency.decimals;
+  let p: SendPreview;
+  if (max && draft.token === null) {
+    // ponytail: a fee that rises between the two previews makes the second one fail with "not
+    // enough"; the user checks again. A loop that tries again with the new fee if that is seen.
+    const first = roomFor(await shield.preview({ ...draft, amount: fromUnits(1n, decimals) }));
+    const balance = await balanceAt(n, first.fromAddress!);
+    const amount = balance - BigInt(first.maxFee);
+    if (amount <= 0n) throw new SendError(`There is not enough ${n.nativeCurrency.symbol} to pay the network fee.`, 'insufficient-funds');
+    p = maxShield(first, await shield.preview({ ...draft, amount: fromUnits(amount, decimals) }), balance);
+  } else p = await shield.preview(draft);
+  // An approve's amount is its allowance: the move keeps the draft's amount.
+  return keep(p, p.kind === 'shield' ? fromUnits(BigInt(p.amount), p.decimals) : draft.amount, decimals);
+};
+
+/**
+ * Starts the transaction of a review, and returns: `running` shows how it goes. One is signed and
+ * sent at a time: two at once would take the same nonce.
+ */
 let sending = false;
-const confirmPayment = async (id: string): Promise<string> => {
-  const p = previews.get(id);
-  if (!p) throw new Error('This review is not valid any more. Check the payment again.');
+const confirm = (id: string): void => {
+  const kept = previews.get(id);
+  if (!kept) throw new Error('This review is not valid any more. Check it again.');
   if (sending) throw new Error('Another transaction is on its way. Wait until it is over.');
+  const mine: Running = { ...IDLE, ...runningOf(kept), phase: 'sending' };
   previews.delete(id);
   sending = true;
-  try {
-    return await send.send(p);
-  } catch (e) {
-    // No RPC answered the broadcast, and the record stays: the payment can still arrive. The page
-    // shows it as one that waits. As a failure, the user would send it a second time.
-    if (e instanceof SendError && e.hash) return e.hash;
-    throw e;
-  } finally {
-    sending = false;
-    // The balances change: the screen does not wait for this read.
-    void publicBalances.refresh().catch(() => {});
-  }
+  setRunning(mine);
+  send
+    .send(kept.preview)
+    .then(
+      (hash) => ({ hash, error: null }),
+      // No RPC answered the broadcast, and the record stays: the transaction can still arrive. It
+      // shows as one that waits. As a failure, the user would send it a second time.
+      (e: unknown) => (e instanceof SendError && e.hash ? { hash: e.hash, error: null } : { hash: null, error: hideKeys(e instanceof Error ? e.message : String(e)) }),
+    )
+    .then(({ hash, error }) => {
+      // A lock, or a newer transaction, ended this one's state: its record is in the activity.
+      if (running === mine) setRunning({ ...mine, phase: hash ? 'sent' : 'failed', hash, error });
+    })
+    .finally(() => {
+      sending = false;
+      // The balances change: the screen does not wait for this read.
+      void publicBalances.refresh().catch(() => {});
+    });
 };
 
-// A payment's end changes the balances: read them again, also when no page is open.
+/** Back to `idle` when the result has been seen: a transaction that failed, or one that a block has. */
+const clearRunning = (): void => {
+  if (clearable(running, send.getState().transactions)) setRunning(IDLE);
+};
+
+// A transaction's end changes the balances: read them again, also when no page is open. A make
+// private changes the private balance too. No screen waits for these reads.
 let waiting = new Set<string>();
 send.subscribe(() => {
   const all = send.getState().transactions;
-  if (all.some((t) => t.status !== 'pending' && waiting.has(t.id))) void publicBalances.refresh().catch(() => {});
+  const ended = all.filter((t) => t.status !== 'pending' && waiting.has(t.id));
+  if (ended.length) void publicBalances.refresh().catch(() => {});
+  if (ended.some((t) => t.kind === 'shield' && t.status === 'confirmed')) void balances.refresh().catch(() => {});
   waiting = new Set(all.filter((t) => t.status === 'pending').map((t) => t.id));
 });
 
@@ -297,13 +368,17 @@ const services = (page: chrome.runtime.Port) => ({
     { refresh: () => balances.refresh() },
   ),
   sites: expose(sites, { disconnect: (origin: string) => sites.disconnect(origin) }),
-  // The public payments, and their records. No `track`: only the core records what it sends.
+  // The public transactions, and their records. No `track`: only the core records what it sends.
   send: expose(send, {
     /** Where a payment to a name goes on a network: a public or a private (0zk) address. */
     resolve: (name: string, network: string) => hidden(Promise.resolve().then(() => resolveName(networks.getState(), name, networkOf(network).chainId))),
     preview: (draft: SendDraft, max: boolean) => hidden(previewPayment(draft, max)),
-    confirm: (id: string) => hidden(confirmPayment(id)),
+    /** The next transaction of a make private. */
+    previewShield: (draft: ShieldDraft, max: boolean) => hidden(previewShield(draft, max)),
+    confirm: (id: string) => confirm(id),
   }),
+  // The transaction that runs: its errors name a keyed RPC by its host only.
+  transfer: expose(runningStore, { clear: () => clearRunning() }),
 });
 /** The registry's type, for the pages' side of the link. */
 export type CoreServices = ReturnType<typeof services>;

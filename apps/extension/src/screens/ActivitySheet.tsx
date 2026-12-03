@@ -7,10 +7,10 @@ import { useWallet } from '../wallet';
 import type { Activity } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { ReviewLine } from './form';
-import { CopyButton, TokenNote } from './parts';
+import { APPROVE_SHOWS, CopyButton, TokenNote } from './parts';
 import { STATUS, describe, iconOf, tokensIn } from './rows';
 
-const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public' };
+const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public', approve: 'Approve' };
 
 /** `id`: the activity to show. Null closes the sheet. */
 export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () => void }) => {
@@ -29,7 +29,17 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
   // What the review said before the transaction. A payment whose receiver the wallet no longer knows has no such line.
   const to = item.counterparty ? addressKind(item.counterparty) : null;
   const shows =
-    item.kind === 'swap' ? chainShowsSwap(item.side) : item.kind === 'shield' ? chainShowsMove('private') : item.kind === 'unshield' ? chainShowsMove('public') : item.kind === 'send' && to ? chainShowsSend(item.side, to) : null;
+    item.kind === 'swap'
+      ? chainShowsSwap(item.side)
+      : item.kind === 'shield'
+        ? chainShowsMove('private')
+        : item.kind === 'unshield'
+          ? chainShowsMove('public')
+          : item.kind === 'approve'
+            ? APPROVE_SHOWS
+            : item.kind === 'send' && to
+              ? chainShowsSend(item.side, to)
+              : null;
 
   return (
     <Sheet
@@ -56,7 +66,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
         {item.address && <ReviewLine label="Address">{named(item.address)}</ReviewLine>}
         {item.counterparty && <ReviewLine label={item.kind === 'receive' ? 'From' : 'To'}>{named(item.counterparty)}</ReviewLine>}
         {/* All the digits, from the text. */}
-        <ReviewLine label={item.kind === 'swap' ? 'Paid' : 'Amount'}>
+        <ReviewLine label={item.kind === 'swap' ? 'Paid' : item.kind === 'approve' ? 'RAILGUN may move' : 'Amount'}>
           <Veiled unit={token.symbol}>{exactAmount(item.amount)}</Veiled>
         </ReviewLine>
         {!token.builtIn && (

@@ -434,7 +434,9 @@ try {
   await click('Review');
   await sheetIs('review');
   const moved = await text('dialog[open] [data-sheet="review"]');
-  for (const part of ['0.15 ETH', 'FromAccount 1', 'ToPrivate balance', 'NetworkEthereum', 'After that, the funds are private']) if (!moved.includes(part)) errors.push('the review of "make private" does not show "' + part + '"');
+  // "Max" of the native currency leaves the mock's most fee (0.000123 ETH), as a payment's does; RAILGUN keeps 0.25%.
+  for (const part of ['0.149877 ETH', 'FromAccount 1', 'ToPrivate balance', 'RAILGUN fee0.0003746925 ETH', 'Arrives private0.1495023075 ETH', 'Network feeAt most 0.000123 ETH', 'NetworkEthereum', 'After that, the funds are private'])
+    if (!moved.includes(part)) errors.push('the review of "make private" does not show "' + part + '"');
   await shoot('move-review');
   await click('Make private', 'button', 'dialog[open]');
   await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
@@ -443,8 +445,9 @@ try {
   await screen('home');
   const publicLess = await publicTotal();
   if (!(publicLess < publicBefore)) errors.push('the public addresses did not go down after "make private"');
-  // A move between the two balances does not change the total.
-  if ((await total()) !== totalAfter) errors.push('"make private" changed the total');
+  // A move between the two balances changes the total by RAILGUN's fee only: 0.0003746925 ETH, $1.28.
+  const totalPrivate = await total();
+  if (Math.abs(totalAfter - totalPrivate - 1.28) > 0.011) errors.push(`"make private" changed the total by ${totalAfter - totalPrivate}, not by RAILGUN's fee`);
 
   // Make public: the private balance pays an address of the wallet, here from the sheet of that
   // address. The other direction is one choice away on the same form.
@@ -471,7 +474,7 @@ try {
   await click('Done');
   await screen('home');
   if ((await publicTotal()) !== Math.round((publicLess + 10) * 100) / 100) errors.push('the public addresses do not have 10 dollars more after "make public"');
-  if ((await total()) !== totalAfter) errors.push('"make public" changed the total');
+  if ((await total()) !== totalPrivate) errors.push('"make public" changed the total');
 
   // A swap, and from its result to its details.
   await click('Swap');
@@ -893,18 +896,24 @@ try {
   await page.locator('[data-tool="max"]').click();
   await click('Review');
   await sheetIs('review');
-  if (!(await text(`${sheet} [data-sheet="review"]`)).includes(`${long} ETH`)) errors.push(`"Max" of ${long} ETH shows ${await text(`${sheet} .review-amt`)} in its review`);
+  // The native currency: the address keeps the most fee, exact.
+  const maxLong = '0.123333789012345678';
+  if (!(await text(`${sheet} [data-sheet="review"]`)).includes(`${maxLong} ETH`)) errors.push(`"Max" of ${long} ETH shows ${await text(`${sheet} .review-amt`)} in its review`);
   await click('Make private', 'button', sheet);
   await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
-  if ((await text('.run-amt')) !== `${long} ETH`) errors.push(`the result of "Max" of ${long} ETH shows ${await text('.run-amt')}`);
+  if ((await text('.run-amt')) !== `${maxLong} ETH`) errors.push(`the result of "Max" of ${long} ETH shows ${await text('.run-amt')}`);
   await click('Done');
   await screen('home');
+  // What stays is the most fee and no more: "Max" of it cannot pay the fee.
   await view('Public addresses', 'public');
-  await click('Payroll');
-  await sheetIs('address');
-  if (!(await text(`${sheet} [data-sheet="address"]`)).includes('Nothing.')) errors.push('"Max" left something at the address that paid');
-  await page.keyboard.press('Escape');
-  await sheetGone();
+  await click('Make private');
+  await screen('move');
+  await payFrom('Payroll');
+  await page.locator('[data-tool="max"]').click();
+  await click('Review');
+  await page.waitForSelector('[data-problem]', { timeout: 10_000 });
+  if ((await text('[data-problem]')) !== 'There is not enough ETH to pay the network fee.') errors.push(`after "Max", the address has more than the most fee: ${await text('[data-problem]')}`);
+  await back('public');
   await view('Home', 'home');
 
   // A token that is not built in: NFT drops has a "USDC" that is not the real one. Where the user

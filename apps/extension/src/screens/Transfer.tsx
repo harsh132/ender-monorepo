@@ -21,19 +21,21 @@ const againOf = (t: Asked): Route => (t.kind === 'send' ? { name: 'send', again:
 export const Transfer = () => {
   const wallet = useWallet();
   const nav = useNav();
-  const { draft, phase, progress, error, activity } = useStore(wallet.transfers);
+  const { draft, phase, progress, error, activity, approve } = useStore(wallet.transfers);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
   const { tokens } = useStore(wallet.portfolio);
   if (!draft || phase === 'idle') return <Screen name="transfer" title="Transaction">{null}</Screen>;
 
   // Every address of the wallet has its name, also one that the list does not show.
-  const parts = transferParts(draft, labelIn(publicAddresses(accounts, sites)), tokens);
+  const parts = transferParts(draft, labelIn(publicAddresses(accounts, sites)), tokens, approve);
   const running = phase === 'proving' || phase === 'sending' || phase === 'pending';
   // A payment that failed on the chain was sent: its fee can be spent.
   const sent = phase === 'failed' && !!activity;
-  // All the digits, from the text.
-  const count = exactAmount(draft.amount);
+  // All the digits, from the text. An approve shows its allowance.
+  const count = exactAmount(approve ?? draft.amount);
+  /** After an approve, the make private goes on: its next transaction has its own review. */
+  const next = phase === 'done' && approve !== null;
   /** Leaves the result. The wallet forgets it. */
   const leave = (then?: Route): void => {
     wallet.transfers.clear();
@@ -51,7 +53,11 @@ export const Transfer = () => {
             ? sent
               ? 'The amount did not leave your wallet. The network fee can be spent.'
               : 'Nothing left your wallet.'
-            : null;
+            : next
+              ? approve === '0'
+                ? `The old allowance is 0 now. Next, an approve lets RAILGUN move exactly ${exactAmount(draft.amount)} ${parts.token.symbol}.`
+                : `RAILGUN can move exactly ${count} ${parts.token.symbol} from this address now. The next transaction makes it private.`
+              : null;
 
   return (
     <>
@@ -103,7 +109,18 @@ export const Transfer = () => {
             </Button>
           </>
         )}
-        {phase === 'done' && (
+        {next && (
+          <>
+            {/* The review of the same move gives its next transaction. */}
+            <Button size="lg" block onClick={() => leave(againOf(draft))}>
+              Go to the next step
+            </Button>
+            <Button size="lg" variant="secondary" block onClick={() => leave()}>
+              Later
+            </Button>
+          </>
+        )}
+        {phase === 'done' && !next && (
           <>
             <Button size="lg" block onClick={() => leave()}>
               Done

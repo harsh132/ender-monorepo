@@ -90,16 +90,22 @@ export const OldMark = ({ reason }: { reason: string }) => (
   </span>
 );
 
+/** What the chain shows of an approve before a make private. */
+export const APPROVE_SHOWS = 'Your address, the token, and how much of it RAILGUN may move.';
+
 /**
  * What a transaction says of itself, on its own screen and on home while it runs. `labelOf` gives
- * the name of an address that is the wallet's own, or the address cut short.
+ * the name of an address that is the wallet's own, or the address cut short. `approve`: the
+ * transaction is the approve before a make private (`TransferState.approve`).
  */
 export const transferParts = (
   t: Transfer & Required<Place>,
   labelOf: (address: string) => string,
   tokens: TokenInfo[],
+  approve: string | null = null,
 ): { name: string; done: string; icon: IconName; token: TokenInfo; where: string; proof: boolean; shows: string } => {
   const token = (address: string | null): TokenInfo => tokenAt(tokens, t.network, address);
+  if (approve !== null && t.kind === 'move') return { name: 'Approve', done: 'Approved', icon: 'shield', token: token(t.token), where: `for a make private from ${labelOf(t.address)}`, proof: false, shows: APPROVE_SHOWS };
   switch (t.kind) {
     case 'send':
       // A name stands for a public address.

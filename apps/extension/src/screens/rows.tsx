@@ -33,6 +33,9 @@ export const describe = (a: Activity, tokens: TokenInfo[]): { title: string; wha
       return { title: 'Made private', what: 'From public', value: worth, incoming: false };
     case 'unshield':
       return { title: 'Made public', what: 'From private', value: worth, incoming: false };
+    // Nothing left the address but its fee: the value is the allowance, in the token.
+    case 'approve':
+      return { title: `${token.symbol} approve`, what: 'For a make private', value: `${amount(a.amount)} ${token.symbol}`, incoming: false };
   }
 };
 

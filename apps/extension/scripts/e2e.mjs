@@ -5,9 +5,10 @@
 // list, and that the password and the phrase are not on the disk. Then the read side, with no real
 // funds: the wallet of anvil's test phrase, a local anvil chain that the check adds as a network,
 // a balance on it, the address book, the toast of a part that is not there yet, Receive, and what
-// the page has after a lock. Then public payments on the same local chain: the native currency, a
-// test token that the check adds, "Max", the refusals, and the activity after a lock. Every
-// transaction is on the local chain. `anvil` (Foundry) must be on the PATH.
+// the page has after a lock. Then public payments on the same local chain: the native currency (a
+// second page opens while it waits for a block, and shows it), a test token that the check adds,
+// "Max", the refusals, and the activity after a lock. Every transaction is on the local chain.
+// `anvil` (Foundry) must be on the PATH.
 //   CHROME=<a Chromium or Chrome for Testing binary> bun run e2e
 // `bun run e2e` builds first. The script uses dist/ and a new profile in .cache/e2e-profile.
 import { spawn } from 'node:child_process';
@@ -270,6 +271,9 @@ try {
       ['transport', 'setMode'],
       ['session', 'open'],
       ['walletName', 'close'],
+      ['send', 'send'],
+      ['send', 'track'],
+      ['transfer', 'set'],
       ['toString', 'call'],
     ],
   );
@@ -542,11 +546,23 @@ try {
   };
   /** The most fee that the review shows, in ETH. */
   const feeIn = (shown) => /Network feeAt most ([\d.]+) ETH/.exec(shown ?? '')?.[1] ?? null;
-  /** Confirms the review, and waits until the payment is in a block. Gives the payment's hash. */
-  const confirm = async (label, name) => {
+  /**
+   * Confirms the review, and waits until the payment is in a block. Gives the payment's hash.
+   * `whilePending` runs while the local chain holds the payment out of a block.
+   */
+  const confirm = async (label, name, whilePending) => {
+    if (whilePending) await rpc('evm_setAutomine', [false]);
     await click(label, 'button', sheet);
     await page.waitForSelector('[data-screen="send-running"]', { timeout: 30_000 });
     await shoot(`${name}-running`);
+    if (whilePending) {
+      await page.waitForSelector('[data-phase="pending"]', { timeout: 30_000 });
+      const after = await whilePending();
+      await rpc('evm_setAutomine', [true]);
+      await rpc('evm_mine');
+      await after?.();
+      await page.bringToFront();
+    }
     await page.waitForSelector('[data-screen="send-done"]', { timeout: 90_000 }).catch(async () => {
       throw new Error(`the payment did not end in a block: the screen says "${await text('.run')}"`);
     });
@@ -569,7 +585,29 @@ try {
   const fee = feeIn(nativeShown);
   check(!!fee && /0\.5 ETH/.test(nativeShown) && nativeShown.includes('0x1234…5678'), `the review of a payment of 0.5 ETH shows: ${nativeShown}`);
   await shoot('pay-review');
-  let hash = await confirm('Send 0.5 ETH', 'pay');
+  // The transaction that runs is the core's: a page that opens while it waits for a block shows it,
+  // on home and on its own screen. The first page then closes, and the second one sees the end.
+  // A page in the background polls no animation frames: the second page opens only while the
+  // payment waits, and the first comes to the front again after it.
+  let hash = await confirm('Send 0.5 ETH', 'pay', async () => {
+    const second = await browser.newPage();
+    await second.setViewport({ width: 360, height: 720 });
+    second.on('pageerror', (e) => errors.push(`second page error: ${e.message}`));
+    await second.goto(page.url());
+    // Home shows the transaction that runs at the top of its activity.
+    await second.waitForSelector('[data-screen="home"]', { visible: true, timeout: 60_000 });
+    await second.$$eval('label', (labels) => labels.find((l) => l.textContent.trim() === 'Activity')?.click());
+    await second.waitForSelector('[data-screen="home"] [data-progress="pending"]', { visible: true, timeout: 60_000 }).catch(() => check(false, 'a page that opens while a payment waits for a block does not show it on home'));
+    check(((await second.$eval('[data-progress="pending"]', (el) => el.textContent).catch(() => '')) ?? '').includes('0.5'), 'the payment on the home of a new page does not show its amount');
+    await second.locator('[data-progress="pending"] .prog-top').click();
+    await second.waitForSelector('[data-screen="send-running"][data-phase="pending"]', { visible: true, timeout: 10_000 }).catch(() => check(false, 'the new page does not open the screen of the payment that runs'));
+    // After the block, while the second page is in front.
+    return async () => {
+      await second.waitForSelector('[data-screen="send-done"]', { visible: true, timeout: 60_000 }).catch(() => check(false, 'the second page does not see the end of the payment'));
+      await second.close();
+    };
+  });
+
   let paid = await feeOf(hash);
   check((await balanceOf(OUTSIDE)) === units('0.5', 18), `the receiver has ${await balanceOf(OUTSIDE)} wei, not 0.5 ETH`);
   check((await balanceOf(ANVIL_ADDRESS)) === before - units('0.5', 18) - paid, 'Account 1 did not pay exactly 0.5 ETH and the fee');
@@ -681,6 +719,7 @@ try {
   delete locked.vault?.address;
   const leak = JSON.stringify(locked).toLowerCase();
   check(!leak.includes(ANVIL_ADDRESS) && !leak.includes('0zk'), `a state of the page has an address after the lock: ${leak.slice(0, 400)}`);
+  check(locked.transfer?.phase === 'idle' && locked.transfer?.draft === null, `the transaction of the page stays after the lock: ${JSON.stringify(locked.transfer)}`);
   check(
     !locked.accounts?.accounts.length && !locked.send?.transactions.length && !locked.publicBalances?.balances.length && !locked.balances?.balances.length && !locked.sites?.sites.length && !Object.keys(locked.prices?.prices ?? {}).length,
     'a state of the page has data after the lock',
