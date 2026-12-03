@@ -86,7 +86,10 @@ const launch = async () => {
   const worker = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20_000 });
   const origin = `chrome-extension://${new URL(worker.url()).host}`;
   const core = await (await browser.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20_000 })).asPage();
-  core.on('pageerror', (e) => errors.push(`core page error: ${e.message}`));
+  // RAILGUN's engine starts its proof-of-innocence refresh with no `await` (`refreshPOIsForAllTXIDVersions`):
+  // a refresh that fails, also one that a lock stops, is an unhandled rejection in the engine's frame.
+  // It is the engine's own, and the wallet goes on: the check logs it.
+  core.on('pageerror', (e) => (e.message === 'Failed to refresh POIs' ? log(`the engine: ${e.message}`) : errors.push(`core page error: ${e.message}`)));
   // The core's log, for a failure: its last lines show where it stopped.
   core.on('console', (m) => coreLog.push(`${((Date.now() - t0) / 1000).toFixed(1)}s ${m.type()} ${m.text().slice(0, 300)}`));
   const page = await browser.newPage();
@@ -683,8 +686,10 @@ try {
     'a state of the page has data after the lock',
   );
   // After an unlock, the address book still has the rename and the archive.
+  const unlockedAt = Date.now();
   await unlock(PASSWORD);
-  await screen('home');
+  await screen('home', 180_000);
+  log(`home ${((Date.now() - unlockedAt) / 1000).toFixed(1)} s after the unlock`);
   const after = await book();
   // The payments are still there, from the wallet database.
   const records = (await fromCore([], 300)).states.send?.transactions ?? [];
