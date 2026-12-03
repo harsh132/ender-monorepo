@@ -211,7 +211,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   // The mock reads no network: all is read, and nothing waits.
   const portfolioOf = (): PortfolioState => ({ tokens: TOKENS, holdings: saved.holdings, pending: [], loading: false, scans: [] });
   const networks = cell<NetworksState>({ networks: NETWORKS, active: networkOf() });
-  const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests });
+  const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [] });
   const portfolio = cell<PortfolioState>(portfolioOf());
   const activity = cell<Activity[]>(saved.activity);
   const IDLE: TransferState = { draft: null, phase: 'idle', progress: null, error: null, unclear: false, activity: null, approve: null };
@@ -227,7 +227,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     networks.set({ networks: NETWORKS, active: networkOf() });
     portfolio.set(portfolioOf());
     activity.set(saved.activity);
-    sites.set({ sites: saved.sites, requests: saved.requests });
+    sites.set({ sites: saved.sites, requests: saved.requests, held: [] });
   };
   // The payments that this page made. Their receivers were typed: they stay in this page's memory,
   // and the stored copy has the payment without its receiver.
@@ -503,7 +503,9 @@ export const createMockWallet = (pace = 1): Wallet => {
         reread();
         const id = `r${Date.now()}-${randomHash().slice(2, 8)}`;
         const address = fakeAddress(SAMPLE_SITE);
-        save({ requests: [...saved.requests, kind === 'connect' ? { id, origin: SAMPLE_SITE, kind, address } : { id, origin: SAMPLE_SITE, kind, address, message: SAMPLE_MESSAGE }] });
+        const known = saved.sites.some((s) => s.origin === SAMPLE_SITE);
+        const base = { id, origin: SAMPLE_SITE, address, risk: null };
+        save({ requests: [...saved.requests, kind === 'connect' ? { ...base, kind, name: 'Example app', known } : { ...base, kind, message: SAMPLE_MESSAGE, typed: null }] });
       },
       reset: () => {
         reread();

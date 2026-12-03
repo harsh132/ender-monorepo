@@ -7,7 +7,9 @@
 // a balance on it, the address book, the toast of a part that is not there yet, Receive, and what
 // the page has after a lock. Then public payments on the same local chain: the native currency (a
 // second page opens while it waits for a block, and shows it), a test token that the check adds,
-// "Max", the refusals, and the activity after a lock. Every transaction is on the local chain.
+// "Max", the refusals, and the activity after a lock. Then sites: test pages of made-up `.test` hosts
+// (the check answers their requests itself) find Ender, connect, sign, read the local chain, and are
+// refused what they must not get. Every transaction is on the local chain.
 // `anvil` (Foundry) must be on the PATH.
 //   CHROME=<a Chromium or Chrome for Testing binary> bun run e2e
 // `bun run e2e` builds first. The script uses dist/ and a new profile in .cache/e2e-profile.
@@ -15,7 +17,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync, rmSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getAddress } from 'ethers';
+import { getAddress, verifyMessage, verifyTypedData } from 'ethers';
 import puppeteer from 'puppeteer-core';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -112,8 +114,8 @@ const launch = async () => {
 let browser;
 let anvil;
 try {
-  let core, page, passkeys;
-  ({ browser, core, page, passkeys } = await launch());
+  let core, page, passkeys, origin;
+  ({ browser, core, page, passkeys, origin } = await launch());
 
   const screen = (name, timeout = 30_000) => page.waitForSelector(`[data-screen="${name}"]`, { visible: true, timeout });
   /** A click on the control that shows `text`, inside `within`, when it can be used and has stopped moving. */
@@ -132,11 +134,11 @@ try {
     );
     await found.asElement().click();
   };
-  const shoot = async (name) => {
+  const shoot = async (name, on = page) => {
     for (const theme of ['light', 'dark']) {
-      await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
+      await on.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
       await new Promise((done) => setTimeout(done, 250));
-      await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+      await on.screenshot({ path: join(shots, `${name}-${theme}.png`) });
     }
   };
   const sheet = 'dialog[open]';
@@ -169,8 +171,8 @@ try {
    * The page's own port to the core, as a screen has it: the answer of each call, or its error, and
    * every state that the core sends in `wait` ms.
    */
-  const fromCore = (calls, wait = 0) =>
-    page.evaluate(
+  const fromCore = (calls, wait = 0, on = page) =>
+    on.evaluate(
       (calls, wait) =>
         new Promise((done) => {
           const port = chrome.runtime.connect({ name: 'ender-core' });
@@ -268,6 +270,10 @@ try {
       ['balances', 'loadNetwork'],
       ['sites', 'signer'],
       ['sites', 'connect'],
+      ['sites', 'preview'],
+      ['siteRequests', 'request'],
+      ['siteRequests', 'chainOf'],
+      ['siteRequests', 'open'],
       ['transport', 'setMode'],
       ['session', 'open'],
       ['walletName', 'close'],
@@ -347,7 +353,7 @@ try {
 
   // A restart of the browser with the same profile: the wallet is there, locked, with its name.
   await browser.close();
-  ({ browser, core, page, passkeys } = await launch());
+  ({ browser, core, page, passkeys, origin } = await launch());
   await screen('unlock');
   check(!!(await page.$$eval('button', (els) => els.some((b) => b.textContent.includes('Unlock with a passkey')))), 'quick unlock is off after the restart');
   await unlock(NEW_PASSWORD);
@@ -697,11 +703,13 @@ try {
   check(!!maxFee && left === units(maxFee, 18) - paid, `after "Max", Account 1 has ${left} wei, not the most fee less the fee that the chain took`);
   log(`"Max" left ${left} wei`);
 
-  // 5. The activity: the three payments, newest first, each in a block.
+  // 5. The activity: the three payments, newest first, each in a block. The test phrase also has
+  // real private history on Sepolia (other people use it), which can be read by now: the check
+  // counts the rows of the public payments only.
   await view('Home', 'home');
   await click('Activity', 'label');
   await page.waitForSelector('[data-list="activity"] .row', { timeout: 10_000 });
-  const rows = await page.$$eval('[data-list="activity"] .row', (r) => r.map((x) => x.textContent));
+  const rows = await page.$$eval('[data-list="activity"] .row', (r) => r.map((x) => x.textContent).filter((t) => !/Private|Made private/.test(t)));
   check(rows.length === 3 && rows.every((r) => r.includes('Sent') && r.includes('0x1234…5678')), `the activity shows: ${rows.join(' | ')}`);
   await shoot('pay-activity');
   await page.locator('[data-list="activity"] .row').click();
@@ -734,7 +742,7 @@ try {
   const records = (await fromCore([], 300)).states.send?.transactions ?? [];
   check(records.length === 3 && records.every((r) => r.status === 'confirmed'), `the records after the lock: ${JSON.stringify(records.map((r) => [r.kind, r.status]))}`);
   await click('Activity', 'label');
-  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 3, { timeout: 10_000 }).catch(() => check(false, 'the activity does not show the three payments after the lock'));
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-list="activity"] .row')].filter((r) => !/Private|Made private/.test(r.textContent)).length === 3, { timeout: 10_000 }).catch(() => check(false, 'the activity does not show the three payments after the lock'));
   await click('Tokens', 'label');
   check(after.some((a) => a.label === 'Rainy day' && a.archived) && after.length === 2, `the address book after the lock: ${JSON.stringify(after.map((a) => [a.label, a.archived]))}`);
   await view('Public addresses', 'public');
@@ -743,6 +751,298 @@ try {
   check((await text(`${sheet} [data-sheet="archive"]`))?.includes('Rainy day'), 'the archive does not have the renamed address after the lock');
   await page.keyboard.press('Escape');
   await sheetGone();
+  // Sites: a page of the web finds Ender, connects, reads, changes its network and asks for
+  // signatures. The check answers each request of a made-up `.test` host itself (no real site, no
+  // server): Chrome takes it as an https page, so the manifest's content scripts run in it. The
+  // wallet's own page is `sidepanel.html` in a tab: while it is open, the core counts it as the open
+  // side panel (its port), as it counts the real one.
+  let helper;
+  const accountAddresses = after.map((a) => a.address.toLowerCase());
+  const siteHtml = (title) => `<!doctype html><html><head><title>${title}</title></head><body><script>
+window.found = []; window.events = []; window.answers = {}; window.posts = [];
+window.addEventListener('eip6963:announceProvider', (e) => window.found.push(e.detail));
+window.addEventListener('message', (e) => { if (e.data && e.data.ender === 'answer') window.posts.push(e.data); });
+window.dispatchEvent(new Event('eip6963:requestProvider'));
+</script></body></html>`;
+  /** The page's provider, its events and its answers, as a dapp keeps them. A page in the background runs no animation frames: each wait on a site's page polls. */
+  const prepare = async (p) => {
+    await p.waitForFunction(() => window.found.length > 0, { timeout: 10_000, polling: 100 });
+    await p.evaluate(() => {
+      const eth = window.found.find((f) => f.info.rdns === 'money.ender.wallet')?.provider;
+      window.eth = eth;
+      eth.on('accountsChanged', (a) => window.events.push(['accounts', a]));
+      eth.on('chainChanged', (c) => window.events.push(['chain', c]));
+      let n = 0;
+      window.ask = (method, params) => {
+        const key = `k${++n}`;
+        window.answers[key] = eth.request({ method, params }).then(
+          (result) => ({ result }),
+          (e) => ({ code: e.code, message: e.message }),
+        );
+        return key;
+      };
+    });
+  };
+  const openSite = async (host) => {
+    const p = await browser.newPage();
+    p.on('pageerror', (e) => errors.push(`${host} page error: ${e.message}`));
+    await p.setRequestInterception(true);
+    p.on('request', (r) => {
+      const u = new URL(r.url());
+      if (!u.hostname.endsWith('.test')) return void r.abort();
+      void r.respond(u.pathname === '/' ? { status: 200, contentType: 'text/html', body: siteHtml(`Site ${u.hostname}`) } : { status: 404, body: '' });
+    });
+    await p.goto(`https://${host}/`);
+    await prepare(p);
+    return p;
+  };
+  const ask = (p, method, params = []) => p.evaluate((method, params) => window.ask(method, params), method, params);
+  /** The page's answer, or `{ timeout: true }` after `ms`. */
+  const answerOf = (p, key, ms = 30_000) => p.evaluate((key, ms) => Promise.race([window.answers[key], new Promise((done) => setTimeout(() => done({ timeout: true }), ms))]), key, ms);
+  const callOn = async (p, method, params = [], ms) => answerOf(p, await ask(p, method, params), ms);
+  const eventsOf = (p) => p.evaluate(() => window.events);
+  const requestWindows = () => browser.targets().filter((t) => t.url().includes('/request.html'));
+  /** The request window that opens next. */
+  const nextWindow = async () => {
+    const target = await browser.waitForTarget((t) => t.url().includes('/request.html'), { timeout: 20_000 }).catch(async () => {
+      const waiting = await fromCore([], 300, helper).catch(() => null);
+      throw new Error(`no request window opened: the core has ${JSON.stringify(waiting?.states.siteRequests)}; the targets are ${browser.targets().map((t) => t.url()).join(' ')}`);
+    });
+    const popup = await target.asPage();
+    popup.on('pageerror', (e) => errors.push(`request window error: ${e.message}`));
+    await popup.setViewport({ width: 380, height: 600 });
+    return popup;
+  };
+  const closedIn = (p, ms) => new Promise((done) => (p.isClosed() ? done(true) : (p.once('close', () => done(true)), setTimeout(() => done(false), ms))));
+  const sheetOrigin = (on, within) => on.$eval(`${within} [data-origin]`, (el) => el.textContent.trim()).catch(() => null);
+
+  // 1. A page finds Ender through EIP-6963, and has no account before a connect.
+  const siteA = await openSite('site-a.test');
+  check((await siteA.evaluate(() => window.found.map((f) => f.info.rdns))).includes('money.ender.wallet'), 'the page did not find Ender through EIP-6963');
+  check(await siteA.evaluate(() => window.ethereum === window.eth), 'Ender did not take a free window.ethereum');
+  const firstAccounts = await callOn(siteA, 'eth_accounts');
+  check(Array.isArray(firstAccounts.result) && firstAccounts.result.length === 0, `eth_accounts before a connect: ${JSON.stringify(firstAccounts)}`);
+
+  // 2, 3. A connect asks the user in the open side panel, with the origin that Chrome gave. A second
+  // connect of the same site gets the same answer, with no second question.
+  const connectA = await ask(siteA, 'eth_requestAccounts');
+  const connectA2 = await ask(siteA, 'eth_requestAccounts');
+  await page.bringToFront();
+  await page.waitForSelector(`${sheet} [data-request="connect"]`, { visible: true, timeout: 30_000 });
+  check((await sheetOrigin(page, sheet)) === 'site-a.test', `the connect in the side panel shows the origin "${await sheetOrigin(page, sheet)}"`);
+  check(requestWindows().length === 0, 'a request window opened while the side panel is open');
+  await shoot('site-connect-panel');
+  await click('Connect', 'button', sheet);
+  await sheetGone();
+  const gotA = await answerOf(siteA, connectA);
+  const A = gotA.result?.[0];
+  check(gotA.result?.length === 1 && /^0x[0-9a-f]{40}$/.test(A ?? ''), `the connect gave ${JSON.stringify(gotA)}`);
+  check(!accountAddresses.includes(A), "the site got an account's address");
+  check(JSON.stringify((await answerOf(siteA, connectA2)).result) === JSON.stringify([A]), 'the second connect of the site did not get the same address');
+  check(!(await page.$(`${sheet} [data-request]`)), 'the second connect of the site asked again');
+  const sitesNow = async (on = page) => (await fromCore([], 300, on)).states.sites?.sites ?? [];
+  check((await sitesNow()).some((x) => x.origin === 'site-a.test' && x.address === A && x.connected), 'the sites list does not have site-a.test with its address');
+  await siteA.waitForFunction((a) => window.events.some(([e, v]) => e === 'accounts' && v[0] === a), { timeout: 10_000, polling: 100 }, A).catch(() => check(false, 'the page did not get accountsChanged after the connect'));
+  log('a site connected in the side panel');
+
+  // 4. A refusal: 4001, and no site.
+  const siteB = await openSite('site-b.test');
+  const refusedB = await ask(siteB, 'eth_requestAccounts');
+  await page.bringToFront();
+  await page.waitForSelector(`${sheet} [data-request="connect"]`, { visible: true, timeout: 30_000 });
+  check((await sheetOrigin(page, sheet)) === 'site-b.test', `the second connect shows the origin "${await sheetOrigin(page, sheet)}"`);
+  await click('Reject', 'button', sheet);
+  await sheetGone();
+  check((await answerOf(siteB, refusedB)).code === 4001, 'a refused connect did not give 4001');
+  check(!(await sitesNow()).some((x) => x.origin === 'site-b.test'), 'a refused connect added the site');
+
+  // 2. With no side panel, the request's own window: one, for two questions. Every page of the side
+  // panel closes.
+  const closePanels = async () => {
+    const panels = (await browser.pages()).filter((p) => p.url().includes('/sidepanel.html'));
+    log(`closing ${panels.length} side panel pages`);
+    for (const p of panels) await p.close();
+  };
+  await closePanels();
+  helper = await browser.newPage();
+  await helper.goto(`${origin}/gallery.html`);
+  const connectB = await ask(siteB, 'eth_requestAccounts');
+  let popup = await nextWindow();
+  await popup.waitForSelector('[data-request="connect"]', { visible: true, timeout: 30_000 });
+  check((await sheetOrigin(popup, '.request')) === 'site-b.test', `the request window shows the origin "${await sheetOrigin(popup, '.request')}"`);
+  await shoot('site-connect-window', popup);
+  const SIGNED_TEXT = 'Sign in to site-a.test\n\nNonce: 42';
+  const signA = await ask(siteA, 'personal_sign', [SIGNED_TEXT, A]);
+  await new Promise((done) => setTimeout(done, 1_500));
+  check(requestWindows().length === 1, `a second question opened ${requestWindows().length} request windows`);
+  await popup.locator('.request .btn-primary').click();
+  // 5. The second site gets another address, and never the first one's.
+  const gotB = await answerOf(siteB, connectB);
+  const B = gotB.result?.[0];
+  check(gotB.result?.length === 1 && B !== A && !accountAddresses.includes(B), `the second site got ${JSON.stringify(gotB)}`);
+  // 6. personal_sign shows the text; the signature recovers to the site's address.
+  await popup.waitForSelector('[data-request="sign"]', { visible: true, timeout: 30_000 });
+  check((await popup.$eval('[data-part="message"]', (el) => el.textContent)) === SIGNED_TEXT, 'the request window does not show the text to sign');
+  await shoot('site-sign-message', popup);
+  const closing = closedIn(popup, 15_000);
+  await popup.locator('.request .btn-primary').click();
+  const signature = (await answerOf(siteA, signA)).result;
+  check(!!signature && verifyMessage(SIGNED_TEXT, signature).toLowerCase() === A, "the message's signature does not recover to the site's address");
+  check(await closing, 'the request window did not close after the last answer');
+  log('a second site in the request window, and a signature');
+
+  // 6. Typed data: its domain, type and message show; the signature recovers to the site's address.
+  const chainA = Number((await callOn(siteA, 'eth_chainId')).result);
+  const domain = { name: 'Test Token', version: '1', chainId: chainA, verifyingContract: '0x00000000000000000000000000000000000c0ffe' };
+  const types = { Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] };
+  const permit = { owner: A, spender: OUTSIDE, value: '1000000', nonce: '0', deadline: '4102444800' };
+  const typed = JSON.stringify({ types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], ...types }, primaryType: 'Permit', domain, message: permit });
+  const signTyped = await ask(siteA, 'eth_signTypedData_v4', [A, typed]);
+  popup = await nextWindow();
+  await popup.waitForSelector('[data-request="sign"] [data-part="domain"]', { visible: true, timeout: 30_000 });
+  const shownTyped = await popup.$eval('.request', (el) => el.textContent);
+  check(shownTyped.includes('Permit') && shownTyped.includes(domain.verifyingContract) && shownTyped.includes(OUTSIDE) && shownTyped.includes('4102444800'), `the typed data does not show whole: ${shownTyped}`);
+  await shoot('site-sign-typed', popup);
+  const typedClosed = closedIn(popup, 15_000);
+  await popup.locator('.request .btn-primary').click();
+  const typedSignature = (await answerOf(siteA, signTyped)).result;
+  check(!!typedSignature && verifyTypedData(domain, types, permit, typedSignature).toLowerCase() === A, "the typed data's signature does not recover to the site's address");
+  await typedClosed;
+  // A refused signature: 4001.
+  const refuseSign = await ask(siteA, 'personal_sign', ['Do not sign this', A]);
+  popup = await nextWindow();
+  await popup.waitForSelector('[data-request="sign"]', { visible: true, timeout: 30_000 });
+  await popup.locator('.request .btn-secondary').click();
+  check((await answerOf(siteA, refuseSign)).code === 4001, 'a refused signature did not give 4001');
+  await closedIn(popup, 10_000);
+  log('typed data, and a refusal');
+
+  // 7. A frame of another origin inside a connected page gets no wallet, and its message to the
+  // page is not the page's. A message that claims another origin changes nothing.
+  await siteA.evaluate(() => {
+    window.posts = [];
+    window.frameSaid = [];
+    window.addEventListener('message', (e) => e.data?.frame && window.frameSaid.push(e.data.frame));
+    const raw = JSON.stringify({ tag: 'ender:eip1193', token: 'extension', id: 'frame-1', method: 'eth_requestAccounts', params: [] });
+    const frame = document.createElement('iframe');
+    frame.sandbox = 'allow-scripts';
+    frame.srcdoc = `<script>parent.postMessage({ frame: typeof window.ethereum }, '*'); parent.postMessage({ ender: 'request', raw: ${JSON.stringify(raw)} }, '*');<\/script>`;
+    document.body.append(frame);
+  });
+  await siteA.waitForFunction(() => window.frameSaid.length > 0, { timeout: 10_000, polling: 100 });
+  check((await siteA.evaluate(() => window.frameSaid[0])) === 'undefined', 'a frame of another origin has window.ethereum');
+  await new Promise((done) => setTimeout(done, 2_000));
+  check(!(await siteA.evaluate(() => window.posts.some((p) => p.args?.[0] === 'frame-1'))), "the frame's request was answered");
+  check(requestWindows().length === 0, "the frame's request asked the user");
+  await siteB.evaluate(() => {
+    window.claimed = new Promise((done) => window.addEventListener('message', (e) => e.data?.ender === 'answer' && e.data.args?.[0] === 'claim-1' && done(e.data.args[1])));
+    const raw = JSON.stringify({ tag: 'ender:eip1193', token: 'extension', id: 'claim-1', method: 'eth_accounts', params: [], origin: 'https://site-a.test', url: 'https://site-a.test/' });
+    window.postMessage({ ender: 'request', raw, origin: 'https://site-a.test', url: 'https://site-a.test/' }, location.origin);
+  });
+  const claimed = await siteB.evaluate(() => Promise.race([window.claimed, new Promise((done) => setTimeout(() => done('no answer'), 10_000))]));
+  check(JSON.stringify(claimed) === JSON.stringify([B]), `a page that claims another origin got ${JSON.stringify(claimed)}`);
+  const bSaw = JSON.stringify([await eventsOf(siteB), await siteB.evaluate(() => window.posts)]).toLowerCase();
+  check(!bSaw.includes(A), "the second site got the first site's address");
+
+  // 11. A read goes to the site's network: after a switch to the local chain, its values.
+  const switched = await callOn(siteA, 'wallet_switchEthereumChain', [{ chainId: '0x7a69' }]);
+  check(switched.result === null, `the switch to the local chain gave ${JSON.stringify(switched)}`);
+  await siteA.waitForFunction(() => window.events.some(([e, v]) => e === 'chain' && v === '0x7a69'), { timeout: 10_000, polling: 100 }).catch(() => check(false, 'the page did not get chainChanged'));
+  check((await callOn(siteA, 'eth_chainId')).result === '0x7a69', 'eth_chainId is not the local chain after the switch');
+  const block = (await callOn(siteA, 'eth_blockNumber')).result;
+  check(block === (await rpc('eth_blockNumber')), `eth_blockNumber gave ${block}, not the local chain's`);
+  check((await callOn(siteA, 'eth_getBalance', [OUTSIDE, 'latest'])).result === (await rpc('eth_getBalance', [OUTSIDE, 'latest'])), "eth_getBalance is not the local chain's");
+  check((await callOn(siteB, 'eth_chainId')).result !== '0x7a69', "the first site's switch changed the second site's network");
+
+  // 12. A site's transaction is refused at once, before it can wait.
+  const startedAt = Date.now();
+  const tx = await callOn(siteA, 'eth_sendTransaction', [{ from: A, to: OUTSIDE, value: '0x1' }], 5_000);
+  check(tx.code === 4200 && Date.now() - startedAt < 5_000, `eth_sendTransaction gave ${JSON.stringify(tx)}`);
+  check(!(await fromCore([], 300, helper)).states.siteRequests?.requests.length && requestWindows().length === 0, 'eth_sendTransaction made a question wait');
+  log('frames, a claimed origin, a read, a refused transaction');
+
+  // 14. The limit on the questions of one site, and a closed tab: its questions go.
+  const many = [];
+  for (let i = 0; i < 4; i++) many.push(await ask(siteA, 'personal_sign', [`Question ${i}`, A]));
+  check((await answerOf(siteA, many[3], 5_000)).code === -32002, 'a fourth waiting question of one site was not refused');
+  popup = await nextWindow();
+  await popup.waitForSelector('[data-request="sign"]', { visible: true, timeout: 30_000 });
+  check((await fromCore([], 300, helper)).states.siteRequests?.requests.length === 3, 'three questions of the site do not wait');
+  const gone = closedIn(popup, 15_000);
+  await siteA.close();
+  check(await gone, 'the request window stayed after the tab of its questions closed');
+  check(!(await fromCore([], 300, helper)).states.siteRequests?.requests.length, 'the questions of a closed tab still wait');
+  // A page that goes to another site: its question goes, and the new site gets nothing of it.
+  await ask(siteB, 'personal_sign', ['Before I leave', B]);
+  popup = await nextWindow();
+  await popup.waitForSelector('[data-request="sign"]', { visible: true, timeout: 30_000 });
+  const leftSite = closedIn(popup, 15_000);
+  await siteB.goto('https://site-d.test/');
+  check(await leftSite, 'the request window stayed after its page went to another site');
+  check(!(await fromCore([], 300, helper)).states.siteRequests?.requests.length, 'the question of a page that left still waits');
+  // A closed request window says no to its question.
+  await siteB.goto('https://site-b.test/');
+  await prepare(siteB);
+  const dismissed = await ask(siteB, 'personal_sign', ['Close the window', B]);
+  popup = await nextWindow();
+  await popup.waitForSelector('[data-request="sign"]', { visible: true, timeout: 30_000 });
+  // The time to read it: a question that came just before its window closed is not refused.
+  await new Promise((done) => setTimeout(done, 1_000));
+  await popup.close();
+  check((await answerOf(siteB, dismissed, 10_000)).code === 4001, 'a closed request window did not refuse its question');
+  log('the limit, a closed tab, a page that left, a closed window');
+
+  // 9. A disconnect in the wallet: the page gets an empty list.
+  const siteA2 = await openSite('site-a.test');
+  check(JSON.stringify((await callOn(siteA2, 'eth_accounts')).result) === JSON.stringify([A]), 'site-a.test does not have its address in a new tab');
+  page = await browser.newPage();
+  await page.setViewport({ width: 360, height: 720 });
+  page.on('pageerror', (e) => errors.push(`page error: ${e.message}`));
+  await page.goto(`${origin}/sidepanel.html`);
+  await screen('home', 60_000);
+  await view('Settings', 'settings');
+  await click('Connected sites');
+  await screen('sites');
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] .row').length === 2, { timeout: 10_000 }).catch(() => {});
+  const listed = await page.$$eval('[data-screen="sites"] .row', (rows) => rows.map((r) => r.textContent));
+  check(listed.some((r) => r.includes('site-a.test') && r.includes(`${A.slice(0, 6)}…${A.slice(-4)}`)) && listed.some((r) => r.includes('site-b.test')), `the connected sites: ${listed.join(' | ')}`);
+  await shoot('site-sites');
+  await page.$$eval('[data-screen="sites"] .row', (rows) => rows.find((r) => r.textContent.includes('site-a.test')).querySelector('button.link').click());
+  await siteA2.waitForFunction(() => window.events.some(([e, v]) => e === 'accounts' && v.length === 0), { timeout: 10_000, polling: 100 }).catch(() => check(false, 'the page did not get an empty accountsChanged after the disconnect'));
+  check(JSON.stringify((await callOn(siteA2, 'eth_accounts')).result) === '[]', 'eth_accounts is not empty after the disconnect');
+  await back('settings');
+  await view('Home', 'home');
+
+  // 10, 13. A lock: a connected page gets an empty list. A connect while locked waits: the request
+  // window has the lock screen, and the question comes after the unlock. After it the connected
+  // site has the same address, and the site that connects again gets its address of before.
+  await siteB.evaluate(() => (window.events = []));
+  await lock();
+  await siteB.waitForFunction(() => window.events.some(([e, v]) => e === 'accounts' && v.length === 0), { timeout: 10_000, polling: 100 }).catch(() => check(false, 'a connected page did not get an empty accountsChanged at the lock'));
+  await closePanels();
+  const lockedConnect = await ask(siteA2, 'eth_requestAccounts');
+  popup = await nextWindow();
+  await popup.waitForSelector('[data-screen="unlock"]', { visible: true, timeout: 30_000 });
+  check(((await popup.$eval('[data-held]', (el) => el.textContent).catch(() => '')) ?? '').includes('site-a.test'), 'the lock screen of the request window does not name the site');
+  await shoot('site-locked-window', popup);
+  await popup.locator('input[type="password"]').fill(PASSWORD);
+  await popup.locator('[data-screen="unlock"] button[type="submit"]:not([disabled])').click();
+  await popup.waitForSelector('[data-request="connect"]', { visible: true, timeout: 180_000 });
+  check(((await popup.$eval('.request', (el) => el.textContent)) ?? '').includes('got before'), 'the connect after the unlock does not say that the site had the address before');
+  await popup.locator('.request .btn-primary').click();
+  check(JSON.stringify((await answerOf(siteA2, lockedConnect)).result) === JSON.stringify([A]), 'the site that connected after the unlock did not get its address of before');
+  check(JSON.stringify((await callOn(siteB, 'eth_accounts')).result) === JSON.stringify([B]), 'the connected site does not have its address after the unlock');
+  await siteB.waitForFunction((b) => window.events.some(([e, v]) => e === 'accounts' && v[0] === b), { timeout: 10_000, polling: 100 }, B).catch(() => check(false, 'the connected page did not get its address again after the unlock'));
+  log('a lock, a connect while locked, an unlock');
+  await siteA2.close();
+  await siteB.close();
+  await helper.close();
+  page = await browser.newPage();
+  await page.setViewport({ width: 360, height: 720 });
+  page.on('pageerror', (e) => errors.push(`page error: ${e.message}`));
+  await page.goto(`${origin}/sidepanel.html`);
+  await screen('home', 60_000);
+
   // The local network goes again.
   check(!(await fromCore([['networks', 'remove', ['custom-31337']]])).answers[1]?.error, 'the local network was not removed');
   log('locked and unlocked');

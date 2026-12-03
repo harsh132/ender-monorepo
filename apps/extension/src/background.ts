@@ -1,6 +1,24 @@
 // The service worker stops when idle, so it holds nothing. The toolbar icon opens the side panel.
-// It keeps the core (the offscreen document: the SDK and the engine) open.
+// It keeps the core (the offscreen document: the SDK and the engine) open, and opens the request
+// window for the core, which has no `chrome.windows`.
+import type { OpenRequestWindow } from './core/site';
+
 void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+
+/**
+ * The request's own window: one only. An open one comes to the front. Chrome's list of the
+ * extension's pages finds it, also after this worker stopped and started again.
+ */
+let opening: Promise<void> | null = null;
+const openRequestWindow = (search = ''): Promise<void> =>
+  (opening ??= (async () => {
+    const [open] = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.TAB], documentUrls: [chrome.runtime.getURL(`request.html${search}`)] });
+    if (open) {
+      if (open.windowId >= 0) await chrome.windows.update(open.windowId, { focused: true });
+      return;
+    }
+    await chrome.windows.create({ url: `request.html${search}`, type: 'popup', width: 380, height: 600 });
+  })().finally(() => (opening = null)));
 
 /** A page asks for a sample request from a site, a few seconds later (the mock's developer setting). */
 export type MockRequest = { type: 'mock-request'; kind: 'connect' | 'sign' };
@@ -13,15 +31,15 @@ if (__MOCK__) {
    * Where a request shows. With the side panel open, in it. Chrome opens the side panel only after a
    * user action, so with the panel closed the request gets a small window of its own.
    *
-   * ponytail: the mock's stand-in for the core. When the SDK is connected, the request comes from the
-   * inpage provider to the core, and this choice of surface stays.
+   * The mock's stand-in for the core. In the real build, the core makes the same choice
+   * (`core/site.ts`), by the side panel's port: a side panel in a tab (the checks) counts too.
    */
   chrome.runtime.onMessage.addListener((message: MockRequest) => {
     if (message?.type !== 'mock-request') return;
     setTimeout(async () => {
       const panels = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.SIDE_PANEL] });
       if (panels.length) void chrome.runtime.sendMessage({ type: 'mock-request-arrived', kind: message.kind } satisfies MockRequestArrived).catch(() => {});
-      else void chrome.windows.create({ url: `request.html?kind=${message.kind}`, type: 'popup', width: 380, height: 600 });
+      else void openRequestWindow(`?kind=${message.kind}`);
     }, WAIT);
   });
 } else {
@@ -40,8 +58,14 @@ if (__MOCK__) {
   chrome.runtime.onInstalled.addListener(() => void ensureCore());
   chrome.runtime.onStartup.addListener(() => void ensureCore());
   void ensureCore();
-  // A page asks for the core before it connects: Chrome can close the offscreen document.
-  chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+  // A page asks for the core before it connects: Chrome can close the offscreen document. The core
+  // asks for the request window: a site's question waits, and no side panel is open.
+  chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
+    if ((message as OpenRequestWindow | null)?.type === 'open-request-window') {
+      // Only the core asks for the window. A content script runs in a site's process, and it can send a message too.
+      if (sender.url === chrome.runtime.getURL('offscreen.html')) void openRequestWindow().catch(() => {});
+      return;
+    }
     if (message !== 'ensure-core') return;
     ensureCore().then(
       () => reply(true),
