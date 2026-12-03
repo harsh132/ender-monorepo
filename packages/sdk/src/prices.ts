@@ -101,13 +101,17 @@ export const createPrices = ({ networks, fetch, source = fixedPrices, timeoutMs 
   let timer: ReturnType<typeof setInterval> | null = null;
 
   /**
-   * The native currency and every built-in token of each network that shows, not what the wallet
-   * holds: the source then cannot learn the user's tokens. Null until the network list is open.
+   * The native currency and every built-in token of each built-in network that shows, not what the
+   * wallet holds: the source then cannot learn the user's tokens. A network that the user added is
+   * not in the request: the source must not learn which networks the user added, either. Null
+   * until the network list is open.
    */
   const assets = (): Asset[] | null => {
     const s = networks.getState();
     if (s.phase !== 'ready') return null;
-    return shownNetworks(s).flatMap((n) => [{ chainId: n.chainId, address: null }, ...(BUILT_IN_TOKENS[n.chainId] ?? []).map((t) => ({ chainId: n.chainId, address: t.address }))]);
+    return shownNetworks(s)
+      .filter((n) => n.builtIn)
+      .flatMap((n) => [{ chainId: n.chainId, address: null }, ...(BUILT_IN_TOKENS[n.chainId] ?? []).map((t) => ({ chainId: n.chainId, address: t.address }))]);
   };
 
   const load = async (list: Asset[]): Promise<void> => {

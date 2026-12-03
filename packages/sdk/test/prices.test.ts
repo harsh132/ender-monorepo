@@ -112,7 +112,7 @@ test('prices: no prices while locked; after the open, the price of each asset wi
   await expect(prices.refresh()).rejects.toThrow('Unlock');
 });
 
-test('prices: the source gets the built-in tokens of each network that shows, not what a wallet holds, and the fetch it is given', async () => {
+test('prices: the source gets the built-in tokens of each built-in network that shows, not what a wallet holds or a network that the user added, and the fetch it is given', async () => {
   const networks = fakeNetworks({ showTestnets: false });
   const fetches: HttpFetch[] = [];
   const { calls, source } = recording();
@@ -129,11 +129,13 @@ test('prices: the source gets the built-in tokens of each network that shows, no
   const expected = BUILT_IN_NETWORKS.filter((n) => !n.isTestnet).flatMap((n) => [priceKey(n.chainId, null), ...BUILT_IN_TOKENS[n.chainId]!.map((t) => priceKey(n.chainId, t.address))]);
   expect(calls).toHaveLength(1);
   expect(calls[0]!.map((a) => priceKey(a.chainId, a.address))).toEqual(expected);
-  // A network that the user added: its native currency, and none of its tokens (it has no built-in ones).
+  // A network that the user added is not in a request: the assets did not change, so the service asks nothing.
   const added = { ...BUILT_IN_NETWORKS[3]!, key: 'custom-84532', chainId: 84532, isTestnet: false, builtIn: false };
   networks.set({ networks: [...BUILT_IN_NETWORKS, added] });
   await Bun.sleep(0);
-  expect(calls[1]!.map((a) => priceKey(a.chainId, a.address))).toEqual([...expected, priceKey(84532, null)]);
+  expect(calls).toHaveLength(1);
+  await prices.refresh();
+  expect(calls[1]!.map((a) => priceKey(a.chainId, a.address))).toEqual(expected);
   expect(prices.getState().prices[priceKey(84532, null)]).toBeUndefined();
 });
 
