@@ -10,7 +10,7 @@ import type { Holding, MoveDraft, SendDraft, SwapDraft, Wallet } from '../src/wa
 import { listedAddresses } from '../src/wallet/addresses';
 import { amountOf, assetKey, holdingsOf, tokenAt, worthOf } from '../src/wallet/holdings';
 
-const KEY = 'ender.mock.v11';
+const KEY = 'ender.mock.v12';
 const stored = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
@@ -19,9 +19,18 @@ Object.assign(globalThis, {
     removeItem: (key: string) => void stored.delete(key),
   },
 });
+/**
+ * The network and the address in use, as the stored wallet has them. No screen changes them: the
+ * test writes them, as another page writes the wallet, so that a draft with no place goes there.
+ */
+const use = (network?: string, index?: number): void => {
+  const saved = JSON.parse(stored.get(KEY)!) as Record<string, unknown>;
+  stored.set(KEY, JSON.stringify({ ...saved, ...(network !== undefined && { network }), ...(index !== undefined && { active: index }) }));
+  hear();
+};
 /** This page hears that another page changed the wallet. The event can come late: the races below run without it too. */
 const hear = (): boolean => dispatchEvent(Object.assign(new Event('storage'), { key: KEY }));
-const THEIRS = { status: 'locked', quickUnlock: true, accounts: [{ index: 0, address: '0xabc', label: 'Theirs', autoShield: false, createdAt: 0, archived: false }], active: 0, network: 'sepolia', holdings: [], activity: [], sites: [], requests: [] };
+const THEIRS = { status: 'locked', quickUnlock: true, accounts: [{ index: 0, address: '0xabc', label: 'Theirs', autoShield: false, createdAt: 0, archived: false }], active: 0, network: 'sepolia', networks: [], tokens: [], holdings: [], activity: [], sites: [], requests: [] };
 
 const { createMockWallet, FAILING_ADDRESS, MOCK_FEE, UNLISTED_USDC, WRONG_PASSWORD } = await import('../src/wallet/mock');
 
@@ -209,7 +218,7 @@ test('the mock refuses an amount with more decimals than the token has, and chan
 test('a small amount that comes in stays, and "use all" can move it again', async () => {
   const { wallet, settled, held } = await openWallet();
   // The sample wallet has its WETH on Arbitrum.
-  wallet.networks.select('arbitrum');
+  use('arbitrum');
   expect(held('WETH').public).toBe('0');
   await move(wallet, { to: 'public', token: T('WETH', 'arbitrum'), amount: '0.0000000005' });
   expect((await settled()).phase).toBe('done');
@@ -232,8 +241,7 @@ test('every balance that a transaction leaves is exact text that "Max" sends, an
   for (let step = 0; step < 300; step++) {
     // The two networks and the two addresses that have funds in the sample wallet.
     const network = pick(['ethereum', 'arbitrum']);
-    wallet.networks.select(network);
-    wallet.accounts.select(pick([0, 1]));
+    use(network, pick([0, 1]));
     const tokens = wallet.portfolio.getState().tokens.filter((t) => t.network === network);
     const side = pick(sides);
     const token = pick(tokens);
@@ -386,29 +394,59 @@ test('an address goes to the archive and comes back, and the wallet keeps one th
   expect(createMockWallet(0).accounts.getState().accounts.map((a) => a.archived)).toEqual([false, false, true, true]);
 });
 
-test('accounts and networks: add, name, choose', async () => {
+test('accounts: add and name', async () => {
   const { wallet } = await openWallet();
   await wallet.accounts.create({ label: '' });
-  wallet.accounts.select((await wallet.accounts.create({ label: '  Savings ' })).index);
+  await wallet.accounts.create({ label: '  Savings ' });
   const { accounts, active } = wallet.accounts.getState();
   expect(accounts.map((a) => a.label)).toEqual(['Account 1', 'NFT drops', 'Payroll', 'Account 4', 'Savings']);
   expect(new Set(accounts.map((a) => a.address)).size).toBe(5);
-  expect(active).toBe(4);
+  // No screen changes the address in use.
+  expect(active).toBe(0);
   await wallet.accounts.rename(1, 'Spending');
   await wallet.accounts.rename(1, '   ');
   expect(wallet.accounts.getState().accounts[1]!.label).toBe('Spending');
-  wallet.accounts.select(0);
-  wallet.accounts.select(99);
-  expect(wallet.accounts.getState().active).toBe(0);
+  // The page opens again: the addresses are still there.
+  expect(createMockWallet(0).accounts.getState().accounts.length).toBe(5);
+});
 
-  expect(wallet.networks.getState().active.key).toBe('ethereum');
-  wallet.networks.select('arbitrum');
-  wallet.networks.select('no such network');
-  expect(wallet.networks.getState().active).toMatchObject({ key: 'arbitrum', chainId: 42161 });
-  // The page opens again: the choices are still there.
-  const again = createMockWallet(0);
-  expect(again.networks.getState().active.key).toBe('arbitrum');
-  expect(again.accounts.getState().accounts.length).toBe(5);
+test("a network that the user adds: the SDK's refusals, its native currency with no price, its removal with its tokens and its rows", async () => {
+  const { wallet } = await openWallet();
+  const form = { name: 'Local', chainId: 31337, rpcUrl: 'http://127.0.0.1:8545/a-key', symbol: 'ETH', explorer: '' };
+  await expect(wallet.networks.add({ ...form, chainId: 1 })).rejects.toThrow('Chain ID 1 is already in the list: Ethereum Mainnet.');
+  await expect(wallet.networks.add({ ...form, rpcUrl: 'http://rpc.example.com/a-key' })).rejects.toThrow('Not an HTTPS URL: rpc.example.com');
+  await expect(wallet.networks.add({ ...form, rpcUrl: 'https://dead.example.com/a-key' })).rejects.toThrow('dead.example.com did not answer');
+  await expect(wallet.networks.add({ ...form, rpcUrl: 'https://other.example.com/a-key' })).rejects.toThrow('is an RPC of chain ID 1, not 31337.');
+  expect(wallet.networks.getState().networks.length).toBe(4);
+  expect(await wallet.networks.add(form)).toBe('custom-31337');
+  // The page has the host only: never the URL, with its key.
+  const local = wallet.networks.getState().networks.find((n) => n.key === 'custom-31337')!;
+  expect(local).toMatchObject({ builtIn: false, rpcHost: '127.0.0.1:8545', rpcUrls: [], nativeCurrency: { symbol: 'ETH', name: 'Local ETH', decimals: 18 } });
+  expect(JSON.stringify(stored.get(KEY))).not.toContain('a-key');
+  expect(tokenAt(wallet.portfolio.getState().tokens, 'custom-31337', null)).toMatchObject({ builtIn: false, price: null });
+  const token = await wallet.portfolio.addToken('custom-31337', '0x' + '12'.repeat(20));
+  expect(wallet.portfolio.getState().holdings.some((h) => h.network === 'custom-31337' && h.token === token.address)).toBe(true);
+  await expect(wallet.networks.remove('ethereum')).rejects.toThrow('A built-in network cannot be removed.');
+  await wallet.networks.remove('custom-31337');
+  const { tokens, holdings } = wallet.portfolio.getState();
+  expect([...tokens, ...holdings, ...wallet.activity.getState()].some((x) => x.network === 'custom-31337')).toBe(false);
+});
+
+test('a token that the user adds: what the wallet read, the refusals, and its removal', async () => {
+  const { wallet } = await openWallet();
+  const address = '0x' + 'ab'.repeat(20);
+  await expect(wallet.portfolio.addToken('ethereum', '0x1234')).rejects.toThrow('That is not a valid token address.');
+  await expect(wallet.portfolio.addToken('ethereum', FAILING_ADDRESS)).rejects.toThrow('That address is not an ERC-20 token on Ethereum.');
+  await expect(wallet.portfolio.addToken('arbitrum', UNLISTED_USDC)).rejects.toThrow('That token is already in the list.');
+  const added = await wallet.portfolio.addToken('ethereum', address.toUpperCase().replace('0X', '0x'));
+  expect(added).toEqual({ network: 'ethereum', address, symbol: 'USDC', name: 'USD Coin', decimals: 6, builtIn: false, price: null });
+  // Its own asset: never in the real USDC's row.
+  expect(assetKey(added)).toBe(`ethereum:${address}`);
+  expect(amountOf(wallet.portfolio.getState().holdings, wallet.portfolio.getState().tokens, { asset: 'USDC' })).toBe('1860.5');
+  await expect(wallet.portfolio.removeToken('ethereum', T('USDC'))).rejects.toThrow('Only a token that you added can be removed.');
+  await wallet.portfolio.removeToken('ethereum', address);
+  expect(wallet.portfolio.getState().tokens.some((t) => t.address === address)).toBe(false);
+  expect(wallet.portfolio.getState().holdings.some((h) => h.token === address)).toBe(false);
 });
 
 test('the sample data comes back, and the wallet stays', async () => {
@@ -550,14 +588,14 @@ test('the two balances of the old screens are those of the active network and th
   expect(held('ETH')).toMatchObject({ private: '1.2', public: '0.15' });
   // A site has the public USDC on Ethereum, and the active address has none.
   expect(held('USDC')).toMatchObject({ private: '1000', public: '0' });
-  wallet.networks.select('arbitrum');
+  use('arbitrum');
   expect(held('ETH')).toMatchObject({ private: '0.64113', public: '0' });
-  wallet.accounts.select(1);
+  use(undefined, 1);
   expect(held('ETH')).toMatchObject({ private: '0.64113', public: '0.06587' });
   // NFT drops has the USDC that is not built in, and none of the real one.
   expect(held('USDC')).toMatchObject({ private: '544.21', public: '0' });
   expect(held(`arbitrum:${UNLISTED_USDC}`)).toMatchObject({ private: '0', public: '500' });
-  wallet.networks.select('sepolia');
+  use('sepolia');
   for (const t of wallet.portfolio.getState().tokens) expect(held(assetKey(t))).toEqual({ private: '0', public: '0' });
   // The holdings do not change with the choice.
   expect(wallet.portfolio.getState().holdings.length).toBe(11);
@@ -613,8 +651,7 @@ test('a transaction with no place stays at the place in use at its start', async
   const eth = (network: string, owner: string): string => has(wallet, 'ETH', network, owner);
   await move(wallet, { to: 'private', token: null, amount: '0.01' });
   // The network and the address in use change while it runs.
-  wallet.networks.select('arbitrum');
-  wallet.accounts.select(1);
+  use('arbitrum', 1);
   expect(await settled()).toMatchObject({ phase: 'done', draft: { network: 'ethereum', address: first }, activity: { network: 'ethereum', address: first } });
   expect(eth('ethereum', first!)).toBe('0.14');
   expect(eth('ethereum', PRIVATE)).toBe('1.209975');

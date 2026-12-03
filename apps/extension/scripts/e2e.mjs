@@ -10,12 +10,16 @@
 // "Max", the refusals, and the activity after a lock. Then sites: test pages of made-up `.test` hosts
 // (the check answers their requests itself) find Ender, connect, sign, read the local chain, and are
 // refused what they must not get. Then a site's transactions and batches of calls, their questions,
-// their limit, and their rows in the activity. Every transaction is on the local chain, which runs
-// the Prague hard fork (EIP-7702) with Simple7702Account's code at its address.
+// their limit, and their rows in the activity. The user's tokens and networks (step 8a): the local
+// chain and the test tokens come in through the network's form and the token's form, with their
+// refusals; an RPC URL with a made-up key (a small proxy in front of anvil) never reaches a page;
+// a removed token and a removed network stay away after a lock. Every transaction is on the local
+// chain, which runs the Prague hard fork (EIP-7702) with Simple7702Account's code at its address.
 // `anvil` (Foundry) must be on the PATH.
 //   CHROME=<a Chromium or Chrome for Testing binary> bun run e2e
 // `bun run e2e` builds first. The script uses dist/ and a new profile in .cache/e2e-profile.
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { readFileSync, readdirSync, rmSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,12 +57,41 @@ const rpc = async (method, params = []) => {
   if (body.error) throw new Error(`${method}: ${body.error.message}`);
   return body.result;
 };
+/**
+ * An RPC URL with a made-up key in its path and in its query, as a keyed RPC has: never a real key.
+ * The proxy behind it gives anvil's answers, with another chain ID (31338), so that it can be a
+ * second network. With `proxyDown`, it answers 502: ethers' error then quotes the URL.
+ */
+const MADE_UP_KEY = 'e2e-made-up-key-5f3a9c';
+const MADE_UP_QUERY = 'e2e-made-up-query-81d7';
+const KEYED_RPC = `http://127.0.0.1:18546/v3/${MADE_UP_KEY}?apikey=${MADE_UP_QUERY}`;
+let proxyDown = false;
+const proxy = createServer(async (req, res) => {
+  if (proxyDown || req.method !== 'POST' || req.url !== `/v3/${MADE_UP_KEY}?apikey=${MADE_UP_QUERY}`) return void res.writeHead(proxyDown ? 502 : 404).end();
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const asked = JSON.parse(Buffer.concat(chunks).toString());
+  const answer = await (await fetch(ANVIL_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(asked) })).json();
+  const fix = (q, a) => (q?.method === 'eth_chainId' ? { ...a, result: '0x7a6a' } : a);
+  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(Array.isArray(asked) ? answer.map((a) => fix(asked.find((q) => q.id === a.id), a)) : fix(asked, answer)));
+});
 /** A receiver outside the wallet, with nothing on the local chain at the start. */
 const OUTSIDE = '0x1234567890abcdef1234567890abcdef12345678';
 /** A token with 6 decimals: `balanceOf`, `transfer`, and a million TST to its deployer. The SDK's test has the same one (`packages/sdk/test/public.test.ts`). */
 const TOKEN_CODE =
   '0x608060405234801561001057600080fd5b5033600090815260208190526040902064e8d4a5100090556102fa806100376000396000f3fe608060405234801561001057600080fd5b50600436106100575760003560e01c806306fdde031461005c578063313ce5671461009b57806370a08231146100b557806395d89b41146100e3578063a9059cbb14610105575b600080fd5b6100856040518060400160405280600a8152602001692a32b9ba102a37b5b2b760b11b81525081565b60405161009291906101d1565b60405180910390f35b6100a3600681565b60405160ff9091168152602001610092565b6100d56100c336600461023c565b60006020819052908152604090205481565b604051908152602001610092565b610085604051806040016040528060038152602001621514d560ea1b81525081565b61011861011336600461025e565b610128565b6040519015158152602001610092565b336000908152602081905260408120548211156101755760405162461bcd60e51b815260206004820152600760248201526662616c616e636560c81b604482015260640160405180910390fd5b336000908152602081905260408120805484929061019490849061029e565b90915550506001600160a01b038316600090815260208190526040812080548492906101c19084906102b1565b9091555060019150505b92915050565b60006020808352835180602085015260005b818110156101ff578581018301518582016040015282016101e3565b506000604082860101526040601f19601f8301168501019250505092915050565b80356001600160a01b038116811461023757600080fd5b919050565b60006020828403121561024e57600080fd5b61025782610220565b9392505050565b6000806040838503121561027157600080fd5b61027a83610220565b946020939093013593505050565b634e487b7160e01b600052601160045260246000fd5b818103818111156101cb576101cb610288565b808201808211156101cb576101cb61028856fea26469706673582212207ef226a73b666960603920c8a46149055879083c8a21bb10609bd3b9bdcd507564736f6c63430008180033';
 const word = (hex) => hex.replace(/^0x/, '').padStart(64, '0');
+/**
+ * The test token's code, with another symbol and name of the same lengths: a copy that calls itself
+ * "ETH" ("Ether Coin"), as anyone can deploy one. The code keeps each text shifted in a PUSH.
+ */
+const COPY_CODE = (() => {
+  const symbol = '621514d560ea1b';
+  const name = '692a32b9ba102a37b5b2b760b11b';
+  if (TOKEN_CODE.split(symbol).length !== 2 || TOKEN_CODE.split(name).length !== 2) throw new Error("the test token's code changed");
+  const shifted = (text, by) => (BigInt(`0x${Buffer.from(text).toString('hex')}`) >> by).toString(16);
+  return TOKEN_CODE.replace(symbol, `62${shifted('ETH', 2n)}60ea1b`).replace(name, `69${shifted('Ether Coin', 1n)}60b11b`);
+})();
 /** Simple7702Account v0.9: a batch of a site runs through it (the SDK's `SIMPLE_7702_ACCOUNT`). */
 const SIMPLE_7702_ACCOUNT = '0xa46cc63eBF4Bd77888AA327837d20b23A63a56B5';
 /**
@@ -411,12 +444,16 @@ try {
     }
   }
   await rpc('anvil_setCode', [SIMPLE_7702_ACCOUNT, ACCOUNT_CODE]);
-  // A test token comes to Account 1 from another address, as a user's token comes. Anvil's last
-  // test account deploys it and sends it, with no key here.
+  await new Promise((done) => proxy.listen(18546, '127.0.0.1', done));
+  // Two test tokens, which come to Account 1 from another address, as a user's tokens come: the test
+  // token, and a copy that calls itself "ETH". Anvil's last test account deploys them, with no key
+  // here. Their code makes no log at the deploy: each one comes to Account 1 after its add through
+  // the form, so that the wallet's own scan of the logs cannot add it first.
   const deployer = (await rpc('eth_accounts')).at(-1);
-  const deployed = await receiptOf(await rpc('eth_sendTransaction', [{ from: deployer, data: TOKEN_CODE }]));
-  const TST = deployed.contractAddress.toLowerCase();
-  await rpc('eth_sendTransaction', [{ from: deployer, to: TST, data: `0xa9059cbb${word(ANVIL_ADDRESS)}${word((250_000_000n).toString(16))}` }]);
+  const deploy = async (data) => (await receiptOf(await rpc('eth_sendTransaction', [{ from: deployer, data }]))).contractAddress.toLowerCase();
+  const sendToken = async (token, to, units) => receiptOf(await rpc('eth_sendTransaction', [{ from: deployer, to: token, data: `0xa9059cbb${word(to)}${word(units.toString(16))}` }]));
+  const TST = await deploy(TOKEN_CODE);
+  const COPY = await deploy(COPY_CODE);
   await click('I have a recovery phrase');
   await screen('import');
   await page.type('textarea', ANVIL_PHRASE);
@@ -439,9 +476,85 @@ try {
   await page.waitForFunction((s) => document.querySelector('[data-screen="public"]').textContent.includes(s), { timeout: 30_000 }, SHORT).catch(() => {});
   check((await text('[data-screen="public"]'))?.includes(`Account 1${SHORT}`), `the public addresses do not show Account 1 at ${SHORT}: ${await text('[data-screen="public"]')}`);
 
-  // The local chain as a network, through the link: no screen adds a network yet.
-  const added = await fromCore([['networks', 'add', [{ chainId: 31337, name: 'Anvil', nativeCurrency: { symbol: 'ETH', name: 'Anvil Ether', decimals: 18 }, rpcUrls: [ANVIL_RPC], isTestnet: true }]]]);
-  check(added.answers[1]?.value === 'custom-31337', `the local network was not added: ${JSON.stringify(added.answers[1])}`);
+  // Step 8a, the network's form. Every state that a page gets from here to the end, and every
+  // refusal on the screen, must be free of the made-up key: a page of the extension records them.
+  const keyWatch = await browser.newPage();
+  await keyWatch.goto(`${origin}/gallery.html`);
+  await keyWatch.evaluate((keys) => {
+    window.leaks = [];
+    window.states = 0;
+    const port = chrome.runtime.connect({ name: 'ender-core' });
+    port.onMessage.addListener((m) => {
+      window.states++;
+      const t = JSON.stringify(m);
+      if (keys.some((k) => t.includes(k))) window.leaks.push(t.slice(0, 300));
+    });
+  }, [MADE_UP_KEY, MADE_UP_QUERY]);
+  await page.bringToFront();
+  /** The screen is the top one. */
+  const onScreen = (name) => page.$(`[data-screen="${name}"]`).then((el) => el?.isVisible() ?? false);
+  const networkKeys = async () => ((await fromCore([], 300)).states.networks?.networks ?? []).map((n) => n.key);
+  const builtInKeys = await networkKeys();
+  /** The network's form: fills it, adds, and gives the refusal on the screen, or null when the form closed with the network in the list. */
+  const networkForm = async ({ name = 'Anvil', chainId, rpcUrl }) => {
+    if (!(await onScreen('add-network'))) {
+      if (!(await onScreen('networks'))) {
+        await view('Settings', 'settings');
+        await click('Networks');
+        await screen('networks');
+      }
+      await click('Add a network');
+      await screen('add-network');
+    }
+    for (const [field, value] of [['name', name], ['chainId', String(chainId)], ['rpcUrl', rpcUrl], ['symbol', 'ETH']]) await page.locator(`[data-screen="add-network"] input[name="${field}"]`).fill(value);
+    await click('Add the network');
+    const end = await new Promise((done) => {
+      page.waitForSelector('[data-screen="add-network"] [data-problem]', { visible: true, timeout: 30_000 }).then(() => done('refused'), () => {});
+      screen('networks', 30_000).then(() => done('added'), () => {});
+      setTimeout(() => done('timeout'), 31_000);
+    });
+    if (end === 'timeout') throw new Error(`the network's form gave no answer in 30 s for ${rpcUrl}`);
+    return end === 'refused' ? text('[data-screen="add-network"] [data-problem]') : null;
+  };
+  // 2. The refusals: each one shows its reason, and the list does not change. No RPC of a real
+  // network is asked: an URL that is not https is refused before any request.
+  for (const [chainId, rpcUrl, said] of [
+    [1, ANVIL_RPC, 'Chain ID 1 is already in the list: Ethereum Mainnet.'],
+    [5, ANVIL_RPC, '127.0.0.1:18545 is an RPC of chain ID 31337, not 5.'],
+    [31337, 'http://rpc.example.com:18545/', 'Not an HTTPS URL: rpc.example.com:18545'],
+    [31337, 'http://127.0.0.1:18599/', '127.0.0.1:18599 did not answer'],
+    // 3. The made-up key: the refusal names the proxy by its host only.
+    [5, KEYED_RPC, '127.0.0.1:18546 is an RPC of chain ID 31338, not 5.'],
+  ]) {
+    const refusal = await networkForm({ chainId, rpcUrl });
+    check(!!refusal?.startsWith(said), `the network's form with chain ID ${chainId} and its RPC says "${refusal}", not "${said}"`);
+    check(JSON.stringify(await networkKeys()) === JSON.stringify(builtInKeys), `a refused network changed the list: ${await networkKeys()}`);
+    if (chainId === 5 && rpcUrl === ANVIL_RPC) await shoot('network-form-refused');
+  }
+  // 1. The local chain, and the keyed RPC as a second network. The list shows where each one reads from: its host.
+  check((await networkForm({ chainId: 31337, rpcUrl: ANVIL_RPC })) === null, 'the form did not add the local chain');
+  check((await networkForm({ name: 'Keyed', chainId: 31338, rpcUrl: KEYED_RPC })) === null, 'the form did not add the network of the keyed RPC');
+  const netRows = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((r) => r.textContent));
+  check(netRows.some((t) => t.startsWith('AnvilChain 31337 · You added it127.0.0.1:18545')) && netRows.some((t) => t.startsWith('KeyedChain 31338 · You added it127.0.0.1:18546')), `the networks after the add: ${netRows.join(' | ')}`);
+  await shoot('networks-added');
+  // An error of a payment on the keyed network, whose RPC fails: ethers quotes the URL, and the page gets its host.
+  proxyDown = true;
+  const keyedError = (await fromCore([['send', 'preview', [{ network: 'custom-31338', from: 0, to: getAddress(OUTSIDE), token: null, amount: '0.001' }, false]]])).answers[1]?.error ?? '';
+  check(!!keyedError && ![MADE_UP_KEY, MADE_UP_QUERY].some((k) => keyedError.includes(k)), `the error of a payment on the keyed network: ${keyedError}`);
+  proxyDown = false;
+  // Its removal, through its sheet: it says what goes with it.
+  await click('Keyed', 'button.row');
+  await page.waitForSelector(`${sheet} [data-sheet="network"]`, { visible: true });
+  const keyedSheet = (await text(`${sheet} [data-sheet="network"]`)) ?? '';
+  check(keyedSheet.includes('Reads from127.0.0.1:18546') && keyedSheet.includes('The funds stay on the chain'), `the sheet of the keyed network: ${keyedSheet}`);
+  await shoot('network-sheet');
+  await click('Remove the network', 'button', sheet);
+  await sheetGone();
+  await page.waitForFunction(() => !document.querySelector('[data-screen="networks"]').textContent.includes('Keyed'), { timeout: 10_000 }).catch(() => check(false, 'the keyed network is still in the list after its removal'));
+  check(!(await networkKeys()).includes('custom-31338') && (await networkKeys()).includes('custom-31337'), `the networks after the removal: ${await networkKeys()}`);
+  check(![MADE_UP_KEY, MADE_UP_QUERY].some((k) => JSON.stringify(netRows).includes(k)), 'the list of the networks has the made-up key');
+  await back('settings');
+  log('the network form');
   await rpc('anvil_setBalance', [ANVIL_ADDRESS, '0x29a2241af62c0000']); // 3 ETH
   // The refresh ends when every network's read ends, and the real networks go through Nox, which
   // can be slow or down: the check does not wait for its answer. The local chain reads direct, and
@@ -455,8 +568,8 @@ try {
   // amount, and no dollar value: the network has no price.
   await view('Home', 'home');
   const anvilRow = () =>
-    page.$$eval('[data-list="tokens"] .row', (rows) => rows.map((r) => r.textContent).find((t) => t.includes('Anvil Ether')) ?? null);
-  await page.waitForFunction(() => [...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes('Anvil Ether')), { timeout: 60_000 }).catch(() => {});
+    page.$$eval('[data-list="tokens"] .row', (rows) => rows.map((r) => r.textContent).find((t) => t.includes('Anvil ETH')) ?? null);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes('Anvil ETH')), { timeout: 60_000 }).catch(() => {});
   const homeRow = await anvilRow();
   check(/3 ETH/.test(homeRow ?? ''), `home does not show 3 ETH of the local network: ${homeRow}`);
   check(!/\$/.test(homeRow ?? '$'), `the local network's row has a dollar value: ${homeRow}`);
@@ -472,7 +585,7 @@ try {
   await click('Account 1', '.row');
   await page.waitForSelector(`${sheet} [data-sheet="address"]`, { visible: true });
   const has = await page.$$eval(`${sheet} [data-sheet="address"] .arow`, (rows) => rows.map((r) => r.textContent));
-  check(has.some((t) => t.includes('Anvil Ether') && t.includes('Anvil') && /3 ETH/.test(t)), `the sheet of Account 1 does not have 3 ETH on Anvil: ${has.join(' | ')}`);
+  check(has.some((t) => t.includes('Anvil ETH') && t.includes('Anvil') && /3 ETH/.test(t)), `the sheet of Account 1 does not have 3 ETH on Anvil: ${has.join(' | ')}`);
 
   // "Make incoming private" is not there yet: a toast says so, and the switch stays off.
   await page.locator(`${sheet} button[role="switch"]`).click();
@@ -599,7 +712,7 @@ try {
   // 1. The native currency, to an address outside the wallet. The review shows the most fee before
   // the confirmation; the chain then takes the amount and a fee that is not more than it.
   let before = await balanceOf(ANVIL_ADDRESS);
-  await payForm(OUTSIDE, 'Anvil Ether');
+  await payForm(OUTSIDE, 'Anvil ETH');
   await shoot('pay-form');
   await page.locator(amountField).fill('0.5');
   const nativeShown = await toReview();
@@ -635,21 +748,87 @@ try {
   check(!!fee && paid <= units(fee, 18), `the chain took a fee of ${paid} wei, more than the review's ${fee} ETH`);
   // The balances read again: the screen did not wait for that read.
   await page
-    .waitForFunction(() => [...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes('Anvil Ether') && !/\b3 ETH/.test(r.textContent)), { timeout: 60_000 })
+    .waitForFunction(() => [...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes('Anvil ETH') && !/\b3 ETH/.test(r.textContent)), { timeout: 60_000 })
     .catch(() => check(false, 'home still shows 3 ETH on Anvil a minute after the payment'));
   log('paid the native currency');
 
-  // 2. The test token, added by its contract through the link, as a user adds a token (no screen
-  // adds one yet). The wallet's scan of the logs would find it too, but only after its first scan
-  // of the real networks' logs, which goes through Nox and can take many minutes.
-  const addedToken = await fromCore([['tokens', 'add', [31337, TST]]]);
-  check(addedToken.answers[1]?.value === TST, `the test token was not added: ${JSON.stringify(addedToken.answers[1])}`);
+  // 2. The tokens, through the token's form, as a user adds a token by its contract: the refusals,
+  // then what the wallet read, with the contract's address, before each one comes to Account 1.
+  /** The token's form on Anvil: what the wallet read (`read`), or the refusal on the screen. */
+  const tokenForm = async (contract) => {
+    if (!(await onScreen('add-token'))) {
+      if (!(await onScreen('tokens'))) {
+        await view('Settings', 'settings');
+        await click('Tokens', 'button.row');
+        await screen('tokens');
+      }
+      await click('Add a token');
+      await screen('add-token');
+    }
+    await page.locator('[data-pick="network"]').click();
+    await page.waitForSelector(`${sheet} [data-sheet="network-list"]`, { visible: true });
+    await click('Anvil', 'button', sheet);
+    await sheetGone();
+    await page.locator('[data-screen="add-token"] input[name="contract"]').fill(contract);
+    await click('Read the token');
+    const end = await new Promise((done) => {
+      page.waitForSelector('[data-screen="add-token"] [data-problem]', { visible: true, timeout: 60_000 }).then(() => done('refused'), () => {});
+      page.waitForSelector('[data-added]', { visible: true, timeout: 60_000 }).then(() => done('read'), () => {});
+      setTimeout(() => done('timeout'), 61_000);
+    });
+    if (end === 'timeout') throw new Error(`the token's form gave no answer in 60 s for ${contract}`);
+    return end === 'read' ? { read: await text('[data-added]') } : { refused: await text('[data-screen="add-token"] [data-problem]') };
+  };
+  // 5. An address with no code, a contract that is no token (Simple7702Account), and a token that the list has.
+  for (const [contract, said] of [
+    [OUTSIDE, 'That address is not an ERC-20 token on Anvil.'],
+    [SIMPLE_7702_ACCOUNT, 'That address is not an ERC-20 token on Anvil.'],
+  ]) {
+    const { refused } = await tokenForm(contract);
+    check(refused === said, `the token's form for ${contract} says "${refused}", not "${said}"`);
+  }
+  await shoot('token-form-refused');
+  // 4. What the wallet read: the contract's words, its address whole, and that the wallet does not know it.
+  const tst = await tokenForm(TST);
+  for (const part of ['SymbolTST', 'NameTest Token', 'Decimals6', 'NetworkAnvil', TST, 'The wallet does not know this token']) check(!!tst.read?.includes(part), `what the wallet read of the test token does not have "${part}": ${tst.read}`);
+  await shoot('token-form-read');
+  await click('Done');
+  await screen('tokens');
+  const again = await tokenForm(TST);
+  check(again.refused === 'That token is already in the list.', `a second add of the test token says "${again.refused ?? again.read}"`);
+  // The copy that calls itself ETH: the form says that a built-in token has that symbol.
+  const copy = await tokenForm(COPY);
+  for (const part of ['SymbolETH', 'NameEther Coin', COPY, 'A built-in token has the symbol ETH too']) check(!!copy.read?.includes(part), `what the wallet read of the copy does not have "${part}": ${copy.read}`);
+  await shoot('token-form-copy');
+  await click('Done');
+  await screen('tokens');
+  await back('settings');
+  log('the token form');
+  // Now they come to Account 1: 250 TST, and 1,234.5 of the copy.
+  await sendToken(TST, ANVIL_ADDRESS, 250_000_000n);
+  await sendToken(COPY, ANVIL_ADDRESS, 1_234_500_000n);
+  await page.evaluate(() => {
+    const port = chrome.runtime.connect({ name: 'ender-core' });
+    port.postMessage({ type: 'call', id: 1, service: 'publicBalances', action: 'refresh', args: [] });
+    setTimeout(() => port.disconnect(), 200);
+  });
+  await view('Home', 'home');
   await page
     .waitForFunction(() => [...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes('Test Token') && r.textContent.includes('TST')), { timeout: 60_000 })
     .catch(() => {
       throw new Error('home does not show the test token a minute after its add');
     });
   check(((await text('[data-list="tokens"]')) ?? '').includes('250 TST'), `home does not show 250 TST: ${await text('[data-list="tokens"]')}`);
+  // The copy has its own row: its contract, its exact amount from the chain, no dollar value, and never the row of ETH.
+  const COPY_SHORT = `${COPY.slice(0, 6)}…${COPY.slice(-4)}`;
+  await page.waitForFunction((c) => [...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes(c) && r.textContent.includes('1,234.5 ETH')), { timeout: 60_000 }, COPY_SHORT).catch(() => {});
+  const copyRows = await page.$$eval('[data-list="tokens"] .row', (rows, c) => rows.filter((r) => r.textContent.includes(c)).map((r) => [r.textContent, !!r.querySelector('[aria-label="Not a built-in token"]')]), COPY_SHORT);
+  check(copyRows.length === 1 && copyRows[0][1] && copyRows[0][0].includes('Ether Coin') && copyRows[0][0].includes('1,234.5 ETH') && !copyRows[0][0].includes('$') && !copyRows[0][0].includes('Anvil ETH'), `home's row of the copy: ${JSON.stringify(copyRows)}`);
+  check((await tokenOf(COPY, ANVIL_ADDRESS)) === 1_234_500_000n, 'the chain does not have 1,234.5 of the copy at Account 1');
+  await page.$eval('[data-list="tokens"]', (el) => el.scrollIntoView({ block: 'end' }));
+  await shoot('tokens-added-home');
+  // Back to the top: the actions are there, and a long list (the test phrase has real tokens) keeps them out of view.
+  await page.$eval('.layer.base > main', (el) => el.scrollTo(0, 0));
   await payForm(OUTSIDE, 'Test Token');
   await page.locator(amountField).fill('12.5');
   const tokenShown = await toReview();
@@ -665,7 +844,7 @@ try {
   const nonce = await sent();
   const all = await balanceOf(ANVIL_ADDRESS);
   const allText = (all / 10n ** 18n).toString() + '.' + (all % 10n ** 18n).toString().padStart(18, '0').replace(/0+$/, '');
-  await payForm(OUTSIDE, 'Anvil Ether');
+  await payForm(OUTSIDE, 'Anvil ETH');
   await page.locator(amountField).fill(String(all / 10n ** 18n + 1n));
   await page.waitForSelector('.amt.bad', { timeout: 10_000 });
   check(await page.$eval('.actions .btn', (b) => b.disabled), 'the form lets an amount above the balance go to the review');
@@ -682,14 +861,14 @@ try {
   const good = getAddress(OUTSIDE);
   const at = [...good].findIndex((c, i) => i > 1 && /[a-f]/i.test(c));
   const bad = good.slice(0, at) + (good[at] === good[at].toUpperCase() ? good[at].toLowerCase() : good[at].toUpperCase()) + good.slice(at + 1);
-  await payForm(bad, 'Anvil Ether');
+  await payForm(bad, 'Anvil ETH');
   await page.locator(amountField).fill('0.1');
   await click('Review');
   await page.waitForSelector('[data-problem]', { timeout: 30_000 });
   check((await text('[data-problem]')) === 'Invalid address, or its checksum does not match.', `a bad checksum says: ${await text('[data-problem]')}`);
   await page.locator('button[aria-label="Back"]').click();
   await screen('home');
-  await payForm(zk, 'Anvil Ether');
+  await payForm(zk, 'Anvil ETH');
   await page.locator(amountField).fill('0.1');
   await click('Review');
   await page.waitForSelector('.toast[role="alert"]', { timeout: 30_000 });
@@ -705,7 +884,7 @@ try {
   // 4. "Max" of the native currency: the review's amount and most fee are the whole balance. After
   // it, the address keeps what the fee did not use: the most fee less the fee that the chain took.
   before = await balanceOf(ANVIL_ADDRESS);
-  await payForm(OUTSIDE, 'Anvil Ether');
+  await payForm(OUTSIDE, 'Anvil ETH');
   await page.locator('[data-tool="max"]').click();
   const maxShown = await toReview();
   const maxFee = feeIn(maxShown);
@@ -766,6 +945,84 @@ try {
   check((await text(`${sheet} [data-sheet="archive"]`))?.includes('Rainy day'), 'the archive does not have the renamed address after the lock');
   await page.keyboard.press('Escape');
   await sheetGone();
+
+  // 8. After the lock and the unlock, the network and the tokens that the user added are there.
+  const kept = (await fromCore([], 300)).states;
+  check(!!kept.networks?.networks.some((n) => n.key === 'custom-31337' && n.rpcHost === '127.0.0.1:18545' && n.rpcUrls.length === 0), 'the local network is not there after the lock, with its host and no URL');
+  check([TST, COPY].every((t) => kept.tokens?.tokens.some((x) => x.chainId === 31337 && x.address === t && !x.builtIn)), 'the added tokens are not there after the lock');
+
+  // 7. A network that the user added has no private balance and no swap: a swap and a make private
+  // do not offer its tokens, and the sheet of its token offers a payment only.
+  for (const [open, name] of [
+    [async () => (await view('Home', 'home'), await click('Swap', 'button', '.acts')), 'swap'],
+    [async () => (await view('Public addresses', 'public'), await click('Make private', 'button', '.sum')), 'move'],
+  ]) {
+    await open();
+    await screen(name);
+    // What pays: Account 1, which has its funds on the local network. With no other asset, it is not a choice.
+    if (await page.$('button[data-pick="source"]')) {
+      await page.locator('button[data-pick="source"]').click();
+      await page.waitForSelector(`${sheet} [data-sheet="source"]`, { visible: true });
+      const account = await page.$$eval(`${sheet} .row`, (rows) => rows.map((r) => [r.textContent, r.disabled]).find(([t]) => t.includes('Account 1')));
+      if (account?.[1] !== false) {
+        check(!!account?.[0].includes('Nothing to send'), `the ${name} form's Account 1: ${account?.[0]}`);
+        await page.keyboard.press('Escape');
+      } else await click('Account 1', 'button', sheet);
+      await sheetGone();
+    }
+    // The token that it offers, and each one in its list: none of the local network.
+    const chosenAsset = (await text('[data-pick="asset"]')) ?? '';
+    check(!chosenAsset.includes('Anvil') && !chosenAsset.includes(COPY_SHORT), `the ${name} form offers a token of the local network: ${chosenAsset}`);
+    if (await page.$('button[data-pick="asset"]')) {
+      await page.locator('button[data-pick="asset"]').click();
+      await page.waitForSelector(`${sheet} [data-sheet="asset"]`, { visible: true });
+      const offered = (await text(`${sheet} [data-sheet="asset"]`)) ?? '';
+      check(!offered.includes('Anvil') && !offered.includes(COPY_SHORT), `the ${name} form's list offers a token of the local network: ${offered}`);
+      await page.keyboard.press('Escape');
+      await sheetGone();
+    }
+    await shoot(`user-network-${name}`);
+    await page.locator('button[aria-label="Back"]').click();
+  }
+  await view('Home', 'home');
+  await click('Test Token', 'button.row', '[data-list="tokens"]');
+  await page.waitForSelector(`${sheet} [data-sheet="token"]`, { visible: true });
+  const tstActs = await page.$$eval(`${sheet} .sheet-acts button`, (b) => b.map((x) => x.textContent));
+  check(tstActs.join() === 'Send', `the sheet of the test token offers ${tstActs.join(', ')}`);
+  await shoot('user-network-token-sheet');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  log('what a network that the user added offers');
+
+  // 6. The copy's removal, from its sheet: it leaves the lists, and the chain keeps its funds. A third
+  // token comes to Account 1, which no one adds: the wallet's scan of the logs finds it after the
+  // unlock, and so has read the copy's transfer again. The copy must not come back with it.
+  const copyOnChain = await tokenOf(COPY, ANVIL_ADDRESS);
+  await click(COPY_SHORT, 'button.row', '[data-list="tokens"]');
+  await page.waitForSelector(`${sheet} [data-sheet="token"]`, { visible: true });
+  await click('Remove it from the list', 'button', sheet);
+  check(((await text(`${sheet} [data-part="remove"]`)) ?? '').includes('The funds stay on the chain'), 'the removal does not say that the funds stay on the chain');
+  await shoot('token-remove');
+  await click('Remove it', 'button', sheet);
+  await sheetGone();
+  await page.waitForFunction((c) => ![...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes(c)), { timeout: 10_000 }, COPY_SHORT).catch(() => check(false, 'the copy is on home after its removal'));
+  const FOUND = await deploy(TOKEN_CODE);
+  await sendToken(FOUND, ANVIL_ADDRESS, 7_000_000n);
+  await lock();
+  await unlock(PASSWORD);
+  await screen('home', 180_000);
+  const tokenList = async () => (await fromCore([], 300)).states.tokens?.tokens ?? [];
+  // The scan after an unlock waits for the scan of the unlock before, whose requests to the real
+  // networks go through Nox and can hang for minutes: the check waits 90 s at most, and says so when
+  // the scan did not come. The SDK's test proves the rule itself (`tokens: a removed token does not come back`).
+  const foundAt = Date.now();
+  let scanned = false;
+  while (Date.now() - foundAt < 90_000 && !(scanned = (await tokenList()).some((t) => t.address === FOUND))) await new Promise((r) => setTimeout(r, 2_000));
+  log(scanned ? `the scan of the logs found the third token ${((Date.now() - foundAt) / 1000).toFixed(0)} s after the unlock: it read the copy's transfer again` : "NOT PROVED in this run: the scan of the logs did not come in 90 s after the unlock (it waits for the scan of the real networks through Nox); the list is the wallet database's");
+  check(!(await tokenList()).some((t) => t.address === COPY), 'the removed copy came back after the lock');
+  check(!(((await text('[data-list="tokens"]')) ?? '').includes(COPY_SHORT)), 'home shows the removed copy after the lock');
+  check((await tokenOf(COPY, ANVIL_ADDRESS)) === copyOnChain, "the removal changed the copy's balance on the chain");
+  log('a removed token stays away');
   // Sites: a page of the web finds Ender, connects, reads, changes its network and asks for
   // signatures. The check answers each request of a made-up `.test` host itself (no real site, no
   // server): Chrome takes it as an https page, so the manifest's content scripts run in it. The
@@ -1307,8 +1564,46 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await recorder.close();
   log("a site's transactions");
 
-  // The local network goes again.
-  check(!(await fromCore([['networks', 'remove', ['custom-31337']]])).answers[1]?.error, 'the local network was not removed');
+  // 6. The local network's removal, from its sheet: its tokens, its balances and its rows in the
+  // activity go from the lists, also after a lock; the chain keeps the funds (anvil says).
+  const chainBefore = [await balanceOf(ANVIL_ADDRESS), await tokenOf(TST, ANVIL_ADDRESS), await tokenOf(FOUND, ANVIL_ADDRESS)];
+  await view('Settings', 'settings');
+  await click('Networks');
+  await screen('networks');
+  await click('Anvil', 'button.row');
+  await page.waitForSelector(`${sheet} [data-sheet="network"]`, { visible: true });
+  await shoot('network-remove');
+  await click('Remove the network', 'button', sheet);
+  await sheetGone();
+  await page.waitForFunction(() => !document.querySelector('[data-screen="networks"]').textContent.includes('Anvil'), { timeout: 10_000 }).catch(() => check(false, 'the local network is in the list after its removal'));
+  await back('settings');
+  /** Nothing of the local network on home: no token, no row of the activity. */
+  const goneFromHome = async (when) => {
+    await view('Home', 'home');
+    await click('Tokens', 'label');
+    const tokensNow = (await text('[data-list="tokens"]')) ?? '';
+    check(!['Anvil ETH', 'Test Token', COPY_SHORT].some((t) => tokensNow.includes(t)), `${when}, home's tokens have the local network's: ${tokensNow}`);
+    await click('Activity', 'label');
+    await page.waitForSelector('[data-list="activity"]', { visible: true });
+    const rowsNow = await page.$$eval('[data-list="activity"] .row', (rows) => rows.map((r) => r.textContent));
+    check(!rowsNow.some((t) => t.includes('0x1234…5678') || t.includes('site-a.test')), `${when}, the activity has the local network's rows: ${rowsNow.join(' | ')}`);
+    await click('Tokens', 'label');
+    check(!(await networkKeys()).includes('custom-31337'), `${when}, the list of the networks has the local one`);
+  };
+  await goneFromHome('after the removal');
+  await shoot('network-removed-home');
+  await lock();
+  await unlock(PASSWORD);
+  await screen('home', 180_000);
+  await goneFromHome('after the removal and a lock');
+  check([await balanceOf(ANVIL_ADDRESS), await tokenOf(TST, ANVIL_ADDRESS), await tokenOf(FOUND, ANVIL_ADDRESS)].join() === chainBefore.join(), "the network's removal changed a balance on the chain");
+  log('a removed network stays away');
+
+  // 3. No state that a page got, from the network's form to here, has the made-up key.
+  const watched = await keyWatch.evaluate(() => ({ leaks: window.leaks, states: window.states }));
+  check(watched.states > 50 && watched.leaks.length === 0, `the states that a page got (${watched.states}) have the made-up key: ${watched.leaks.join(' | ')}`);
+  check(![MADE_UP_KEY, MADE_UP_QUERY].some((k) => errors.some((e) => e.includes(k))), 'an error of this check quotes the made-up key');
+  await keyWatch.close();
   log('locked and unlocked');
 } catch (e) {
   errors.push(e?.message ?? String(e));
@@ -1319,6 +1614,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
 } finally {
   await browser?.close();
   anvil?.kill();
+  proxy.close();
 }
 
 if (errors.length) {

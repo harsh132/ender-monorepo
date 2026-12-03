@@ -50,6 +50,9 @@ const MAKE_PRIVATE = action('Make private', 'shield', { screen: { name: 'move', 
 const MAKE_PUBLIC = action('Make public', 'show', { screen: { name: 'move', to: 'public' } }, 'unshield show');
 const LOCK = action('Lock the wallet', 'lock', { lock: true }, '');
 const NETWORKS = setting('Networks', 'nodes', { screen: { name: 'networks' } }, 'chain rpc');
+const TOKENS = setting('Tokens', 'portfolio', { screen: { name: 'tokens' } }, 'custom contract erc20');
+const ADD_TOKEN = action('Add a token', 'plus', { screen: { name: 'add-token' } }, 'custom contract import erc20');
+const ADD_NETWORK = action('Add a network', 'plus', { screen: { name: 'add-network' } }, 'chain rpc custom');
 const CONNECTED = setting('Connected sites', 'link', { screen: { name: 'sites' } }, 'dapp');
 const SECURITY = setting('Security', 'lock', { screen: { name: 'security' } }, 'passkey password');
 const PHRASE = setting('Recovery phrase', 'lock', { screen: { name: 'security' } }, 'seed words backup');
@@ -81,6 +84,8 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
     SWAP,
     MAKE_PRIVATE,
     MAKE_PUBLIC,
+    ADD_TOKEN,
+    ADD_NETWORK,
     LOCK,
     // One result for each asset, as home's list has. A token that the wallet has nothing of has an
     // empty sheet: the search does not find it. A token that is not built in is found by its contract too.
@@ -90,6 +95,7 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
       .map(({ key, t, has }): Hit => ({ title: t.name, short: t.symbol, sub: amount(has), unit: t.symbol, kind: 'Token', keys: t.builtIn ? t.symbol : `${t.symbol} ${t.address}`, lead: { token: t.symbol, builtIn: t.builtIn }, open: { token: key } })),
     ...addresses.map((a): Hit => ({ title: a.label, sub: short(a.address), mono: true, kind: 'Public address', keys: a.address, lead: { sigil: a.address }, open: { address: a.address } })),
     NETWORKS,
+    TOKENS,
     CONNECTED,
     SECURITY,
     PHRASE,

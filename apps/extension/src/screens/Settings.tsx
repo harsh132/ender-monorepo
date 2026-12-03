@@ -1,15 +1,16 @@
 /** The settings: the menu, and the screens for the networks and the connected sites. */
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { short, usd } from '@ender/design';
+import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import type { MockRequest } from '../background';
 import { useNav } from '../nav';
 import { setTheme, useTheme } from '../theme';
-import { Button, Eye, Field, Icon, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Veiled, useFail } from '../ui';
+import { Button, Eye, Field, Icon, KeyValue, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
-import { worthOf } from '../wallet/holdings';
+import type { Network } from '../wallet';
+import { worthText } from '../wallet/holdings';
 import { Screen } from './parts';
 
 const THEMES = [
@@ -39,6 +40,7 @@ export const Settings = () => {
   const nav = useNav();
   const { name } = useStore(wallet.walletName);
   const { networks } = useStore(wallet.networks);
+  const { tokens } = useStore(wallet.portfolio);
   const sites = useStore(wallet.sites).sites.filter((s) => s.connected);
   const vault = useStore(wallet.vault);
   const theme = useTheme();
@@ -58,6 +60,7 @@ export const Settings = () => {
       <SectionHeader title="Wallet" />
       <Row title="Wallet name" end={opens(name ?? NO_NAME)} onClick={() => setNaming(true)} />
       <Row title="Networks" end={opens(String(networks.length))} onClick={() => nav.go({ name: 'networks' })} />
+      <Row title="Tokens" meta="The ones that you added" end={opens(String(tokens.filter((t) => !t.builtIn && t.address !== null).length))} onClick={() => nav.go({ name: 'tokens' })} />
       <Row title="Connected sites" end={opens(String(sites.length))} onClick={() => nav.go({ name: 'sites' })} />
       <Row title="Security" meta="Passkey, password, recovery phrase" end={opens(vault.quickUnlock ? 'Passkey on' : undefined)} onClick={() => nav.go({ name: 'security' })} />
 
@@ -117,29 +120,158 @@ const WalletName = ({ name, onClose }: { name: string | null; onClose: () => voi
   );
 };
 
-/** The networks that the wallet looks at, with what it has on each one. A token is on one network: a form chooses the two together. */
+/** The networks that the wallet looks at, with what it has on each one. A token is on one network: a form chooses the two together. A network that the user added opens in a sheet, with its removal. */
 export const Networks = () => {
   const wallet = useWallet();
+  const nav = useNav();
   const { networks } = useStore(wallet.networks);
   const { tokens, holdings } = useStore(wallet.portfolio);
+  const [open, setOpen] = useState<string | null>(null);
+  const chosen = networks.find((n) => n.key === open && !n.builtIn);
   return (
-    <Screen name="networks" title="Networks">
-      <p className="caption" style={{ padding: '12px 24px 4px' }}>
-        The wallet looks for your funds on each of these networks.
+    <>
+      <Screen
+        name="networks"
+        title="Networks"
+        footer={
+          <Button variant="secondary" size="lg" icon="plus" block onClick={() => nav.go({ name: 'add-network' })}>
+            Add a network
+          </Button>
+        }
+      >
+        <p className="caption" style={{ padding: '12px 24px 4px' }}>
+          The wallet looks for your funds on each of these networks.
+        </p>
+        {networks.map((n) => {
+          // A network that the user added has no price for anything: no dollar value, not even "$0.00".
+          const worth = n.builtIn ? worthText(holdings, tokens, { network: n.key }) : null;
+          return (
+            <Row
+              key={n.key}
+              leading={<i className="net-dot" style={{ background: n.color }} />}
+              title={n.name}
+              // Where a network that the user added reads from: its host only, on a line of its own.
+              meta={
+                n.builtIn ? (
+                  n.isTestnet ? 'Test network' : `Chain ${n.chainId}`
+                ) : (
+                  <>
+                    Chain {n.chainId} · You added it
+                    <br />
+                    <span className="mono">{n.rpcHost}</span>
+                  </>
+                )
+              }
+              end={
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {worth !== null && (
+                    <span className="row-value dim">
+                      <Veiled>{worth}</Veiled>
+                    </span>
+                  )}
+                  {!n.builtIn && chevron}
+                </span>
+              }
+              onClick={n.builtIn ? undefined : () => setOpen(n.key)}
+            />
+          );
+        })}
+      </Screen>
+      <Sheet title={chosen?.name ?? ''} open={!!chosen} onClose={() => setOpen(null)}>
+        {chosen && <AddedNetwork network={chosen} onClose={() => setOpen(null)} />}
+      </Sheet>
+    </>
+  );
+};
+
+/** A network that the user added: what the wallet keeps of it, and its removal. */
+const AddedNetwork = ({ network: n, onClose }: { network: Network; onClose: () => void }) => {
+  const wallet = useWallet();
+  const fail = useFail();
+  const [busy, setBusy] = useState(false);
+  const remove = (): void => {
+    setBusy(true);
+    wallet.networks
+      .remove(n.key)
+      .then(onClose, fail)
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="sheet-pad" data-sheet="network">
+      <div>
+        <KeyValue label="Chain ID">{n.chainId}</KeyValue>
+        <KeyValue label="Currency">{n.nativeCurrency.symbol}</KeyValue>
+        <KeyValue label="Reads from">{n.rpcHost}</KeyValue>
+        <KeyValue label="Explorer">{n.blockExplorer ? hostOf(n.blockExplorer) : 'None'}</KeyValue>
+      </div>
+      <p className="caption">
+        When you remove the network, its tokens, its balances and its activity do not show in the wallet any more. The funds stay on the chain: add the network again to see them.
       </p>
-      {networks.map((n) => (
-        <Row
-          key={n.key}
-          leading={<i className="net-dot" style={{ background: n.color }} />}
-          title={n.name}
-          meta={n.isTestnet ? 'Test network' : `Chain ${n.chainId}`}
-          end={
-            <span className="row-value dim">
-              <Veiled>{usd(worthOf(holdings, tokens, { network: n.key }))}</Veiled>
-            </span>
-          }
-        />
-      ))}
+      <Button variant="danger" size="lg" block busy={busy} onClick={remove}>
+        Remove the network
+      </Button>
+    </div>
+  );
+};
+
+/** The host of a URL that the wallet keeps, for show. */
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
+/**
+ * A network that the user adds. The form asks for what only the user knows; the wallet sets the
+ * rest (`NetworkForm`). The SDK checks it, and asks the RPC for its chain ID: its refusal shows here.
+ */
+export const AddNetwork = () => {
+  const wallet = useWallet();
+  const nav = useNav();
+  const [form, setForm] = useState({ name: '', chainId: '', rpcUrl: '', symbol: '', explorer: '' });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (key: keyof typeof form) => (value: string) => {
+    setForm((f) => ({ ...f, [key]: value }));
+    setError(null);
+  };
+  const chainId = /^\d{1,16}$/.test(form.chainId.trim()) ? Number(form.chainId.trim()) : null;
+  const ready = !!form.name.trim() && chainId !== null && !!form.rpcUrl.trim() && !!form.symbol.trim();
+  const add = (e: FormEvent): void => {
+    e.preventDefault();
+    if (!ready || busy || chainId === null) return;
+    setBusy(true);
+    setError(null);
+    wallet.networks
+      .add({ name: form.name, chainId, rpcUrl: form.rpcUrl, symbol: form.symbol, explorer: form.explorer })
+      .then(
+        () => nav.back(),
+        (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Screen name="add-network" title="Add a network">
+      <form className="sheet-pad" style={{ paddingTop: 12 }} onSubmit={add}>
+        <Field label="Name" name="name" placeholder="My network" value={form.name} onText={set('name')} maxLength={64} autoFocus />
+        <Field label="Chain ID" name="chainId" inputMode="numeric" placeholder="10" value={form.chainId} onText={set('chainId')} error={form.chainId.trim() && chainId === null ? 'A whole number.' : null} />
+        <Field label="RPC URL" name="rpcUrl" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.rpcUrl} onText={set('rpcUrl')} hint="HTTPS, or HTTP on this computer." />
+        <Field label="Currency symbol" name="symbol" placeholder="ETH" value={form.symbol} onText={set('symbol')} maxLength={12} />
+        <Field label="Explorer URL (optional)" name="explorer" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.explorer} onText={set('explorer')} />
+        <Notice>
+          The RPC that you give sees your public addresses and the IP address of this computer. It can also show balances that are not true. Use an RPC that you trust.
+        </Notice>
+        {error && (
+          <Notice tone="negative">
+            <span data-problem>{error}</span>
+          </Notice>
+        )}
+        <Button type="submit" size="lg" block busy={busy} disabled={!ready}>
+          {busy ? 'Asking the RPC…' : 'Add the network'}
+        </Button>
+      </form>
     </Screen>
   );
 };

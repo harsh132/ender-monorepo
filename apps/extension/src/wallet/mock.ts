@@ -9,12 +9,13 @@
  * extension sees the same wallet.
  */
 import { fromUnits, sumAmounts, toUnits } from '@ender/design';
-import type { Account, NetworkInfo, SessionState, VaultState } from '@ender/sdk';
+import { colorForChainId } from '@ender/sdk';
+import type { Account, SessionState, VaultState } from '@ender/sdk';
 
 import { PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Review, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, TxPreview, Wallet } from './index';
+import type { AccountsState, Activity, Holding, Network, NetworksState, Place, PortfolioState, Review, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, TxPreview, Wallet } from './index';
 
-const KEY = 'ender.mock.v11';
+const KEY = 'ender.mock.v12';
 
 /** Shown as the new wallet's phrase, and by "show the recovery phrase". Sample words: not a wallet. */
 export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sketch tunnel maple dawn';
@@ -28,7 +29,7 @@ export const MOCK_FEE = '0.000123';
 export const MOCK_RAILGUN_BPS = 25n;
 
 /** The SDK's four built-in networks, without their RPCs: the mock calls none. */
-const network = (key: string, chainId: number, name: string, shortName: string, symbol: string, color: string, isTestnet = false): NetworkInfo => ({
+const network = (key: string, chainId: number, name: string, shortName: string, symbol: string, color: string, isTestnet = false): Network => ({
   key,
   chainId,
   name,
@@ -39,8 +40,9 @@ const network = (key: string, chainId: number, name: string, shortName: string, 
   color,
   isTestnet,
   builtIn: true,
+  rpcHost: null,
 });
-const NETWORKS: NetworkInfo[] = [
+const NETWORKS: Network[] = [
   network('ethereum', 1, 'Ethereum Mainnet', 'Ethereum', 'ETH', '#627EEA'),
   network('arbitrum', 42161, 'Arbitrum One', 'Arbitrum', 'ETH', '#28A0F0'),
   network('polygon', 137, 'Polygon', 'Polygon', 'POL', '#8247E5'),
@@ -53,18 +55,28 @@ const builtIn = (symbol: string, name: string, decimals: number, price: number, 
   (['ethereum', 'arbitrum'] as const).map((network) => ({ network, address: addresses[network], symbol, name, decimals, builtIn: true, price }));
 
 /**
- * The tokens that the mock knows: the SDK's built-in contracts (`BUILT_IN_TOKENS`), and one token
- * that is not built in. That one calls itself "USDC", as a token that anyone deploys can, and it has
- * no price: the screens must keep it apart from the real USDC.
+ * The tokens that the mock knows: the SDK's built-in contracts (`BUILT_IN_TOKENS`), and the tokens
+ * that are not built in (`Saved.tokens`). The sample has one: it calls itself "USDC", as a token that
+ * anyone deploys can, and it has no price: the screens must keep it apart from the real USDC.
  */
 export const UNLISTED_USDC = '0x7a3b5c9d1e2f4a6b8c0d2e4f6a8b0c1d3e5f7a9b';
+const UNLISTED: TokenInfo = { network: 'arbitrum', address: UNLISTED_USDC, symbol: 'USDC', name: 'USD Coin', decimals: 6, builtIn: false, price: null };
 const TOKENS: TokenInfo[] = [
   ...builtIn('ETH', 'Ether', 18, 3412.5, { ethereum: null, arbitrum: null }),
   ...builtIn('USDC', 'USD Coin', 6, 1, { ethereum: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', arbitrum: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' }),
   ...builtIn('WETH', 'Wrapped Ether', 18, 3412.5, { ethereum: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', arbitrum: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1' }),
   ...builtIn('DAI', 'Dai', 18, 1, { ethereum: '0x6b175474e89094c44da98b954eedeac495271d0f', arbitrum: '0xda10009cbd5d07dd0cecc66161fc93d7c9000da1' }),
-  { network: 'arbitrum', address: UNLISTED_USDC, symbol: 'USDC', name: 'USD Coin', decimals: 6, builtIn: false, price: null },
 ];
+
+/**
+ * What the mock "reads" from a contract that the user adds: a token that calls itself USDC, as a
+ * copy can. A contract that ends in `dead` is no token, to show a refusal.
+ */
+export const MOCK_READ = { symbol: 'USDC', name: 'USD Coin', decimals: 6 };
+/** What the first account has of a token that the user adds: the lists show it at once. */
+export const MOCK_ADDED_AMOUNT = '125.5';
+/** An RPC URL with this in its host does not answer, and one with `other` answers for chain ID 1: the refusals of the network's form. */
+export const DEAD_RPC = 'dead';
 /** The address of a built-in token on a network: the sample data names tokens by their symbol. */
 const at = (symbol: string, network: string): string | null => TOKENS.find((t) => t.builtIn && t.symbol === symbol && t.network === network)!.address;
 
@@ -82,6 +94,10 @@ type Saved = {
   accounts: Account[];
   active: number;
   network: string;
+  /** The networks that the user added. */
+  networks: Network[];
+  /** The tokens that are not built in: added, or found. A network that is not in the list hides its own. */
+  tokens: TokenInfo[];
   holdings: Holding[];
   activity: Activity[];
   sites: Site[];
@@ -170,6 +186,8 @@ const sample = (): Saved => {
     ],
     active: 0,
     network: ETHEREUM.key,
+    networks: [],
+    tokens: [UNLISTED],
     sites: [{ origin: UNISWAP_SITE, address: UNISWAP, since: now - 400 * HOUR, connected: true }],
     requests: [],
     // Two networks, the private balance on each, and three public addresses that have funds. Payroll
@@ -206,7 +224,7 @@ const sample = (): Saved => {
 const read = (): Saved => {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Saved | null;
-    if (saved && [saved.accounts, saved.holdings, saved.activity, saved.sites, saved.requests].every(Array.isArray)) return saved;
+    if (saved && [saved.accounts, saved.networks, saved.tokens, saved.holdings, saved.activity, saved.sites, saved.requests].every(Array.isArray)) return saved;
   } catch {
     // A damaged value: start again from the sample.
   }
@@ -253,14 +271,22 @@ export const createMockWallet = (pace = 1): Wallet => {
   const session = cell<SessionState>(sessionOf());
   const walletName = cell<{ name: string | null }>({ name: saved.name ?? null });
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
-  const networkOf = (): NetworkInfo => NETWORKS.find((n) => n.key === saved.network) ?? ETHEREUM;
+  const allNetworks = (): Network[] => [...NETWORKS, ...saved.networks];
+  /** As the real wallet: the native currency of a network that the user added is not built in, and a token shows only while its network is in the list. */
+  const allTokens = (): TokenInfo[] => [
+    ...TOKENS,
+    ...saved.networks.map((n) => ({ network: n.key, address: null, ...n.nativeCurrency, builtIn: false, price: null })),
+    ...saved.tokens.filter((t) => allNetworks().some((n) => n.key === t.network)),
+  ];
+  const networkOf = (): Network => allNetworks().find((n) => n.key === saved.network) ?? ETHEREUM;
   const activeAddress = (): string => (saved.accounts.find((a) => a.index === saved.active) ?? saved.accounts[0])?.address ?? '';
-  // The mock reads no network: all is read, and nothing waits.
-  const portfolioOf = (): PortfolioState => ({ tokens: TOKENS, holdings: saved.holdings, pending: [], loading: false, scans: [] });
-  const networks = cell<NetworksState>({ networks: NETWORKS, active: networkOf() });
+  // The mock reads no network: all is read, and nothing waits. What is on a network that is not in the list does not show.
+  const shown = <T extends { network: string }>(list: T[]): T[] => list.filter((x) => allNetworks().some((n) => n.key === x.network));
+  const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), holdings: shown(saved.holdings), pending: [], loading: false, scans: [] });
+  const networks = cell<NetworksState>({ networks: allNetworks(), active: networkOf() });
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [] });
   const portfolio = cell<PortfolioState>(portfolioOf());
-  const activity = cell<Activity[]>(saved.activity);
+  const activity = cell<Activity[]>(shown(saved.activity));
   const IDLE: TransferState = { draft: null, phase: 'idle', progress: null, error: null, unclear: false, activity: null, approve: null };
   const transfers = cell<TransferState>(IDLE);
 
@@ -271,9 +297,9 @@ export const createMockWallet = (pace = 1): Wallet => {
     if (session.getState().status !== sessionOf().status) session.set(sessionOf());
     walletName.set({ name: saved.name ?? null });
     accounts.set({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
-    networks.set({ networks: NETWORKS, active: networkOf() });
+    networks.set({ networks: allNetworks(), active: networkOf() });
     portfolio.set(portfolioOf());
-    activity.set(saved.activity);
+    activity.set(shown(saved.activity));
     sites.set({ sites: saved.sites, requests: saved.requests, held: [] });
   };
   // The payments that this page made. Their receivers were typed: they stay in this page's memory,
@@ -328,7 +354,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   };
 
   const tokenOf = (network: string, address: string | null): TokenInfo => {
-    const token = TOKENS.find((t) => t.network === network && t.address === address);
+    const token = allTokens().find((t) => t.network === network && t.address === address);
     if (!token) throw new Error('The wallet does not have this token on this network.');
     return token;
   };
@@ -342,7 +368,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const usdOf = (token: TokenInfo, amount: string): number | null => (token.price === null ? null : Number(amount) * token.price);
   /** The network of a transaction, and the holder on each of its two sides. It refuses a network or an address that is not the wallet's. */
   const placeOf = ({ network, address }: Required<Place>) => {
-    if (!NETWORKS.some((n) => n.key === network)) throw new Error('The wallet does not have this network.');
+    if (!allNetworks().some((n) => n.key === network)) throw new Error('The wallet does not have this network.');
     if (![...saved.accounts, ...saved.sites].some((a) => a.address === address)) throw new Error('The wallet does not have this address.');
     return { network, address, owner: (side: Side): string => (side === 'private' ? PRIVATE : address) };
   };
@@ -483,10 +509,6 @@ export const createMockWallet = (pace = 1): Wallet => {
     accounts: {
       getState: accounts.getState,
       subscribe: accounts.subscribe,
-      select: (index) => {
-        reread();
-        if (saved.accounts.some((a) => a.index === index)) save({ active: index });
-      },
       create: async ({ label, autoShield = false }) => {
         await sleep(200);
         reread();
@@ -512,12 +534,48 @@ export const createMockWallet = (pace = 1): Wallet => {
         save({ accounts: saved.accounts.map((a) => (a.index === index ? { ...a, autoShield } : a)) });
       },
     },
+    // The SDK's checks and refusals, with a moment for the RPC's answer. The funds of a removed
+    // network stay in the stored sample, as on a chain: the network's add shows them again.
     networks: {
       getState: networks.getState,
       subscribe: networks.subscribe,
-      select: (key) => {
+      add: async ({ name, chainId, rpcUrl, symbol, explorer }) => {
+        if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error('The chain ID must be a whole number above 0.');
+        if (!name.trim() || name.trim().length > 64) throw new Error('The name must have 1 to 64 characters.');
+        if (!symbol.trim() || symbol.trim().length > 12) throw new Error('The currency symbol must have 1 to 12 characters.');
+        const taken = allNetworks().find((n) => n.chainId === chainId);
+        if (taken) throw new Error(`Chain ID ${chainId} is already in the list: ${taken.name}.`);
+        const m = /^(https?):\/\/([^/?#\s]+)\S*$/i.exec(rpcUrl.trim());
+        if (!m || (m[1]!.toLowerCase() !== 'https' && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(m[2]!))) throw new Error(`Not an HTTPS URL: ${m?.[2] ?? 'that URL'}`);
+        if (explorer.trim() && !/^https:\/\/[^/?#\s]+/i.test(explorer.trim())) throw new Error(`Not an HTTPS URL: ${explorer.trim().replace(/^\w+:\/\//, '').split(/[/?#]/)[0]}`);
+        await sleep(1200);
+        const host = m[2]!;
+        if (host.includes(DEAD_RPC)) throw new Error(`${host} did not answer: no answer in 8 s`);
+        if (host.includes('other')) throw new Error(`${host} is an RPC of chain ID 1, not ${chainId}.`);
         reread();
-        if (NETWORKS.some((n) => n.key === key)) save({ network: key });
+        const made: Network = {
+          key: `custom-${chainId}`,
+          chainId,
+          name: name.trim(),
+          shortName: name.trim(),
+          nativeCurrency: { symbol: symbol.trim(), name: `${name.trim()} ${symbol.trim()}`, decimals: 18 },
+          rpcUrls: [],
+          blockExplorer: explorer.trim().replace(/\/+$/, ''),
+          color: colorForChainId(chainId),
+          isTestnet: false,
+          builtIn: false,
+          rpcHost: host,
+        };
+        save({ networks: [...saved.networks, made] });
+        return made.key;
+      },
+      remove: async (key) => {
+        await sleep(300);
+        reread();
+        const n = allNetworks().find((x) => x.key === key);
+        if (!n) throw new Error('That network is not in the list.');
+        if (n.builtIn) throw new Error('A built-in network cannot be removed.');
+        save({ networks: saved.networks.filter((x) => x.key !== key), ...(saved.network === key && { network: ETHEREUM.key }) });
       },
     },
     sites: {
@@ -583,7 +641,32 @@ export const createMockWallet = (pace = 1): Wallet => {
         save({ holdings, activity: samples, sites: first, requests });
       },
     },
-    portfolio: { ...portfolio, refresh: async () => {} },
+    portfolio: {
+      ...portfolio,
+      refresh: async () => {},
+      // The SDK's refusals, with a moment for the read on the chain.
+      addToken: async (key, input) => {
+        const n = allNetworks().find((x) => x.key === key);
+        if (!n) throw new Error('That network is not in the list.');
+        if (!/^0x[0-9a-f]{40}$/i.test(input.trim())) throw new Error('That is not a valid token address.');
+        const address = input.trim().toLowerCase();
+        if (allTokens().some((t) => t.network === key && t.address === address)) throw new Error('That token is already in the list.');
+        await sleep(1500);
+        if (address.endsWith('dead')) throw new Error(`That address is not an ERC-20 token on ${n.shortName}.`);
+        reread();
+        const token: TokenInfo = { network: key, address, ...MOCK_READ, builtIn: false, price: null };
+        const owner = saved.accounts[0]!.address;
+        save({ tokens: [...saved.tokens, token], holdings: [...saved.holdings.filter((h) => !(h.network === key && h.token === address)), { network: key, token: address, owner, amount: MOCK_ADDED_AMOUNT }] });
+        return token;
+      },
+      removeToken: async (key, address) => {
+        await sleep(300);
+        reread();
+        if (!saved.tokens.some((t) => t.network === key && t.address === address)) throw new Error('Only a token that you added can be removed.');
+        // As the SDK: its public amounts go from the cache. A private balance that holds it brings it back.
+        save({ tokens: saved.tokens.filter((t) => !(t.network === key && t.address === address)), holdings: saved.holdings.filter((h) => !(h.network === key && h.token === address && h.owner !== PRIVATE)) });
+      },
+    },
     activity,
     transfers: {
       getState: transfers.getState,

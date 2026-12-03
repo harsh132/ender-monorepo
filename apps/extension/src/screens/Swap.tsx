@@ -8,7 +8,7 @@ import type { FormEvent } from 'react';
 import { amount, chainShowsSwap, exactAmount, short } from '@ender/design';
 
 import { useNav } from '../nav';
-import { assetOf, sameAsset, sameToken, sourceFor, wantOf } from '../send';
+import { assetOf, onPrivateNetworks, sameAsset, sameToken, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
 import { Button, Fact, Notice, Row, Sheet, Stages, TokenMark, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
@@ -27,7 +27,9 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   const wallet = useWallet();
   const fail = useFail();
   const nav = useNav();
-  const { sources, tokens, networkName, addressOf, busy } = useSources();
+  const { sources: all, tokens, networks, networkName, addressOf, busy } = useSources();
+  // A network that the user added has no swap: its tokens are not offered.
+  const sources = onPrivateNetworks(all, networks);
 
   // The choices at the start. After that, the user's.
   const [first] = useState(() => {

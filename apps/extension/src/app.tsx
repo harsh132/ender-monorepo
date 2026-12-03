@@ -13,7 +13,8 @@ import { Onboarding } from './screens/Onboarding';
 import { Public } from './screens/Public';
 import type { PublicSheet } from './screens/Public';
 import { Security } from './screens/Security';
-import { NO_NAME, Networks, Settings, Sites } from './screens/Settings';
+import { AddNetwork, NO_NAME, Networks, Settings, Sites } from './screens/Settings';
+import { AddToken, Tokens } from './screens/Tokens';
 import { SiteRequestBody, requestTitle, useQuestion } from './screens/SiteRequest';
 import { Receive } from './screens/Receive';
 import { Search } from './screens/Search';
@@ -39,6 +40,12 @@ const screenOf = (route: Route) => {
       return <Swap from={route.from} again={route.again} />;
     case 'networks':
       return <Networks />;
+    case 'add-network':
+      return <AddNetwork />;
+    case 'tokens':
+      return <Tokens />;
+    case 'add-token':
+      return <AddToken network={route.network} />;
     case 'sites':
       return <Sites />;
     case 'security':

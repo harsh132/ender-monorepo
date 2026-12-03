@@ -137,6 +137,14 @@ test('networks: a new network is checked', async () => {
   await expect(networks.select('nowhere')).rejects.toThrow('not in the list');
 });
 
+test('networks: a chain ID that the list has is refused before its RPC is asked', async () => {
+  const asked: string[] = [];
+  const networks = createNetworks({ probe: async (url) => void asked.push(url) });
+  await networks.open(await openAppDb(memorySql(), KEY));
+  await expect(networks.add(draft({ chainId: 1, rpcUrls: ['https://rpc.example.com/a-key'] }))).rejects.toThrow('Chain ID 1 is already in the list: Ethereum Mainnet.');
+  expect(asked).toEqual([]);
+});
+
 test('networks: a failed write changes nothing', async () => {
   const ctl = { opened: [] as string[], closes: 0, fail: undefined as RegExp | undefined };
   const networks = createNetworks({ probe: ok });

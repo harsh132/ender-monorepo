@@ -21,6 +21,8 @@ import type {
   SendState,
   ShieldDraft,
   SpendDraft,
+  ListedToken,
+  NetworkDraft,
   SiteRequest as SdkSiteRequest,
   SitesState as SdkSites,
   TokensState,
@@ -29,7 +31,7 @@ import type {
 import type { SwapAsk } from '../core/payment';
 import type { SiteQuestions } from '../core/site';
 import { NotYet, PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, MoveDraft, SendDraft, NetworksState, Pending, PortfolioState, Scan, SiteRequest, SitesState, SwapDraft, TokenInfo } from './index';
+import type { AccountsState, Activity, Holding, MoveDraft, Network, NetworkForm, SendDraft, NetworksState, Pending, PortfolioState, Scan, SiteRequest, SitesState, SwapDraft, TokenInfo } from './index';
 
 /** RAILGUN's buckets of notes that wait on proof of innocence: they clear by themselves. */
 // ponytail: `ShieldBlocked` (a shield that proof of innocence refused) is not shown; it does not
@@ -46,8 +48,11 @@ export const accountsOf = (book: SdkAccounts | null, balances: BalancesState | n
   };
 };
 
+/** The SDK's network list as the core gives it to a page: each network with no RPC URL, and its host (`Network`). */
+export type PageNetworks = Omit<SdkNetworks, 'networks' | 'active'> & { networks: Network[]; active: Network };
+
 /** No network yet. The screens read `active` only to fill a place that a draft leaves out. */
-const NO_NETWORK: NetworkInfo = {
+const NO_NETWORK: Network = {
   key: '',
   chainId: 0,
   name: '',
@@ -58,10 +63,38 @@ const NO_NETWORK: NetworkInfo = {
   color: '',
   isTestnet: false,
   builtIn: true,
+  rpcHost: null,
 };
 
 /** The networks that the wallet shows: the testnets only with their setting on. */
-export const networksOf = (s: SdkNetworks | null): NetworksState => ({ networks: s ? shownNetworks(s) : [], active: s?.active ?? NO_NETWORK });
+export const networksOf = (s: PageNetworks | null): NetworksState => ({ networks: s ? (shownNetworks(s) as Network[]) : [], active: s?.active ?? NO_NETWORK });
+
+/**
+ * The form of a new network as the SDK's draft. The form asks for what only the user knows; the
+ * rest is the SDK's default (the short name is the name) or fixed here: the currency's name is the
+ * network's name and its symbol ("Anvil ETH"), so that its row in the lists names its network and
+ * does not look like a built-in "Ether"; 18 decimals, as the native currency of almost every EVM
+ * chain has; and it is not a test network, so that the testnet setting never hides it.
+ */
+export const networkDraftOf = (f: NetworkForm): NetworkDraft => ({
+  chainId: f.chainId,
+  name: f.name,
+  nativeCurrency: { symbol: f.symbol, name: `${f.name.trim()} ${f.symbol.trim()}`, decimals: 18 },
+  rpcUrls: [f.rpcUrl],
+  blockExplorer: f.explorer,
+  isTestnet: false,
+});
+
+/** A token of the SDK's list as a screen has it, on the network whose key is `network`. A token that is not built in has no price. */
+export const tokenInfoOf = (t: ListedToken, network: string, price: number | null = null): TokenInfo => ({
+  network,
+  address: t.address,
+  symbol: t.symbol,
+  name: t.name,
+  decimals: t.decimals,
+  builtIn: t.builtIn,
+  price: t.builtIn ? price : null,
+});
 
 /**
  * The SDK names a site by its key, with `https://` left out (`siteKey`); the screens read a URL.
@@ -137,9 +170,7 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
   // a price. The native currency of a network that the user added has the name that the user gave.
   const list: TokenInfo[] = shown.flatMap((n) => [
     { network: n.key, address: null, ...n.nativeCurrency, builtIn: n.builtIn, price: n.builtIn ? usd(n.chainId, null) : null },
-    ...tokens.tokens
-      .filter((t) => t.chainId === n.chainId)
-      .map((t) => ({ network: n.key, address: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals, builtIn: t.builtIn, price: t.builtIn ? usd(t.chainId, t.address) : null })),
+    ...tokens.tokens.filter((t) => t.chainId === n.chainId).map((t) => tokenInfoOf(t, n.key, usd(t.chainId, t.address))),
   ]);
   const decimalsOf = (network: string, token: string | null): number | undefined => list.find((t) => t.network === network && t.address === token)?.decimals;
 

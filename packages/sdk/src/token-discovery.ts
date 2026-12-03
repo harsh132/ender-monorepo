@@ -334,12 +334,12 @@ export const createTokenDiscovery = ({
       known: (chainId) => new Set(tokens.getState().tokens.filter((t) => t.chainId === chainId).map((t) => t.address.toLowerCase())),
       learn: async (n, address) => {
         try {
-          await tokens.learn(n.chainId, address);
+          await tokens.learn(n.chainId, address, 'logs');
           return 'done';
         } catch (e) {
           const m = e instanceof Error ? e.message : String(e);
           if (/already in the list/.test(m)) return 'done';
-          return /not an ERC-20 token|looks like an ad/.test(m) ? 'refused' : 'retry';
+          return /not an ERC-20 token|looks like an ad|was removed/.test(m) ? 'refused' : 'retry';
         }
       },
       ready: () => tokens.getState().phase === 'ready',

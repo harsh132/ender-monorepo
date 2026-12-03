@@ -449,6 +449,9 @@ export const createNetworks = ({
       const at = session;
       const n = checked(draft);
       if (!at) throw new Error('The network list is not open.');
+      // Before the probe too: an RPC of a draft that is refused anyway learns nothing of the user.
+      const known = state.networks.find((m) => m.chainId === n.chainId);
+      if (known) throw new Error(`Chain ID ${n.chainId} is already in the list: ${known.name}.`);
       // Each RPC must answer for the chain ID, one at a time, before the change (a dead one is slow).
       for (const url of n.rpcUrls) await probe(url, n.chainId);
       return change(async (s) => {

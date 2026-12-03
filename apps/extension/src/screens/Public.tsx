@@ -14,7 +14,7 @@ import { useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
 import type { PublicAddress } from '../wallet/addresses';
-import { holdingsOf, tokenAt, worthOf } from '../wallet/holdings';
+import { holdingsOf, notCounted, tokenAt, unpriced, worthOf, worthText } from '../wallet/holdings';
 import { CopyButton, OldMark, TokenNote } from './parts';
 
 /** What is open over the view: one address, the form for a new one, or the archive. */
@@ -34,7 +34,8 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
   const close = (): void => setOpen(null);
 
   const all = publicAddresses(accounts, sites);
-  const worth = (address: string): number => worthOf(holdings, tokens, { owner: address });
+  // An address with only tokens that have no price has no dollar value.
+  const worth = (address: string): string | null => worthText(holdings, tokens, { owner: address });
   const shown = listedAddresses(accounts, sites, holdings);
   const archived = accounts.filter((a) => a.archived);
   const entry = open?.kind === 'address' ? all.find((a) => a.address === open.address) : undefined;
@@ -54,6 +55,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
             <Veiled>{usd(worthOf(holdings, tokens, { side: 'public' }))}</Veiled>
           </div>
           <p>Anyone can see this money on the chain.</p>
+          {notCounted(unpriced(holdings, tokens, { side: 'public' })) && <p>{notCounted(unpriced(holdings, tokens, { side: 'public' }))}</p>}
         </div>
         <Button variant="secondary" onClick={() => nav.go({ name: 'move', to: 'private' })}>
           Make private
@@ -68,9 +70,11 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
           end={
             <>
               <Marks entry={a} old={holdings.find((h) => h.owner === a.address && h.old)?.old} />
-              <span className="row-title">
-                <Veiled>{usd(worth(a.address))}</Veiled>
-              </span>
+              {worth(a.address) !== null && (
+                <span className="row-title">
+                  <Veiled>{worth(a.address)}</Veiled>
+                </span>
+              )}
               <span className="chev">
                 <Icon name="chevronRight" size={16} />
               </span>
@@ -85,7 +89,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
         title={entry?.label ?? (open ? TITLES[open.kind] : '')}
         open={!!open && (open.kind !== 'address' || !!entry)}
         onClose={close}
-        head={entry && <SheetTop leading={<Sigil seed={entry.address} size={44} />} title={entry.label} meta={<span className="mono">{short(entry.address)}</span>} value={<Veiled>{usd(worth(entry.address))}</Veiled>} onClose={close} />}
+        head={entry && <SheetTop leading={<Sigil seed={entry.address} size={44} />} title={entry.label} meta={<span className="mono">{short(entry.address)}</span>} value={worth(entry.address) !== null && <Veiled>{worth(entry.address)}</Veiled>} onClose={close} />}
       >
         {entry && (
           <Address

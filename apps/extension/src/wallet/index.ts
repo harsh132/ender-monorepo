@@ -21,8 +21,6 @@ export type AccountsState = {
 };
 
 export type Accounts = Store<AccountsState> & {
-  /** Makes another public address the one in use. */
-  select(index: number): void;
   /** Adds the next public address. An empty label gives "Account n". */
   create(draft: { label: string; autoShield?: boolean }): Promise<Account>;
   rename(index: number, label: string): Promise<void>;
@@ -38,9 +36,37 @@ export type WalletName = Store<{ name: string | null }> & {
   rename(next: string): Promise<void>;
 };
 
+/**
+ * A network as a page gets it: with no RPC URL (`rpcUrls` is empty), as a URL can have a key.
+ * `rpcHost`: the host that a network that the user added reads from, which the core makes from its
+ * URL. Null for a built-in network.
+ */
+export type Network = NetworkInfo & { rpcHost: string | null };
+
 /** `active`: the network of a transaction that names none. No screen changes it: a form chooses the network with the token. */
-export type NetworksState = { networks: NetworkInfo[]; active: NetworkInfo };
-export type Networks = Store<NetworksState> & { select(key: string): void };
+export type NetworksState = { networks: Network[]; active: Network };
+
+/**
+ * What the user gives for a new network. The wallet sets the rest: the currency's name is the
+ * network's name and the symbol, with 18 decimals; the short name is the name; it is not a test network.
+ */
+export type NetworkForm = { name: string; chainId: number; rpcUrl: string; symbol: string; explorer: string };
+
+export type Networks = Store<NetworksState> & {
+  /**
+   * Adds a network after its RPC answers with its chain ID: the network's `key`. It fails with a
+   * message for the user, which names an RPC by its host only.
+   */
+  add(form: NetworkForm): Promise<string>;
+  /** Only a network that the user added. Its tokens, balances and activity do not show any more; the funds stay on the chain. */
+  remove(key: string): Promise<void>;
+};
+
+/**
+ * A built-in network has the private balance and the swap. A network that the user added has public
+ * balances and public payments only: no RAILGUN contracts, no Uniswap pools and no site's batch.
+ */
+export const hasPrivate = (networks: NetworkInfo[], key: string): boolean => networks.some((n) => n.key === key && n.builtIn);
 
 /**
  * A site that the wallet connected to. Each site gets its own public address, so that two sites
@@ -212,6 +238,17 @@ export type PortfolioState = {
 export type Portfolio = Store<PortfolioState> & {
   /** Reads both balances again: also the retry after a network failed. */
   refresh(): Promise<void>;
+  /**
+   * Reads a token's symbol, name and decimals from its contract on `network`, and adds it to the
+   * list: the token as the wallet read it. It fails with a message for the user: not a token, in
+   * the list already, a network that did not answer.
+   */
+  addToken(network: string, address: string): Promise<TokenInfo>;
+  /**
+   * Only a token that is not built in. Its funds stay on the chain, and the lists do not show them.
+   * A private balance that holds it brings it back at a later unlock.
+   */
+  removeToken(network: string, address: string): Promise<void>;
 };
 
 export type Activity = {

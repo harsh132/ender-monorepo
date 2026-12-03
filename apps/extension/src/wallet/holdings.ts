@@ -5,7 +5,7 @@
  * only, and it is counted in cents, one holding at a time. Thus each total is the exact sum of the
  * parts that a screen shows below it: a product of a sum of amounts can be one cent more.
  */
-import { short, sumAmounts } from '@ender/design';
+import { short, sumAmounts, usd } from '@ender/design';
 import type { Side } from '@ender/design';
 
 import { PRIVATE } from './index';
@@ -65,3 +65,20 @@ export const networksUsed = (holdings: Holding[], activity: { network: string }[
 export const worthOf = (holdings: Holding[], tokens: TokenInfo[], where: Where = {}): number =>
   // The small addition: a product such as 0.15 × 3412.5 is a hair below its half cent.
   holdingsOf(holdings, tokens, where).reduce((cents, h) => cents + Math.round((Number(h.amount) * (tokenAt(tokens, h.network, h.token).price ?? 0) + 1e-9) * 100), 0) / 100;
+
+/**
+ * The dollar value of some holdings as a screen writes it. Null when each of them has no price: an
+ * amount with no price is not "$0.00". Where some have a price, the value counts those only, and
+ * `unpriced` names the rest.
+ */
+export const worthText = (holdings: Holding[], tokens: TokenInfo[], where: Where = {}): string | null => {
+  const some = holdingsOf(holdings, tokens, where);
+  return some.length > 0 && some.every((h) => tokenAt(tokens, h.network, h.token).price === null) ? null : usd(worthOf(some, tokens));
+};
+
+/** The assets with no price among some holdings, one time each (`assetKey`): a total does not count them. */
+export const unpriced = (holdings: Holding[], tokens: TokenInfo[], where: Where = {}): number =>
+  new Set(holdingsOf(holdings, tokens, where).map((h) => tokenAt(tokens, h.network, h.token)).filter((t) => t.price === null).map(assetKey)).size;
+
+/** What a total says of the tokens that it does not count. Null: it counts each one. */
+export const notCounted = (count: number): string | null => (count === 0 ? null : `Not in the total: ${count} ${count === 1 ? 'token' : 'tokens'} with no price.`);

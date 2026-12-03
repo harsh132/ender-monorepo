@@ -172,7 +172,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v11'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v12'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
@@ -181,8 +181,10 @@ try {
   await page.waitForSelector('.home.settled');
   const balance = await page.$eval('.total', (el) => el.textContent);
   if (!/^\$[\d,]+\.\d\d$/.test(balance)) errors.push(`the total reads "${balance}"`);
-  // Four built-in tokens, and the "USDC" that is not built in: a row of its own.
-  if ((await page.$$('[data-screen="home"] .row')).length !== 5) errors.push('home does not show the five tokens of the sample wallet');
+  // Four built-in tokens, and the "USDC" that is not built in: a row of its own. "Add a token" is below the list.
+  if ((await page.$$('[data-list="tokens"] .row')).length !== 5) errors.push('home does not show the five tokens of the sample wallet');
+  // That "USDC" has no price: the total says that it does not count it.
+  if ((await text('.total-note')) !== 'Not in the total: 1 token with no price.') errors.push(`the total's note reads "${await text('.total-note').catch(() => null)}"`);
   await shoot('home');
 
   // Lock, a refused password, then the right one.
@@ -1138,6 +1140,138 @@ try {
   if (stays !== '') errors.push(`the source of a form went, and the form gives the amount ${stays} to ${await text('[data-pick="source"] .row-title')}`);
   await back();
   await view('Settings', 'settings');
+
+  // Step 8a: a network that the user adds, with its RPC. The form, the SDK's refusals in plain
+  // words, with the RPC named by its host only, then the network in the list.
+  const KEY_IN_URL = 'made-up-key-0123';
+  await click('Networks');
+  await screen('networks');
+  await click('Add a network');
+  await screen('add-network');
+  if (!(await text('[data-screen="add-network"] .notice')).includes('sees your public addresses and the IP address of this computer')) errors.push("the network's form does not say what its RPC sees");
+  await shoot('add-network');
+  /** Fills the network's form (name, chain ID, RPC URL, symbol), adds it, and gives the refusal, or null when the screen closed. */
+  const addNetwork = async (chainId, rpcUrl) => {
+    const fields = await page.$$('[data-screen="add-network"] input');
+    for (const [i, value] of ['Local', chainId, rpcUrl, 'ETH'].entries()) await fields[i].evaluate((el) => (el.value = '')), await fields[i].type(value);
+    await click('Add the network');
+    const ended = await Promise.race([page.waitForSelector('[data-screen="add-network"] [data-problem]', { visible: true }).then(() => 'refused'), screen('networks').then(() => 'added')]);
+    return ended === 'refused' ? text('[data-screen="add-network"] [data-problem]') : null;
+  };
+  for (const [chainId, url, said] of [
+    ['1', `http://127.0.0.1:8545/${KEY_IN_URL}`, 'Chain ID 1 is already in the list: Ethereum Mainnet.'],
+    ['31337', `http://rpc.example.com/${KEY_IN_URL}`, 'Not an HTTPS URL: rpc.example.com'],
+    ['31337', `https://dead.example.com/${KEY_IN_URL}`, 'dead.example.com did not answer: no answer in 8 s'],
+  ]) {
+    const refusal = await addNetwork(chainId, url);
+    if (refusal !== said) errors.push(`the network's form says "${refusal}", not "${said}"`);
+    if (url.includes('rpc.example.com')) await shoot('add-network-refused');
+  }
+  if ((await addNetwork('31337', `http://127.0.0.1:8545/${KEY_IN_URL}`)) !== null) errors.push('the network was not added');
+  const netRows = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((row) => row.textContent));
+  if (netRows.length !== 5 || netRows[4] !== 'LocalChain 31337 · You added it127.0.0.1:8545') errors.push(`the networks after the add: ${netRows.join(' | ')}`);
+  // Only the network that the user added opens: it has nothing, and no dollar value.
+  if ((await page.$$('[data-screen="networks"] button.row')).length !== 1) errors.push('a built-in network opens, or the added one does not');
+  await shoot('networks-added');
+  await back('settings');
+
+  // A token by its contract, on that network: a refusal, then what the wallet read, with the way back.
+  await click('Tokens', 'button.row');
+  await screen('tokens');
+  if ((await page.$$('[data-screen="tokens"] .row')).length !== 1) errors.push('the list of the tokens that are not built in does not have the sample "USDC"');
+  await shoot('tokens');
+  await click('Add a token');
+  await screen('add-token');
+  await shoot('add-token');
+  await page.locator('[data-pick="network"]').click();
+  await sheetIs('network-list');
+  await click('Local', 'button', sheet);
+  await sheetGone();
+  const contractField = '[data-screen="add-token"] input';
+  await page.type(contractField, '0x000000000000000000000000000000000000dead');
+  await click('Read the token');
+  await page.waitForSelector('[data-screen="add-token"] [data-problem]', { visible: true });
+  if ((await text('[data-screen="add-token"] [data-problem]')) !== 'That address is not an ERC-20 token on Local.') errors.push(`the token's form says "${await text('[data-screen="add-token"] [data-problem]')}"`);
+  await shoot('add-token-refused');
+  const ADDED = `0x${'12'.repeat(20)}`;
+  const addedShort = '0x1212…1212';
+  const readToken = async () => {
+    await page.locator(contractField).fill(ADDED);
+    await click('Read the token');
+    await page.waitForSelector('[data-added]', { visible: true });
+  };
+  await readToken();
+  const read = await text('[data-added]');
+  for (const part of ['SymbolUSDC', 'NameUSD Coin', 'Decimals6', 'NetworkLocal', ADDED, 'A built-in token has the symbol USDC too', 'The wallet does not know this token']) if (!read.includes(part)) errors.push(`what the wallet read does not have "${part}": ${read}`);
+  if (!(await page.$(`[data-added] ${note}`))) errors.push('what the wallet read has no mark of a token that is not built in');
+  await shoot('add-token-read');
+  // The way back: the token leaves the list, and the form is there again.
+  await click('Remove it');
+  await page.waitForFunction(() => !document.querySelector('[data-added]'));
+  await readToken();
+  await click('Done');
+  await screen('tokens');
+  if ((await page.$$('[data-screen="tokens"] .row')).length !== 2) errors.push('the list of the tokens does not have the token that the user added');
+  await shoot('tokens-added');
+  await back('settings');
+  await view('Home', 'home');
+  await click('Tokens', 'label');
+  await list('tokens');
+  // Its own row, apart from the real USDC and the other copy, with its amount and no dollar value.
+  const coins = await page.$$eval('[data-list="tokens"] .row', (rows) => rows.map((row) => row.textContent).filter((t) => t.includes('USD Coin')));
+  const mine = coins.find((t) => t.includes(addedShort));
+  if (coins.length !== 3 || !mine?.includes('125.5 USDC') || dollarValue.test(mine)) errors.push(`home's USD Coin rows: ${coins.join(' | ')}`);
+  if ((await text('.total-note')) !== 'Not in the total: 2 tokens with no price.') errors.push(`the total's note reads "${await text('.total-note')}"`);
+  await page.$eval(`[data-list="tokens"] .row:has(${note})`, (row) => row.scrollIntoView({ block: 'center' }));
+  await shoot('home-added');
+  // A network that the user added has no swap and no private balance: the forms do not offer its token.
+  for (const [action, name] of [['Swap', 'swap'], ['Make private', 'move']]) {
+    if (action === 'Swap') await click('Swap', 'button', '.acts');
+    else await page.locator('.dock button[aria-label="Public addresses"]').click(), await screen('public'), await click('Make private', 'button', '.sum');
+    await screen(name);
+    await payFrom('Account 1');
+    await page.locator('[data-pick="asset"]').click();
+    await sheetIs('asset');
+    if ((await text(sheet)).includes(addedShort)) errors.push(`${action} offers the token of a network that the user added`);
+    await page.keyboard.press('Escape');
+    await sheetGone();
+    await back(action === 'Swap' ? 'home' : 'public');
+  }
+  await view('Home', 'home');
+  // Its sheet: Send only, and its removal, which asks first.
+  await click(addedShort, 'button.row', '[data-list="tokens"]');
+  await sheetIs('token');
+  const acts = await page.$$eval(`${sheet} .sheet-acts button`, (b) => b.map((x) => x.textContent));
+  if (acts.join() !== 'Send') errors.push(`the sheet of a token on a network that the user added offers ${acts.join(', ')}`);
+  await shoot('token-sheet-added');
+  await click('Remove it from the list', 'button', sheet);
+  if (!(await text(`${sheet} [data-part="remove"]`)).includes('The funds stay on the chain')) errors.push('the removal does not say that the funds stay on the chain');
+  await shoot('token-remove');
+  await click('Remove it', 'button', sheet);
+  await sheetGone();
+  await page.waitForFunction((c) => ![...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes(c)), {}, addedShort);
+  // A token that the private balance holds is not offered for removal: it would come back.
+  await click('Ether', 'button.row', '[data-list="tokens"]');
+  await sheetIs('token');
+  if (await page.$(`${sheet} [data-part="remove"]`)) errors.push('a built-in token offers its removal');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+
+  // The network's removal: it says what goes with it.
+  await view('Settings', 'settings');
+  await click('Networks');
+  await screen('networks');
+  await click('Local', 'button.row');
+  await sheetIs('network');
+  const about = await text(`${sheet} [data-sheet="network"]`);
+  if (!about.includes('Reads from127.0.0.1:8545') || !about.includes('The funds stay on the chain')) errors.push(`the sheet of the added network: ${about}`);
+  await shoot('network-sheet');
+  await click('Remove the network', 'button', sheet);
+  await sheetGone();
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="networks"] .row').length === 4);
+  // No page has the URL, with its key: only its host.
+  if ((await page.content()).includes(KEY_IN_URL) || JSON.stringify(await page.evaluate(() => ({ ...localStorage }))).includes(KEY_IN_URL)) errors.push('a page or its storage has the URL of the network that the user added');
+  await back('settings');
 
   // The end of the wallet on this browser: the setup starts again.
   await click('Security');
