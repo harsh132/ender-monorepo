@@ -5,6 +5,7 @@ import { createBrowser } from './browser';
 import { createIcons } from './icons';
 import { createNetworks } from './networks';
 import { createNftDiscovery, createNfts } from './nfts';
+import { createPrices, type PriceSource } from './prices';
 import type { DeleteSql, Engine, OpenSql, PasswordGate, SecretStore } from './ports';
 import { createPrivateHistory } from './private-history';
 import { createPublicBalances } from './public-balances';
@@ -54,6 +55,8 @@ export type WalletOptions = {
   engineLog?: (level: 'log' | 'error', message: string) => void;
   /** Where NFTs' `ipfs://` metadata and images are read (a URL that ends in `/ipfs/`); none: ipfs.io. */
   ipfsGateway?: string;
+  /** Where the US dollar prices come from; none: `fixedPrices`. `refreshMs`: ask again after this time; none: no periodic refresh. */
+  prices?: { source?: PriceSource; refreshMs?: number };
 };
 
 export const createWallet = (o: WalletOptions) => {
@@ -83,10 +86,12 @@ export const createWallet = (o: WalletOptions) => {
   const shield = createShield({ engine, networks, tokens, accounts, balances });
   // The sponsor through the transport too: it sees the calldata, which goes on chain anyway, not the device's IP.
   const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: o.sponsor, fetch: transport.fetch });
+  // A price provider's requests through the transport too (Nox): it must not learn the device's IP.
+  const prices = createPrices({ networks, fetch: transport.fetch, source: o.prices?.source, refreshMs: o.prices?.refreshMs });
   const browser = createBrowser();
   const walletName = createWalletName();
   const app: AppService[] = [networks, transport, walletName];
-  const services: WalletService[] = [accounts, sites, balances, privateHistory, tokens, tokenDiscovery, publicBalances, send, spend, siteRequests, icons, nfts, nftDiscovery, nftImages, browser, ...(walletConnect ? [walletConnect] : [])];
+  const services: WalletService[] = [accounts, sites, balances, privateHistory, tokens, tokenDiscovery, publicBalances, send, spend, siteRequests, icons, nfts, nftDiscovery, nftImages, prices, browser, ...(walletConnect ? [walletConnect] : [])];
   const session = createSession({ vault, openSql: o.openSql, deleteSql: o.deleteSql, services, app: o.appKey ? { key: o.appKey, services: app } : undefined });
   return {
     vault,
@@ -111,6 +116,7 @@ export const createWallet = (o: WalletOptions) => {
     walletConnect,
     shield,
     spend,
+    prices,
     browser,
     walletName,
     /** The app database's services, for a host that opens it itself (no `appKey`): open each with it, at start. */
