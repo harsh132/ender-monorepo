@@ -17,6 +17,7 @@ import type {
   SendDraft as SdkSendDraft,
   SendState,
   ShieldDraft,
+  SpendDraft,
   SitesState as SdkSites,
   TokensState,
 } from '@ender/sdk';
@@ -151,60 +152,79 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
 export const SITE_PAYMENT = 'Payments from the address of a site are not available yet.';
 /** The SDK's public send pays a 0x address only. */
 export const PRIVATE_RECEIVER = 'Payments from a public address to a private address are not available yet.';
-/** The private flows come in the next step. */
-export const PRIVATE_PAYMENT = 'Payments from the private balance are not available yet.';
+/** `sdkDraftOf` is for a public payment: a payment from the private balance is a spend (`spendAskOf`). */
+export const PRIVATE_PAYMENT = 'A payment from the private balance is a spend of the private balance.';
 /** The SDK shields from an account only, as it pays. */
 export const SITE_SHIELD = 'Making funds private from the address of a site is not available yet.';
-/** A spend from the private balance: the next step. */
-export const MAKE_PUBLIC = 'Making funds public is not available yet.';
 
 /**
  * A form's payment as the SDK's draft: the address that pays becomes its HD index in the address
  * book, and `to` is the 0x address that the receiver gave. The token and the amount stay as they are.
  */
 export const sdkDraftOf = (draft: SendDraft & { network: string }, to: string, book: SdkAccounts | null): SdkSendDraft => {
-  if (draft.from === 'private') throw new NotYet(PRIVATE_PAYMENT);
+  if (draft.from === 'private') throw new Error(PRIVATE_PAYMENT);
   const from = book?.accounts.find((a) => a.address === draft.address?.toLowerCase());
   if (!from) throw new NotYet(SITE_PAYMENT);
   return { network: draft.network, from: from.index, to, token: draft.token, amount: draft.amount };
 };
 
+/**
+ * A spend of the private balance as the core takes it: make public to `to`, the chosen public address,
+ * or a payment to `to`, the 0x or 0zk address that the receiver gave. A 0x receiver gets an unshield,
+ * a 0zk one a private send. The core chooses who pays the network fee.
+ */
+export const spendAskOf = (draft: (SendDraft | MoveDraft) & { network: string }, to: string): Omit<SpendDraft, 'from'> => ({
+  kind: to.startsWith('0zk') ? 'transfer' : 'unshield',
+  network: draft.network,
+  token: draft.token,
+  amount: draft.amount,
+  to,
+});
+
 /** A form's make private as the SDK's draft: the address that pays becomes its HD index, as for a payment. */
 export const shieldDraftOf = (draft: MoveDraft & { network: string }, book: SdkAccounts | null): ShieldDraft => {
-  if (draft.to === 'public') throw new NotYet(MAKE_PUBLIC);
+  if (draft.to === 'public') throw new Error('Make public is a spend of the private balance.');
   const from = book?.accounts.find((a) => a.address === draft.address?.toLowerCase());
   if (!from) throw new NotYet(SITE_SHIELD);
   return { network: draft.network, from: from.index, token: draft.token, amount: draft.amount };
 };
 
-/** The kinds of the SDK's records that the activity shows, as its kinds. */
-const KINDS: Record<string, Activity['kind'] | undefined> = { send: 'send', shield: 'shield', approve: 'approve' };
+/** The kinds of the SDK's records that the activity shows, as its kinds. A spend of the private balance: below. */
+const KINDS: Record<string, Activity['kind'] | undefined> = { send: 'send', shield: 'shield', approve: 'approve', unshield: 'send', transfer: 'send' };
 
 /**
- * The public transactions that the wallet sent, from the SDK's records, newest first: payments, and
- * make private with its approves. An approve is a transaction with a fee of its own, so it shows,
- * with its allowance as its amount. The dollar value at that time is not known. The other kinds of
- * record come with their flows.
+ * The transactions that the wallet sent, from the SDK's records, newest first: public payments, make
+ * private with its approves, make public, and payments from the private balance. An approve is a
+ * transaction with a fee of its own, so it shows, with its allowance as its amount. A make public to
+ * one of the wallet's public addresses (`book`, `sites`) is "made public" to that address; to another
+ * address, it is a payment from the private balance, as a private send is. A spend's record has the
+ * account that paid its network fee, or the wallet's 0zk address when the sponsor paid it: neither
+ * is the public address of the payment. The dollar value at that time is not known. What the wallet
+ * receives comes with the private history.
  */
-export const activityOf = (send: SendState | null, networks: SdkNetworks | null): Activity[] => {
+export const activityOf = (send: SendState | null, networks: SdkNetworks | null, book: SdkAccounts | null = null, sites: SdkSites | null = null): Activity[] => {
   if (!send || send.phase === 'locked' || !networks) return [];
+  const own = new Set([...(book && book.phase !== 'locked' ? book.accounts : []), ...(sites && sites.phase !== 'locked' ? sites.sites : [])].map((a) => a.address.toLowerCase()));
   return send.transactions.flatMap((r): Activity[] => {
     const network = networks.networks.find((n) => n.chainId === r.chainId);
-    const kind = KINDS[r.kind];
+    const spends = r.kind === 'unshield' || r.kind === 'transfer';
+    const moved = r.kind === 'unshield' && !!r.to && own.has(r.to.toLowerCase());
+    const kind = moved ? 'unshield' : KINDS[r.kind];
     // A network that the user removed: its token and its name are not known any more.
     if (!kind || !network || !r.to) return [];
     return [
       {
         id: r.id,
         kind,
-        side: 'public',
+        side: spends ? 'private' : 'public',
         // The other side of a payment. A make private and its approve go to RAILGUN's contract.
         ...(kind === 'send' && { counterparty: r.to }),
         token: r.token,
         amount: fromUnits(BigInt(r.amount), r.decimals),
         usd: null,
         network: network.key,
-        address: r.account,
+        // The public address of the wallet that paid or received: a make public's receiver; none for a private payment.
+        ...(moved ? { address: r.to.toLowerCase() } : spends ? {} : { address: r.account }),
         at: r.submittedAt,
         hash: r.hash,
         status: r.status,

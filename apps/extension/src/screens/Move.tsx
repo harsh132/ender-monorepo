@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { chainShowsMove, exactAmount, fromUnits, short, toUnits } from '@ender/design';
+import { chainShowsMove, exactAmount, short } from '@ender/design';
 
 import { useNav } from '../nav';
 import { assetOf, sameAsset, sourceFor, wantOf } from '../send';
@@ -14,7 +14,7 @@ import { Button, Fact, Notice, Segmented, Sheet, Sigil, Stages, useFail } from '
 import { NotYet, PRIVATE, useWallet } from '../wallet';
 import type { MoveDraft, Review, Side } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
-import { AddressList, AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, SourcePicture, feeText, useAmount, useSources } from './form';
+import { AddressList, AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, SourcePicture, arrivesOf, feeText, useAmount, useSources } from './form';
 import { APPROVE_SHOWS, Screen } from './parts';
 
 const DIRECTIONS = [
@@ -133,7 +133,9 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
   const named = other ? `${other.label} · ${short(other.address)}` : '';
   const native = asset && tokens.find((t) => t.network === asset.token.network && t.address === null);
   // What arrives in the other balance: the amount less RAILGUN's fee, exact.
-  const arrives = review?.railgunFee && asset ? fromUnits(toUnits(review.amount, asset.token.decimals)! - toUnits(review.railgunFee, asset.token.decimals)!, asset.token.decimals) : null;
+  const arrives = review?.railgunFee && asset ? arrivesOf(review.amount, review.railgunFee, asset.token.decimals) : null;
+  // The account that pays the network fee of a make public: the chain links it to the move.
+  const feePayer = to === 'public' && review?.from ? (addressOf(review.from)?.label ?? short(review.from)) : undefined;
   const symbol = asset?.token.symbol ?? '';
 
   return (
@@ -213,7 +215,7 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
             )}
             <div className="part">
               {/* The address that pays, as the wallet checked it. */}
-              <ReviewLine label="From">{review.from ? `${other.label} · ${short(review.from)}` : 'Private balance'}</ReviewLine>
+              <ReviewLine label="From">{to === 'private' && review.from ? `${other.label} · ${short(review.from)}` : 'Private balance'}</ReviewLine>
               <ReviewLine label="To">{to === 'private' ? 'Private balance' : named}</ReviewLine>
               {review.kind === 'approve' && (
                 <ReviewLine label="RAILGUN may move">
@@ -231,10 +233,10 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
                 </>
               )}
               <ReviewLine label="Network">{networkName(asset.token.network)}</ReviewLine>
-              <ReviewLine label="Network fee">{feeText(review.fee, native)}</ReviewLine>
+              <ReviewLine label="Network fee">{feeText(review.fee, native, feePayer)}</ReviewLine>
             </div>
             <div className="part">
-              <Fact label="The chain shows">{review.kind === 'approve' ? APPROVE_SHOWS : chainShowsMove(to)}</Fact>
+              <Fact label="The chain shows">{review.kind === 'approve' ? APPROVE_SHOWS : chainShowsMove(to, feePayer)}</Fact>
             </div>
             <div className="sheet-pad">
               {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}

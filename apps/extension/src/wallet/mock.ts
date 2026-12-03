@@ -209,7 +209,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests });
   const portfolio = cell<PortfolioState>(portfolioOf());
   const activity = cell<Activity[]>(saved.activity);
-  const IDLE: TransferState = { draft: null, phase: 'idle', progress: null, error: null, activity: null, approve: null };
+  const IDLE: TransferState = { draft: null, phase: 'idle', progress: null, error: null, unclear: false, activity: null, approve: null };
   const transfers = cell<TransferState>(IDLE);
 
   const setVault = (patch: Partial<VaultState>): void => vault.set({ ...vault.getState(), ...patch });
@@ -529,13 +529,25 @@ export const createMockWallet = (pace = 1): Wallet => {
         if (units <= 0n) throw new Error(`There is not enough ${info.symbol} to pay the network fee.`);
         moved(network, [{ token: draft.token, owner: owner(from), by: -units }]);
         const amount = fromUnits(units, info.decimals);
+        // ponytail: the mock takes RAILGUN's fee on the way in only; the real wallet's check proves the fee on the way out.
         const railgunFee = draft.kind === 'move' && draft.to === 'private' ? (units * MOCK_RAILGUN_BPS) / 10_000n : 0n;
+        const toPrivate = draft.kind === 'send' && draft.to.startsWith('0zk');
         const id = `r${Date.now()}-${randomHash().slice(2, 8)}`;
         reviews.set(id, { ...draft, amount, network, address, railgunFee });
         const review: Review =
           draft.kind === 'send'
             ? // A name stands for an address: the mock's is made from the name.
-              { id, kind: 'send', to: /\.eth$/i.test(draft.to) ? fakeAddress(draft.to) : draft.to, from: from === 'public' ? address : null, amount, fee, railgunFee: null, left: 1 }
+              {
+                id,
+                // A payment from the private balance: a private send to a 0zk address, else a make public to the receiver.
+                kind: from === 'public' ? 'send' : toPrivate ? 'transfer' : 'unshield',
+                to: /\.eth$/i.test(draft.to) ? fakeAddress(draft.to) : draft.to,
+                from: from === 'public' ? address : null,
+                amount,
+                fee,
+                railgunFee: null,
+                left: 1,
+              }
             : {
                 id,
                 kind: draft.to === 'private' ? 'shield' : 'unshield',

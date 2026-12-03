@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
-import { amount, exactAmount, short, usd } from '@ender/design';
+import { amount, exactAmount, fromUnits, short, toUnits, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { countOf, sameToken, sourcesOf } from '../send';
@@ -355,9 +355,16 @@ export const ReviewAmount = ({ count, token, worth }: { count: string; token: To
   </p>
 );
 
-/** The network fee of a review: the most that it can be, in the native currency (`native`), and in dollars when it has a price. Null: a sponsor pays. */
-export const feeText = (fee: string | null, native: TokenInfo | undefined): string =>
-  fee === null ? 'Sponsored' : `At most ${exactAmount(fee)} ${native?.symbol ?? ''}${native?.price ? ` · ${usd(Number(fee) * native.price)}` : ''}`;
+/**
+ * The network fee of a review: the most that it can be, in the native currency (`native`), and in
+ * dollars when it has a price. Null: a sponsor pays. `payer`: the account that pays the fee of a
+ * private transaction, which the chain links to it.
+ */
+export const feeText = (fee: string | null, native: TokenInfo | undefined, payer?: string): string =>
+  fee === null ? 'Sponsored' : `At most ${exactAmount(fee)} ${native?.symbol ?? ''}${native?.price ? ` · ${usd(Number(fee) * native.price)}` : ''}${payer ? ` · paid by ${payer}` : ''}`;
+
+/** What arrives of an amount, after RAILGUN's fee: exact, from the texts. */
+export const arrivesOf = (count: string, railgunFee: string, decimals: number): string => fromUnits(toUnits(count, decimals)! - toUnits(railgunFee, decimals)!, decimals);
 
 /** A line of a review: a name and its value. */
 export const ReviewLine = ({ label, children }: { label: string; children: ReactNode }) => (

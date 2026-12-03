@@ -4,7 +4,7 @@
  * here, so that tests can prove them.
  */
 import { fromUnits } from '@ender/design';
-import { SendError, type SendPreview, type TxRecord } from '@ender/sdk';
+import { SendError, type Account, type SendPreview, type TxRecord } from '@ender/sdk';
 
 import type { Place, Review, Transfer } from '../wallet';
 
@@ -46,6 +46,71 @@ export const roomFor = (first: SendPreview): SendPreview => {
   return { ...first, gasLimit: gasLimit.toString(), maxFee: (gasLimit * BigInt(first.maxFeePerGas ?? first.gasPrice!)).toString() };
 };
 
+/**
+ * Who pays the network fee of a private spend (make public, a payment from the private balance),
+ * by the owner's rule: Ender's sponsor where it serves the network; else, for a make public to one of
+ * the wallet's accounts, that account, as the chain shows it as the receiver anyway; else the first
+ * account of the address book that is not archived. An account pays only with `fee` or more of the
+ * native currency (`native`, by address). The address of a site is not in the book, so it never pays.
+ * Null: no one can pay. A later step adds a RAILGUN broadcaster and a choice here.
+ */
+export const payerOf = ({
+  sponsored,
+  receiver,
+  accounts,
+  native,
+  fee,
+}: {
+  sponsored: boolean;
+  /** The 0x receiver of a make public, lower case; null for a private send. */
+  receiver: string | null;
+  accounts: Pick<Account, 'index' | 'address' | 'archived'>[];
+  native: Record<string, bigint>;
+  fee: bigint;
+}): 'sponsor' | number | null => {
+  if (sponsored) return 'sponsor';
+  const can = (a: Pick<Account, 'address'>): boolean => (native[a.address.toLowerCase()] ?? 0n) >= fee;
+  const own = accounts.find((a) => a.address.toLowerCase() === receiver);
+  if (own && can(own)) return own.index;
+  return [...accounts].sort((a, b) => a.index - b.index).find((a) => !a.archived && can(a))?.index ?? null;
+};
+
+/**
+ * The accounts that `payerOf` can choose, and of them the one with the most of the native currency:
+ * the estimate's payer. The gas of a spend does not depend on who pays it, so one estimate gives the
+ * most fee for each of them. Null: none has any.
+ */
+export const candidatesOf = (accounts: Pick<Account, 'index' | 'address' | 'archived'>[], receiver: string | null) =>
+  accounts.filter((a) => !a.archived || a.address.toLowerCase() === receiver);
+export const richest = (accounts: Pick<Account, 'index' | 'address'>[], native: Record<string, bigint>): number | null => {
+  const best = accounts.reduce<Pick<Account, 'index' | 'address'> | null>((b, a) => ((native[a.address.toLowerCase()] ?? 0n) > (b ? (native[b.address.toLowerCase()] ?? 0n) : 0n) ? a : b), null);
+  return best?.index ?? null;
+};
+
+/**
+ * "Max" of a spend: the whole spendable balance of the token, in base units. A make public to the
+ * native currency that the sponsor sends goes through RAILGUN's relay contract, with a fee note of
+ * 1 wei of the wrapped token to the wallet itself beside the amount (the SDK's rule): it is 1 wei less.
+ */
+export const maxSpend = (spendable: bigint, sponsoredUnwrap: boolean): bigint => {
+  const amount = spendable - (sponsoredUnwrap ? 1n : 0n);
+  if (amount <= 0n) throw new SendError('There is nothing to spend in the private balance.', 'insufficient-funds');
+  return amount;
+};
+
+/**
+ * The end of a transaction's start, from what `send` or `spend.send` gave. `hash`: the network has
+ * it, or may have it (no RPC answered the broadcast, and the record stays: the transaction waits).
+ * `unclear`: Ender's sponsor gave no clear answer, so the spend may still arrive, with no hash to
+ * watch. Every other error says that nothing was sent.
+ */
+export const outcomeOf = (e: unknown): { hash: string | null; error: string | null; unclear: boolean } => {
+  if (e instanceof SendError && e.hash) return { hash: e.hash, error: null, unclear: false };
+  const error = e instanceof Error ? e.message : String(e);
+  // The SDK's words for each answer of the sponsor after which the spend can still arrive (`relay` in its `spend.ts`).
+  return { hash: null, error, unclear: e instanceof SendError && /may still arrive/i.test(error) };
+};
+
 /** The transactions of a make private that are left: a reset of the allowance to 0, an approve of the amount, the shield. */
 const leftOf = (p: SendPreview): number => (p.kind !== 'approve' ? 1 : p.amount === '0' ? 3 : 2);
 
@@ -56,7 +121,7 @@ export const reviewOf = (id: string, p: SendPreview, nativeDecimals: number): Re
   to: p.to,
   from: p.fromAddress,
   amount: fromUnits(BigInt(p.amount), p.decimals),
-  fee: fromUnits(BigInt(p.maxFee), nativeDecimals),
+  fee: p.from === 'sponsor' ? null : fromUnits(BigInt(p.maxFee), nativeDecimals),
   railgunFee: p.railgunFee === null ? null : fromUnits(BigInt(p.railgunFee), p.decimals),
   left: leftOf(p),
 });
@@ -73,16 +138,29 @@ export type Running = {
   draft: (Transfer & Required<Place>) | null;
   /** An approve before a make private: the allowance, in whole tokens. */
   approve: string | null;
-  phase: 'idle' | 'sending' | 'sent' | 'failed';
+  /** `proving`: a private spend's proof, on this device, with its `progress` from 0 to 1. */
+  phase: 'idle' | 'proving' | 'sending' | 'sent' | 'failed';
+  progress: number | null;
   error: string | null;
+  /** A failure after which the spend can still arrive (`outcomeOf`). */
+  unclear: boolean;
   hash: string | null;
 };
-export const IDLE: Running = { draft: null, approve: null, phase: 'idle', error: null, hash: null };
+export const IDLE: Running = { draft: null, approve: null, phase: 'idle', progress: null, error: null, unclear: false, hash: null };
 
-/** What the screens show of a transaction, from the core's own preview: never from an object that a page gives. */
-export const runningOf = ({ preview: p, amount }: Kept): Pick<Running, 'draft' | 'approve'> => {
+/** A make public to one of the wallet's own public addresses (`own`): the activity and the screens show it as a move, not as a payment. */
+export const ownReceiver = (p: Pick<SendPreview, 'kind' | 'to'>, own: string[]): boolean => p.kind === 'unshield' && own.some((a) => a.toLowerCase() === p.to.toLowerCase());
+
+/**
+ * What the screens show of a transaction, from the core's own preview: never from an object that a
+ * page gives. `own`: the wallet's public addresses (its accounts and the addresses of its sites).
+ */
+export const runningOf = ({ preview: p, amount }: Kept, own: string[] = []): Pick<Running, 'draft' | 'approve'> => {
   const place = { token: p.token, network: p.network, address: p.fromAddress ?? '' };
-  if (p.kind === 'send') return { draft: { kind: 'send', from: 'public', to: p.to, amount: fromUnits(BigInt(p.amount), p.decimals), ...place }, approve: null };
+  const count = fromUnits(BigInt(p.amount), p.decimals);
+  if (p.kind === 'send') return { draft: { kind: 'send', from: 'public', to: p.to, amount: count, ...place }, approve: null };
+  if (ownReceiver(p, own)) return { draft: { kind: 'move', to: 'public', amount: count, token: p.token, network: p.network, address: p.to.toLowerCase() }, approve: null };
+  if (p.kind === 'unshield' || p.kind === 'transfer') return { draft: { kind: 'send', from: 'private', to: p.to, amount: count, token: p.token, network: p.network, address: '' }, approve: null };
   if (p.kind !== 'approve' && p.kind !== 'shield') throw new Error(`The wallet does not send a transaction of the kind ${p.kind} yet.`);
   return { draft: { kind: 'move', to: 'private', amount, ...place }, approve: p.kind === 'approve' ? fromUnits(BigInt(p.amount), p.decimals) : null };
 };

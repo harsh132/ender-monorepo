@@ -14,7 +14,7 @@ import { Button, Fact, IconButton, Notice, Row, Sheet, Sigil, useFail } from '..
 import { NotYet, PRIVATE, useWallet } from '../wallet';
 import type { Review, SendDraft } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
-import { AmountInput, AssetList, AssetPick, ReviewAmount, ReviewLine, SourceList, SourcePick, feeText, useAmount, useSources } from './form';
+import { AmountInput, AssetList, AssetPick, ReviewAmount, ReviewLine, SourceList, SourcePick, arrivesOf, feeText, useAmount, useSources } from './form';
 import { Screen } from './parts';
 
 const SHEETS = { source: 'Pay from', asset: 'Token', review: 'Check the payment' } as const;
@@ -36,7 +36,7 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
   const wallet = useWallet();
   const nav = useNav();
   const activity = useStore(wallet.activity);
-  const { sources, addresses, tokens, networkName, busy } = useSources();
+  const { sources, addresses, addressOf, tokens, networkName, busy } = useSources();
 
   // The choices at the start. After that, the user's.
   const [first] = useState(() => {
@@ -138,6 +138,10 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
     wallet.transfers.send(review.id).then(() => nav.home({ name: 'transfer' }), fail);
   };
   const native = asset && tokens.find((t) => t.network === asset.token.network && t.address === null);
+  // The account that pays the network fee of a payment from the private balance: the chain links it.
+  const payer = secret && review?.from ? (addressOf(review.from)?.label ?? short(review.from)) : undefined;
+  // A name can give a 0zk address: the review says what it pays.
+  const paysTo = review?.kind === 'transfer' ? 'private' : kind;
 
   const receivers = receiversOf(activity).slice(0, 5);
   const hint = receiver && !kind && !UNFINISHED.test(receiver) ? 'This is not an address or a name.' : self ? 'This address pays. Choose another receiver, or another source.' : null;
@@ -257,10 +261,21 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
               <ReviewLine label="From">
                 {source.label} · {networkName(asset.token.network)}
               </ReviewLine>
-              <ReviewLine label="Network fee">{feeText(review.fee, native)}</ReviewLine>
+              {/* A payment from the private balance to a public address leaves it: RAILGUN keeps its fee from the amount. */}
+              {review.railgunFee !== null && (
+                <>
+                  <ReviewLine label="RAILGUN fee">
+                    {exactAmount(review.railgunFee)} {asset.token.symbol}
+                  </ReviewLine>
+                  <ReviewLine label="Arrives">
+                    {exactAmount(arrivesOf(review.amount, review.railgunFee, asset.token.decimals))} {asset.token.symbol}
+                  </ReviewLine>
+                </>
+              )}
+              <ReviewLine label="Network fee">{feeText(review.fee, native, payer)}</ReviewLine>
             </div>
             <div className="part">
-              <Fact label="The chain shows">{chainShowsSend(side, kind)}</Fact>
+              <Fact label="The chain shows">{chainShowsSend(side, paysTo ?? 'public', payer)}</Fact>
             </div>
             <div className="sheet-pad">
               {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}

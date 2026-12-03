@@ -21,7 +21,7 @@ const againOf = (t: Asked): Route => (t.kind === 'send' ? { name: 'send', again:
 export const Transfer = () => {
   const wallet = useWallet();
   const nav = useNav();
-  const { draft, phase, progress, error, activity, approve } = useStore(wallet.transfers);
+  const { draft, phase, progress, error, unclear, activity, approve } = useStore(wallet.transfers);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
   const { tokens } = useStore(wallet.portfolio);
@@ -41,7 +41,8 @@ export const Transfer = () => {
     wallet.transfers.clear();
     nav.home(then);
   };
-  const title = phase === 'proving' ? 'Making the proof' : phase === 'sending' ? 'Sending' : phase === 'pending' ? 'Waiting for a block' : phase === 'done' ? parts.done : 'It did not go through';
+  const title =
+    phase === 'proving' ? 'Making the proof' : phase === 'sending' ? 'Sending' : phase === 'pending' ? 'Waiting for a block' : phase === 'done' ? parts.done : unclear ? 'No clear answer' : 'It did not go through';
   const lead =
     phase === 'proving'
       ? 'The proof hides the details of this transaction. This computer makes it, so it takes some seconds.'
@@ -52,7 +53,9 @@ export const Transfer = () => {
           : phase === 'failed'
             ? sent
               ? 'The amount did not leave your wallet. The network fee can be spent.'
-              : 'Nothing left your wallet.'
+              : unclear
+                ? 'The transaction can still arrive. The private balance shows it after its next read. Check it before you send it again.'
+                : 'Nothing left your wallet.'
             : next
               ? approve === '0'
                 ? `The old allowance is 0 now. Next, an approve lets RAILGUN move exactly ${exactAmount(draft.amount)} ${parts.token.symbol}.`
@@ -140,7 +143,8 @@ export const Transfer = () => {
             )}
           </>
         )}
-        {phase === 'failed' && (
+        {/* With no clear answer, the transaction can still arrive: no second one at once. */}
+        {phase === 'failed' && !unclear && (
           <>
             <Button size="lg" block onClick={() => leave(againOf(draft))}>
               Try again
@@ -149,6 +153,11 @@ export const Transfer = () => {
               Close
             </Button>
           </>
+        )}
+        {phase === 'failed' && unclear && (
+          <Button size="lg" block onClick={() => leave()}>
+            Close
+          </Button>
         )}
       </div>
     </>

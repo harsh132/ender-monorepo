@@ -3,9 +3,9 @@
  * link. Until the core's first state arrives, and after the port closes, the vault is `loading`.
  *
  * Connected: the vault, the session, the wallet's name, the addresses, the networks, the sites, both
- * balances with their prices, a payment and a make private from a public address with their records
- * in the activity, and the transaction that runs, which the core keeps (the mapping is in
- * `adapt.ts`). The other transactions, the rest of the activity and the sites' requests come in
+ * balances with their prices, a payment and a make private from a public address, make public and a
+ * payment from the private balance, with their records in the activity, and the transaction that
+ * runs, which the core keeps (the mapping is in `adapt.ts`). The other transactions, the rest of the activity and the sites' requests come in
  * later steps. Until then each one is empty, and each of their actions fails with an
  * error that says so.
  */
@@ -15,7 +15,7 @@ import { checkAddress, generateMnemonic, isName, type SessionState, type Store, 
 import type { CoreServices, PasskeyAsk } from '../core/offscreen';
 import { IDLE } from '../core/payment';
 import { connect } from '../link';
-import { PRIVATE_RECEIVER, accountsOf, activityOf, networksOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf } from './adapt';
+import { PRIVATE_RECEIVER, accountsOf, activityOf, networksOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf } from './adapt';
 import { NotYet } from './index';
 import type { Accounts, Networks, Portfolio, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
 import { answerPasskey } from './passkey';
@@ -77,7 +77,7 @@ export const createRemoteWallet = (): Wallet => {
   const payments = core.service('send');
   const running = core.service('transfer');
 
-  const activity = derive([payments, nets], () => activityOf(payments.getState(), nets.getState()));
+  const activity = derive([payments, nets, book, siteList], () => activityOf(payments.getState(), nets.getState(), book.getState(), siteList.getState()));
 
   /**
    * The transaction that runs is the core's: each page shows it, also one that opens while it runs.
@@ -86,7 +86,7 @@ export const createRemoteWallet = (): Wallet => {
    */
   const transferState = derive([running, activity], (): TransferState => {
     const own = running.getState() ?? IDLE;
-    const base = { draft: own.draft, progress: null, error: own.error, activity: null, approve: own.approve };
+    const base = { draft: own.draft, progress: own.progress, error: own.error, unclear: own.unclear, activity: null, approve: own.approve };
     if (own.phase !== 'sent') return { ...base, phase: own.phase };
     // The record shows after the unlock that reads it: until then the transaction waits.
     const record = activity.getState().find((a) => a.hash === own.hash) ?? null;
@@ -95,16 +95,23 @@ export const createRemoteWallet = (): Wallet => {
     return { ...base, phase: 'pending', activity: record };
   });
 
-  /** A receiver as the SDK's send takes it: a checksummed 0x address. A name is resolved now, when the user goes to the review. */
-  const receiverOf = async (to: string, network: string): Promise<string> => {
-    if (addressKind(to) === 'private') throw new NotYet(PRIVATE_RECEIVER);
+  /**
+   * A receiver as the SDK takes it: a checksummed 0x address, or a 0zk address. A name is resolved
+   * now, when the user goes to the review. A public address pays a 0x address only.
+   */
+  const receiverOf = async (to: string, network: string, from: 'public' | 'private'): Promise<string> => {
+    const zk = (address: string): string => {
+      if (from === 'public') throw new NotYet(PRIVATE_RECEIVER);
+      return address;
+    };
+    if (addressKind(to) === 'private') return zk(to);
     if (!isName(to)) {
       const check = checkAddress(to);
       if (!check.valid) throw new Error(check.reason);
       return check.checksummed;
     }
     const route = await payments.call('resolve', to, network);
-    if (route.kind === 'private') throw new NotYet(PRIVATE_RECEIVER);
+    if (route.kind === 'private') return zk(route.address);
     if (route.kind === 'unresolved') throw new Error('That name has no address on this network.');
     return route.address;
   };
@@ -114,18 +121,23 @@ export const createRemoteWallet = (): Wallet => {
     review: async (draft) => {
       const active = nets.getState()?.active.key ?? '';
       const placed = { ...draft, network: draft.network ?? active, address: draft.address ?? accountsOf(book.getState(), null).accounts[0]?.address ?? '' };
-      if (placed.kind === 'move') return payments.call('previewShield', shieldDraftOf(placed, book.getState()), !!placed.max);
+      // Make public: a spend of the private balance to the chosen public address.
+      if (placed.kind === 'move') {
+        return placed.to === 'public' ? payments.call('previewSpend', spendAskOf(placed, placed.address), !!placed.max) : payments.call('previewShield', shieldDraftOf(placed, book.getState()), !!placed.max);
+      }
+      if (placed.from === 'private') return payments.call('previewSpend', spendAskOf(placed, await receiverOf(placed.to.trim(), placed.network, 'private')), !!placed.max);
       // The source first: a payment that cannot start does not resolve a name.
       sdkDraftOf(placed, '', book.getState());
-      const to = await receiverOf(placed.to.trim(), placed.network);
+      const to = await receiverOf(placed.to.trim(), placed.network, 'public');
       return payments.call('preview', sdkDraftOf(placed, to, book.getState()), !!placed.max);
     },
     send: (id) => payments.call('confirm', id),
     // No quote comes, so no screen gets here: the swap's slice connects it.
     swap: refuse('Swaps'),
     quote: reject('Swaps'),
-    // The fee comes from the network at the review: a form does not ask the network at each key.
-    fee: (side) => (side === 'public' ? 'In the review' : ''),
+    // The fee comes from the network at the review: a form does not ask the network at each key. For
+    // a private transaction, the review also says who pays it: the sponsor or an account.
+    fee: () => 'In the review',
     clear: () => void running.call('clear').catch(() => {}),
   };
 
