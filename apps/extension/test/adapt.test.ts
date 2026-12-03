@@ -1,0 +1,166 @@
+// `bun test` in apps/extension: the real wallet's mapping of the SDK's states, on fixtures of the SDK's shapes.
+import { expect, test } from 'bun:test';
+
+import { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, RAILGUN_WRAPPED, priceKey } from '@ender/sdk';
+import type { AccountsState, AssetBalance, Balance, BalancesState, NetworksState, PricesState, PublicBalancesState, SitesState, TokensState } from '@ender/sdk';
+
+import { PRIVATE } from '../src/wallet';
+import { accountsOf, portfolioOf, siteOrigin, sitesOf } from '../src/wallet/adapt';
+import type { SdkStates } from '../src/wallet/adapt';
+
+const SEPOLIA = 11155111;
+const USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
+const WETH = RAILGUN_WRAPPED.sepolia!;
+/** A token that calls itself "USDC" and is not built in. */
+const FAKE_USDC = '0x7a3b5c9d1e2f4a6b8c0d2e4f6a8b0c1d3e5f7a9b';
+const ME = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+
+const networks: NetworksState = { phase: 'ready', networks: [...BUILT_IN_NETWORKS], active: BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!, showTestnets: true, error: null };
+const tokens: TokensState = {
+  phase: 'ready',
+  tokens: [
+    ...BUILT_IN_TOKENS[SEPOLIA]!.map((t) => ({ ...t, chainId: SEPOLIA, builtIn: true })),
+    { address: FAKE_USDC, symbol: 'USDC', name: 'USD Coin', decimals: 6, chainId: SEPOLIA, builtIn: false },
+  ],
+  error: null,
+};
+// The fake token has a price here too: the mapping must not give it one.
+const prices: PricesState = {
+  phase: 'ready',
+  prices: { [priceKey(SEPOLIA, null)]: { usd: 3000, at: 1 }, [priceKey(SEPOLIA, USDC)]: { usd: 1, at: 1 }, [priceKey(SEPOLIA, FAKE_USDC)]: { usd: 1, at: 1 } },
+  error: null,
+};
+
+const row = (token: string | null, decimals: number, raw: string | null, error: string | null = null): AssetBalance => ({
+  network: 'sepolia',
+  chainId: SEPOLIA,
+  address: ME,
+  token,
+  symbol: '?',
+  name: '?',
+  decimals,
+  builtIn: token !== FAKE_USDC,
+  raw,
+  readAt: raw === null ? null : 1,
+  error,
+});
+const publicBalances: PublicBalancesState = {
+  phase: 'ready',
+  balances: [
+    row(null, 18, '1500000000000000000'),
+    row(USDC, 6, '2500000'),
+    row(FAKE_USDC, 6, '7000000'),
+    // Never read: not zero, and not a holding.
+    row(WETH, 18, null, 'The network did not answer. This is the last balance read.'),
+    row('0x6b175474e89094c44da98b954eedeac495271d0f', 18, '0'),
+  ],
+};
+
+const note = (token: string, bucket: string, raw: string): Balance => ({ network: 'sepolia', chainId: SEPOLIA, token, symbol: '?', builtIn: true, bucket, raw, amount: '?' });
+const balances: BalancesState = {
+  phase: 'ready',
+  railgunAddress: '0zk1qexample',
+  balances: [note(WETH, 'Spendable', '1000000000000000000'), note(USDC, 'Spendable', '100000'), note(USDC, 'ShieldPending', '1000000'), note(USDC, 'MissingInternalPOI', '500000'), note(USDC, 'Spent', '9000000')],
+  scans: [{ network: 'sepolia', status: 'done', progress: 1, checkedAt: 1, updatedAt: 1, error: null, readyAt: 1234, txidPaused: false }],
+  error: null,
+  msPerHash: null,
+};
+const states: SdkStates = { networks, tokens, prices, publicBalances, balances };
+
+test('the native currency and a built-in token, with their prices and their decimals', () => {
+  const p = portfolioOf(states);
+  expect(p.holdings).toContainEqual({ network: 'sepolia', token: null, owner: ME, amount: '1.5' });
+  expect(p.holdings).toContainEqual({ network: 'sepolia', token: USDC, owner: ME, amount: '2.5' });
+  expect(p.tokens.find((t) => t.network === 'sepolia' && t.address === null)).toEqual({ network: 'sepolia', address: null, symbol: 'ETH', name: 'Sepolia Ether', decimals: 18, builtIn: true, price: 3000 });
+  expect(p.tokens.find((t) => t.address === USDC)).toMatchObject({ decimals: 6, builtIn: true, price: 1 });
+});
+
+test('a token that is not built in has no price, and its own row', () => {
+  const p = portfolioOf(states);
+  expect(p.tokens.find((t) => t.address === FAKE_USDC)).toMatchObject({ symbol: 'USDC', builtIn: false, price: null });
+  expect(p.holdings).toContainEqual({ network: 'sepolia', token: FAKE_USDC, owner: ME, amount: '7' });
+});
+
+test("the native currency of a network that the user added is not built in, and has no price", () => {
+  const local = { ...networks.networks[0]!, key: 'custom-31337', chainId: 31337, name: 'Anvil', builtIn: false };
+  const p = portfolioOf({ ...states, networks: { ...networks, networks: [...networks.networks, local] }, prices: { ...prices, prices: { ...prices.prices, [priceKey(31337, null)]: { usd: 3000, at: 1 } } } });
+  expect(p.tokens.find((t) => t.network === 'custom-31337')).toMatchObject({ address: null, symbol: 'ETH', builtIn: false, price: null });
+});
+
+test('a row that was never read is not a holding, and a zero is not one either', () => {
+  const p = portfolioOf(states);
+  expect(p.holdings.some((h) => h.owner === ME && h.token === WETH)).toBe(false);
+  expect(p.holdings.some((h) => h.token === '0x6b175474e89094c44da98b954eedeac495271d0f')).toBe(false);
+});
+
+test('a row whose last read failed keeps its amount, with the reason', () => {
+  const p = portfolioOf({ ...states, publicBalances: { phase: 'ready', balances: [{ ...row(USDC, 6, '2500000'), error: 'The network was too slow. The balance can be old.' }] } });
+  expect(p.holdings.filter((h) => h.owner === ME)).toEqual([{ network: 'sepolia', token: USDC, owner: ME, amount: '2.5', old: 'The network was too slow. The balance can be old.' }]);
+});
+
+test('the private native currency is the wrapped token, and it is one token with the public one', () => {
+  const p = portfolioOf(states);
+  expect(p.holdings).toContainEqual({ network: 'sepolia', token: null, owner: PRIVATE, amount: '1' });
+  expect(p.holdings.some((h) => h.owner === PRIVATE && h.token === WETH)).toBe(false);
+});
+
+test('private funds that wait are apart from what the user can spend, with when they can clear', () => {
+  const p = portfolioOf(states);
+  expect(p.holdings).toContainEqual({ network: 'sepolia', token: USDC, owner: PRIVATE, amount: '0.1' });
+  // Two buckets that wait add up; a spent note counts nowhere.
+  expect(p.pending).toEqual([{ network: 'sepolia', token: USDC, amount: '1.5', readyAt: 1234 }]);
+});
+
+test('the scans: a failed network says why, and a failed wallet fails each network that is not read', () => {
+  const failed = portfolioOf({ ...states, balances: { ...balances, phase: 'ready', scans: [{ ...balances.scans[0]!, status: 'error', error: 'The scan did not finish.' }] } });
+  expect(failed.scans).toEqual([{ network: 'sepolia', status: 'failed', progress: 1, error: 'The scan did not finish.' }]);
+  const broken = portfolioOf({ ...states, balances: { ...balances, phase: 'error', scans: [], error: 'The engine did not start.' } });
+  expect(broken.scans.map((s) => [s.network, s.status, s.error])).toEqual(
+    ['ethereum', 'arbitrum', 'polygon', 'sepolia'].map((n) => [n, 'failed', 'The engine did not start.']),
+  );
+});
+
+test('the lists load while the first read runs', () => {
+  expect(portfolioOf(states).loading).toBe(false);
+  expect(portfolioOf({ ...states, publicBalances: { phase: 'loading', balances: [] } }).loading).toBe(true);
+  expect(portfolioOf({ ...states, balances: { ...balances, phase: 'opening' } }).loading).toBe(true);
+});
+
+test('a locked wallet gives nothing', () => {
+  const locked = portfolioOf({
+    networks,
+    tokens: { ...tokens, phase: 'locked' },
+    prices: { phase: 'locked', prices: {}, error: null },
+    publicBalances: { phase: 'locked', balances: [] },
+    balances: { ...balances, phase: 'locked' },
+  });
+  expect(locked).toEqual({ tokens: [], holdings: [], pending: [], loading: false, scans: [] });
+  // Before the core sends a state.
+  expect(portfolioOf({ networks: null, tokens: null, prices: null, publicBalances: null, balances: null }).holdings).toEqual([]);
+  const book: AccountsState = { phase: 'locked', accounts: [], next: null, error: null };
+  expect(accountsOf(book, { ...balances, phase: 'locked' })).toEqual({ accounts: [], active: 0, privateAddress: '' });
+  expect(sitesOf({ phase: 'locked', sites: [], error: null })).toEqual({ sites: [], requests: [] });
+});
+
+test('the address book: oldest first, the first one that is not archived is in use, and the private address comes from the engine', () => {
+  const account = (index: number, archived: boolean) => ({ index, address: `0x${index}`, label: `Account ${index + 1}`, autoShield: false, createdAt: index, archived });
+  const book: AccountsState = { phase: 'ready', accounts: [account(2, false), account(1, false), account(0, true)], next: null, error: null };
+  const a = accountsOf(book, balances);
+  expect(a.accounts.map((x) => x.index)).toEqual([0, 1, 2]);
+  expect(a.active).toBe(1);
+  expect(a.privateAddress).toBe('0zk1qexample');
+  expect(accountsOf(book, { ...balances, phase: 'opening', railgunAddress: null }).privateAddress).toBe('');
+});
+
+test("a site's key is a URL for the screens, and the same key again for an action", () => {
+  const sites: SitesState = {
+    phase: 'ready',
+    sites: [{ origin: 'app.uniswap.org', address: '0xabc', name: null, iconUri: null, verification: 'BROWSER', connected: true, firstSeenAt: 5, lastSeenAt: 6 }],
+    error: null,
+  };
+  const [site] = sitesOf(sites).sites;
+  expect(site).toEqual({ origin: 'https://app.uniswap.org', address: '0xabc', since: 5, connected: true });
+  expect(new URL(site!.origin).host).toBe('app.uniswap.org');
+  expect(siteOrigin(site!.origin)).toBe('app.uniswap.org');
+  expect(siteOrigin(sitesOf({ ...sites, sites: [{ ...sites.sites[0]!, origin: 'http://localhost:3000' }] }).sites[0]!.origin)).toBe('http://localhost:3000');
+});

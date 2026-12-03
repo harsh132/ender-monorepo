@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { icons, text, themes } from '@ender/design';
 import type { IconName, ThemeName } from '@ender/design';
 
-import { Amount, Button, Card, Checkbox, Disc, Disclosure, Eye, Fact, Field, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Stages, Switch, TokenMark, Veiled } from './ui';
+import { Amount, Button, Card, Checkbox, Disc, Disclosure, Eye, Fact, Field, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Stages, Switch, TokenMark, ToastProvider, Veiled, useFail } from './ui';
 
 const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
 
@@ -14,6 +14,16 @@ const NETWORKS = [
   { value: 'ethereum', label: 'Ethereum', leading: <i className="net-dot" style={{ background: '#627EEA' }} /> },
   { value: 'arbitrum', label: 'Arbitrum', leading: <i className="net-dot" style={{ background: '#28A0F0' }} /> },
 ];
+
+/** A button whose action fails: its toast shows at the top. */
+const Fails = () => {
+  const fail = useFail();
+  return (
+    <Button variant="secondary" onClick={() => fail(new Error('The network did not answer. Try again.'))}>
+      Show a toast
+    </Button>
+  );
+};
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
   <section>
@@ -167,6 +177,7 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Stages steps={['Proof', 'Network', 'Confirmed']} at={0} note="40%" />
           <Notice>This build uses sample data.</Notice>
           <Notice tone="negative">The two passwords are different.</Notice>
+          <Fails />
           <Disclosure title="A row that opens">
             <Notice>What is behind the row shows when it is open.</Notice>
           </Disclosure>
@@ -189,8 +200,10 @@ const Components = ({ theme }: { theme: ThemeName }) => {
 };
 
 createRoot(document.getElementById('root')!).render(
-  <div className="gallery">
-    <Components theme="light" />
-    <Components theme="dark" />
-  </div>,
+  <ToastProvider>
+    <div className="gallery">
+      <Components theme="light" />
+      <Components theme="dark" />
+    </div>
+  </ToastProvider>,
 );

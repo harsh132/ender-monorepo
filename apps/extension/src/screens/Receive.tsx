@@ -35,7 +35,7 @@ export const Receive = ({ address: first }: { address?: string }) => {
         title="Receive"
         footer={
           // A new button for another address: "Copied" is about the address that was copied.
-          <CopyButton key={address} text={address} size="lg" block>
+          <CopyButton key={address} text={address} size="lg" block disabled={!address}>
             Copy the address
           </CopyButton>
         }
@@ -51,10 +51,20 @@ export const Receive = ({ address: first }: { address?: string }) => {
           />
         </div>
         <div className="body" style={{ justifyItems: 'center', paddingTop: 18 }}>
-          <Qr text={address} size={208} label={entry ? `A code of the address of ${entry.label}` : 'A code of your private address'} />
-          <code className="address" data-address={entry ? 'public' : 'private'}>
-            {address}
-          </code>
+          {address ? (
+            <>
+              <Qr text={address} size={208} label={entry ? `A code of the address of ${entry.label}` : 'A code of your private address'} />
+              <code className="address" data-address={entry ? 'public' : 'private'}>
+                {address}
+              </code>
+            </>
+          ) : (
+            // The private address comes from RAILGUN's engine, which starts after the unlock.
+            <div className="ghost qr-wait" data-address="coming">
+              <i />
+              Your private address comes when the private balance opens.
+            </div>
+          )}
           <p className="caption center" style={{ maxWidth: 300 }}>
             {!entry
               ? 'What comes to this address goes into your private balance. The sender needs a wallet that knows RAILGUN addresses.'

@@ -7,7 +7,7 @@ import { useStore } from '@ender/react';
 import type { MockRequest } from '../background';
 import { useNav } from '../nav';
 import { setTheme, useTheme } from '../theme';
-import { Button, Eye, Field, Icon, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Veiled } from '../ui';
+import { Button, Eye, Field, Icon, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
 import { worthOf } from '../wallet/holdings';
 import { Screen } from './parts';
@@ -99,10 +99,11 @@ export const Settings = () => {
 /** The wallet's name: for the user only. A name with nothing in it takes the name away. */
 const WalletName = ({ name, onClose }: { name: string | null; onClose: () => void }) => {
   const wallet = useWallet();
+  const fail = useFail();
   const [text, setText] = useState(name ?? '');
   const save = (e: FormEvent): void => {
     e.preventDefault();
-    void wallet.walletName.rename(text).then(onClose);
+    void wallet.walletName.rename(text).then(onClose, fail);
   };
   return (
     <form className="sheet-pad" data-sheet="wallet-name" onSubmit={save}>
@@ -143,6 +144,7 @@ export const Networks = () => {
 
 export const Sites = () => {
   const wallet = useWallet();
+  const fail = useFail();
   const sites = useStore(wallet.sites).sites.filter((s) => s.connected);
   return (
     <Screen name="sites" title="Connected sites">
@@ -159,7 +161,7 @@ export const Sites = () => {
           title={new URL(s.origin).host}
           meta={<span className="mono">{short(s.address)}</span>}
           end={
-            <button type="button" className="link" onClick={() => wallet.sites.disconnect(s.origin)}>
+            <button type="button" className="link" onClick={() => void wallet.sites.disconnect(s.origin).catch(fail)}>
               Disconnect
             </button>
           }

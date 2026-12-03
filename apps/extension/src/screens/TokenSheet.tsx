@@ -1,13 +1,14 @@
 /** One token, in a sheet over home: its private and its public part, on each network, the public addresses that have it, and what to do with it. */
-import { amount, short, usd } from '@ender/design';
+import { amount, short, sumAmounts, usd } from '@ender/design';
 import { useStore } from '@ender/react';
+import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
 import { Button, Icon, Sheet, SheetTop, Sigil, TokenMark, Veiled } from '../ui';
 import { useWallet } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
-import { amountOf, assetKey, worthOf } from '../wallet/holdings';
+import { amountOf, assetKey, tokenAt, worthOf } from '../wallet/holdings';
 import type { Where } from '../wallet/holdings';
 import { TokenNote } from './parts';
 
@@ -21,7 +22,7 @@ const none = <span className="zero">–</span>;
 export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: () => void }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { tokens, holdings } = useStore(wallet.portfolio);
+  const { tokens, holdings, pending } = useStore(wallet.portfolio);
   const { networks } = useStore(wallet.networks);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
@@ -33,6 +34,9 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
   const priced = token.price !== null;
   const privately = count({ side: 'private' });
   const publicly = count({ side: 'public' });
+  // Private funds that RAILGUN still holds: apart from what the user can spend, with when they can clear.
+  const held = pending.filter((p) => assetKey(tokenAt(tokens, p.network, p.token)) === asset);
+  const heldEta = held.reduce<number | null>((t, p) => (p.readyAt === null ? t : Math.max(t ?? 0, p.readyAt)), null);
   const holders = publicAddresses(accounts, sites)
     .map((a) => ({ ...a, has: count({ owner: a.address }) }))
     .filter((a) => a.has !== '0');
@@ -88,6 +92,18 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
             <span className="zero">None</span>
           )}
         </div>
+        {held.length > 0 && (
+          <div className="kvrow" data-pending>
+            <span className="k">
+              <Icon name="shield" size={15} />
+              Not spendable yet
+            </span>
+            <span className="q">
+              <Veiled unit={token.symbol}>{amount(sumAmounts(held.map((p) => p.amount)))}</Veiled>
+            </span>
+            <span className="usd">{etaText(heldEta, Date.now()) ?? 'Waits for proof of innocence'}</span>
+          </div>
+        )}
         <div className="kvrow">
           <span className="k">
             <Icon name="globe" size={15} />

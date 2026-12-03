@@ -3,7 +3,7 @@
  * when the side panel closes, so a scan and the state continue. The pages reach it only through the
  * link (`../link.ts`) and the registry at the end of this file.
  */
-import { appDbKeyFromPhrase, createEngineChannel, createWallet, type PasswordGate, type SecretStore } from '@ender/sdk';
+import { appDbKeyFromPhrase, createEngineChannel, createWallet, type NetworkDraft, type PasswordGate, type SecretStore, type Store } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
@@ -150,12 +150,39 @@ const wallet = createWallet({
   showTestnets: true,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
-const { vault, session, walletName } = wallet;
+const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, sites } = wallet;
 vault.load().catch(() => {});
 
 /**
- * What a page can use: each service's state, and only the actions in its list. A later slice adds
- * its services here.
+ * The address book starts empty, and the vault's own address (index 0) is the one that the public
+ * flows use. The first unlock writes it as "Account 1", so that the lists show it and the user can
+ * rename it.
+ */
+let adding = false;
+accounts.subscribe(() => {
+  const s = accounts.getState();
+  if (s.phase !== 'ready' || s.accounts.length || adding) return;
+  adding = true;
+  accounts
+    .create({ label: '' })
+    .catch((e: unknown) => console.error('The first address was not written:', e))
+    .finally(() => (adding = false));
+});
+
+/** A store with each state changed for the pages. */
+const view = <S, T>(store: Store<S>, change: (state: S) => T): Store<T> => ({ getState: () => change(store.getState()), subscribe: store.subscribe });
+
+/**
+ * The keyed RPCs are build secrets: no state that goes to a page names one. The networks go without
+ * their RPCs, which no screen shows, and an error of the engine, which can quote the URL that
+ * failed, names only its host.
+ */
+const keyedUrls = Object.values(keyed).filter(Boolean);
+const hideKeys = (text: string | null): string | null => (text === null ? null : keyedUrls.reduce((t, url) => t.split(url).join(new URL(url).host), text));
+
+/**
+ * What a page can use: each service's state, and only the actions in its list: the ones that a
+ * screen calls. A later slice adds its services and actions here.
  *
  * Keys stay in the core. A page shows what the user sees, and it can be the target of a fault or
  * an attack, so a method that gives a key, or that only the session calls, is never in a list:
@@ -179,6 +206,25 @@ const services = (page: chrome.runtime.Port) => ({
   // The reset deletes the wallet, its databases and the engine's store, then the vault.
   session: expose(session, { reset: () => session.reset() }),
   walletName: expose(walletName, { rename: (next: string) => walletName.rename(next) }),
+  // No `autoShield` here: the SDK cannot make incoming funds private yet, and the page refuses it.
+  accounts: expose(accounts, {
+    create: (label: string) => accounts.create({ label }),
+    rename: (index: number, label: string) => accounts.rename(index, label),
+    setArchived: (index: number, archived: boolean) => accounts.setArchived(index, archived),
+  }),
+  // `add` and `remove` have no screen yet: the e2e check adds a local chain with them.
+  networks: expose(
+    view(networks, (s) => ({ ...s, networks: s.networks.map((n) => ({ ...n, rpcUrls: [] })), active: { ...s.active, rpcUrls: [] } })),
+    { add: (draft: NetworkDraft) => networks.add(draft).then((n) => n.key), remove: (key: string) => networks.remove(key) },
+  ),
+  tokens: expose(tokens, {}),
+  prices: expose(prices, { refresh: () => prices.refresh() }),
+  publicBalances: expose(publicBalances, { refresh: () => publicBalances.refresh() }),
+  balances: expose(
+    view(balances, (s) => ({ ...s, error: hideKeys(s.error), scans: s.scans.map((x) => ({ ...x, error: hideKeys(x.error) })) })),
+    { refresh: () => balances.refresh() },
+  ),
+  sites: expose(sites, { disconnect: (origin: string) => sites.disconnect(origin) }),
 });
 /** The registry's type, for the pages' side of the link. */
 export type CoreServices = ReturnType<typeof services>;

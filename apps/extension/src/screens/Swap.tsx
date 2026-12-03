@@ -9,7 +9,7 @@ import { amount, chainShowsSwap, exactAmount } from '@ender/design';
 import { useNav } from '../nav';
 import { assetOf, sameAsset, sameToken, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
-import { Button, Fact, Notice, Row, Sheet, TokenMark } from '../ui';
+import { Button, Fact, Notice, Row, Sheet, TokenMark, useFail } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
 import type { Quote, Side, SwapDraft } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
@@ -21,6 +21,7 @@ const SHEETS = { source: 'Swap in', asset: 'You pay', get: 'You get', review: 'C
 /** What the form has at its start: the asset to pay (`from`: an `assetKey`), or a whole swap to check again (`again`). */
 export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDraft }) => {
   const wallet = useWallet();
+  const fail = useFail();
   const nav = useNav();
   const { sources, tokens, networkName, busy } = useSources();
 
@@ -69,12 +70,12 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
     let current = true;
     wallet.transfers.quote({ side, from: pay, to: want, amount: count, network }).then(
       (quote) => current && setQuoted({ of: asked, quote }),
-      () => {},
+      (e: unknown) => current && fail(e),
     );
     return () => {
       current = false;
     };
-  }, [wallet, side, network, pay, want, count, asked]);
+  }, [wallet, fail, side, network, pay, want, count, asked]);
   // Only the answer to the present question shows: the answer for another pair has the wrong number, also for one moment.
   const quote = quoted?.of === asked ? quoted.quote : null;
   // The amount is the first thing to type.
