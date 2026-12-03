@@ -21,9 +21,9 @@ const openRequestWindow = (search = ''): Promise<void> =>
   })().finally(() => (opening = null)));
 
 /** A page asks for a sample request from a site, a few seconds later (the mock's developer setting). */
-export type MockRequest = { type: 'mock-request'; kind: 'connect' | 'sign' };
+export type MockRequest = { type: 'mock-request'; kind: 'connect' | 'sign' | 'transaction' | 'calls' };
 /** To an open side panel: the request is here. */
-export type MockRequestArrived = { type: 'mock-request-arrived'; kind: 'connect' | 'sign' };
+export type MockRequestArrived = { type: 'mock-request-arrived'; kind: MockRequest['kind'] };
 
 if (__MOCK__) {
   const WAIT = 5000;

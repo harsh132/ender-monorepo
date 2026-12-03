@@ -15,22 +15,25 @@ import { ProviderError, parsePageMessage, siteKey, type PageRequest, type SiteRe
 
 import { MAX_MESSAGE, PAGE_TOKEN, SITE_PORT, type ToSite } from '../link';
 
-/** The most questions that wait for one site, its connect that waits for an unlock too. A page can ask with no click. */
+/**
+ * The most questions of one site at once: the ones that wait, a connect that waits for an unlock,
+ * and a transaction that the SDK still prices before its question shows. A page can ask with no click.
+ */
 export const MAX_WAITING = 3;
 /** The most requests of one page that run at once: a read goes to the wallet's own RPCs. */
 export const MAX_RUNNING = 32;
 /**
  * A question that came this short a time before its surface closed was not seen: it is not refused,
- * and the request window opens for it.
+ * and the request window opens for it. A transaction's question comes when its pricing ends: the
+ * time counts from then, when it shows.
  */
 const UNSEEN_MS = 500;
 /** A request window that the core asked for and that has not connected yet: no second one in this time. */
 const OPENING_MS = 10_000;
 
-/** The methods that the next slice (7b) gives a screen. Until then they are refused at once, with no question. */
-const NOT_YET = new Set(['eth_sendTransaction', 'wallet_sendCalls', 'wallet_getCapabilities']);
 const CONNECTS = new Set(['eth_requestAccounts', 'wallet_requestPermissions']);
-const SIGNS = new Set(['personal_sign', 'eth_signTypedData_v4']);
+/** The requests that ask the user, after a connect: a signature, a transaction and a batch of calls. */
+const ASKS = new Set(['personal_sign', 'eth_signTypedData_v4', 'eth_sendTransaction', 'wallet_sendCalls']);
 
 /**
  * The URL of the site that a port is from, or null: the main frame of a tab, in an https page (http
@@ -60,9 +63,41 @@ export const narrow = (message: unknown): { request: PageRequest; name: string |
   return { request, name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 100) : null };
 };
 
-/** Whether a site can ask one more question: the ones that wait for it now, and its connect that waits for an unlock. */
-export const mayAsk = (requests: readonly { origin: string }[], held: boolean, key: string): boolean =>
-  requests.filter((r) => r.origin === key).length + (held ? 1 : 0) < MAX_WAITING;
+/**
+ * The limit on the questions of each site. It counts, by site key, the requests that can ask and
+ * have not ended: a question that waits, a transaction that the SDK prices before its question shows
+ * (an RPC call: it is not in the list yet), and a connect that waits for an unlock. The list alone
+ * would let a page start many transactions at once, each priced before the list has it.
+ */
+export const questionLimit = () => {
+  const asking = new Map<string, number>();
+  return {
+    /** One more request of the site, from now to its end (`give`). False: the site has the most already. */
+    take: (key: string): boolean => {
+      const now = asking.get(key) ?? 0;
+      if (now >= MAX_WAITING) return false;
+      asking.set(key, now + 1);
+      return true;
+    },
+    give: (key: string): void => {
+      const left = (asking.get(key) ?? 1) - 1;
+      if (left > 0) asking.set(key, left);
+      else asking.delete(key);
+    },
+  };
+};
+
+/**
+ * The questions as a wallet page gets them: a transaction's preview can quote an RPC's error, and
+ * an RPC's error can quote its URL, with its key.
+ */
+export const hideQuestions = (q: SiteQuestions, hideKeys: (text: string) => string): SiteQuestions => JSON.parse(hideKeys(JSON.stringify(q))) as SiteQuestions;
+
+/** `hideKeys` for these URLs: each one is named by its host only. */
+export const keyHider =
+  (urls: readonly string[]) =>
+  (text: string): string =>
+    urls.reduce((t, url) => t.split(url).join(new URL(url).host), text);
 
 /** The wallet's pages that show a site's questions. */
 export type Surface = 'panel' | 'window';
@@ -112,6 +147,7 @@ export const serveSites = ({
   const held = new Map<string, Held>();
   /** By site key: the connect that runs. A second one of the same site waits for its answer. */
   const connecting = new Map<string, Promise<unknown>>();
+  const limit = questionLimit();
   /** When each question came, by its ID. */
   const arrived = new Map<string, number>();
   let asked = 0;
@@ -216,11 +252,9 @@ export const serveSites = ({
 
   const request = async (page: Page, call: PageRequest, name: string | null): Promise<unknown> => {
     const { method } = call;
-    // Not before 7b: they must not wait with no screen.
-    if (NOT_YET.has(method)) throw new ProviderError(4200, `Ender does not support ${method} yet.`);
     const meta = { name, iconUri: null, verification: 'BROWSER' as const, signal: page.ends.signal };
     const run = () => siteRequests.request(page.url, { method, params: call.params }, meta);
-    if (!CONNECTS.has(method) && !SIGNS.has(method)) return run();
+    if (!CONNECTS.has(method) && !ASKS.has(method)) return run();
     const connect = CONNECTS.has(method);
     if (connect) {
       if (vault.getState().status === 'none') throw new ProviderError(4100, 'Ender has no wallet yet. Open Ender from the toolbar to set it up.');
@@ -234,10 +268,12 @@ export const serveSites = ({
       }
       if (accountsOf(page.key).length) return run();
     }
-    if (!mayAsk(siteRequests.getState().requests, held.has(page.key), page.key)) throw new ProviderError(-32002, 'Ender has questions of this site that wait. Answer them first.');
-    if (!connect) return run();
+    // Counted from now to its end: a transaction is priced before its question shows.
+    if (!limit.take(page.key)) throw new ProviderError(-32002, 'Ender has questions of this site that wait. Answer them first.');
+    const done = (): void => limit.give(page.key);
+    if (!connect) return run().finally(done);
     // Locked: the connect waits for the unlock, and the request window shows the lock screen.
-    const asking: Promise<unknown> = open()
+    const connected: Promise<unknown> = open()
       ? run()
       : new Promise((resolve, reject) => {
           held.set(page.key, { at: Date.now(), go: () => void run().then(resolve, reject), fail: reject });
@@ -250,9 +286,14 @@ export const serveSites = ({
           changed();
           show();
         });
-    connecting.set(page.key, asking);
-    void asking.catch(() => {}).finally(() => connecting.get(page.key) === asking && connecting.delete(page.key));
-    return asking;
+    connecting.set(page.key, connected);
+    void connected
+      .catch(() => {})
+      .finally(() => {
+        done();
+        if (connecting.get(page.key) === connected) connecting.delete(page.key);
+      });
+    return connected;
   };
 
   chrome.runtime.onConnect.addListener((port) => {

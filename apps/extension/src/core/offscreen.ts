@@ -9,7 +9,7 @@ import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
 import { ask, expose, serve } from '../link';
-import { serveSites } from './site';
+import { hideQuestions, keyHider, serveSites } from './site';
 import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
 
 /**
@@ -188,11 +188,21 @@ const view = <S, T>(store: Store<S>, change: (state: S) => T): Store<T> => ({ ge
  * their RPCs, which no screen shows, and an error of the engine, which can quote the URL that
  * failed, names only its host.
  */
-const keyedUrls = Object.values(keyed).filter(Boolean);
-const hideKeys = (text: string | null): string | null => (text === null ? null : keyedUrls.reduce((t, url) => t.split(url).join(new URL(url).host), text));
+const hideKeyed = keyHider(Object.values(keyed).filter(Boolean));
+const hideKeys = (text: string | null): string | null => (text === null ? null : hideKeyed(text));
 
 /** The provider requests of the pages of the web, and the questions that wait for the user (`./site.ts`). */
-const siteQuestions = serveSites({ siteRequests, sites, vault, networks, hideKeys: (text) => hideKeys(text) ?? '' });
+const siteQuestions = serveSites({ siteRequests, sites, vault, networks, hideKeys: hideKeyed });
+
+/**
+ * The user's yes to a site's question. The site gets its answer from the SDK; the page that said yes
+ * gets the same error, to show it: a network that refused the transaction. A lock is not news.
+ */
+const approveSite = async (id: string): Promise<void> => {
+  const error = await siteRequests.approve(id);
+  // ethers puts its whole request after its words, as ` (key=value, …)` (the signed transaction too): the page gets the words.
+  if (error && error.code !== 4100) throw new Error(hideKeyed(error.message.replace(/ \(\w+=[\s\S]*$/, '')));
+};
 
 /** The errors of the payment's actions: an RPC's error can quote its URL. */
 const hidden = <T>(p: Promise<T>): Promise<T> => p.catch((e: unknown) => Promise.reject(new Error(hideKeys(e instanceof Error ? e.message : String(e)) ?? '')));
@@ -482,8 +492,9 @@ const services = (page: chrome.runtime.Port) => {
 const registry = (page: chrome.runtime.Port) => ({
   // The questions of the sites, and the sites whose connect waits for an unlock. The answer is by the
   // question's ID: the SDK signs only what it kept when the site asked. First: a page gets the states
-  // in this order, and the request window closes when the wallet is open and no question waits.
-  siteRequests: expose(siteQuestions.questions, { approve: (id: string) => siteRequests.approve(id), reject: (id: string) => siteRequests.reject(id) }),
+  // in this order, and the request window closes when the wallet is open and no question waits. A
+  // transaction's preview can quote an RPC's error.
+  siteRequests: expose(view(siteQuestions.questions, (q) => hideQuestions(q, hideKeyed)), { approve: (id: string) => approveSite(id), reject: (id: string) => siteRequests.reject(id) }),
   vault: expose(vault, {
     create: (phrase: string, password: string) => vault.create(phrase, password),
     unlock: (password: string) => vault.unlock(password),

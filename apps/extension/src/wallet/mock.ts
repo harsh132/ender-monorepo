@@ -8,13 +8,13 @@
  * balances. Its data is one JSON value in this extension's local storage, so every page of the
  * extension sees the same wallet.
  */
-import { fromUnits, toUnits } from '@ender/design';
+import { fromUnits, sumAmounts, toUnits } from '@ender/design';
 import type { Account, NetworkInfo, SessionState, VaultState } from '@ender/sdk';
 
 import { PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Review, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
+import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Review, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, TxPreview, Wallet } from './index';
 
-const KEY = 'ender.mock.v10';
+const KEY = 'ender.mock.v11';
 
 /** Shown as the new wallet's phrase, and by "show the recovery phrase". Sample words: not a wallet. */
 export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sketch tunnel maple dawn';
@@ -98,6 +98,51 @@ const fakeAddress = (text: string): string => {
   }
   return `0x${hex.slice(0, 40)}`;
 };
+/** An address as the SDK's preview writes it. */
+const shortOf = (address: string): string => `${address.slice(0, 6)}…${address.slice(-4)}`;
+
+/** The contract that the sample site's transactions call: an address that the mock makes. */
+const SITE_ROUTER = fakeAddress('Example router');
+const USDC_ETHEREUM = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+/** The time before the sample preview ends: long enough to see that it runs. */
+const PREVIEW_MS = 3000;
+/**
+ * The sample transaction and batch of a site, as the SDK gives them: a swap of ETH, and an unlimited
+ * approve with a swap of USDC in one batch, whose preview has a warning with danger.
+ */
+const sampleSends = (): Array<{ kind: 'transaction' | 'calls'; request: Record<string, unknown>; done: TxPreview }> => [
+  {
+    kind: 'transaction',
+    request: {
+      network: 'ethereum',
+      to: SITE_ROUTER,
+      value: '0.05',
+      data: `0x7ff36ab5${'0'.repeat(58)}a2c1f7${'0'.repeat(62)}80`,
+      fee: MOCK_FEE,
+    },
+    done: { status: 'done', simulated: true, ok: true, calls: [`Call swapExactETHForTokens on ${shortOf(SITE_ROUTER)} with 0.05 ETH`], changes: [{ text: '−0.05 ETH', in: false }, { text: '+170.4 USDC', in: true }], warnings: [] },
+  },
+  {
+    kind: 'calls',
+    request: {
+      network: 'ethereum',
+      calls: [
+        { to: USDC_ETHEREUM, value: '0', data: `0x095ea7b3${'0'.repeat(24)}${SITE_ROUTER.slice(2)}${'f'.repeat(64)}` },
+        { to: SITE_ROUTER, value: '0', data: `0x38ed1739${'0'.repeat(56)}5f5e100${'0'.repeat(57)}` },
+      ],
+      delegates: true,
+      fee: MOCK_FEE,
+    },
+    done: {
+      status: 'done',
+      simulated: true,
+      ok: true,
+      calls: [`Allow ${shortOf(SITE_ROUTER)} to spend unlimited USDC`, `Call swapExactTokensForTokens on ${shortOf(SITE_ROUTER)}`],
+      changes: [{ text: '−100 USDC', in: false }, { text: '+0.0293 ETH', in: true }],
+      warnings: [{ text: `Unlimited USDC allowance to ${shortOf(SITE_ROUTER)}`, danger: true }],
+    },
+  },
+];
 /** The RAILGUN contract that a move of the mock names: an address that the mock makes. */
 const RAILGUN = fakeAddress('RAILGUN');
 /** The contract that a public swap goes through. */
@@ -150,6 +195,8 @@ const sample = (): Saved => {
       { id: 'a3', kind: 'swap', side: 'private', token: at('ETH', 'ethereum'), amount: '0.3', toToken: at('USDC', 'ethereum'), toAmount: '1021.4', usd: 1023.75, network: 'ethereum', at: now - 26 * HOUR, hash: '0x71f0a3c6e9b2d5f8a1c4e7b0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1be4', status: 'confirmed' },
       { id: 'a2', kind: 'shield', side: 'public', token: at('ETH', 'ethereum'), amount: '0.2148', usd: 733, network: 'ethereum', address: ACCOUNT_1, at: now - 30 * HOUR, hash: '0xe5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2', status: 'confirmed' },
       { id: 'a1', kind: 'send', side: 'public', counterparty: 'mira.eth', token: at('DAI', 'ethereum'), amount: '40', usd: 40, network: 'ethereum', address: ACCOUNT_1, at: now - 74 * HOUR, hash: '0x0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b8', status: 'confirmed' },
+      // A transaction that the wallet sent for the connected site, from the site's own address, to a contract.
+      { id: 'a6', kind: 'site', side: 'public', site: { origin: UNISWAP_SITE, to: fakeAddress('Uniswap router'), calls: false }, token: null, amount: '0.02', usd: 68.25, network: 'ethereum', address: UNISWAP, at: now - 50 * HOUR, hash: '0x4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2e5b8d1f', status: 'confirmed' },
       // An old private note that the engine has no time for: of an unknown time, and last. It moved an NFT too.
       { id: 'a0', kind: 'receive', side: 'private', token: at('DAI', 'ethereum'), amount: '25', usd: null, network: 'ethereum', at: null, hash: '0x5d2a8c1f4e7b0a3d6c9f2e5b8a1d4c7f0e3b6a9d2c5f8e1b4a7d0c3f6e9b2a58', status: 'confirmed', nfts: true },
     ],
@@ -476,10 +523,22 @@ export const createMockWallet = (pace = 1): Wallet => {
     sites: {
       getState: sites.getState,
       subscribe: sites.subscribe,
-      answer: (id, approve) => {
+      answer: async (id, approve) => {
         reread();
         const request = saved.requests.find((r) => r.id === id);
         if (!request) return;
+        if (approve && (request.kind === 'transaction' || request.kind === 'calls')) {
+          // The question goes at once; the network's answer comes a moment later. The site's own
+          // address paid: no balance of the sample changes.
+          save({ requests: saved.requests.filter((r) => r.id !== id) });
+          await sleep(800);
+          reread();
+          const value = request.kind === 'transaction' ? request.value : sumAmounts(request.calls.map((c) => c.value));
+          const to = request.kind === 'transaction' ? request.to : null;
+          const row: Activity = { id: `s${Date.now()}`, kind: 'site', side: 'public', site: { origin: request.origin, to, calls: request.kind === 'calls' }, token: null, amount: value, usd: null, network: request.network, address: request.address, at: Date.now(), hash: randomHash(), status: 'confirmed' };
+          save({ activity: [row, ...saved.activity] });
+          return;
+        }
         const connects = approve && request.kind === 'connect';
         // A site that was connected before has its address already.
         const known = saved.sites.some((s) => s.origin === request.origin);
@@ -505,7 +564,17 @@ export const createMockWallet = (pace = 1): Wallet => {
         const address = fakeAddress(SAMPLE_SITE);
         const known = saved.sites.some((s) => s.origin === SAMPLE_SITE);
         const base = { id, origin: SAMPLE_SITE, address, risk: null };
-        save({ requests: [...saved.requests, kind === 'connect' ? { ...base, kind, name: 'Example app', known } : { ...base, kind, message: SAMPLE_MESSAGE, typed: null }] });
+        const sends = sampleSends().find((x) => x.kind === kind);
+        if (sends) {
+          // The preview runs while the question waits, as the SDK's does.
+          save({ requests: [...saved.requests, { ...base, kind: sends.kind, ...sends.request, preview: { status: 'pending' } } as SiteRequest] });
+          setTimeout(() => {
+            reread();
+            if (saved.requests.some((r) => r.id === id)) save({ requests: saved.requests.map((r) => (r.id === id ? ({ ...r, preview: sends.done } as SiteRequest) : r)) });
+          }, PREVIEW_MS * pace);
+          return;
+        }
+        save({ requests: [...saved.requests, kind === 'connect' ? { ...base, kind, name: 'Example app', known } : { ...base, kind: 'sign', message: SAMPLE_MESSAGE, typed: null }] });
       },
       reset: () => {
         reread();

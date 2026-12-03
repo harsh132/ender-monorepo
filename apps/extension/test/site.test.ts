@@ -5,7 +5,10 @@ import { expect, test } from 'bun:test';
 
 import type { SiteRequest as SdkSiteRequest } from '@ender/sdk';
 
-import { MAX_WAITING, mayAsk, narrow, showIn, siteOf, surfaceOf } from '../src/core/site';
+import { BUILT_IN_NETWORKS } from '@ender/sdk';
+import type { NetworksState } from '@ender/sdk';
+
+import { MAX_WAITING, hideQuestions, keyHider, narrow, questionLimit, showIn, siteOf, surfaceOf } from '../src/core/site';
 import { MAX_MESSAGE, PAGE_TOKEN } from '../src/link';
 import { requestOf, sitesOf } from '../src/wallet/adapt';
 
@@ -56,14 +59,41 @@ test("site: a page's message is data, narrowed before use", () => {
     expect(narrow(no)).toBeNull();
 });
 
-test('site: at most a few questions wait for one site', () => {
-  const waiting = (n: number, origin = 'a.org') => Array.from({ length: n }, () => ({ origin }));
-  expect(mayAsk(waiting(MAX_WAITING - 1), false, 'a.org')).toBe(true);
-  expect(mayAsk(waiting(MAX_WAITING), false, 'a.org')).toBe(false);
-  // A connect that waits for the unlock counts.
-  expect(mayAsk(waiting(MAX_WAITING - 1), true, 'a.org')).toBe(false);
-  // Another site's questions do not.
-  expect(mayAsk([...waiting(MAX_WAITING, 'b.org'), ...waiting(MAX_WAITING - 1)], false, 'a.org')).toBe(true);
+test('site: at most a few questions of one site at once, also transactions that are still priced', () => {
+  const limit = questionLimit();
+  // Transactions of one page, each still priced by the SDK: none is in the list of questions yet.
+  for (let i = 0; i < MAX_WAITING; i++) expect(limit.take('a.org')).toBe(true);
+  expect(limit.take('a.org')).toBe(false);
+  // Another site has its own count.
+  expect(limit.take('b.org')).toBe(true);
+  // One ends (its question was answered, or its pricing failed): one more can start.
+  limit.give('a.org');
+  expect(limit.take('a.org')).toBe(true);
+  expect(limit.take('a.org')).toBe(false);
+  for (let i = 0; i < MAX_WAITING; i++) limit.give('a.org');
+  expect(limit.take('a.org')).toBe(true);
+});
+
+test("site: the questions that go to a wallet page name a keyed RPC by its host only", () => {
+  const KEYED = 'https://eth-sepolia.example-rpc.io/v2/s3cr3tK3y';
+  const hide = keyHider([KEYED]);
+  const question: SdkSiteRequest = {
+    id: 'q1',
+    origin: 'app.example.org',
+    address: '0xabc',
+    chainId: 11155111,
+    kind: 'transaction',
+    to: null,
+    value: '0',
+    data: '0x',
+    fee: '1',
+    preview: { status: 'done', simulated: false, ok: null, calls: [], changes: [], warnings: [{ text: `Could not simulate: request to ${KEYED}/ failed (status 500)`, danger: false }] },
+  };
+  const hidden = hideQuestions({ phase: 'ready', requests: [question], held: [] }, hide);
+  expect(JSON.stringify(hidden)).not.toContain('s3cr3tK3y');
+  expect((hidden.requests[0] as { preview: { warnings: { text: string }[] } }).preview.warnings[0]!.text).toBe('Could not simulate: request to eth-sepolia.example-rpc.io/ failed (status 500)');
+  // The rest stays as it was.
+  expect(hidden.requests[0]).toMatchObject({ id: 'q1', kind: 'transaction', fee: '1' });
 });
 
 test('site: a question shows in the side panel, else in one request window', () => {
@@ -101,9 +131,54 @@ test("site: the SDK's questions as the screens show them", () => {
   expect(requestOf({ ...base, kind: 'sign', method: 'eth_signTypedData_v4', message: JSON.stringify(nested) })).toMatchObject({ typed: { primaryType: 'Mail' } });
   expect(requestOf({ ...base, kind: 'sign', method: 'eth_signTypedData_v4', message: JSON.stringify({ ...nested, primaryType: 'Person' }) })).toMatchObject({ typed: { primaryType: 'Person' } });
 
-  // A transaction has no screen in this step: it never shows.
-  expect(requestOf({ ...base, kind: 'transaction', to: null, value: '0', data: '0x', fee: '0', preview: { status: 'pending' } })).toBeNull();
   // A locked wallet shows no question; the sites that wait for the unlock are URLs.
   expect(sitesOf(null, { phase: 'locked', requests: [connect], held: ['app.example.org'] })).toEqual({ sites: [], requests: [], held: ['https://app.example.org'] });
   expect(sitesOf(null, { phase: 'ready', requests: [connect], held: [] }).requests).toHaveLength(1);
+});
+
+const networks: NetworksState = { phase: 'ready', networks: [...BUILT_IN_NETWORKS], active: BUILT_IN_NETWORKS[0]!, showTestnets: true, error: null };
+const TOKEN = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
+
+test("site: a transaction and a batch as the screens show them: whole ETH, the network's key, the preview", () => {
+  const base = { id: 'q2', origin: 'app.example.org', address: '0xabc', chainId: 11155111 };
+  const pending = { status: 'pending' } as const;
+  const tx: SdkSiteRequest = { ...base, kind: 'transaction', to: '0xdef', value: '10000000000000000', data: '0x1234', fee: '21000000000000', preview: pending };
+  expect(requestOf(tx, networks)).toEqual({ id: 'q2', origin: 'https://app.example.org', address: '0xabc', risk: null, kind: 'transaction', network: 'sepolia', to: '0xdef', value: '0.01', data: '0x1234', fee: '0.000021', preview: pending });
+  // A new contract has no `to`.
+  expect(requestOf({ ...tx, to: null }, networks)).toMatchObject({ kind: 'transaction', to: null });
+  // A preview that ended comes as the SDK gave it, with its warnings.
+  const done = { status: 'done', simulated: true, ok: false, calls: ['Allow 0xdef to spend unlimited USDC'], changes: [{ text: '−1 USDC', in: false }], warnings: [{ text: 'Would fail', danger: true }] } as const;
+  expect(requestOf({ ...tx, preview: done }, networks)).toMatchObject({ preview: done });
+  // A network that left the list: the question still shows.
+  expect(requestOf({ ...tx, chainId: 999 }, networks)).toMatchObject({ network: 'chain-999', value: '0.01' });
+
+  const calls: SdkSiteRequest = {
+    ...base,
+    kind: 'calls',
+    calls: [
+      { to: TOKEN, value: '0', data: '0x095ea7b3' },
+      { to: '0xdef', value: '1500000000000000000', data: '0x' },
+    ],
+    fee: '50000000000000',
+    delegates: true,
+    preview: pending,
+  };
+  expect(requestOf(calls, networks)).toEqual({
+    id: 'q2',
+    origin: 'https://app.example.org',
+    address: '0xabc',
+    risk: null,
+    kind: 'calls',
+    network: 'sepolia',
+    calls: [
+      { to: TOKEN, value: '0', data: '0x095ea7b3' },
+      { to: '0xdef', value: '1.5', data: '0x' },
+    ],
+    delegates: true,
+    fee: '0.00005',
+    preview: pending,
+  });
+  // A second batch of the same address delegates no more.
+  expect(requestOf({ ...calls, delegates: false }, networks)).toMatchObject({ delegates: false });
+  expect(sitesOf(null, { phase: 'ready', requests: [tx, calls], held: [] }, networks).requests.map((r) => r.kind)).toEqual(['transaction', 'calls']);
 });

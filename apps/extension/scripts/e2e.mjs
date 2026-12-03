@@ -9,7 +9,9 @@
 // second page opens while it waits for a block, and shows it), a test token that the check adds,
 // "Max", the refusals, and the activity after a lock. Then sites: test pages of made-up `.test` hosts
 // (the check answers their requests itself) find Ender, connect, sign, read the local chain, and are
-// refused what they must not get. Every transaction is on the local chain.
+// refused what they must not get. Then a site's transactions and batches of calls, their questions,
+// their limit, and their rows in the activity. Every transaction is on the local chain, which runs
+// the Prague hard fork (EIP-7702) with Simple7702Account's code at its address.
 // `anvil` (Foundry) must be on the PATH.
 //   CHROME=<a Chromium or Chrome for Testing binary> bun run e2e
 // `bun run e2e` builds first. The script uses dist/ and a new profile in .cache/e2e-profile.
@@ -19,6 +21,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getAddress, verifyMessage, verifyTypedData } from 'ethers';
 import puppeteer from 'puppeteer-core';
+
+import { ACCOUNT_CODE } from '../../../packages/sdk/test/simple-7702.ts';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, 'dist');
@@ -55,6 +59,15 @@ const OUTSIDE = '0x1234567890abcdef1234567890abcdef12345678';
 const TOKEN_CODE =
   '0x608060405234801561001057600080fd5b5033600090815260208190526040902064e8d4a5100090556102fa806100376000396000f3fe608060405234801561001057600080fd5b50600436106100575760003560e01c806306fdde031461005c578063313ce5671461009b57806370a08231146100b557806395d89b41146100e3578063a9059cbb14610105575b600080fd5b6100856040518060400160405280600a8152602001692a32b9ba102a37b5b2b760b11b81525081565b60405161009291906101d1565b60405180910390f35b6100a3600681565b60405160ff9091168152602001610092565b6100d56100c336600461023c565b60006020819052908152604090205481565b604051908152602001610092565b610085604051806040016040528060038152602001621514d560ea1b81525081565b61011861011336600461025e565b610128565b6040519015158152602001610092565b336000908152602081905260408120548211156101755760405162461bcd60e51b815260206004820152600760248201526662616c616e636560c81b604482015260640160405180910390fd5b336000908152602081905260408120805484929061019490849061029e565b90915550506001600160a01b038316600090815260208190526040812080548492906101c19084906102b1565b9091555060019150505b92915050565b60006020808352835180602085015260005b818110156101ff578581018301518582016040015282016101e3565b506000604082860101526040601f19601f8301168501019250505092915050565b80356001600160a01b038116811461023757600080fd5b919050565b60006020828403121561024e57600080fd5b61025782610220565b9392505050565b6000806040838503121561027157600080fd5b61027a83610220565b946020939093013593505050565b634e487b7160e01b600052601160045260246000fd5b818103818111156101cb576101cb610288565b808201808211156101cb576101cb61028856fea26469706673582212207ef226a73b666960603920c8a46149055879083c8a21bb10609bd3b9bdcd507564736f6c63430008180033';
 const word = (hex) => hex.replace(/^0x/, '').padStart(64, '0');
+/** Simple7702Account v0.9: a batch of a site runs through it (the SDK's `SIMPLE_7702_ACCOUNT`). */
+const SIMPLE_7702_ACCOUNT = '0xa46cc63eBF4Bd77888AA327837d20b23A63a56B5';
+/**
+ * A contract whose every call logs an ERC-20 `Approval(caller, spender, amount)` from `approve`'s
+ * arguments, and returns true: the event that a token's approve logs, which the preview reads. The
+ * test token has no approve.
+ */
+const APPROVAL = '8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
+const APPROVER_CODE = `0x603a80600b6000396000f3602435600052600435337f${APPROVAL}60206000a3600160005260206000f3`;
 const balanceOf = async (address) => BigInt(await rpc('eth_getBalance', [address, 'latest']));
 const tokenOf = async (token, address) => BigInt(await rpc('eth_call', [{ to: token, data: `0x70a08231${word(address)}` }, 'latest']));
 const nonceOf = async (address) => Number(await rpc('eth_getTransactionCount', [address, 'latest']));
@@ -386,7 +399,8 @@ try {
 
   // The read side, on a local anvil chain with a balance that the check sets: no real funds. The
   // wallet of anvil's test phrase.
-  anvil = spawn(process.env.ANVIL ?? 'anvil', ['--port', '18545', '--silent'], { stdio: 'ignore' });
+  // Prague: a site's batch is an EIP-7702 transaction.
+  anvil = spawn(process.env.ANVIL ?? 'anvil', ['--port', '18545', '--silent', '--hardfork', 'prague'], { stdio: 'ignore' });
   for (let i = 0; ; i++) {
     try {
       await rpc('eth_chainId');
@@ -396,6 +410,7 @@ try {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
+  await rpc('anvil_setCode', [SIMPLE_7702_ACCOUNT, ACCOUNT_CODE]);
   // A test token comes to Account 1 from another address, as a user's token comes. Anvil's last
   // test account deploys it and sends it, with no key here.
   const deployer = (await rpc('eth_accounts')).at(-1);
@@ -954,12 +969,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   check((await callOn(siteA, 'eth_getBalance', [OUTSIDE, 'latest'])).result === (await rpc('eth_getBalance', [OUTSIDE, 'latest'])), "eth_getBalance is not the local chain's");
   check((await callOn(siteB, 'eth_chainId')).result !== '0x7a69', "the first site's switch changed the second site's network");
 
-  // 12. A site's transaction is refused at once, before it can wait.
-  const startedAt = Date.now();
-  const tx = await callOn(siteA, 'eth_sendTransaction', [{ from: A, to: OUTSIDE, value: '0x1' }], 5_000);
-  check(tx.code === 4200 && Date.now() - startedAt < 5_000, `eth_sendTransaction gave ${JSON.stringify(tx)}`);
-  check(!(await fromCore([], 300, helper)).states.siteRequests?.requests.length && requestWindows().length === 0, 'eth_sendTransaction made a question wait');
-  log('frames, a claimed origin, a read, a refused transaction');
+  log('frames, a claimed origin, a read');
 
   // 14. The limit on the questions of one site, and a closed tab: its questions go.
   const many = [];
@@ -1042,6 +1052,260 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   page.on('pageerror', (e) => errors.push(`page error: ${e.message}`));
   await page.goto(`${origin}/sidepanel.html`);
   await screen('home', 60_000);
+
+  // A site's transactions (7b): the site's own address pays, the question shows what it sends and
+  // what it would do, the network's answer comes back, and the activity has it. The check reads the
+  // chain from anvil, not from the screen. Every question here shows in the side panel's page,
+  // except one that shows in the request window.
+  const short4 = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+  // Every state of the questions that a wallet page gets: a preview that goes from pending to done,
+  // and no account's address in any of them.
+  const recorder = await browser.newPage();
+  await recorder.goto(`${origin}/gallery.html`);
+  await recorder.evaluate(() => {
+    window.seen = [];
+    const port = chrome.runtime.connect({ name: 'ender-core' });
+    port.onMessage.addListener((m) => m.type === 'state' && m.service === 'siteRequests' && window.seen.push(m.state));
+  });
+  helper = recorder;
+  const questionsNow = async () => (await fromCore([], 300, recorder)).states.siteRequests?.requests ?? [];
+  const siteT = await openSite('site-a.test');
+  check(JSON.stringify((await callOn(siteT, 'eth_accounts')).result) === JSON.stringify([A]), 'site-a.test is not connected for its transactions');
+  await callOn(siteT, 'wallet_switchEthereumChain', [{ chainId: '0x7a69' }]);
+  await rpc('anvil_setBalance', [A, '0xde0b6b3a7640000']); // 1 ETH, to the site's address
+  /** A question in the side panel's page, with its preview done. */
+  const questionIn = async (kind) => {
+    await page.bringToFront();
+    await page.waitForSelector(`${sheet} [data-request="${kind}"]`, { visible: true, timeout: 60_000 });
+    await page.waitForSelector(`${sheet} [data-preview="done"]`, { visible: true, timeout: 60_000 });
+    return page.$eval(`${sheet} .request`, (el) => el.textContent);
+  };
+  const part = (name, on = page, within = sheet) => on.$eval(`${within} [data-part="${name}"]`, (el) => el.textContent.trim()).catch(() => null);
+
+  // 1. The native currency to an address outside the wallet, in the side panel.
+  const R = '0x00000000000000000000000000000000000b0b01';
+  const startNonce = await nonceOf(A);
+  const sendKey = await ask(siteT, 'eth_sendTransaction', [{ from: A, to: R, value: '0x2386f26fc10000' }]);
+  const shownTx = await questionIn('transaction');
+  check((await sheetOrigin(page, sheet)) === 'site-a.test', `the transaction shows the origin "${await sheetOrigin(page, sheet)}"`);
+  check((await part('from')) === short4(A), `the transaction's payer is ${await part('from')}, not the site's address`);
+  check(shownTx.includes('Your accounts and your private balance do not pay'), 'the transaction does not say that no account and no private balance pays');
+  check((await part('to')) === short4(R), `the transaction's receiver is ${await part('to')}`);
+  check((await part('value'))?.startsWith('0.01 ETH'), `the transaction's value is ${await part('value')}`);
+  check(shownTx.includes('NetworkAnvil'), 'the transaction does not name its network');
+  const mostFee = units((await part('fee')).split(' ')[0], 18);
+  check(mostFee > 0n, `the most fee is ${await part('fee')}`);
+  check(shownTx.includes(`Send 0.01 ETH to ${getAddress(R).slice(0, 6)}`) && shownTx.includes('Lose 0.01 ETH'), `the preview does not show the send and what the address loses: ${shownTx}`);
+  const seenTx = await recorder.evaluate(() => window.seen.flatMap((s) => s.requests).filter((r) => r.kind === 'transaction').map((r) => r.preview.status));
+  check(seenTx[0] === 'pending' && seenTx.includes('done'), `the preview did not go from pending to done: ${seenTx}`);
+  await shoot('site-transaction-panel');
+  await click('Send', 'button', sheet);
+  await sheetGone();
+  const sentTx = await answerOf(siteT, sendKey);
+  check(/^0x[0-9a-f]{64}$/.test(sentTx.result ?? ''), `the site got ${JSON.stringify(sentTx)}, not a hash`);
+  const receipt = await receiptOf(sentTx.result);
+  check(receipt.from.toLowerCase() === A && receipt.status === '0x1', `the transaction on the chain is from ${receipt.from}, with the status ${receipt.status}`);
+  check((await balanceOf(R)) === 10n ** 16n, `the receiver has ${await balanceOf(R)} on the chain, not 0.01 ETH`);
+  check(BigInt(receipt.gasUsed) * BigInt(receipt.effectiveGasPrice) <= mostFee, 'the chain took more fee than the most that the question showed');
+  check((await nonceOf(A)) === startNonce + 1, "the site's address sent more than one transaction");
+  log("a site's transaction, sent from its own address");
+
+  // 2. A refusal: 4001, and nothing is sent.
+  const refuseKey = await ask(siteT, 'eth_sendTransaction', [{ from: A, to: R, value: '0x1' }]);
+  await questionIn('transaction');
+  await click('Reject', 'button', sheet);
+  await sheetGone();
+  check((await answerOf(siteT, refuseKey)).code === 4001, 'a refused transaction did not give 4001');
+  await new Promise((done) => setTimeout(done, 1_000));
+  check((await nonceOf(A)) === startNonce + 1, 'a refused transaction changed the nonce of the address');
+
+  // 4, 5. Another `from`, another network, and a site that is not connected: refused, with no question.
+  const siteC = await openSite('site-c.test');
+  const quick = Date.now();
+  const otherFrom = await callOn(siteT, 'eth_sendTransaction', [{ from: ANVIL_ADDRESS, to: R, value: '0x1' }], 5_000);
+  const otherChain = await callOn(siteT, 'eth_sendTransaction', [{ from: A, to: R, value: '0x1', chainId: '0x1' }], 5_000);
+  const otherCalls = await callOn(siteT, 'wallet_sendCalls', [{ version: '2.0.0', chainId: '0x1', from: A, atomicRequired: true, calls: [{ to: R, value: '0x1' }] }], 5_000);
+  const strangerTx = await callOn(siteC, 'eth_sendTransaction', [{ to: R, value: '0x1' }], 5_000);
+  const strangerCalls = await callOn(siteC, 'wallet_sendCalls', [{ version: '2.0.0', chainId: '0x7a69', atomicRequired: true, calls: [{ to: R, value: '0x1' }] }], 5_000);
+  check(otherFrom.code === -32602 && otherChain.code === -32602 && otherCalls.code === 5710, `another from or another network gave ${JSON.stringify([otherFrom, otherChain, otherCalls])}`);
+  check(strangerTx.code === 4100 && strangerCalls.code === 4100, `a site that is not connected got ${JSON.stringify([strangerTx, strangerCalls])}`);
+  check(Date.now() - quick < 10_000 && !(await questionsNow()).length && requestWindows().length === 0, 'a refused transaction made a question wait');
+  await siteC.close();
+
+  // 3. Calls of contracts: a token's transfer shows what the address loses; an unlimited approve
+  // shows its danger, and takes a second step. The approve shows in the request window.
+  const APPROVER = (await receiptOf(await rpc('eth_sendTransaction', [{ from: deployer, data: APPROVER_CODE }]))).contractAddress.toLowerCase();
+  await receiptOf(await rpc('eth_sendTransaction', [{ from: deployer, to: TST, data: `0xa9059cbb${word(A)}${word((5_000_000n).toString(16))}` }]));
+  const tstBefore = await tokenOf(TST, OUTSIDE);
+  const transferKey = await ask(siteT, 'eth_sendTransaction', [{ from: A, to: TST, data: `0xa9059cbb${word(OUTSIDE)}${word((1_000_000n).toString(16))}` }]);
+  const shownTransfer = await questionIn('transaction');
+  check(shownTransfer.includes('Lose 1 TST'), `the transfer does not show what the address loses: ${shownTransfer}`);
+  check(!(await page.$(`${sheet} [data-warning="danger"]`)), 'a token transfer shows a danger warning');
+  await click('Send', 'button', sheet);
+  await sheetGone();
+  await receiptOf((await answerOf(siteT, transferKey)).result);
+  check((await tokenOf(TST, OUTSIDE)) === tstBefore + 1_000_000n && (await tokenOf(TST, A)) === 4_000_000n, 'the transfer did not move 1 TST from the site address');
+  await closePanels();
+  const approveKey = await ask(siteT, 'eth_sendTransaction', [{ from: A, to: APPROVER, data: `0x095ea7b3${word(OUTSIDE)}${'f'.repeat(64)}` }]);
+  popup = await nextWindow();
+  await popup.waitForSelector('[data-request="transaction"] [data-preview="done"]', { visible: true, timeout: 60_000 });
+  const danger = await popup.$eval('[data-warning="danger"]', (el) => el.textContent).catch(() => '');
+  check(danger.startsWith('Unlimited') && danger.includes(short4(getAddress(OUTSIDE))), `the unlimited approve has no danger warning: "${danger}"`);
+  check(!!(await popup.$('.request .btn-primary[disabled]')), 'the approve with a danger warning takes a yes in one click');
+  await shoot('site-transaction-danger-window', popup);
+  const approveClosed = closedIn(popup, 30_000);
+  await popup.locator('.request .check input').click();
+  await popup.locator('.request .btn-primary:not([disabled])').click();
+  const approved = await answerOf(siteT, approveKey);
+  check((await receiptOf(approved.result)).status === '0x1', `the approve after the second step gave ${JSON.stringify(approved)}`);
+  check(await approveClosed, 'the request window did not close after the network took the transaction');
+  page = await browser.newPage();
+  await page.setViewport({ width: 360, height: 720 });
+  page.on('pageerror', (e) => errors.push(`page error: ${e.message}`));
+  await page.goto(`${origin}/sidepanel.html`);
+  await screen('home', 60_000);
+  log('a transfer and an unlimited approve of a site');
+
+  // 6. A batch of two calls: one transaction through the address's EIP-7702 account. The address
+  // gets the account's code with it. The wallet's own payment runs at the same time: a block that
+  // waits takes both (the wallet's rule of one at a time is for its own forms; a site's transaction
+  // has its own address and nonces).
+  const R2 = '0x00000000000000000000000000000000000b0b02';
+  const caps = await callOn(siteT, 'wallet_getCapabilities', [A, ['0x7a69', '0xaa36a7']]);
+  check(JSON.stringify(caps.result) === JSON.stringify({ '0x7a69': { atomic: { status: 'unsupported' } }, '0xaa36a7': { atomic: { status: 'ready' } } }), `wallet_getCapabilities gave ${JSON.stringify(caps)}`);
+  const batchNonce = await nonceOf(A);
+  const batch = { version: '2.0.0', chainId: '0x7a69', from: A, atomicRequired: true, calls: [{ to: R2, value: '0x5' }, { to: TST, data: `0xa9059cbb${word(OUTSIDE)}${word('1')}` }] };
+  const batchKey = await ask(siteT, 'wallet_sendCalls', [batch]);
+  const shownBatch = await questionIn('calls');
+  check((await page.$$(`${sheet} [data-call]`)).length === 2 && shownBatch.includes(short4(R2)) && shownBatch.includes(short4(TST)), `the batch does not show both calls: ${shownBatch}`);
+  check(!!(await part('delegates'))?.includes('Simple7702Account'), "the first batch does not say that the address gets the account's code");
+  await shoot('site-calls-panel');
+  // The earlier "Max" left Account 1 with almost nothing.
+  await rpc('anvil_setBalance', [ANVIL_ADDRESS, '0xde0b6b3a7640000']);
+  const ownPreview = (await fromCore([['send', 'preview', [{ network: 'custom-31337', from: 0, to: getAddress(OUTSIDE), token: null, amount: '0.001' }, false]]])).answers[1];
+  const ownReview = ownPreview?.value;
+  check(!!ownReview?.id, `the wallet's own payment has no review: ${JSON.stringify(ownPreview)}`);
+  // From here, a block waits for `evm_mine`: both transactions wait in anvil's pool.
+  await rpc('evm_setAutomine', [false]);
+  check(!(await fromCore([['send', 'confirm', [ownReview.id]]])).answers[1]?.error, "the wallet's own payment did not start");
+  await page.bringToFront();
+  await click('Send', 'button', sheet);
+  await sheetGone();
+  const batchId = (await answerOf(siteT, batchKey)).result?.id;
+  check(typeof batchId === 'string', 'wallet_sendCalls gave no ID');
+  const waiting = await callOn(siteT, 'wallet_getCallsStatus', [batchId]);
+  check(waiting.result?.status === 100 && !waiting.result.receipts, `before its block, wallet_getCallsStatus gave ${JSON.stringify(waiting)}`);
+  await rpc('evm_mine');
+  await rpc('evm_setAutomine', [true]);
+  const status = await callOn(siteT, 'wallet_getCallsStatus', [batchId]);
+  const batchHash = status.result?.receipts?.[0]?.transactionHash;
+  check(status.result?.status === 200 && status.result.atomic === true && !!batchHash, `after its block, wallet_getCallsStatus gave ${JSON.stringify(status)}`);
+  const batchReceipt = await receiptOf(batchHash);
+  const batchTx = await rpc('eth_getTransactionByHash', [batchHash]);
+  check(batchTx.type === '0x4' && batchTx.from.toLowerCase() === A && batchTx.to.toLowerCase() === A && batchReceipt.status === '0x1', `the batch on the chain: ${JSON.stringify({ type: batchTx.type, from: batchTx.from, to: batchTx.to, status: batchReceipt.status })}`);
+  check((await balanceOf(R2)) === 5n && (await tokenOf(TST, A)) === 3_999_999n, 'one transaction did not make both calls');
+  check((await nonceOf(A)) === batchNonce + 2, 'the batch did not take two nonces (its own and its authorization)');
+  check((await rpc('eth_getCode', [A, 'latest'])) === `0xef0100${SIMPLE_7702_ACCOUNT.slice(2).toLowerCase()}`, "the site's address does not have the account's code");
+  const ownPayment = (await rpc('eth_getBlockByNumber', ['latest', false])).transactions.map((h) => h.toLowerCase());
+  check(ownPayment.length === 2 && ownPayment.includes(batchHash.toLowerCase()), `the wallet's payment and the site's batch are not in one block: ${ownPayment}`);
+  await fromCore([['transfer', 'clear']]);
+  // A second batch: the address has the code already, and the question does not say it again.
+  const againKey = await ask(siteT, 'wallet_sendCalls', [{ ...batch, calls: [{ to: R2, value: '0x1' }] }]);
+  await questionIn('calls');
+  check(!(await page.$(`${sheet} [data-part="delegates"]`)), "a second batch says again that the address gets the account's code");
+  await click('Reject', 'button', sheet);
+  await sheetGone();
+  check((await answerOf(siteT, againKey)).code === 4001, 'a refused batch did not give 4001');
+  log("a batch through the site address's account, with the wallet's own payment in the same block");
+
+  // 7, 8. The limit: five transactions at once, each priced before its question: three wait, and the
+  // others are refused at once. Their tab closes: the questions go, and nothing is sent.
+  const limitNonce = await nonceOf(A);
+  const siteL = await openSite('site-a.test');
+  const five = await siteL.evaluate((A, R) => [0, 1, 2, 3, 4].map((i) => window.ask('eth_sendTransaction', [{ from: A, to: R, value: `0x${(i + 1).toString(16)}` }])), A, R);
+  const refusedNow = await Promise.all(five.map((k) => answerOf(siteL, k, 5_000)));
+  check(refusedNow.filter((a) => a.code === -32002).length === 2 && refusedNow.filter((a) => a.timeout).length === 3, `five transactions at once gave ${JSON.stringify(refusedNow)}`);
+  await page.bringToFront();
+  await page.waitForSelector(`${sheet} [data-request="transaction"]`, { visible: true, timeout: 60_000 });
+  check((await questionsNow()).length === 3, `${(await questionsNow()).length} questions wait, not 3`);
+  await siteL.close();
+  await sheetGone();
+  check(!(await questionsNow()).length, 'the questions of a closed tab still wait');
+  await new Promise((done) => setTimeout(done, 1_000));
+  check((await nonceOf(A)) === limitNonce, 'a transaction of a closed tab was sent');
+  log('the limit, and a closed tab');
+
+  // 10. A site's address with no funds. A batch is refused before its question (the SDK checks the
+  // balance). Anvil prices a transaction that the address cannot pay (a real node's estimate
+  // refuses it): its question shows, and after the yes the network refuses it, which the question
+  // shows with the way to add funds.
+  const siteN = await openSite('site-b.test');
+  await callOn(siteN, 'wallet_switchEthereumChain', [{ chainId: '0x7a69' }]);
+  check((await balanceOf(B)) === 0n, "the second site's address has funds");
+  const poorCalls = await callOn(siteN, 'wallet_sendCalls', [{ version: '2.0.0', chainId: '0x7a69', from: B, atomicRequired: true, calls: [{ to: R2, value: '0x1' }] }], 10_000);
+  check(poorCalls.code === -32603 && /not enough ETH/.test(poorCalls.message) && !(await questionsNow()).length, `a batch with no funds gave ${JSON.stringify(poorCalls)}`);
+  const poorKey = await ask(siteN, 'eth_sendTransaction', [{ from: B, to: R2, value: '0x1' }]);
+  await questionIn('transaction');
+  // A simulation can say that it would fail: then the yes takes the box too.
+  if (await page.$(`${sheet} .request .check`)) await page.locator(`${sheet} .request .check input`).click();
+  await click('Send', 'button', sheet);
+  await page.waitForSelector(`${sheet} [data-part="refused"]`, { visible: true, timeout: 30_000 });
+  const refusedText = await page.$eval(`${sheet} .request`, (el) => el.textContent);
+  check(/insufficient funds/i.test(refusedText) && refusedText.includes('open Send, pay from one of your accounts') && refusedText.includes(B), `the refusal of a transaction with no funds says: ${refusedText}`);
+  await shoot('site-transaction-no-funds');
+  const poor = await answerOf(siteN, poorKey);
+  check(typeof poor.code === 'number' && poor.code !== 4001 && /insufficient funds/i.test(poor.message), `the site with no funds got ${JSON.stringify(poor)}`);
+  await click('Close', 'button', sheet);
+  await sheetGone();
+  check((await nonceOf(B)) === 0, 'the address with no funds sent a transaction');
+  await siteN.close();
+  log('an address with no funds');
+
+  // 9. The activity has the site's transactions, with the site's name and their state, also after a
+  // lock and an unlock. A locked wallet refuses a site's transaction with no question. The Send form
+  // offers no contract and no receiver of a site's transaction.
+  const activityRows = async () => {
+    await view('Home', 'home');
+    await click('Activity', 'label');
+    await page.waitForSelector('[data-list="activity"]', { visible: true });
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-list="activity"] .row')].filter((r) => r.textContent.includes('site-a.test')).length >= 4, { timeout: 30_000 }).catch(() => {});
+    return page.$$eval('[data-list="activity"] .row', (rows) => rows.map((r) => r.textContent).filter((t) => t.includes('site-a.test')));
+  };
+  const siteRowsBefore = await activityRows();
+  check(siteRowsBefore.length === 4 && siteRowsBefore[0].includes('Calls for a site') && siteRowsBefore.slice(1).every((r) => r.includes('For a site')), `the activity has the site's transactions as ${JSON.stringify(siteRowsBefore)}`);
+  await shoot('site-activity');
+  await page.$$eval('[data-list="activity"] .row', (rows) => rows.find((r) => r.textContent.includes('site-a.test') && r.textContent.includes('Calls')).click());
+  await page.waitForSelector(`${sheet} [data-sheet="activity"]`, { visible: true });
+  const details = await page.$eval(sheet, (el) => el.textContent);
+  check(details.includes('Sent for a site') && details.includes('Sitesite-a.test') && details.includes('ToIts calls, through the address itself') && details.includes('StatusConfirmed') && details.includes(short4(batchHash)), `the details of the batch: ${details}`);
+  await shoot('site-activity-sheet');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await lock();
+  const lockedTx = await callOn(siteT, 'eth_sendTransaction', [{ to: R, value: '0x1' }], 10_000);
+  check(lockedTx.code === 4100 && requestWindows().length === 0, `a locked wallet gave a site's transaction ${JSON.stringify(lockedTx)}`);
+  await unlock(PASSWORD);
+  await screen('home', 180_000);
+  const siteRowsAfter = await activityRows();
+  check(siteRowsAfter.length === 4 && siteRowsAfter.every((r) => r.includes('site-a.test')), `after the unlock, the activity has the site's transactions as ${JSON.stringify(siteRowsAfter)}`);
+  await view('Home', 'home');
+  await click('Send', 'button', '.acts');
+  await screen('send');
+  await new Promise((done) => setTimeout(done, 500));
+  // The recent receivers: the wallet's own payments only (OUTSIDE), never a site's contract or receiver.
+  const recent = (await text('[data-screen="send"] section[aria-label="Recent"]')) ?? '';
+  check(recent.toLowerCase().includes(short4(OUTSIDE)), `the Send form does not offer the receiver of the wallet's own payments: ${recent}`);
+  for (const no of [R, R2, APPROVER, TST, A]) check(!recent.toLowerCase().includes(short4(no.toLowerCase())), `the Send form offers ${no}, of a site's transaction`);
+  await back('home');
+  log("the site's transactions in the activity, after a lock too");
+
+  // 11. Nothing of an account: no question that a wallet page got, and no answer that the site got,
+  // has an account's address.
+  const everything = JSON.stringify([await recorder.evaluate(() => window.seen), await siteT.evaluate(() => Promise.all(Object.values(window.answers))), await siteT.evaluate(() => window.posts)]).toLowerCase();
+  for (const account of accountAddresses) check(!everything.includes(account.slice(2)), `a question or an answer of a site has the account ${account}`);
+  await siteT.close();
+  await recorder.close();
+  log("a site's transactions");
 
   // The local network goes again.
   check(!(await fromCore([['networks', 'remove', ['custom-31337']]])).answers[1]?.error, 'the local network was not removed');

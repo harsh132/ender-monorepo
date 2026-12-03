@@ -192,3 +192,34 @@ test('a network whose history did not load says why, next to its scan', () => {
   }).scans;
   expect(scans).toEqual([{ network: 'sepolia', status: 'done', progress: 1, error: null, history: 'Could not load RAILGUN wallet transaction history.' }]);
 });
+
+test("a site's transaction: a row of its own, with the site of its address, and its receiver never offered as one", () => {
+  const SITE = '0x7777777777777777777777777777777777777777';
+  const CONTRACT = '0x8888888888888888888888888888888888888888';
+  const sites = { phase: 'ready' as const, sites: [{ origin: 'app.example.org', address: SITE, firstSeenAt: 1, lastUsedAt: 1, connected: true, name: null, iconUri: null, verification: 'BROWSER' as const }], error: null };
+  const records = sent(
+    // A call of a contract with 0.01 ETH, a new contract, and a batch (the record's `to` is the address itself).
+    record({ hash: '0xs1', kind: 'site', account: SITE, to: CONTRACT, amount: '10000000000000000', status: 'pending', submittedAt: 9_000 }),
+    record({ hash: '0xs2', kind: 'site', account: SITE, to: null, amount: '0', status: 'failed', submittedAt: 8_000 }),
+    record({ hash: '0xs3', kind: 'site', account: SITE, to: SITE, amount: '3', status: 'confirmed', submittedAt: 7_000 }),
+    // A payment of the wallet's own, to the same contract's address: the only receiver that a form may offer.
+    record({ hash: '0xp1', kind: 'send', account: ME, to: OUTSIDE, amount: '1', submittedAt: 6_000 }),
+  );
+  const rows = activityOf(records, networks, book, sites as never);
+  expect(rows.slice(0, 3)).toEqual([
+    { id: `${SEPOLIA}:0xs1`, kind: 'site', side: 'public', site: { origin: 'https://app.example.org', to: CONTRACT, calls: false }, token: null, amount: '0.01', usd: null, network: 'sepolia', address: SITE, at: 9_000, hash: '0xs1', status: 'pending' },
+    { id: `${SEPOLIA}:0xs2`, kind: 'site', side: 'public', site: { origin: 'https://app.example.org', to: null, calls: false }, token: null, amount: '0', usd: null, network: 'sepolia', address: SITE, at: 8_000, hash: '0xs2', status: 'failed' },
+    // A batch: the address itself is no receiver.
+    { id: `${SEPOLIA}:0xs3`, kind: 'site', side: 'public', site: { origin: 'https://app.example.org', to: null, calls: true }, token: null, amount: '0.000000000000000003', usd: null, network: 'sepolia', address: SITE, at: 7_000, hash: '0xs3', status: 'confirmed' },
+  ]);
+  for (const row of rows.slice(0, 3)) expect(row).not.toHaveProperty('counterparty');
+  // A site that the list does not have any more: the row stays, with no site.
+  expect(activityOf(records, networks, book, null)[0]!.site).toEqual({ origin: null, to: CONTRACT, calls: false });
+  // What the forms and the search offer: the wallet's own payment only, never a site's contract or address.
+  expect(receiversOf(rows)).toEqual([OUTSIDE]);
+  expect(paidTo(rows, CONTRACT)).toEqual({ times: 0, last: null });
+  expect(paidTo(rows, SITE)).toEqual({ times: 0, last: null });
+  const recent = JSON.stringify(recentOf([], rows, []));
+  expect(recent).not.toContain(CONTRACT.slice(2, 10));
+  expect(recent).not.toContain(SITE.slice(2, 10));
+});

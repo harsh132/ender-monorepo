@@ -478,7 +478,8 @@ it('site requests: a lock stops an approval that has not sent, and a site keeps 
   await until(() => w.requests.getState().requests.length === 1);
   const approving = w.requests.approve(w.requests.getState().requests[0]!.id);
   w.requests.close();
-  await approving;
+  // The host gets the error that the site got, to tell the user.
+  expect(await approving).toMatchObject({ code: 4100, message: 'Ender locked.' });
   expect(await refused(sending)).toEqual({ code: 4100, message: 'Ender locked.' });
   expect(await chain.getTransactionCount(site.address)).toBe(0);
   expect(w.send.getState().transactions).toEqual([]);
@@ -782,4 +783,24 @@ it('preview: a probe address of its own for each preview, empty on the chain, an
   } finally {
     proxy.stop(true);
   }
+});
+
+it('site requests: the approval of a transaction that the network refuses gives its error to the host too', async () => {
+  const w = await setup();
+  const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+  await chain.send('anvil_setBalance', [site.address, `0x${parseEther('1').toString(16)}`]);
+  const sending = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to: Wallet.createRandom().address, value: '0x1' }] });
+  await until(() => w.requests.getState().requests.length === 1);
+  // The address loses its funds while the question waits: the network refuses the broadcast.
+  await chain.send('anvil_setBalance', [site.address, '0x0']);
+  const error = await w.requests.approve(w.requests.getState().requests[0]!.id);
+  const got = await refused(sending);
+  expect(error).toBeInstanceOf(ProviderError);
+  expect({ code: error!.code, message: error!.message }).toEqual(got!);
+  expect(await chain.getTransactionCount(site.address)).toBe(0);
+  // A yes that the site gets: null.
+  const signing = w.requests.request(SITE, { method: 'personal_sign', params: ['0x68656c6c6f', site.address] });
+  await until(() => w.requests.getState().requests.length === 1);
+  expect(await w.requests.approve(w.requests.getState().requests[0]!.id)).toBeNull();
+  await signing;
 });

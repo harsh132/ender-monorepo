@@ -9,8 +9,9 @@ import { publicAddresses } from '../wallet/addresses';
 import { ReviewLine } from './form';
 import { APPROVE_SHOWS, APPROVE_SWAP_SHOWS, CopyButton, TokenNote } from './parts';
 import { STATUS, claimed, dayOf, describe, iconOf, tokensIn } from './rows';
+import { siteName } from './SiteRequest';
 
-const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public', approve: 'Approve' };
+const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public', approve: 'Approve', site: 'Sent for a site' };
 
 /** `id`: the activity to show. Null closes the sheet. */
 export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () => void }) => {
@@ -38,6 +39,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
     unshield: chainShowsMove('public'),
     approve: item.approves === 'swap' ? APPROVE_SWAP_SHOWS : APPROVE_SHOWS,
     send: to ? chainShowsSend(item.side, to) : null,
+    site: null,
   }[item.kind];
 
   return (
@@ -52,7 +54,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
           // The day only: the line is short, next to the value. The time is in the list below.
           meta={dayOf(item)}
           // With no dollar value at that time, the value is the token amount.
-          value={<Veiled>{`${d.incoming ? '+' : item.kind === 'send' ? '−' : ''}${item.usd === null ? `${amount(item.amount)} ${token.symbol}` : usd(item.usd)}`}</Veiled>}
+          value={<Veiled>{`${d.incoming ? '+' : item.kind === 'send' || (item.kind === 'site' && Number(item.amount) > 0) ? '−' : ''}${item.usd === null ? `${amount(item.amount)} ${token.symbol}` : usd(item.usd)}`}</Veiled>}
           onClose={onClose}
         />
       }
@@ -63,6 +65,15 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
         <ReviewLine label="Balance">{item.kind === 'shield' ? 'Public to private' : item.kind === 'unshield' ? 'Private to public' : item.side === 'private' ? 'Private' : 'Public'}</ReviewLine>
         {/* The public address of the wallet that paid or received. */}
         {item.address && <ReviewLine label="Address">{named(item.address)}</ReviewLine>}
+        {/* A site's transaction: the site that asked, and where it went. Its receiver is never offered as one. */}
+        {item.site && (
+          <>
+            <ReviewLine label="Site">{item.site.origin ? siteName(item.site.origin) : 'Not in the sites list'}</ReviewLine>
+            <ReviewLine label="To">
+              {item.site.calls ? 'Its calls, through the address itself' : item.site.to ? <span className="mono">{short(item.site.to)}</span> : 'A new contract'}
+            </ReviewLine>
+          </>
+        )}
         {item.counterparty && !claim && <ReviewLine label={item.kind === 'receive' ? 'From' : 'To'}>{named(item.counterparty)}</ReviewLine>}
         {/* All the digits, from the text. */}
         <ReviewLine label={item.kind === 'swap' ? 'Paid' : item.kind === 'approve' ? (item.approves === 'swap' ? 'Allowance' : 'RAILGUN may move') : 'Amount'}>

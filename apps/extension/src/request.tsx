@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { useStore } from '@ender/react';
 
 import './theme';
-import { SiteRequestBody, requestTitle, siteName } from './screens/SiteRequest';
+import { SiteRequestBody, requestTitle, siteName, useQuestion } from './screens/SiteRequest';
 import { Unlock } from './screens/Unlock';
 import { Eye } from './ui';
 import { WalletProvider, useWallet } from './wallet';
@@ -19,15 +19,17 @@ const wallet = __MOCK__ ? createMockWallet() : createRemoteWallet();
 if (__MOCK__) {
   // ponytail: the mock's stand-in for the core, which will hold the request before this window opens.
   const kind = new URLSearchParams(location.search).get('kind');
-  if ((kind === 'connect' || kind === 'sign') && wallet.vault.getState().status !== 'none') wallet.mock?.request(kind);
+  if ((kind === 'connect' || kind === 'sign' || kind === 'transaction' || kind === 'calls') && wallet.vault.getState().status !== 'none') wallet.mock?.request(kind);
 }
 
 const RequestWindow = () => {
   const { status } = useStore(useWallet().vault);
-  const { requests, held } = useStore(useWallet().sites);
-  const request = requests[0];
+  const { held } = useStore(useWallet().sites);
+  const question = useQuestion();
+  const { request } = question;
   // Answered here or in the side panel: this window has nothing more to show. A connect that waited
-  // for the unlock is a question soon after it.
+  // for the unlock is a question soon after it. A transaction that the user approved here stays
+  // until the network's answer, and its refusal until the user closes it.
   useEffect(() => {
     if (!request && !held.length && status === 'unlocked') window.close();
   }, [request, held.length, status]);
@@ -60,7 +62,7 @@ const RequestWindow = () => {
         <h1 style={{ paddingLeft: 4 }}>{requestTitle(request)}</h1>
       </header>
       <main className="scroll" data-screen="request">
-        <SiteRequestBody request={request} />
+        <SiteRequestBody key={request.id} question={{ ...question, request }} />
       </main>
     </>
   );
