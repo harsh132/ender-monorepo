@@ -1,0 +1,123 @@
+/**
+ * A transaction from its start to its result: the eye on its stage, the amount, and the steps. It
+ * shows the wallet's `transfers` state, so the user can leave it while the transaction runs, and
+ * open it again from home.
+ */
+import { amount } from '@ender/design';
+import { useStore } from '@ender/react';
+
+import { useNav } from '../nav';
+import type { Route } from '../nav';
+import { Button, Eye, Fact, Icon, Notice, Stages } from '../ui';
+import { useWallet } from '../wallet';
+import type { Transfer as Asked } from '../wallet';
+import { listedAddresses } from '../wallet/addresses';
+import { Screen, labelIn, stagesOf, transferParts } from './parts';
+
+/** The form of a transaction again, with what the user asked for. */
+const againOf = (t: Asked): Route => (t.kind === 'send' ? { name: 'send', again: t } : t.kind === 'move' ? { name: 'move', to: t.to, again: t } : { name: 'swap', again: t });
+
+export const Transfer = () => {
+  const wallet = useWallet();
+  const nav = useNav();
+  const { draft, phase, progress, error, activity } = useStore(wallet.transfers);
+  const { accounts } = useStore(wallet.accounts);
+  const { sites } = useStore(wallet.sites);
+  const { holdings } = useStore(wallet.portfolio);
+  if (!draft || phase === 'idle') return <Screen name="transfer" title="Transaction">{null}</Screen>;
+
+  const parts = transferParts(draft, labelIn(listedAddresses(accounts, sites, holdings)));
+  const running = phase === 'proving' || phase === 'sending';
+  const count = amount(draft.amount, 18);
+  /** Leaves the result. The wallet forgets it. */
+  const leave = (then?: Route): void => {
+    wallet.transfers.clear();
+    nav.home(then);
+  };
+  const title = phase === 'proving' ? 'Making the proof' : phase === 'sending' ? 'Sending' : phase === 'done' ? parts.done : 'It did not go through';
+  const lead =
+    phase === 'proving'
+      ? 'The proof hides the details of this transaction. This computer makes it, so it takes some seconds.'
+      : phase === 'sending'
+        ? 'On its way to the network.'
+        : phase === 'failed'
+          ? 'Nothing left your wallet.'
+          : null;
+
+  return (
+    <>
+      {/* The same element in every phase: a screen reader says each change, the result too. */}
+      <p className="sr" role="status">
+        {phase === 'failed' ? `${title}. ${error ?? ''}` : title}
+      </p>
+      <main className="run" data-screen={`${draft.kind}-${running ? 'running' : phase}`} data-phase={phase}>
+        <div className="stage-bg" aria-hidden="true" />
+        <div className="run-eye">
+          {/* The proof hides the details: the eye shuts as the proof is made, and opens at the result. A public transaction hides nothing. */}
+          <Eye size={128} shut={phase === 'proving' ? (progress ?? 0) : phase === 'sending' && parts.proof} />
+          <i className="floor" aria-hidden="true" />
+        </div>
+        <p className="run-amt" data-len={count.length + parts.token.length > 9 ? 'l' : 's'}>
+          {count} <i>{parts.token}</i>
+        </p>
+        {/* A swap says what it gave, when it has the answer. */}
+        <p className="run-where">{phase === 'done' && activity?.toToken && activity.toAmount !== undefined ? `to ${amount(activity.toAmount, 6)} ${activity.toToken}` : parts.where}</p>
+        {/* A new element at each phase: its text comes in again. */}
+        <div key={phase} className="run-text">
+          <h1>
+            {phase === 'done' && <Icon name="check" size={20} />}
+            {title}
+          </h1>
+          {lead && <p>{lead}</p>}
+        </div>
+        {running && <Stages {...stagesOf({ phase, progress }, parts.proof)} />}
+        {phase === 'done' && (
+          <div className="card">
+            <Fact label="The chain shows">{parts.shows}</Fact>
+          </div>
+        )}
+        {phase === 'failed' && error && <Notice tone="negative">{error}</Notice>}
+      </main>
+      <div className="actions">
+        {running && (
+          <>
+            <p className="caption center">You can leave this screen. The transaction goes on.</p>
+            <Button size="lg" variant="secondary" block onClick={() => nav.home()}>
+              Back to the wallet
+            </Button>
+          </>
+        )}
+        {phase === 'done' && (
+          <>
+            <Button size="lg" block onClick={() => leave()}>
+              Done
+            </Button>
+            {activity && (
+              <Button
+                size="lg"
+                variant="secondary"
+                block
+                onClick={() => {
+                  leave();
+                  nav.open({ activity: activity.id });
+                }}
+              >
+                See the details
+              </Button>
+            )}
+          </>
+        )}
+        {phase === 'failed' && (
+          <>
+            <Button size="lg" block onClick={() => leave(againOf(draft))}>
+              Try again
+            </Button>
+            <Button size="lg" variant="secondary" block onClick={() => leave()}>
+              Close
+            </Button>
+          </>
+        )}
+      </div>
+    </>
+  );
+};

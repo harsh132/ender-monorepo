@@ -1,0 +1,1395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ender home mock-ups</title>
+<style>
+/*FONTS*/
+@property --p { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+/* The dark theme: Black Mint. */
+:root {
+  --bg: #050605; --surface: #101210; --surface2: #1a1d1a; --raised: #1a1d1a;
+  --line: rgba(239, 237, 227, 0.1); --line2: rgba(239, 237, 227, 0.16);
+  --fg: #efede3; --fg2: #a8a99b; --fg3: #85867a;
+  --accent: #22c88c; --accent-press: #17a473; --accent-hover: #2bd699; --accent-ink: #08170f;
+  --negative: #ff6b60; --warning: #e0a33a;
+  /* materials: the light on a card's top edge, a card's own shadow, what floats, glass */
+  --hl: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --lift: 0 0 0 0 transparent;
+  --accent-hl: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --shadow-pop: 0 24px 44px -20px #000;
+  --sheet: #0b0d0b; --sheet-shadow: 0 -30px 60px -30px #000; --shade: rgba(0, 0, 0, 0.55);
+  --tile: rgba(14, 16, 14, 0.94); --field: rgba(22, 25, 22, 0.92);
+  --glass: rgba(239, 237, 227, 0.06); --glass-line: rgba(239, 237, 227, 0.14);
+  --glass-shadow: 0 24px 50px -22px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --lens: rgba(239, 237, 227, 0.09);
+  --lens-shadow: inset 0 0 0 1px rgba(239, 237, 227, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 14px -8px rgba(0, 0, 0, 0.8);
+  --track: #101210; --thumb: #1a1d1a; --thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 10px -6px #000;
+  --floor: rgba(34, 200, 140, 0.32); --wash: 13%; --griddot: 17%;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ui: 'Geist', system-ui, sans-serif;
+  --mono: 'Geist Mono', ui-monospace, monospace; --dot: 'Dotrice', 'Geist Mono', monospace;
+}
+/* The light theme: Canon Paper. Glass is the card colour, so it reads as a raised card. */
+.phone.light {
+  color-scheme: light;
+  --bg: #ece9e0; --surface: #f7f6f1; --surface2: #e2dfd3; --raised: #fbfaf6;
+  --line: #d3cfc1; --line2: #c5c0b0;
+  --fg: #14150f; --fg2: #55574d; --fg3: #676458;
+  --accent: #0d7150; --accent-press: #0a5c40; --accent-hover: #0a5c40; --accent-ink: #f7f6f1;
+  --negative: #b3261e; --warning: #8a5a00;
+  --hl: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --lift: 0 1px 2px rgba(20, 21, 15, 0.07);
+  --accent-hl: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --shadow-pop: 0 24px 44px -22px rgba(20, 21, 15, 0.4);
+  --sheet: #f7f6f1; --sheet-shadow: 0 -24px 50px -30px rgba(20, 21, 15, 0.45); --shade: rgba(20, 21, 15, 0.38);
+  --tile: rgba(247, 246, 241, 0.96); --field: rgba(251, 250, 246, 0.95);
+  --glass: rgba(247, 246, 241, 0.74); --glass-line: rgba(20, 21, 15, 0.1);
+  --glass-shadow: 0 20px 40px -22px rgba(20, 21, 15, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --lens: rgba(20, 21, 15, 0.07);
+  --lens-shadow: inset 0 0 0 1px rgba(20, 21, 15, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  --track: #e2dfd3; --thumb: #f7f6f1; --thumb-shadow: inset 0 1px 0 #fff, 0 1px 3px rgba(20, 21, 15, 0.16);
+  --floor: rgba(20, 21, 15, 0.2); --wash: 9%; --griddot: 15%;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { color-scheme: dark; }
+body { margin: 0; padding: 32px 20px 72px; background: #0a0c0a; color: var(--fg); font: 400 14px/20px var(--ui); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
+
+/* ---------- the page that holds the screens ---------- */
+.top { max-width: 1272px; margin: 0 auto 28px; }
+.top h1 { font: 600 26px/32px var(--ui); letter-spacing: -0.3px; }
+.top p { margin-top: 6px; max-width: 68ch; color: var(--fg2); }
+.cols { display: flex; flex-wrap: wrap; gap: 36px; justify-content: center; align-items: flex-start; max-width: 1272px; margin: 0 auto; }
+.col { width: 400px; max-width: 100%; }
+.col > h2 { font: 600 15px/20px var(--ui); }
+.col > .sub { margin-top: 2px; min-height: 36px; color: var(--fg2); font-size: 13px; line-height: 18px; }
+.ctrl { display: flex; gap: 8px; margin-top: 14px; }
+.ctrl button { height: 32px; padding: 0 13px; border-radius: 99px; border: 1px solid var(--line2); background: none; color: var(--fg2); font: 500 12.5px/16px var(--ui); transition: background-color 0.15s, color 0.15s, transform 0.2s var(--ease); }
+.ctrl button:hover { background: var(--surface); color: var(--fg); }
+.ctrl button:active { transform: scale(0.96); }
+.ctrl button[aria-pressed='true'] { background: var(--fg); color: var(--bg); border-color: transparent; }
+.notes { margin-top: 14px; display: grid; gap: 5px; color: var(--fg2); font-size: 13px; line-height: 19px; }
+.notes li { position: relative; padding-left: 14px; }
+.notes li::before { content: ''; position: absolute; left: 0; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: var(--fg3); }
+.notes kbd { padding: 0 5px; border-radius: 5px; border: 1px solid currentColor; font: 500 11.5px/16px var(--mono); opacity: 0.85; }
+
+/* Inside the thread: no page background, the thread's own colours for the text around the screens. */
+.embed body { padding: 0; background: none; color: var(--foreground, var(--fg)); font-family: var(--font-sans, var(--ui)); }
+.embed .cols { gap: 16px; max-width: none; }
+.embed .col { flex: 1 1 320px; width: auto; max-width: 420px; }
+.embed .col > .sub, .embed .notes { color: var(--muted-foreground, var(--fg2)); }
+.embed .notes li::before { background: currentColor; opacity: 0.6; }
+.embed .ctrl button { border-color: var(--border, var(--line2)); color: var(--muted-foreground, var(--fg2)); }
+.embed .ctrl button:hover { background: var(--secondary, var(--surface)); color: var(--foreground, var(--fg)); }
+.embed .ctrl button[aria-pressed='true'] { background: var(--foreground, var(--fg)); color: var(--background, var(--bg)); }
+.embed .phone { box-shadow: 0 30px 60px -40px rgba(0, 0, 0, 0.55); }
+
+/* ---------- a screen ---------- */
+.phone { container-type: inline-size; position: relative; isolation: isolate; width: 100%; height: 830px; margin-top: 12px; overflow: hidden; border-radius: 30px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 50px 90px -50px #000; font: 500 14px/20px var(--ui); font-variant-numeric: tabular-nums; }
+.phone.now { height: auto; }
+.phone.now img { display: block; width: 100%; height: auto; }
+.scroll { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; }
+.scroll::-webkit-scrollbar { display: none; }
+.grow { flex: 1; min-width: 0; }
+.mono { font-family: var(--mono); font-size: 12px; }
+.eye, .eye2, .eye3 { display: block; }
+.eyebtn { display: grid; place-items: center; padding: 0; border: 0; background: none; border-radius: 50%; }
+.money, .qty { white-space: nowrap; transition: filter 0.2s, opacity 0.2s; }
+.veil { filter: blur(7px); opacity: 0; }
+.mdots { display: inline-flex; align-items: center; gap: 0.26em; height: 1em; vertical-align: middle; }
+.mdots i { width: 0.2em; height: 0.2em; border-radius: 50%; background: currentColor; opacity: 0.75; }
+.ibtn { width: 36px; height: 36px; display: grid; place-items: center; flex: none; border: 0; border-radius: 50%; background: none; color: var(--fg2); transition: background-color 0.15s, color 0.15s, transform 0.2s var(--ease); }
+.ibtn:hover { background: var(--surface2); color: var(--fg); }
+.ibtn:active { transform: scale(0.92); }
+.sg { display: grid; place-items: center; flex: none; border-radius: 50%; background: var(--surface2); border: 1px solid var(--line); color: var(--accent); }
+.sg svg { display: block; width: 62%; height: 62%; }
+.sg .ic { width: 18px; height: 18px; }
+.dp { display: grid; place-items: center; flex: none; border-radius: 50%; color: #fff; font: 600 13px/1 var(--ui); }
+.ndot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
+
+/* rows: tokens, activity, addresses */
+.sec { display: flex; justify-content: space-between; align-items: baseline; padding: 26px 20px 6px; font: 600 13px/18px var(--ui); color: var(--fg2); }
+.sec .link { font-weight: 500; }
+.link { padding: 0; border: 0; background: none; color: var(--accent); font: 500 12.5px/18px var(--ui); }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.row { display: flex; align-items: center; gap: 12px; width: calc(100% - 16px); height: 58px; margin: 0 8px; padding: 0 12px; border: 0; border-radius: 16px; background: none; text-align: left; transition: opacity 0.5s var(--ease) var(--d, 0ms), transform 0.6s var(--ease) var(--d, 0ms), background-color 0.15s; }
+.row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.row:active { background: color-mix(in srgb, var(--fg) 9%, transparent); }
+.tk { width: 38px; height: 38px; flex: none; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
+.tk svg { display: block; width: 100%; height: 100%; }
+.sg.r { width: 38px; height: 38px; }
+.rmain { flex: 1; min-width: 0; display: grid; }
+.rmain > * { min-width: 0; }
+.rend { display: grid; justify-items: end; flex: none; }
+.rt { font: 600 14.5px/19px var(--ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt.addr { font: 500 13.5px/19px var(--mono); }
+.rm { font: 400 12.5px/17px var(--ui); color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.in { color: var(--accent); }
+.chev { color: var(--fg3); flex: none; }
+.val { color: var(--fg2); font: 400 13px/18px var(--ui); }
+.ghosts, .none-cap, .only-empty { display: none; }
+.ghost { display: flex; align-items: center; gap: 12px; height: 54px; margin: 6px 20px 0; padding: 0 12px; border: 1px dashed var(--line2); border-radius: 16px; color: var(--fg3); font: 400 13px/18px var(--ui); }
+.ghost i { width: 30px; height: 30px; border-radius: 50%; border: 1px dashed var(--line2); }
+.none-cap { padding: 4px 20px 0; color: var(--fg3); font: 400 13px/18px var(--ui); }
+.empty .ghosts { display: block; }
+.empty .none-cap, .empty .only-empty { display: block; }
+.empty .list, .empty .only-full { display: none; }
+
+/* the first show of a screen: the eye opens, then the rest comes */
+.notrans, .notrans * { transition: none !important; }
+.row, .stag { --d: calc(var(--i, 0) * 45ms + 120ms); }
+.stag { transition: opacity 0.5s var(--ease) var(--d), transform 0.6s var(--ease) var(--d); }
+.pre .row, .pre .stag { opacity: 0; transform: translateY(10px); }
+.settled .row, .settled .stag { --d: 0ms; }
+
+/* a short message at the top */
+.toast { position: absolute; z-index: 30; top: 14px; left: 50%; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); height: 38px; padding: 0 14px 0 11px; border-radius: 99px; background: var(--raised); border: 1px solid var(--line2); box-shadow: var(--shadow-pop); font: 500 13px/18px var(--ui); white-space: nowrap; translate: -50% -70px; opacity: 0; transition: translate 0.45s var(--ease), opacity 0.25s; pointer-events: none; }
+.toast.show { translate: -50% 0; opacity: 1; }
+.toast .ic { color: var(--accent); }
+
+/* a sheet that comes up from the bottom */
+.shade { position: absolute; inset: 0; z-index: 19; background: var(--shade); opacity: 0; pointer-events: none; transition: opacity 0.3s; }
+.sheet { position: absolute; z-index: 20; left: 0; right: 0; bottom: 0; max-height: 92%; overflow-y: auto; scrollbar-width: none; padding: 0 0 14px; border-radius: 26px 26px 0 0; background: var(--sheet); border: 1px solid var(--line2); border-bottom: 0; box-shadow: var(--sheet-shadow); transform: translateY(104%); transition: transform 0.5s var(--ease), visibility 0s 0.5s; visibility: hidden; }
+.sheet-open .shade { opacity: 1; pointer-events: auto; }
+.sheet-open .sheet { transform: none; visibility: visible; transition: transform 0.5s var(--ease); }
+.sheet::before { content: ''; display: block; width: 36px; height: 4px; margin: 8px auto 0; border-radius: 2px; background: var(--line2); }
+.sheet-head { display: flex; align-items: center; height: 48px; padding: 0 10px 0 20px; }
+.sheet-head h3 { flex: 1; font: 600 15px/20px var(--ui); }
+.sheet .mark { color: var(--accent); }
+.sheet .plus { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; border: 1px dashed var(--line2); color: var(--fg2); }
+
+/* ================= B: Instrument ================= */
+.b .bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 2px; height: 60px; padding: 0 10px 0 16px; transition: background-color 0.3s; }
+.b.scrolled .bar { background: color-mix(in srgb, var(--bg) 76%, transparent); backdrop-filter: blur(16px); }
+.wname { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font: 600 15px/20px var(--ui); }
+.wname .sg { width: 30px; height: 30px; }
+.view { display: none; position: relative; }
+.view.on { display: block; transition: opacity 0.3s, transform 0.5s var(--ease); }
+.view.enter { opacity: 0; transform: translateX(calc(var(--dir, 1) * 26px)); }
+/* the stage: a dot floor and one light, behind the eye */
+.stagebg { position: absolute; left: 0; right: 0; top: -60px; height: 430px; pointer-events: none; transition: opacity 0.7s;
+  background: radial-gradient(52% 40% at 50% 38%, color-mix(in srgb, var(--accent) var(--wash), transparent), transparent 72%), radial-gradient(circle, color-mix(in srgb, var(--fg) var(--griddot), transparent) 1px, transparent 1.4px) 0 0 / 16px 16px;
+  -webkit-mask: radial-gradient(66% 58% at 50% 40%, #000 18%, transparent 76%); mask: radial-gradient(66% 58% at 50% 40%, #000 18%, transparent 76%); }
+.b-stage { position: relative; display: grid; justify-items: center; padding: 6px 0 0; }
+.b-eye { width: 148px; height: 148px; transition: transform 0.3s var(--ease); }
+.b-eye:active { transform: scale(0.96); }
+.b-eye .eye { animation: bob 3.4s steps(1, end) infinite; }
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+/* Under the eye: a pool of its light on black, its shadow on paper. */
+.floor { display: block; width: 168px; height: 26px; margin-top: -14px; border-radius: 50%; background: radial-gradient(closest-side, var(--floor), transparent); filter: blur(5px); transition: opacity 0.7s; }
+.b[data-hidden='1'] .stagebg { opacity: 0.4; }
+.b[data-hidden='1'] .floor { opacity: 0.15; }
+.b.light[data-hidden='1'] .floor { opacity: 0.6; }
+.b[data-hidden='1'] .b-eye .eye { animation: none; }
+.b-amount { position: relative; margin-top: 4px; text-align: center; }
+.b .hero { font: 400 56px/62px var(--dot); letter-spacing: -0.02em; }
+.b .hero .pt { margin-inline: -0.17em; }
+.b .hero .cents { color: var(--fg3); }
+.b .hero .mdots { gap: 0.34em; }
+.b .hero .mdots i { width: 0.13em; height: 0.13em; opacity: 1; }
+.b-none { position: relative; padding: 10px 32px 0; text-align: center; }
+.b-none h3 { font: 600 16px/22px var(--ui); }
+.b-none p { margin: 4px auto 0; max-width: 30ch; color: var(--fg2); font: 400 13.5px/20px var(--ui); }
+/* the three actions */
+.b-acts { position: relative; display: flex; gap: 8px; padding: 18px 16px 0; }
+.b-acts button { --d: calc(var(--i) * 55ms + 0.4s); flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 46px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line2); box-shadow: var(--hl), var(--lift); font: 600 14px/18px var(--ui); transition: background-color 0.15s, color 0.15s, border-color 0.15s, transform 0.2s var(--ease), opacity 0.5s var(--ease) var(--d), translate 0.6s var(--ease) var(--d); }
+.b-acts button:hover { background: var(--surface2); }
+.b-acts button:active { transform: scale(0.97); }
+.pre .b-acts button { opacity: 0; translate: 0 10px; }
+.settled .b-acts button { --d: 0s; }
+.b.empty .b-acts .recv { background: var(--accent); border-color: transparent; color: var(--accent-ink); box-shadow: var(--accent-hl); }
+.b.empty .b-acts .recv:hover { background: var(--accent-hover); }
+/* the tabs and the network selector: they stay in view when the list moves */
+.tabmark { display: block; height: 14px; }
+.tabrow { position: sticky; top: 60px; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 6px 16px; background: color-mix(in srgb, var(--bg) 76%, transparent); backdrop-filter: blur(16px); }
+.seg { --i: 0; position: relative; flex: 1; min-width: 0; display: flex; height: 36px; padding: 3px; border-radius: 18px; background: var(--track); border: 1px solid var(--line); }
+.seg .thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 3); border-radius: 15px; background: var(--thumb); box-shadow: var(--thumb-shadow); transform: translateX(calc(var(--i) * 100%)); transition: transform 0.45s var(--ease); }
+.seg button { position: relative; flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 15px; background: none; color: var(--fg2); font: 600 13px/18px var(--ui); transition: color 0.2s; }
+.seg button:hover { color: var(--fg); }
+.seg button[aria-selected='true'] { color: var(--fg); }
+.live { display: inline-block; width: 5px; height: 5px; margin-left: 4px; border-radius: 50%; background: var(--accent); vertical-align: 6px; animation: pulse 1.6s ease-in-out infinite; }
+.netsel { position: relative; flex: none; }
+.netbtn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px 0 12px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--lift); color: var(--fg2); font: 600 12.5px/16px var(--ui); transition: background-color 0.15s, color 0.15s, transform 0.2s var(--ease); }
+.netbtn:hover { background: var(--surface2); color: var(--fg); }
+.netbtn:active { transform: scale(0.97); }
+.netbtn.on { color: var(--fg); }
+.netmenu { position: absolute; z-index: 3; right: 0; top: 42px; min-width: 196px; padding: 6px; border-radius: 18px; background: var(--raised); border: 1px solid var(--line2); box-shadow: var(--shadow-pop); opacity: 0; transform: translateY(-6px) scale(0.97); transform-origin: 100% 0; pointer-events: none; visibility: hidden; transition: opacity 0.18s, transform 0.3s var(--ease), visibility 0s 0.3s; }
+.netsel.open .netmenu { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition: opacity 0.18s, transform 0.3s var(--ease); }
+.netmenu button { display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 10px; border: 0; border-radius: 12px; background: none; font: 500 13.5px/18px var(--ui); text-align: left; }
+.netmenu button:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.netmenu .ic:last-child { margin-left: auto; color: var(--accent); opacity: 0; }
+.netmenu [aria-checked='true'] .ic:last-child { opacity: 1; }
+.netmenu .ic:first-child { color: var(--fg2); }
+.tab { display: none; }
+.tab.on { display: block; transition: opacity 0.25s, transform 0.45s var(--ease); }
+.tab.enter { opacity: 0; transform: translateX(calc(var(--dir, 1) * 20px)); }
+.b .sec { padding: 22px 24px 6px; }
+.b .row { height: 62px; width: calc(100% - 24px); margin: 0 12px; }
+.b .tk, .b .sg.r { width: 40px; height: 40px; }
+.b .ghost { margin: 6px 24px 0; }
+.b .none-cap { padding: 14px 24px 0; }
+.b .tail { height: 118px; }
+.b-void { display: grid; justify-items: center; text-align: center; padding: 48px 32px 0; }
+.b-void h3 { margin-top: 16px; font: 600 15px/20px var(--ui); }
+.b-void p { margin-top: 4px; max-width: 30ch; color: var(--fg2); font: 400 13px/19px var(--ui); }
+/* a transaction that runs */
+.prog { margin: 4px 16px 0; padding: 14px 16px 16px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--hl), var(--lift); }
+.prog-top { display: flex; align-items: center; gap: 12px; }
+.prog-top .sg { width: 40px; height: 40px; }
+.steps { display: flex; margin-top: 16px; }
+.steps li { flex: 1; position: relative; padding-top: 20px; text-align: center; color: var(--fg3); font: 500 12px/16px var(--ui); }
+.steps li::before { content: ''; position: absolute; top: 4px; left: 50%; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; border: 1.5px solid var(--fg3); background: var(--surface); z-index: 1; }
+.steps li + li::after { content: ''; position: absolute; top: 8px; right: 50%; width: 100%; height: 1.5px; background: var(--line2); }
+.steps .done, .steps .now { color: var(--fg); }
+.steps .done::before { background: var(--accent); border-color: var(--accent); }
+.steps .done + li::after { background: var(--accent); }
+.steps .now::before { border-color: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); } 60% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 0%, transparent); } }
+/* the public addresses */
+.pub-head { display: flex; align-items: center; gap: 8px; padding: 8px 16px 0 24px; }
+.pub-head h1, .b-title { flex: 1; min-width: 0; font: 600 24px/30px var(--ui); letter-spacing: -0.3px; }
+.b-title { padding: 8px 24px 0; }
+.ibtn.ring { width: 38px; height: 38px; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--lift); }
+.newbtn { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 38px; padding: 0 16px 0 11px; border: 0; border-radius: 99px; background: var(--accent); color: var(--accent-ink); box-shadow: var(--accent-hl); font: 600 13.5px/18px var(--ui); transition: background-color 0.15s, transform 0.2s var(--ease); }
+.newbtn:hover { background: var(--accent-hover); }
+.newbtn:active { transform: scale(0.96); }
+.pub-sum { display: flex; align-items: center; gap: 12px; margin: 18px 16px 8px; padding: 14px 12px 14px 18px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--hl), var(--lift); }
+.pub-sum .v { font: 600 19px/24px var(--ui); }
+.pub-sum p { margin-top: 2px; color: var(--fg2); font: 400 12.5px/17px var(--ui); }
+.pub-sum button { flex: none; height: 36px; padding: 0 15px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: none; color: var(--accent); font: 600 13px/18px var(--ui); transition: background-color 0.15s, transform 0.2s var(--ease); }
+.pub-sum button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.pub-sum button:active { transform: scale(0.96); }
+.marks { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.marks .dp { width: 20px; height: 20px; font-size: 10px; }
+.marks .ic { color: var(--accent); }
+/* the token's sheet */
+.ts-head { display: flex; align-items: center; gap: 12px; padding: 10px 10px 14px 20px; }
+.ts-head .tk { width: 44px; height: 44px; }
+.ts-head .rt { font-size: 17px; line-height: 22px; }
+.ts-head .tv { font: 600 17px/22px var(--ui); }
+.ts-sec { margin: 0 20px; padding: 12px 0; border-top: 1px solid var(--line); }
+.kvrow { display: flex; align-items: center; gap: 10px; height: 34px; font: 500 14px/20px var(--ui); }
+.kvrow .k { display: inline-flex; align-items: center; gap: 8px; flex: 1; color: var(--fg2); }
+.kvrow .k .ic { color: var(--fg3); }
+.kvrow .k.pv .ic { color: var(--accent); }
+.kvrow .q { font-weight: 600; }
+.kvrow .usd { width: 84px; text-align: right; color: var(--fg2); font: 400 13px/18px var(--ui); }
+.zero { color: var(--fg3); font-weight: 400; }
+.nets { display: grid; grid-template-columns: 1fr auto auto; column-gap: 22px; row-gap: 12px; align-items: center; font: 500 13.5px/18px var(--ui); }
+.nets .h { color: var(--fg3); font: 500 12px/16px var(--ui); text-align: right; }
+.nets .h:first-child { text-align: left; }
+.nets .n { display: inline-flex; align-items: center; gap: 9px; }
+.nets .v { min-width: 62px; text-align: right; }
+.ts-sub { padding-bottom: 4px; color: var(--fg3); font: 500 12px/16px var(--ui); }
+.arow { display: flex; align-items: center; gap: 10px; height: 46px; }
+.arow .sg { width: 32px; height: 32px; }
+.arow .q { font: 600 13.5px/18px var(--ui); }
+.ts-acts { display: flex; gap: 8px; padding: 14px 20px 4px; }
+.ts-acts button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 46px; padding: 0 6px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line2); box-shadow: var(--hl), var(--lift); font: 600 14px/18px var(--ui); white-space: nowrap; transition: background-color 0.15s, transform 0.2s var(--ease); }
+.light .ts-acts button { background: var(--raised); }
+.ts-acts button:hover { background: var(--surface2); }
+.ts-acts button:active { transform: scale(0.97); }
+.ts-acts .mp, .light .ts-acts .mp { flex: 1.5; background: var(--accent); border-color: transparent; color: var(--accent-ink); box-shadow: var(--accent-hl); }
+.ts-acts .mp:hover, .light .ts-acts .mp:hover { background: var(--accent-hover); }
+/* the dock and the search */
+.scrim { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; height: 140px; background: linear-gradient(color-mix(in srgb, var(--bg) 0%, transparent), color-mix(in srgb, var(--bg) 94%, transparent) 72%); pointer-events: none; }
+.dock { position: absolute; z-index: 9; left: 16px; right: 16px; bottom: 16px; height: 60px; }
+.capsule { --i: 0; position: absolute; left: 0; right: 70px; top: 0; display: flex; height: 60px; padding: 5px; border-radius: 30px; border: 1px solid var(--glass-line); background: var(--glass); backdrop-filter: blur(22px) saturate(1.4); box-shadow: var(--glass-shadow); transition: opacity 0.25s, transform 0.5s var(--ease); }
+.lens { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); border-radius: 25px; background: var(--lens); box-shadow: var(--lens-shadow); transform: translateX(calc(var(--i) * 100%)); transition: transform 0.5s var(--ease); }
+.capsule button { position: relative; flex: 1; min-width: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: 25px; background: none; color: var(--fg3); transition: color 0.25s, transform 0.2s var(--ease); }
+.capsule button:hover { color: var(--fg2); }
+.capsule button:active { transform: scale(0.9); }
+.capsule button[aria-current='page'] { color: var(--fg); }
+.search-open .capsule { opacity: 0; transform: translateX(-14px) scale(0.97); pointer-events: none; }
+/* Closed, the search is a circle. */
+.s-open { position: absolute; right: 0; top: 0; width: 60px; height: 60px; display: grid; place-items: center; padding: 0; border-radius: 50%; border: 1px solid var(--glass-line); background: var(--glass); backdrop-filter: blur(22px) saturate(1.4); box-shadow: var(--glass-shadow); color: var(--fg); transition: opacity 0.2s, transform 0.2s var(--ease); }
+.s-open:active { transform: scale(0.92); }
+.search-open .s-open { opacity: 0; pointer-events: none; }
+/* Open, it is a field across the dock. The field is there from the start, cut down to the circle's
+   place, and the cut opens: no size changes, so the page does no new layout while it moves. */
+.sbar { position: absolute; inset: 0; display: flex; align-items: center; padding-left: 20px; border-radius: 30px; border: 1px solid var(--line2); background: var(--field); backdrop-filter: blur(22px); clip-path: inset(0 0 0 calc(100% - 60px) round 30px); opacity: 0; visibility: hidden; transition: clip-path 0.5s var(--ease), opacity 0.2s 0.1s, visibility 0s 0.5s, border-color 0.3s; }
+.search-open .sbar { clip-path: inset(0 0 0 0 round 30px); opacity: 1; visibility: visible; transition: clip-path 0.5s var(--ease), opacity 0.12s, border-color 0.3s; }
+.search-open .sbar:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.s-ico { flex: none; margin-right: 12px; color: var(--fg2); }
+.s-input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; font: 500 16px/22px var(--ui); opacity: 0; transition: opacity 0.2s; }
+.s-input::placeholder { color: var(--fg3); opacity: 1; }
+.search-open .s-input { opacity: 1; transition: opacity 0.3s 0.15s; }
+.s-close { margin-right: 11px; }
+.veil-b { position: absolute; z-index: 7; inset: 0; background: color-mix(in srgb, var(--bg) 60%, transparent); backdrop-filter: blur(16px); opacity: 0; pointer-events: none; transition: opacity 0.35s; }
+.search-open .veil-b { opacity: 1; pointer-events: auto; }
+/* what the search shows: its content stands on the field, and grows up from it */
+.spanel { position: absolute; z-index: 8; left: 0; right: 0; top: 0; bottom: 88px; display: flex; flex-direction: column; justify-content: flex-end; padding: 16px 16px 0; overflow: hidden; pointer-events: none; }
+.spanel > * { opacity: 0; transform: translateY(16px); transition: opacity 0.15s, transform 0.25s var(--ease); }
+.search-open .spanel > * { opacity: 1; transform: none; pointer-events: auto; transition: opacity 0.35s calc(var(--n, 0) * 55ms + 90ms), transform 0.6s var(--ease) calc(var(--n, 0) * 55ms + 90ms); }
+.s-results { display: none; flex-direction: column-reverse; gap: 2px; padding: 6px; border-radius: 22px; background: var(--tile); border: 1px solid var(--line); box-shadow: var(--shadow-pop); }
+.has-q .s-results { display: flex; }
+.has-q .s-suggest { display: none; }
+.s-label { padding: 0 6px 6px; color: var(--fg2); font: 600 12.5px/16px var(--ui); }
+.s-recent { display: flex; gap: 2px; margin: 0 -4px 16px; }
+.s-recent button { flex: 1; min-width: 0; display: grid; justify-items: center; gap: 7px; padding: 8px 2px; border: 0; border-radius: 16px; background: none; transition: background-color 0.15s, transform 0.2s var(--ease); }
+.s-recent button:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.s-recent button:active { transform: scale(0.95); }
+.s-recent .tk, .s-recent .sg, .s-recent .dp { width: 46px; height: 46px; }
+.s-recent .dp { font-size: 16px; }
+.s-recent span.cap { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg2); font: 500 11.5px/14px var(--ui); }
+.s-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; overflow: hidden; border-radius: 22px; background: var(--line); border: 1px solid var(--line); box-shadow: var(--shadow-pop); }
+.s-grid button { position: relative; display: grid; justify-items: center; align-content: center; gap: 9px; height: 92px; padding: 0 6px; border: 0; background: var(--tile); font: 600 12.5px/15px var(--ui); text-align: center; transition: background-color 0.15s; }
+.s-grid button:hover { background: var(--surface2); }
+.s-grid button:active { background: color-mix(in srgb, var(--fg) 8%, var(--surface2)); }
+.s-grid .ic { color: var(--fg); }
+.s-grid .dp { width: 28px; height: 28px; }
+.s-grid .out { position: absolute; top: 9px; right: 9px; color: var(--fg3); }
+.s-grid .out .ic { color: inherit; }
+.s-note { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 12px 0 10px; color: var(--fg3); font: 400 12px/16px var(--ui); }
+.light .s-note { color: var(--fg2); }
+.s-res { display: flex; align-items: center; gap: 12px; width: 100%; height: 54px; padding: 0 10px; border: 0; border-radius: 16px; background: none; text-align: left; }
+.s-res:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.s-res[aria-selected='true'] { background: color-mix(in srgb, var(--fg) 9%, transparent); }
+.s-res .tk, .s-res .sg, .s-res .dp { width: 36px; height: 36px; }
+.s-res .kind { flex: none; color: var(--fg3); font: 500 12px/16px var(--ui); }
+.s-none { padding: 16px 12px; color: var(--fg2); font: 400 13.5px/20px var(--ui); }
+
+/* ---------- B: the Send flow. A screen that comes from the right, over home. ---------- */
+[hidden] { display: none !important; }
+.b > .scroll { transition: transform 0.5s var(--ease), opacity 0.35s; }
+.dock, .scrim { transition: opacity 0.25s; }
+.send-open > .scroll { transform: translateX(-28px); opacity: 0.35; }
+.send-open .dock, .send-open .scrim { opacity: 0; pointer-events: none; }
+.flow { position: absolute; inset: 0; z-index: 12; display: flex; flex-direction: column; background: var(--bg); transform: translateX(100%); visibility: hidden; transition: transform 0.5s var(--ease), visibility 0s 0.5s; }
+.send-open .flow { transform: none; visibility: visible; transition: transform 0.5s var(--ease); }
+.f-form { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: none; transition: opacity 0.25s; }
+.f-bar { display: flex; align-items: center; gap: 6px; flex: none; height: 60px; padding: 0 10px 0 8px; }
+.f-bar h1 { font: 600 16px/22px var(--ui); }
+/* the form asks one thing at a time: to whom, then from where, then how much */
+.f-label { padding: 14px 24px 8px; color: var(--fg2); font: 600 13px/18px var(--ui); }
+.f-card { margin: 0 16px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--hl), var(--lift); transition: border-color 0.2s; }
+.f-card:has(.f-to:focus-visible) { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+/* the source, then what it has: two rows of one card */
+.f-pick { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 0 14px; border: 0; background: none; text-align: left; transition: background-color 0.15s; }
+.f-pick:first-child { border-radius: 21px 21px 0 0; }
+.f-pick:last-child { border-radius: 0 0 21px 21px; }
+.f-pick + .f-pick { border-top: 1px solid var(--line); }
+.f-pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.f-pick:focus-visible { outline-offset: -2px; }
+.f-pick .sg, .f-pick .tk, .pk .sg, .pk .tk, .f-torow .sg { width: 36px; height: 36px; }
+.f-pick > .ic { color: var(--fg3); }
+.bal { flex: none; color: var(--fg2); font: 500 13px/18px var(--ui); }
+/* the amount: dollars or the token, and the other one on the switch */
+.f-amt { display: grid; justify-items: center; padding: 24px 20px 0; }
+.f-line { display: flex; align-items: baseline; justify-content: center; max-width: 100%; font: 400 56px/62px var(--dot); letter-spacing: -0.02em; }
+/* A long amount gets smaller. No digit is cut. */
+.f-line[data-len='m'] { font-size: 44px; line-height: 52px; }
+.f-line[data-len='l'] { font-size: 32px; line-height: 40px; }
+.f-line[data-len='x'] { font-size: 23px; line-height: 32px; }
+.f-cur { margin-right: 0.06em; color: var(--fg3); }
+.f-input { field-sizing: content; min-width: 0.72em; max-width: 100%; padding: 0; border: 0; outline: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--fg); caret-color: var(--accent); text-align: center; }
+.f-input::placeholder { color: var(--fg3); opacity: 1; }
+.f-unit { margin-left: 10px; color: var(--fg2); font: 600 15px/20px var(--ui); letter-spacing: 0; }
+.f-tools { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; }
+.f-tool { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 12px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--lift); color: var(--fg2); font: 500 13px/18px var(--ui); transition: background-color 0.15s, color 0.15s, transform 0.2s var(--ease); }
+.f-tool:hover { background: var(--surface2); color: var(--fg); }
+.f-tool:active { transform: scale(0.96); }
+.f-note { min-height: 18px; margin-top: 8px; color: var(--negative); font: 400 13px/18px var(--ui); text-align: center; }
+.f-amt.bad .f-input, .f-amt.bad .f-cur { color: var(--negative); }
+.f-amt.shake .f-line { animation: shake 0.34s; }
+@keyframes shake { 20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
+/* the receiver */
+.f-torow { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 0 10px 0 14px; }
+.f-torow[data-to-part='edit'] { padding-left: 18px; }
+.f-to { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; outline: 0; background: none; font: 500 13px/20px var(--mono); text-overflow: ellipsis; }
+.f-to::placeholder { color: var(--fg3); font-family: var(--ui); font-size: 14px; opacity: 1; }
+.f-hint { padding: 8px 24px 0; color: var(--negative); font: 400 12.5px/18px var(--ui); }
+.f-hint:empty { display: none; }
+.f-recent .f-label { padding-top: 16px; padding-bottom: 2px; }
+/* what follows from the choices, while the user makes them */
+.f-facts { margin: 16px 24px 0; }
+.f-facts .fact { margin: 0; padding: 0 0 10px; border-top: 0; }
+.f-facts .kvrow { height: 30px; font-size: 13.5px; }
+.f-foot { padding: 14px 16px 22px; }
+.f-rest > * { animation: rise 0.5s var(--ease) both; }
+.f-rest > :nth-child(2) { animation-delay: 40ms; }
+.f-rest > :nth-child(3) { animation-delay: 100ms; }
+.f-rest > :nth-child(4) { animation-delay: 160ms; }
+.f-rest > :nth-child(5) { animation-delay: 220ms; }
+.chips { display: flex; gap: 6px; padding: 0 16px 8px; }
+.chip-b { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line); background: none; color: var(--fg2); font: 600 12.5px/16px var(--ui); transition: background-color 0.15s, color 0.15s; }
+.chip-b:hover { color: var(--fg); }
+.chip-b[aria-pressed='true'] { background: var(--surface2); border-color: var(--line2); color: var(--fg); }
+.row:disabled { opacity: 0.5; cursor: default; }
+.row:disabled:hover { background: none; }
+.cta { width: 100%; height: 52px; border: 0; border-radius: 99px; background: var(--accent); color: var(--accent-ink); box-shadow: var(--accent-hl); font: 600 15.5px/20px var(--ui); transition: background-color 0.15s, opacity 0.2s, transform 0.2s var(--ease); }
+.cta:hover { background: var(--accent-hover); }
+.cta:active { transform: scale(0.98); }
+.cta:disabled { opacity: 0.38; cursor: default; }
+.cta:disabled:hover { background: var(--accent); }
+.btn2 { width: 100%; height: 50px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line2); box-shadow: var(--hl), var(--lift); font: 600 15px/20px var(--ui); transition: background-color 0.15s, transform 0.2s var(--ease); }
+.btn2:hover { background: var(--surface2); }
+.btn2:active { transform: scale(0.98); }
+/* the sheets of the flow: the token, the balance that pays, the review */
+.sheet-lead { padding: 0 20px 8px; color: var(--fg2); font: 400 12.5px/18px var(--ui); }
+.pk .mark { color: var(--accent); flex: none; }
+.rv-amt { padding: 2px 20px 16px; text-align: center; font: 400 38px/44px var(--dot); letter-spacing: -0.02em; }
+.rv-amt i, .r-amt i { margin-left: 2px; color: var(--fg2); font: 600 15px/20px var(--ui); letter-spacing: 0; }
+.rv-amt[data-len='l'], .r-amt[data-len='l'] { font-size: 27px; line-height: 34px; }
+.rv-amt small { display: block; margin-top: 2px; color: var(--fg2); font: 400 13.5px/18px var(--ui); letter-spacing: 0; }
+.fact { margin: 0 20px; padding: 12px 0 14px; border-top: 1px solid var(--line); text-align: left; }
+.fact span { color: var(--fg3); font: 500 12px/16px var(--ui); }
+.fact p { margin-top: 3px; font: 500 14px/20px var(--ui); }
+.rv-act { padding: 6px 20px 4px; }
+/* the wait and the result: the eye again, with the amount under it */
+.f-run { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 0 22px 18px; overflow-y: auto; scrollbar-width: none; text-align: center; opacity: 0; pointer-events: none; transition: opacity 0.35s; }
+.flow[data-stage='run'] .f-form { opacity: 0; pointer-events: none; }
+.flow[data-stage='run'] .f-run { opacity: 1; pointer-events: auto; }
+.f-run .stagebg { top: 0; }
+.f-run[data-phase='failed'] .stagebg { opacity: 0.35; }
+.f-run[data-phase='sending'] .floor, .f-run[data-phase='failed'] .floor { opacity: 0.3; }
+.r-eye { position: relative; display: grid; justify-items: center; flex: none; margin-top: 72px; }
+.r-amt { position: relative; margin-top: 4px; font: 400 40px/46px var(--dot); letter-spacing: -0.02em; }
+.r-to { position: relative; margin-top: 4px; color: var(--fg2); font: 400 12.5px/18px var(--mono); }
+.r-text { margin-top: 30px; }
+.r-text.swap { animation: rise 0.5s var(--ease); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+.r-title { display: inline-flex; align-items: center; gap: 8px; font: 600 20px/26px var(--ui); letter-spacing: -0.2px; }
+.r-title .ic { color: var(--accent); }
+.r-lead { max-width: 33ch; margin: 6px auto 0; color: var(--fg2); font: 400 13.5px/20px var(--ui); }
+.r-steps { width: 100%; max-width: 320px; margin-top: 26px; flex: none; }
+.r-steps li::before { background: var(--bg); }
+.f-run .fact { width: 100%; margin: 22px 0 0; border-top: 0; padding: 14px 16px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--hl), var(--lift); }
+.r-note { width: 100%; margin-top: 22px; padding: 12px 14px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--negative) 45%, transparent); font: 400 13px/19px var(--ui); text-align: left; }
+.r-acts { width: 100%; display: grid; gap: 8px; margin-top: auto; padding-top: 22px; flex: none; }
+
+/* A narrow panel: the amounts and the actions get a little smaller, and nothing is cut. */
+@container (max-width: 372px) {
+  .f-line { font-size: 48px; line-height: 54px; }
+  .f-line[data-len='m'] { font-size: 38px; line-height: 46px; }
+  .f-line[data-len='l'] { font-size: 28px; line-height: 36px; }
+  .f-line[data-len='x'] { font-size: 20px; line-height: 28px; }
+  .b .hero { font-size: 50px; line-height: 56px; }
+  .b-acts { gap: 6px; }
+  .b-acts button { gap: 6px; font-size: 13.5px; }
+  .seg button { font-size: 12.5px; }
+  .netbtn { padding: 0 9px 0 11px; gap: 5px; }
+  .pub-head { padding-left: 20px; }
+  .pub-head h1 { font-size: 20px; }
+  .ts-acts .ic { display: none; }
+  .nets { column-gap: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; transition-delay: 0s !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<!--
+THESIS: The eye's lid is the visibility of the money: open, the wallet shows; shut, nobody sees. Refuses the wallet default of a balance over a stack of equal boxed cards.
+OWN-WORLD: an instrument: a dot-grid stage, the 32-pixel eye at 4x, Dotrice dot-matrix digits, one accent, one glass dock whose circle opens into the search. Dark is Black Mint: light dots on black, the eye lights its floor. Light is Canon Paper: ink dots on paper, the eye throws a shadow, glass is a raised card.
+STORY: Open the panel, see the total, act. The detail of a token is one click away, in its sheet. Everything else is one search away.
+FIRST VIEWPORT: the eye in the centre, the total under it, three actions, the tabs with the network selector, tokens, a dock with the search circle.
+FORM: pinned by the brief (the user's saved reference apps and the old wallet); no seed roll.
+-->
+<!--FULL--><header class="top">
+  <h1>Ender home</h1>
+  <p>The Instrument design in its two themes, next to the screen as it is now. The data is sample data. Click an eye to hide the balances.</p>
+</header><!--/FULL-->
+<main class="cols">
+  <!--FULL--><section class="col">
+    <h2>Now</h2>
+    <p class="sub">The home screen on <code>main</code>.</p>
+    <div class="phone now"><img alt="The home screen as it is now" src="data:image/png;base64,__NOW__"></div>
+  </section><!--/FULL-->
+  <section class="col">
+    <h2>Instrument, dark</h2>
+    <p class="sub">Black Mint. The eye, the total and three actions. Tabs, a dock and a search from the old wallet.</p>
+    <div class="phone b" id="B"></div>
+    <div class="ctrl"><button type="button" data-replay="B">Replay</button><button type="button" data-empty="B" aria-pressed="false">Empty wallet</button><button type="button" data-fail="B" aria-pressed="false">Fail the send</button></div>
+    <ul class="notes">
+      <li>Send: the receiver comes first. Choose a recent address, and the rest comes in: the source, one list for the network and the token, and the amount in dollars or in the token. The eye shuts while the proof is made.</li>
+      <li>Search: click the circle, or press <kbd>/</kbd>. Type "eth", "pri" or "uni", or paste an address. The arrow keys move, Enter opens.</li>
+      <li>Click a token: its sheet shows the private and public parts, for each network.</li>
+      <li>Tokens, NFTs and Activity are tabs. The network selector filters the list, not the total.</li>
+      <li>The dock: Home, Public, Settings. Public is the list of public addresses.</li>
+    </ul>
+  </section>
+  <section class="col">
+    <h2>Instrument, light</h2>
+    <p class="sub">Canon Paper. The same parts and the same motion. Each thing works as in the dark screen.</p>
+    <div class="phone b light" id="BL"></div>
+    <div class="ctrl"><button type="button" data-replay="BL">Replay</button><button type="button" data-empty="BL" aria-pressed="false">Empty wallet</button><button type="button" data-fail="BL" aria-pressed="false">Fail the send</button></div>
+    <ul class="notes">
+      <li>The digits are ink dots on paper. The accent is the dark green of Canon Paper, so text on it stays readable.</li>
+      <li>Under the eye, a soft shadow replaces the green light. A pool of light does not show on paper.</li>
+      <li>The dock and the search field are the card colour with a blur, so they read as raised cards.</li>
+      <li>The tabs turn around: the track is the darker colour, and the selected tab is the lighter one.</li>
+    </ul>
+  </section>
+</main>
+<script>window.ENDER = __DATA__;</script>
+<script>
+(() => {
+  const D = window.ENDER;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const esc = (text) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const STUB = 'This mock-up does not show that screen.';
+
+  const ic = (name, size = 18) =>
+    `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${D.icons[name]
+      .map((s) => (s[0] === 'path' ? `<path d="${s[1]}"/>` : s[0] === 'circle' ? `<circle cx="${s[1]}" cy="${s[2]}" r="${s[3]}"/>` : `<rect x="${s[1]}" y="${s[2]}" width="${s[3]}" height="${s[4]}" rx="${s[5]}"/>`))
+      .join('')}</svg>`;
+
+  // Token marks, drawn for this mock-up. The wallet will load the real images.
+  const gem = (a, b) => `<path d="M20 6 11 20.5l9 5z" fill="${a}"/><path d="M20 6l9 14.5-9 5z" fill="${b}"/><path d="M20 34 11 22.6l9 5z" fill="${a}"/><path d="M20 34l9-11.4-9 5z" fill="${b}"/>`;
+  const ART = {
+    ETH: `<svg viewBox="0 0 40 40"><rect width="40" height="40" fill="#23272c"/>${gem('#f2f0e8', '#b9b7ad')}</svg>`,
+    WETH: `<svg viewBox="0 0 40 40"><rect width="40" height="40" fill="#e9e6db"/>${gem('#2b2f35', '#5b6068')}</svg>`,
+    USDC: `<svg viewBox="0 0 40 40"><rect width="40" height="40" fill="#2775ca"/><path d="M15.5 9.6a11 11 0 0 0 0 20.8M24.5 9.6a11 11 0 0 1 0 20.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><text x="20" y="26.6" text-anchor="middle" font-family="Geist" font-weight="600" font-size="18" fill="#fff">$</text></svg>`,
+    DAI: `<svg viewBox="0 0 40 40"><rect width="40" height="40" fill="#f5ac37"/><path d="M14 11.5h6.5a8.5 8.5 0 0 1 0 17H14zM10 17.6h20M10 22.4h20" fill="none" stroke="#fff" stroke-width="2.3" stroke-linejoin="round"/></svg>`,
+  };
+  const NAMES = { ETH: 'Ether', USDC: 'USD Coin', WETH: 'Wrapped Ether', DAI: 'Dai' };
+
+  const money = (v, sign) => {
+    const [int, dec] = Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).split('.');
+    return `${v < 0 ? '−' : sign ? '+' : ''}$${int.replace(/,/g, '<span class="pt">,</span>')}<span class="cents"><span class="pt">.</span>${dec}</span>`;
+  };
+  const dots = (n) => `<span class="mdots" role="img" aria-label="Hidden">${'<i></i>'.repeat(n)}</span>`;
+  const mny = (v, attrs = '') => `<span class="money" data-v="${v}" ${attrs}></span>`;
+  const qty = (n, unit) => `<span class="qty" data-n="${n}" data-u="${unit}"></span>`;
+  const sig = (name, cls = 'r') => `<span class="sg ${cls}">${D.sigils[name]}</span>`;
+  const disc = (icon, cls = 'r') => `<span class="sg ${cls}">${ic(icon, 18)}</span>`;
+  const DAPPS = { Uniswap: ['#ff007a', 'app.uniswap.org'], Aave: ['#8f8cf5', 'app.aave.com'], ENS: ['#4b93f7', 'app.ens.domains'] };
+  const dapp = (name, cls = '') => `<span class="dp ${cls}" style="background:${DAPPS[name][0]}">${name[0]}</span>`;
+
+  const ACTIVITY = {
+    sent: `<span class="rmain"><span class="rt addr">0zk1qy8…k4x9</span><span class="rm">Private · Sent · Nov 14</span></span><span class="rend"><span class="rt">${mny(-250)}</span><span class="rm">${qty('0.0733', 'ETH')}</span></span>`,
+    recv: `<span class="rmain"><span class="rt addr">0x71c7…9a3f</span><span class="rm">Received · Nov 14</span></span><span class="rend"><span class="rt in">${mny(1200, 'data-sign="1"')}</span><span class="rm">${qty('1,200', 'USDC')}</span></span>`,
+    swap: `<span class="rmain"><span class="rt">ETH to USDC</span><span class="rm">Private swap · Nov 13</span></span><span class="rend"><span class="rt">${qty('0.3', 'ETH')}</span><span class="rm">${qty('1,020.68', 'USDC')}</span></span>`,
+  };
+  const activityRow = (kind, i) => `<button type="button" class="row" style="--i:${i}" data-stub>${kind === 'sent' ? sig('to') : kind === 'recv' ? sig('from') : disc('swap')}${ACTIVITY[kind]}</button>`;
+  const ghosts = `<div class="ghosts"><div class="ghost"><i></i>Your tokens show here.</div><div class="ghost"><i></i></div><div class="ghost"><i></i></div></div>`;
+  const toastEl = `<div class="toast" role="status">${ic('check', 16)}<span></span></div>`;
+
+  /* ---------- the eye ---------- */
+  const Eye = (svg, art) => {
+    const size = art.size;
+    const half = size / 2;
+    let lid = 0;
+    let frame = 0;
+    svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+    svg.setAttribute('shape-rendering', 'crispEdges');
+    const draw = () => {
+      let out = '';
+      art.rows.forEach((source, y) => {
+        // The lids are the design package's own: the outline's two colours, from the top and from the bottom.
+        const row = y >= lid && y < size - lid ? source : source.replace(/[^.]/g, y < half ? 'O' : 'D');
+        for (const run of row.matchAll(/([^.])\1*/g)) out += `<rect x="${run.index}" y="${y}" width="${run[0].length}" height="1" fill="${D.colors[run[1]]}"/>`;
+      });
+      svg.innerHTML = out;
+    };
+    // The lids move in whole rows, as the pixels do.
+    const lidTo = (to, ms) =>
+      new Promise((done) => {
+        cancelAnimationFrame(frame);
+        if (reduce || !ms) { lid = to; draw(); return done(); }
+        const from = lid;
+        const start = performance.now();
+        const step = (now) => {
+          const k = Math.min(1, (now - start) / ms);
+          const next = Math.round(from + (to - from) * k);
+          if (next !== lid) { lid = next; draw(); }
+          k < 1 ? (frame = requestAnimationFrame(step)) : done();
+        };
+        frame = requestAnimationFrame(step);
+      });
+    draw();
+    return {
+      half,
+      lidTo,
+      close: () => lidTo(half, 170),
+      open: () => lidTo(0, 260),
+      blink: async () => { await lidTo(half, D.blink.close); await sleep(D.blink.hold); await lidTo(0, D.blink.open); },
+    };
+  };
+
+  /* ---------- what every screen shares ---------- */
+  const Screen = (el, art, blinkOffset) => {
+    const eyeSvg = $('.eye', el);
+    const eyeBtn = $('.eyebtn', el);
+    const eye = Eye(eyeSvg, art);
+    let hidden = false;
+    let empty = false;
+    let run = 0;
+    const value = (e) => (empty && e.hasAttribute('data-z') ? 0 : +e.dataset.v);
+    const paint = () => {
+      $$('.money', el).forEach((e) => (e.innerHTML = hidden ? dots(e.classList.contains('hero') ? 6 : 4) : money(value(e), e.dataset.sign)));
+      $$('.qty', el).forEach((e) => (e.innerHTML = hidden ? `${dots(4)} ${e.dataset.u}` : `${e.dataset.n} ${e.dataset.u}`));
+    };
+    const swap = async () => {
+      const all = $$('.money, .qty', el);
+      all.forEach((e) => e.classList.add('veil'));
+      await sleep(reduce ? 0 : 200);
+      paint();
+      all.forEach((e) => e.classList.remove('veil'));
+    };
+    const setHidden = async (to) => {
+      hidden = to;
+      run++;
+      el.dataset.hidden = to ? '1' : '0';
+      eyeBtn.setAttribute('aria-pressed', String(to));
+      eyeBtn.setAttribute('aria-label', to ? 'Show the balances' : 'Hide the balances');
+      eyeBtn.title = to ? 'Show the balances' : 'Hide the balances';
+      if (to) { await eye.close(); await swap(); } else { eye.open(); await sleep(reduce ? 0 : 110); await swap(); }
+    };
+    const count = (e, to, ms, delay, id) => {
+      const start = performance.now() + delay;
+      const step = (now) => {
+        if (id !== run) return;
+        const k = Math.max(0, Math.min(1, (now - start) / ms));
+        e.innerHTML = money(to * (k === 1 ? 1 : 1 - 2 ** (-10 * k)), e.dataset.sign);
+        if (k < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+    // The first show: the eye opens, the total counts up, then the rest comes.
+    const intro = async () => {
+      const id = ++run;
+      hidden = false;
+      el.dataset.hidden = '0';
+      eyeBtn.setAttribute('aria-pressed', 'false');
+      eyeBtn.setAttribute('aria-label', 'Hide the balances');
+      eyeBtn.title = 'Hide the balances';
+      if (reduce) return paint();
+      el.classList.remove('settled');
+      el.classList.add('notrans', 'pre');
+      paint();
+      $$('.money[data-count]', el).forEach((e) => (e.innerHTML = money(0)));
+      await eye.lidTo(eye.half, 0);
+      void el.offsetWidth;
+      el.classList.remove('notrans');
+      await sleep(280);
+      if (id !== run) return;
+      eye.lidTo(0, 480);
+      await sleep(220);
+      if (id !== run) return;
+      el.classList.remove('pre');
+      $$('.money[data-count]', el).forEach((e) => (e.classList.contains('hero') ? count(e, value(e), 1150, 0, id) : count(e, value(e), 850, 260, id)));
+      await sleep(1500);
+      if (id === run) el.classList.add('settled');
+    };
+    const toast = (text) => {
+      const t = $('.toast', el);
+      $('span', t).textContent = text;
+      t.classList.add('show');
+      clearTimeout(t.timer);
+      t.timer = setTimeout(() => t.classList.remove('show'), 1900);
+    };
+    eyeBtn.addEventListener('click', () => setHidden(!hidden));
+    el.addEventListener('click', (e) => e.target.closest('[data-stub]') && toast(STUB));
+    setTimeout(() => setInterval(() => !hidden && !reduce && document.visibilityState === 'visible' && eye.blink(), D.blink.every), blinkOffset);
+    return { intro, toast, paint, setEmpty: (to) => { empty = to; el.classList.toggle('empty', to); return intro(); } };
+  };
+
+  /* ---------- B: the sample wallet ---------- */
+  const NETS = { eth: ['Ethereum', '#8a92b2'], arb: ['Arbitrum', '#28a0f0'] };
+  // What the wallet holds of each token on each network: [private, public, private in dollars, public in dollars].
+  // The dollars are given, not calculated, so that each total is the exact sum of its parts.
+  const HOLD = {
+    ETH: { eth: [1.2, 0.15, 4095, 511.88], arb: [0.64113, 0.06587, 2187.85, 224.78] },
+    USDC: { eth: [1000, 316.29, 1000, 316.29], arb: [544.21, 0, 544.21, 0] },
+    WETH: { arb: [0.12, 0, 409.5, 0] },
+    DAI: { eth: [176.04, 183.23, 176.04, 183.23] },
+  };
+  // A public address holds [amount, dollars, network] of a token.
+  const ADDRS = [
+    { key: 'acc1', label: 'Account 1', short: '0x4f2a…c81e', holds: { ETH: [0.15, 511.88, 'eth'], DAI: [183.23, 183.23, 'eth'] } },
+    { key: 'trading', label: 'Trading', short: '0x5ad8…1201', site: 'Uniswap', holds: { USDC: [316.29, 316.29, 'eth'] } },
+    { key: 'nft', label: 'NFT drops', short: '0x9e3c…b0d4', holds: { ETH: [0.06587, 224.78, 'arb'] } },
+    { key: 'payroll', label: 'Payroll', short: '0x2b7d…0a17', auto: true, holds: {} },
+  ];
+  const cents = (n) => Math.round((n + 1e-9) * 100) / 100;
+  const num = (n) => n.toLocaleString('en-US', { maximumFractionDigits: n < 100 ? 4 : 2 });
+  // The sums for a token, on one network or on all: [private, public, private in dollars, public in dollars].
+  const held = (sym, net) =>
+    Object.entries(HOLD[sym])
+      .reduce((sum, [k, cell]) => (!net || k === net ? sum.map((x, i) => x + cell[i]) : sum), [0, 0, 0, 0])
+      .map((x, i) => (i > 1 ? cents(x) : x));
+  const TOTAL = cents(Object.keys(HOLD).reduce((sum, sym) => sum + held(sym)[2] + held(sym)[3], 0));
+  const addrWorth = (addr) => cents(Object.values(addr.holds).reduce((sum, [, usd]) => sum + usd, 0));
+  const PUBLIC_TOTAL = cents(ADDRS.reduce((sum, addr) => sum + addrWorth(addr), 0));
+
+  const bTokens = (net) =>
+    Object.keys(HOLD)
+      .map((sym) => [sym, held(sym, net)])
+      .filter(([, h]) => h[0] + h[1] > 0)
+      .map(([sym, h], i) => `<button type="button" class="row" style="--i:${i + 4}" data-token="${sym}" aria-haspopup="dialog"><span class="tk">${ART[sym]}</span><span class="rmain"><span class="rt">${NAMES[sym]}</span><span class="rm">${qty(num(h[0] + h[1]), sym)}</span></span><span class="rend"><span class="rt">${mny(cents(h[2] + h[3]))}</span></span></button>`)
+      .join('');
+  const bActivity = (net) => {
+    const on = (k) => !net || k === net;
+    const days = [['November 14', [['sent', 'eth'], ['recv', 'arb']]], ['November 13', [['swap', 'eth']]]];
+    const running = on('eth') ? `<h2 class="sec">In progress</h2><div class="prog"><div class="prog-top">${disc('shield', '')}<span class="rmain"><span class="rt">Make private</span><span class="rm">${qty('0.15', 'ETH')} from Account 1</span></span></div><ol class="steps"><li class="done">Proof</li><li class="now">Network</li><li>Confirmed</li></ol></div>` : '';
+    const past = days.map(([day, rows]) => [day, rows.filter(([, k]) => on(k))]).filter(([, rows]) => rows.length).map(([day, rows]) => `<h2 class="sec">${day}</h2>${rows.map(([kind], i) => activityRow(kind, i)).join('')}`).join('');
+    return running + past || `<p class="none-cap" style="display:block">Nothing on this network yet.</p>`;
+  };
+  const netRows = [['', 'All networks'], ...Object.entries(NETS).map(([k, [name]]) => [k, name])];
+
+  /* ---------- B: a payment. The rules and the texts are the extension's own (format.ts, privacy.ts). ---------- */
+  const RECEIVERS = {
+    private: '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9',
+    public: '0x71c7656ec7ab88b098defb751b7401b5f6d89a3f',
+  };
+  const shortAddr = (address) => {
+    const head = address.startsWith('0zk') ? 7 : address.startsWith('0x') ? 6 : 0;
+    return head && address.length > head + 5 ? `${address.slice(0, head)}…${address.slice(-4)}` : address;
+  };
+  const kindOf = (text) => (/^0zk1[0-9a-z]{100,}$/.test(text) ? 'private' : /^0x[0-9a-fA-F]{40}$/.test(text) ? 'public' : /^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(text) ? 'name' : null);
+  const chainShows = (fromPrivate, kind) =>
+    fromPrivate
+      ? kind === 'private' ? 'A RAILGUN transaction. Not the sender, the receiver or the amount.' : 'The receiver, the token and the amount. Not who sent it.'
+      : kind === 'private' ? 'Your address, the token and the amount. Not who receives it.' : 'Your address, the receiver and the amount.';
+  const dollars = (n) => `$${cents(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  // What can pay: the private balance, and each public address. The user chooses this first.
+  const SOURCES = [{ id: 'private', private: true, label: 'Private balance' }, ...ADDRS.map((addr) => ({ id: addr.key, private: false, label: addr.label, sig: addr.key, short: addr.short }))];
+  // What a source has: each token on each network, the largest first.
+  const assetsOf = (id) =>
+    (id === 'private'
+      ? Object.entries(HOLD).flatMap(([sym, nets]) => Object.entries(nets).filter(([, cell]) => cell[0] > 0).map(([net, cell]) => ({ sym, net, qty: cell[0], usd: cell[2] })))
+      : Object.entries(ADDRS.find((addr) => addr.key === id).holds).map(([sym, [qty, usd, net]]) => ({ sym, net, qty, usd }))
+    ).sort((x, y) => y.usd - x.usd);
+  const worthOf = (id) => cents(assetsOf(id).reduce((sum, asset) => sum + asset.usd, 0));
+  const sameAsset = (x, y) => x.sym === y.sym && x.net === y.net;
+  const sourceIcon = (source) => (source.private ? `<span class="sg">${ic('shield', 16)}</span>` : sig(source.sig, ''));
+  const KIND_SHORT = { private: 'A private address', public: 'A public address', name: 'A name for a public address' };
+  // The mock-up knows two receivers. The wallet draws a sigil for each address.
+  const receiverIcon = (to) => (to === RECEIVERS.private ? sig('to', '') : to === RECEIVERS.public ? sig('from', '') : disc('send', ''));
+  /** A number as a user types it: no group marks, no zeros at the end. */
+  const plain = (n, digits) => String(+n.toFixed(digits));
+
+  // The search: the wallet's own data only. A name asks the network, and only on Enter.
+  const INDEX = [
+    { t: 'Send', k: 'transfer pay', kind: 'Action', icon: 'send', send: true },
+    { t: 'Receive', k: 'deposit qr address', kind: 'Action', icon: 'receive' },
+    { t: 'Swap', k: 'trade exchange', kind: 'Action', icon: 'swap' },
+    { t: 'Make private', k: 'shield hide', kind: 'Action', icon: 'shield' },
+    { t: 'Make public', k: 'unshield show', kind: 'Action', icon: 'show' },
+    { t: 'Lock the wallet', k: '', kind: 'Action', icon: 'lock' },
+    ...Object.keys(HOLD).map((sym) => ({ t: NAMES[sym], s: qty(num(held(sym)[0] + held(sym)[1]), sym), k: sym, kind: 'Token', token: sym })),
+    ...ADDRS.map((addr) => ({ t: addr.label, s: `<span class="mono">${addr.short}</span>`, k: `${addr.short} public address`, kind: 'Public address', sig: addr.key, view: 'public' })),
+    ...[['Networks', 'nodes'], ['Connected sites', 'link'], ['Security', 'shield'], ['Theme', 'show'], ['Recovery phrase', 'lock'], ['Sync status', 'sync'], ['Wallet name', 'home']].map(([t, icon]) => ({ t, k: 'settings', kind: 'Setting', icon, view: 'settings' })),
+    ...Object.entries(NETS).map(([k, [name]]) => ({ t: name, s: 'Show this network only', k: 'network chain', kind: 'Network', net: k })),
+    ...Object.entries(DAPPS).map(([name, [, host]]) => ({ t: name, s: host, k: 'dapp site', kind: 'dApp', dapp: name })),
+  ];
+  const find = (text) => {
+    const terms = text.toLowerCase().split(/\s+/).filter(Boolean);
+    const hay = (r) => `${r.t} ${r.k} ${r.kind}`.toLowerCase();
+    const found = INDEX.filter((r) => terms.every((term) => hay(r).includes(term))).sort((x, y) => y.t.toLowerCase().startsWith(terms[0]) - x.t.toLowerCase().startsWith(terms[0]));
+    const short = text.length > 16 ? `${text.slice(0, 8)}…${text.slice(-4)}` : text;
+    if (/^(0x[0-9a-f]{6,}|0zk[0-9a-z]{6,})$/i.test(text)) found.unshift({ t: `Send to ${esc(short)}`, s: text.startsWith('0zk') ? 'A private address' : 'A public address', kind: 'Action', icon: 'send', send: true, sendTo: text });
+    if (/^[a-z0-9-]+\.eth$/i.test(text)) found.unshift({ t: `Find ${esc(text)}`, s: 'Asks the network, only when you press Enter', kind: 'Name', icon: 'globe' });
+    return found.slice(0, 6);
+  };
+  const lead = (r) =>
+    r.token ? `<span class="tk">${ART[r.token]}</span>` : r.sig ? sig(r.sig, '') : r.dapp ? dapp(r.dapp) : r.net ? `<span class="sg"><i class="ndot" style="background:${NETS[r.net][1]}"></i></span>` : disc(r.icon, '');
+  const none = '<span class="zero">–</span>';
+
+  /* ---------- B: one screen. The page makes two of them, one for each theme. ---------- */
+  // The B screen that the user used last: the keys of the search go to it.
+  let lastB = null;
+  const makeB = (B, blinkOffset) => {
+    B.innerHTML = `
+      <div class="scroll">
+        <header class="bar">
+          <span class="wname">${sig('wallet', '')}<span>Harsh</span></span>
+          <span class="grow"></span>
+          <button type="button" class="ibtn" aria-label="Lock the wallet" title="Lock the wallet" data-stub>${ic('lock')}</button>
+        </header>
+        <div class="view on" data-view="home">
+          <div class="stagebg" aria-hidden="true"></div>
+          <div class="b-stage">
+            <button type="button" class="eyebtn b-eye" aria-pressed="false" aria-label="Hide the balances" title="Hide the balances"><svg class="eye" width="128" height="128"></svg></button>
+            <i class="floor" aria-hidden="true"></i>
+          </div>
+          <p class="b-amount"><span class="money hero" data-v="${TOTAL}" data-z data-count></span></p>
+          <div class="b-none only-empty"><h3>Nothing here yet</h3><p>Receive a token to start.</p></div>
+          <div class="b-acts">
+            <button type="button" style="--i:0" data-send>${ic('send', 16)}Send</button>
+            <button type="button" class="recv" style="--i:1" data-stub>${ic('receive', 16)}Receive</button>
+            <button type="button" style="--i:2" data-stub>${ic('swap', 16)}Swap</button>
+          </div>
+          <i class="tabmark"></i>
+          <div class="tabrow stag" style="--i:3">
+            <div class="seg" role="tablist" aria-label="Lists">
+              <i class="thumb"></i>
+              <button type="button" role="tab" data-tab="tokens" aria-selected="true">Tokens</button>
+              <button type="button" role="tab" data-tab="nfts" aria-selected="false">NFTs</button>
+              <button type="button" role="tab" data-tab="activity" aria-selected="false">Activity<i class="live only-full" title="A transaction runs"></i></button>
+            </div>
+            <div class="netsel">
+              <button type="button" class="netbtn" aria-haspopup="menu" aria-expanded="false" aria-label="Network"></button>
+              <div class="netmenu" role="menu">${netRows.map(([k, name]) => `<button type="button" role="menuitemradio" data-net="${k}">${k ? `<i class="ndot" style="background:${NETS[k][1]}"></i>` : ic('globe', 16)}${name}${ic('check', 16)}</button>`).join('')}</div>
+            </div>
+          </div>
+          <div class="tab on" data-tab="tokens"><div class="list" data-tokens></div>${ghosts}</div>
+          <div class="tab" data-tab="nfts"><div class="b-void"><svg class="eye2" width="48" height="48"></svg><h3>No NFTs yet</h3><p>An NFT that comes to one of your addresses shows here.</p></div></div>
+          <div class="tab" data-tab="activity"><div class="only-full" data-activity></div><p class="none-cap">No activity yet.</p></div>
+          <div class="tail"></div>
+        </div>
+        <div class="view" data-view="public">
+          <div class="pub-head">
+            <h1>Public addresses</h1>
+            <button type="button" class="ibtn ring" aria-label="Archived addresses" title="Archived addresses" data-stub>${ic('archive', 17)}</button>
+            <button type="button" class="newbtn" data-stub>${ic('plus', 16)}New</button>
+          </div>
+          <div class="pub-sum"><div class="grow"><div class="v">${mny(PUBLIC_TOTAL, 'data-z')}</div><p>Anyone can see this money on the chain.</p></div><button type="button" data-stub>Make private</button></div>
+          ${ADDRS.map(
+            (addr) => `<button type="button" class="row" data-stub>${sig(addr.key)}<span class="rmain"><span class="rt">${addr.label}</span><span class="rm mono">${addr.short}</span></span>
+              <span class="marks">${addr.site ? `<span title="Connected: ${DAPPS[addr.site][1]}">${dapp(addr.site)}</span>` : ''}${addr.auto ? `<span title="What comes in goes to the private balance">${ic('shield', 15)}</span>` : ''}</span>
+              <span class="rend"><span class="rt">${mny(addrWorth(addr), 'data-z')}</span></span><span class="chev">${ic('chevronRight', 16)}</span></button>`,
+          ).join('')}
+          <div class="tail"></div>
+        </div>
+        <div class="view" data-view="settings">
+          <h1 class="b-title">Settings</h1>
+          <div style="height:14px"></div>
+          ${[['Wallet name', 'Harsh', 'home'], ['Networks', '2', 'nodes'], ['Connected sites', '1 site', 'link'], ['Security', 'Passkey', 'shield'], ['Theme', 'System', 'show'], ['Sync status', 'Up to date', 'sync']]
+            .map(([title, val, icon]) => `<button type="button" class="row" data-stub>${disc(icon)}<span class="rmain"><span class="rt">${title}</span></span><span class="val">${val}</span><span class="chev">${ic('chevronRight', 16)}</span></button>`)
+            .join('')}
+          <div style="height:14px"></div>
+          <button type="button" class="row" data-stub>${disc('lock')}<span class="rmain"><span class="rt">Lock the wallet</span></span></button>
+          <div class="tail"></div>
+        </div>
+      </div>
+      <div class="scrim"></div>
+      <div class="veil-b"></div>
+      <div class="spanel">
+        <div class="s-suggest" style="--n:1">
+          <div class="only-full">
+            <div class="s-label">Recent</div>
+            <div class="s-recent">
+              <button type="button" data-stub>${sig('to', '')}<span class="cap">0zk1…k4x9</span></button>
+              <button type="button" data-stub>${sig('from', '')}<span class="cap">0x71…9a3f</span></button>
+              <button type="button" data-token="USDC"><span class="tk">${ART.USDC}</span><span class="cap">USDC</span></button>
+              <button type="button" data-stub>${dapp('Uniswap')}<span class="cap">Uniswap</span></button>
+              <button type="button" data-view="public">${sig('trading', '')}<span class="cap">Trading</span></button>
+            </div>
+          </div>
+          <div class="s-grid">
+            <button type="button" data-stub>${ic('shield', 24)}Make private</button>
+            <button type="button" data-stub>${ic('show', 24)}Make public</button>
+            <button type="button" data-view="settings">${ic('link', 24)}Connected sites</button>
+            <button type="button" data-view="settings">${ic('nodes', 24)}Networks</button>
+            <button type="button" data-view="settings">${ic('sync', 24)}Sync status</button>
+            <button type="button" data-view="settings">${ic('lock', 24)}Security</button>
+            ${Object.keys(DAPPS).map((name) => `<button type="button" data-stub title="Opens ${DAPPS[name][1]}"><span class="out">${ic('send', 12)}</span>${dapp(name)}${name}</button>`).join('')}
+          </div>
+        </div>
+        <div class="s-results" role="listbox" aria-label="Results" style="--n:1"></div>
+        <p class="s-note" style="--n:0">${ic('lock', 12)}Searches stay on this device.</p>
+      </div>
+      <nav class="dock" aria-label="Wallet">
+        <div class="capsule">
+          <i class="lens"></i>
+          <button type="button" data-go="home" aria-label="Home" title="Home" aria-current="page">${ic('home', 22)}</button>
+          <button type="button" data-go="public" aria-label="Public addresses" title="Public addresses">${ic('globe', 22)}</button>
+          <button type="button" data-go="settings" aria-label="Settings" title="Settings">${ic('settings', 22)}</button>
+        </div>
+        <button type="button" class="s-open" aria-label="Search" title="Search ( / )">${ic('search', 22)}</button>
+        <div class="sbar" role="search">
+          <span class="s-ico">${ic('search', 20)}</span>
+          <input class="s-input" type="text" placeholder="Search Ender" aria-label="Search the wallet" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button type="button" class="ibtn s-close" aria-label="Close the search">${ic('close')}</button>
+        </div>
+      </nav>
+      <div class="flow" data-stage="form">
+        <div class="f-form">
+          <header class="f-bar"><button type="button" class="ibtn" aria-label="Back" data-send-close>${ic('back')}</button><h1>Send</h1></header>
+          <h2 class="f-label">To</h2>
+          <div class="f-card">
+            <div class="f-torow" data-to-part="edit"><input class="f-to" type="text" placeholder="0zk…, 0x… or a name" aria-label="To" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="f-tool" data-paste>Paste</button></div>
+            <div class="f-torow" data-to-part="chosen" hidden></div>
+          </div>
+          <p class="f-hint" role="status"></p>
+          <div class="f-recent">
+            <h2 class="f-label">Recent</h2>
+            <button type="button" class="row" data-to="${RECEIVERS.private}">${sig('to')}<span class="rmain"><span class="rt addr">${shortAddr(RECEIVERS.private)}</span><span class="rm">A private address</span></span><span class="val">Paid one time</span></button>
+            <button type="button" class="row" data-to="${RECEIVERS.public}">${sig('from')}<span class="rmain"><span class="rt addr">${shortAddr(RECEIVERS.public)}</span><span class="rm">A public address</span></span><span class="val">Never paid</span></button>
+          </div>
+          <div class="f-rest" hidden>
+            <h2 class="f-label">From</h2>
+            <div class="f-card">
+              <button type="button" class="f-pick" data-pick="source" aria-haspopup="dialog"></button>
+              <button type="button" class="f-pick" data-pick="asset" aria-haspopup="dialog"></button>
+            </div>
+            <div class="f-amt">
+              <div class="f-line"><span class="f-cur">$</span><input class="f-input" type="text" inputmode="decimal" placeholder="0" aria-label="Amount" autocomplete="off"><span class="f-unit"></span></div>
+              <div class="f-tools"><button type="button" class="f-tool" data-switch title="Type the other one"></button><button type="button" class="f-tool" data-max>Max</button></div>
+              <p class="f-note" role="status"></p>
+            </div>
+            <div class="f-facts">
+              <div class="fact"><span>The chain shows</span><p></p></div>
+              <div class="kvrow"><span class="k">Network fee</span><span class="q f-fee"></span></div>
+            </div>
+            <div class="f-foot"><button type="button" class="cta" data-review disabled>Review</button></div>
+          </div>
+        </div>
+<div class="f-run" data-phase="proving">
+          <div class="stagebg" aria-hidden="true"></div>
+          <div class="r-eye"><svg class="eye3" width="128" height="128"></svg><i class="floor" aria-hidden="true"></i></div>
+          <p class="r-amt"></p>
+          <p class="r-to"></p>
+          <div class="r-text" role="status"><h2 class="r-title"></h2><p class="r-lead"></p></div>
+          <ol class="steps r-steps" data-part="steps"></ol>
+          <div class="fact" data-part="done"><span>The chain shows</span><p></p></div>
+          <p class="r-note" data-part="failed">The network did not answer in time.</p>
+          <div class="r-acts" data-part="done"><button type="button" class="cta" data-send-close>Done</button><button type="button" class="btn2" data-stub>See the details</button></div>
+          <div class="r-acts" data-part="failed"><button type="button" class="cta" data-again>Try again</button><button type="button" class="btn2" data-send-close>Close</button></div>
+        </div>
+      </div>
+      <div class="shade"></div>
+      <div class="sheet" role="dialog" aria-label="Token"><div class="ts"></div></div>
+      ${toastEl}`;
+    const b = Screen(B, D.eye32, blinkOffset);
+    // The eye rests where a list is empty.
+    Eye($('.eye2', B), D.eye16).lidTo(3, 0);
+    const scroller = $('.scroll', B);
+    scroller.addEventListener('scroll', () => B.classList.toggle('scrolled', scroller.scrollTop > 6));
+
+    // The views of the dock.
+    const VIEWS = ['home', 'public', 'settings'];
+    let view = 'home';
+    const go = (to) => {
+      if (to === view) return;
+      const next = $(`.view[data-view="${to}"]`, B);
+      next.style.setProperty('--dir', VIEWS.indexOf(to) > VIEWS.indexOf(view) ? 1 : -1);
+      $(`.view[data-view="${view}"]`, B).classList.remove('on');
+      next.classList.add('enter', 'on');
+      void next.offsetWidth;
+      next.classList.remove('enter');
+      $('.capsule', B).style.setProperty('--i', VIEWS.indexOf(to));
+      $$('[data-go]', B).forEach((x) => (x.dataset.go === to ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')));
+      scroller.scrollTop = 0;
+      view = to;
+    };
+    $$('[data-go]', B).forEach((x) => x.addEventListener('click', () => go(x.dataset.go)));
+
+    // The tabs of home.
+    const TABS = ['tokens', 'nfts', 'activity'];
+    let tab = 'tokens';
+    const setTab = (to) => {
+      if (to === tab) return;
+      const next = $(`.tab[data-tab="${to}"]`, B);
+      next.style.setProperty('--dir', TABS.indexOf(to) > TABS.indexOf(tab) ? 1 : -1);
+      $(`.tab[data-tab="${tab}"]`, B).classList.remove('on');
+      next.classList.add('enter', 'on');
+      void next.offsetWidth;
+      next.classList.remove('enter');
+      $('.seg', B).style.setProperty('--i', TABS.indexOf(to));
+      $$('.seg [data-tab]', B).forEach((x) => x.setAttribute('aria-selected', String(x.dataset.tab === to)));
+      // A list that is shorter must not leave the tab row above the top of the screen.
+      const stuck = $('.tabmark', B).offsetTop + 14;
+      if (scroller.scrollTop > stuck) scroller.scrollTop = stuck;
+      tab = to;
+    };
+    $$('.seg [data-tab]', B).forEach((x) => x.addEventListener('click', () => setTab(x.dataset.tab)));
+
+    // The network selector: a filter on the lists, not on the total.
+    let net = null;
+    const netSel = $('.netsel', B);
+    const netMenu = (open) => { netSel.classList.toggle('open', open); $('.netbtn', B).setAttribute('aria-expanded', String(open)); };
+    const setNet = (to) => {
+      net = to;
+      $('[data-tokens]', B).innerHTML = bTokens(net) || `<p class="none-cap" style="display:block">No token on this network.</p>`;
+      $('[data-activity]', B).innerHTML = bActivity(net);
+      const button = $('.netbtn', B);
+      button.classList.toggle('on', !!net);
+      button.innerHTML = net ? `<i class="ndot" style="background:${NETS[net][1]}"></i>${NETS[net][0]}${ic('chevronDown', 14)}` : `${ic('globe', 16)}All${ic('chevronDown', 14)}`;
+      $$('.netmenu button', B).forEach((x) => x.setAttribute('aria-checked', String((x.dataset.net || null) === net)));
+      b.paint();
+    };
+    $('.netbtn', B).addEventListener('click', () => netMenu(!netSel.classList.contains('open')));
+    $$('.netmenu button', B).forEach((x) => x.addEventListener('click', () => { setNet(x.dataset.net || null); netMenu(false); }));
+    B.addEventListener('click', (e) => !e.target.closest('.netsel') && netMenu(false));
+    setNet(null);
+
+    // The token's sheet: its two parts, on each network.
+    const sheetB = (open) => B.classList.toggle('sheet-open', open);
+    const openToken = (sym) => {
+      const [priv, pub, privUsd, pubUsd] = held(sym);
+      const holders = ADDRS.filter((addr) => addr.holds[sym]);
+      $('.ts', B).innerHTML = `
+        <div class="ts-head"><span class="tk">${ART[sym]}</span><span class="rmain"><span class="rt">${NAMES[sym]}</span><span class="rm">${qty(num(priv + pub), sym)}</span></span><span class="tv">${mny(cents(privUsd + pubUsd))}</span><button type="button" class="ibtn" aria-label="Close" data-close>${ic('close')}</button></div>
+        <div class="ts-sec">
+          <div class="kvrow"><span class="k pv">${ic('shield', 15)}Private</span><span class="q">${qty(num(priv), sym)}</span><span class="usd">${mny(privUsd)}</span></div>
+          <div class="kvrow"><span class="k">${ic('globe', 15)}Public</span>${pub ? `<span class="q">${qty(num(pub), sym)}</span><span class="usd">${mny(pubUsd)}</span>` : '<span class="zero">None</span>'}</div>
+        </div>
+        <div class="ts-sec"><div class="nets"><span class="h">Network</span><span class="h">Private</span><span class="h">Public</span>
+          ${Object.entries(HOLD[sym]).map(([k, [p, q]]) => `<span class="n"><i class="ndot" style="background:${NETS[k][1]}"></i>${NETS[k][0]}</span><span class="v">${p ? qty(num(p), '') : none}</span><span class="v">${q ? qty(num(q), '') : none}</span>`).join('')}
+        </div></div>
+        ${holders.length ? `<div class="ts-sec"><div class="ts-sub">Public addresses that hold it</div>${holders.map((addr) => `<div class="arow">${sig(addr.key, '')}<span class="rmain"><span class="rt">${addr.label}</span><span class="rm mono">${addr.short}</span></span><span class="q">${qty(num(addr.holds[sym][0]), sym)}</span></div>`).join('')}</div>` : ''}
+        <div class="ts-acts"><button type="button" data-send="${sym}">${ic('send', 16)}Send</button><button type="button" data-stub data-close>${ic('swap', 16)}Swap</button>${pub ? `<button type="button" class="mp" data-stub data-close>${ic('shield', 16)}Make private</button>` : ''}</div>`;
+      $('.sheet', B).setAttribute('aria-label', NAMES[sym]);
+      $('.sheet', B).scrollTop = 0;
+      b.paint();
+      sheetB(true);
+    };
+    $('[data-tokens]', B).addEventListener('click', (e) => { const row = e.target.closest('[data-token]'); if (row) openToken(row.dataset.token); });
+    $('.shade', B).addEventListener('click', () => sheetB(false));
+    /** Shows `html` in the sheet. */
+    const showSheet = (label, html) => {
+      $('.ts', B).innerHTML = html;
+      $('.sheet', B).setAttribute('aria-label', label);
+      $('.sheet', B).scrollTop = 0;
+      b.paint();
+      sheetB(true);
+    };
+    const sheetHead = (title) => `<div class="sheet-head"><h3>${title}</h3><button type="button" class="ibtn" aria-label="Close" data-close>${ic('close')}</button></div>`;
+
+    // A payment: the form, the review in the sheet, then the wait and the result with the eye.
+    const flow = $('.flow', B);
+    const run = $('.f-run', B);
+    const amountBox = $('.f-amt', B);
+    const amountInput = $('.f-input', B);
+    const toInput = $('.f-to', B);
+    const runEye = Eye($('.eye3', B), D.eye32);
+    const pay = { source: SOURCES[0], asset: null, unit: 'usd', max: false, to: '', net: null, fail: false, timer: 0, over: false };
+    const price = () => pay.asset.usd / pay.asset.qty;
+    const typed = () => { const n = parseFloat(amountInput.value); return n > 0 ? n : 0; };
+    // The amount in the token and in dollars. "Max" is the whole of what the source has, to the last unit.
+    const tokens = () => (pay.max ? pay.asset.qty : pay.unit === 'token' ? typed() : typed() / price());
+    const worth = () => (pay.max ? pay.asset.usd : pay.unit === 'usd' ? typed() : typed() * price());
+    const fee = () => (pay.source.private ? 'Sponsored' : 'About $0.42');
+    const paintForm = () => {
+      const { source, asset } = pay;
+      const kind = kindOf(pay.to);
+      const usd = pay.unit === 'usd';
+      const over = tokens() > asset.qty * (1 + 1e-9);
+      $('[data-pick="source"]', B).innerHTML = `${sourceIcon(source)}<span class="rmain"><span class="rt">${source.label}</span>${source.private ? '' : `<span class="rm mono">${source.short}</span>`}</span>${ic('chevronDown', 16)}`;
+      $('[data-pick="asset"]', B).innerHTML = `<span class="tk">${ART[asset.sym]}</span><span class="rmain"><span class="rt">${NAMES[asset.sym]}</span><span class="rm">${NETS[asset.net][0]}</span></span><span class="bal">${num(asset.qty)} ${asset.sym}</span>${ic('chevronDown', 16)}`;
+      $('.f-cur', B).hidden = !usd;
+      $('.f-unit', B).textContent = usd ? '' : asset.sym;
+      $('[data-switch]', B).innerHTML = `${ic('flip', 14)}${usd ? `${num(tokens())} ${asset.sym}` : dollars(worth())}`;
+      // A long amount gets smaller letters. The "$" and the unit's name use room too.
+      const letters = amountInput.value.length + (usd ? 1 : Math.ceil(asset.sym.length / 2) + 1);
+      $('.f-line', B).dataset.len = letters > 14 ? 'x' : letters > 10 ? 'l' : letters > 7 ? 'm' : 's';
+      amountBox.classList.toggle('bad', over);
+      $('.f-note', B).textContent = !over ? '' : source.private ? `The private balance has ${num(asset.qty)} ${asset.sym} on ${NETS[asset.net][0]}.` : `${source.label} has ${num(asset.qty)} ${asset.sym} on ${NETS[asset.net][0]}.`;
+      // The amount shakes one time, when it goes above what the source has.
+      if (over && !pay.over) { amountBox.classList.remove('shake'); void amountBox.offsetWidth; amountBox.classList.add('shake'); }
+      pay.over = over;
+      // The receiver: a field, then the address with its sigil.
+      const chosen = $('[data-to-part="chosen"]', B);
+      chosen.hidden = !kind;
+      $('[data-to-part="edit"]', B).hidden = !!kind;
+      if (kind) chosen.innerHTML = `${receiverIcon(pay.to)}<span class="rmain"><span class="rt addr">${esc(shortAddr(pay.to))}</span><span class="rm">${KIND_SHORT[kind]}${kind === 'name' ? '' : ` · ${pay.to === RECEIVERS.private ? 'Paid one time' : 'Never paid'}`}</span></span><button type="button" class="ibtn" aria-label="Change the receiver" title="Change the receiver" data-clear>${ic('close')}</button>`;
+      // No complaint about text that can still become an address or a name: the user is typing it.
+      const unfinished = /^(0x[0-9a-fA-F]{0,40}|0zk[0-9a-z]*|[a-z0-9-]+(\.[a-z0-9-]*)*)$/i.test(pay.to);
+      $('.f-hint', B).textContent = pay.to && !kind && !unfinished ? 'This is not an address or a name.' : '';
+      $('.f-recent', B).hidden = !!pay.to;
+      // The receiver is the first question. The rest of the form comes when there is one.
+      $('.f-rest', B).hidden = !kind;
+      // What the chain shows changes with the source and with the receiver.
+      if (kind) $('.f-facts .fact p', B).textContent = chainShows(source.private, kind);
+      $('.f-fee', B).textContent = fee();
+      $('[data-review]', B).disabled = !(tokens() && !over && kind);
+    };
+    // A new source keeps the token if it has it: first on the same network, then on another one.
+    // If not, the largest token of the new source is next, and the amount is cleared.
+    const setSource = (source, want) => {
+      const assets = assetsOf(source.id);
+      const before = pay.asset;
+      pay.source = source;
+      pay.asset = (want && assets.find((x) => x.sym === want)) || (before && (assets.find((x) => sameAsset(x, before)) || assets.find((x) => x.sym === before.sym))) || assets[0];
+      if (before && pay.asset.sym !== before.sym) amountInput.value = '';
+      pay.max = false;
+      pay.over = false;
+    };
+    const setAsset = (asset) => {
+      if (asset.sym !== pay.asset.sym) amountInput.value = '';
+      pay.asset = asset;
+      pay.max = false;
+      pay.over = false;
+    };
+    const setTo = (to) => { pay.to = to; toInput.value = to; };
+    // The form stays in the page for the time of its way out. Without the blur, its field keeps the keys, and "/" does not open the search.
+    const closeSend = () => { clearTimeout(pay.timer); B.classList.remove('send-open'); if (flow.contains(document.activeElement)) document.activeElement.blur(); };
+    // From home, the private balance pays. From a token, the source is the private balance if it
+    // has the token, or else the public address with the most of it.
+    const openSend = ({ token, source, to = '' } = {}) => {
+      search(false);
+      sheetB(false);
+      netMenu(false);
+      clearTimeout(pay.timer);
+      const holders = SOURCES.filter((x) => assetsOf(x.id).some((y) => y.sym === token));
+      const from = SOURCES.find((x) => x.id === source) ?? (token ? holders.find((x) => x.private) ?? holders.sort((x, y) => assetsOf(y.id).find((z) => z.sym === token).qty - assetsOf(x.id).find((z) => z.sym === token).qty)[0] : null) ?? SOURCES[0];
+      pay.asset = null;
+      pay.unit = 'usd';
+      pay.net = null;
+      amountInput.value = '';
+      setTo(to);
+      setSource(from, token);
+      flow.dataset.stage = 'form';
+      paintForm();
+      B.classList.add('send-open');
+      (kindOf(to) ? amountInput : toInput).focus({ preventScroll: true });
+    };
+    const pickSource = () =>
+      showSheet('Pay from', `${sheetHead('Pay from')}${SOURCES.map((source) => {
+        const value = worthOf(source.id);
+        return `<button type="button" class="row pk" data-set-source="${source.id}" ${value ? '' : 'disabled'}>${sourceIcon(source)}<span class="rmain"><span class="rt">${source.label}</span><span class="rm ${source.private ? '' : 'mono'}">${source.private ? 'Hides who pays' : source.short}</span></span><span class="val">${value ? dollars(value) : 'Nothing to send'}</span>${source.id === pay.source.id ? `<span class="mark">${ic('check', 18)}</span>` : ''}</button>`;
+      }).join('')}`);
+    // One list for the network and the token: what the source has. The network selector is the one of home.
+    const pickAsset = () => {
+      const assets = assetsOf(pay.source.id).filter((x) => !pay.net || x.net === pay.net);
+      showSheet('Token', `${sheetHead('Token')}
+        <p class="sheet-lead">What ${pay.source.private ? 'the private balance' : pay.source.label} has.</p>
+        <div class="chips">${[['', 'All'], ...Object.entries(NETS).map(([k, [name]]) => [k, name])].map(([k, name]) => `<button type="button" class="chip-b" data-asset-net="${k}" aria-pressed="${(k || null) === pay.net}">${k ? `<i class="ndot" style="background:${NETS[k][1]}"></i>` : ''}${name}</button>`).join('')}</div>
+        ${assets.map((x) => `<button type="button" class="row pk" data-set-asset="${x.sym}|${x.net}"><span class="tk">${ART[x.sym]}</span><span class="rmain"><span class="rt">${NAMES[x.sym]}</span><span class="rm">${NETS[x.net][0]}</span></span><span class="rend"><span class="rt">${num(x.qty)} ${x.sym}</span><span class="rm">${dollars(x.usd)}</span></span>${sameAsset(x, pay.asset) ? `<span class="mark">${ic('check', 18)}</span>` : ''}</button>`).join('') || '<p class="none-cap" style="display:block;padding-bottom:16px">Nothing on this network.</p>'}`);
+    };
+    const review = () => {
+      const { source, asset } = pay;
+      const line = `${num(tokens())} ${asset.sym}`;
+      showSheet('Check the payment', `${sheetHead('Check the payment')}
+        <p class="rv-amt" data-len="${line.length > 9 ? 'l' : 's'}">${num(tokens())} <i>${asset.sym}</i><small>${dollars(worth())}</small></p>
+        <div class="ts-sec">
+          <div class="kvrow"><span class="k">To</span><span class="q mono">${esc(shortAddr(pay.to))}</span></div>
+          <div class="kvrow"><span class="k">Paid before</span><span class="q">${pay.to === RECEIVERS.private ? 'One time, on Nov 14' : 'Never'}</span></div>
+          <div class="kvrow"><span class="k">From</span><span class="q">${source.label} · ${NETS[asset.net][0]}</span></div>
+          <div class="kvrow"><span class="k">Network fee</span><span class="q">${fee()}</span></div>
+        </div>
+        <div class="fact"><span>The chain shows</span><p>${chainShows(source.private, kindOf(pay.to))}</p></div>
+        <div class="rv-act"><button type="button" class="cta" data-confirm>Send ${line}</button></div>`);
+    };
+    // The wait. A private payment needs a proof: the eye shuts as the proof is made, because the proof
+    // hides the details. A public payment hides nothing, so the eye stays open.
+    const PHASES = {
+      proving: ['Making the proof', 'The proof hides the details of this payment. This computer makes it, so it takes some seconds.'],
+      sending: ['Sending', 'On its way to the network.'],
+      done: [`${ic('check', 20)}Sent`, ''],
+      failed: ['It did not go through', 'Nothing left your wallet.'],
+    };
+    const setPhase = (phase, progress = 0) => {
+      const secret = pay.source.private;
+      if (run.dataset.phase !== phase || !progress) {
+        run.dataset.phase = phase;
+        $('.r-title', B).innerHTML = PHASES[phase][0];
+        $('.r-lead', B).textContent = PHASES[phase][1];
+        $('.r-lead', B).hidden = !PHASES[phase][1];
+        $$('[data-part]', run).forEach((part) => (part.hidden = part.dataset.part !== (phase === 'done' || phase === 'failed' ? phase : 'steps')));
+        const text = $('.r-text', B);
+        text.classList.remove('swap');
+        void text.offsetWidth;
+        text.classList.add('swap');
+      }
+      const at = { proving: 0, sending: secret ? 1 : 0 }[phase];
+      $('.r-steps', B).innerHTML = (secret ? ['Proof', 'Network', 'Confirmed'] : ['Network', 'Confirmed'])
+        .map((name, i) => `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${name}${phase === 'proving' && i === 0 ? ` ${Math.round(progress * 100)}%` : ''}</li>`)
+        .join('');
+      if (phase === 'proving') runEye.lidTo(Math.round(progress * runEye.half), 0);
+      if (phase === 'sending') runEye.lidTo(secret ? runEye.half : 0, 0);
+      if (phase === 'done') runEye.lidTo(0, 460);
+      if (phase === 'failed') runEye.lidTo(0, 300);
+    };
+    const runSend = () => {
+      const line = `${num(tokens())} ${pay.asset.sym}`;
+      sheetB(false);
+      $('.r-amt', B).innerHTML = `${num(tokens())} <i>${pay.asset.sym}</i>`;
+      $('.r-amt', B).dataset.len = line.length > 9 ? 'l' : 's';
+      $('.r-to', B).textContent = `to ${shortAddr(pay.to)}`;
+      $('.f-run .fact p', B).textContent = chainShows(pay.source.private, kindOf(pay.to));
+      flow.dataset.stage = 'run';
+      const network = () => { setPhase('sending'); pay.timer = setTimeout(() => setPhase(pay.fail ? 'failed' : 'done'), 2600); };
+      if (!pay.source.private) return network();
+      let progress = 0;
+      const step = () => {
+        progress = Math.min(1, progress + 0.012 + Math.random() * 0.03);
+        setPhase('proving', progress);
+        pay.timer = setTimeout(progress < 1 ? step : network, progress < 1 ? 110 : 450);
+      };
+      setPhase('proving');
+      pay.timer = setTimeout(step, 500);
+    };
+    amountInput.addEventListener('input', () => {
+      // Digits and one point only.
+      const clean = amountInput.value.replace(',', '.').replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1');
+      if (clean !== amountInput.value) amountInput.value = clean;
+      pay.max = false;
+      paintForm();
+    });
+    toInput.addEventListener('input', () => {
+      pay.to = toInput.value.trim();
+      paintForm();
+      // A complete address: the amount is next.
+      if (kindOf(pay.to)) amountInput.focus({ preventScroll: true });
+    });
+    // Enter in a field opens the review. A button does its own work on Enter.
+    flow.addEventListener('keydown', (e) => e.key === 'Enter' && e.target.tagName === 'INPUT' && flow.dataset.stage === 'form' && !$('[data-review]', B).disabled && review());
+    flow.addEventListener('click', (e) => {
+      const hit = (name) => e.target.closest(`[${name}]`);
+      if (hit('data-send-close')) closeSend();
+      else if (hit('data-pick')) hit('data-pick').dataset.pick === 'source' ? pickSource() : pickAsset();
+      else if (hit('data-review')) review();
+      else if (hit('data-again')) { flow.dataset.stage = 'form'; review(); }
+      else if (hit('data-max')) {
+        pay.max = true;
+        amountInput.value = pay.unit === 'usd' ? pay.asset.usd.toFixed(2) : plain(pay.asset.qty, 8);
+        paintForm();
+      } else if (hit('data-switch')) {
+        // The same amount, in the other unit.
+        const next = pay.unit === 'usd' ? 'token' : 'usd';
+        if (typed()) amountInput.value = next === 'usd' ? worth().toFixed(2) : plain(tokens(), 6);
+        pay.unit = next;
+        paintForm();
+        amountInput.focus({ preventScroll: true });
+      } else if (hit('data-to')) {
+        setTo(hit('data-to').dataset.to);
+        paintForm();
+        // The next thing to do gets the focus: the amount, or the review.
+        (typed() ? $('[data-review]', B) : amountInput).focus({ preventScroll: true });
+      } else if (hit('data-clear')) {
+        setTo('');
+        paintForm();
+        toInput.focus({ preventScroll: true });
+      } else if (hit('data-paste')) {
+        navigator.clipboard.readText().then(
+          (text) => { setTo(text.trim()); paintForm(); if (kindOf(pay.to)) amountInput.focus({ preventScroll: true }); },
+          () => b.toast('The browser did not allow the paste.'),
+        );
+      }
+    });
+    $('.b-acts [data-send]', B).addEventListener('click', () => openSend());
+    $('.sheet', B).addEventListener('click', (e) => {
+      const hit = (name) => e.target.closest(`[${name}]`);
+      if (hit('data-set-source')) { setSource(SOURCES.find((x) => x.id === hit('data-set-source').dataset.setSource)); sheetB(false); paintForm(); }
+      else if (hit('data-asset-net')) { pay.net = hit('data-asset-net').dataset.assetNet || null; pickAsset(); }
+      else if (hit('data-set-asset')) { const [sym, net] = hit('data-set-asset').dataset.setAsset.split('|'); setAsset(assetsOf(pay.source.id).find((x) => x.sym === sym && x.net === net)); sheetB(false); paintForm(); }
+      else if (hit('data-confirm')) runSend();
+      else if (hit('data-send')) openSend({ token: hit('data-send').dataset.send });
+      else if (hit('data-close')) sheetB(false);
+    });
+    // The search.
+    const input = $('.s-input', B);
+    const resultBox = $('.s-results', B);
+    let results = [];
+    let chosen = 0;
+    const showResults = () => {
+      resultBox.innerHTML = results.length
+        ? results.map((r, i) => `<button type="button" class="s-res" role="option" aria-selected="${i === chosen}" data-i="${i}">${lead(r)}<span class="rmain"><span class="rt">${r.t}</span>${r.s ? `<span class="rm">${r.s}</span>` : ''}</span><span class="kind">${r.kind}</span></button>`).join('')
+        : `<p class="s-none">Nothing in this wallet matches. The search does not ask the network.</p>`;
+      b.paint();
+    };
+    const search = (open) => {
+      // No search over a payment.
+      if (open && B.classList.contains('send-open')) return;
+      B.classList.toggle('search-open', open);
+      if (open) { sheetB(false); netMenu(false); input.focus({ preventScroll: true }); return; }
+      input.blur();
+      input.value = '';
+      results = [];
+      B.classList.remove('has-q');
+    };
+    const pick = (r) => {
+      search(false);
+      if (r.token) openToken(r.token);
+      else if (r.net) { go('home'); setTab('tokens'); setNet(r.net); }
+      else if (r.view) go(r.view);
+      else if (r.send) openSend({ to: r.sendTo });
+      else b.toast(STUB);
+    };
+    input.addEventListener('input', () => {
+      const text = input.value.trim();
+      B.classList.toggle('has-q', !!text);
+      results = text ? find(text) : [];
+      chosen = 0;
+      showResults();
+    });
+    // The results stand on the field, the best one next to it. Up goes into them.
+    input.addEventListener('keydown', (e) => {
+      if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && results.length) {
+        e.preventDefault();
+        chosen = (chosen + (e.key === 'ArrowUp' ? 1 : -1) + results.length) % results.length;
+        showResults();
+      }
+      if (e.key === 'Enter' && results[chosen]) pick(results[chosen]);
+    });
+    resultBox.addEventListener('click', (e) => { const row = e.target.closest('.s-res'); if (row) pick(results[+row.dataset.i]); });
+    $('.s-suggest', B).addEventListener('click', (e) => {
+      const tile = e.target.closest('button');
+      if (!tile) return;
+      search(false);
+      if (tile.dataset.token) openToken(tile.dataset.token);
+      if (tile.dataset.view) go(tile.dataset.view);
+    });
+    $('.s-open', B).addEventListener('click', () => search(true));
+    $('.s-close', B).addEventListener('click', () => search(false));
+    $('.veil-b', B).addEventListener('click', () => search(false));
+
+    const api = {
+      screen: b, go, setTab, setNet, search, openToken, sheetB, netMenu, openSend, closeSend,
+      setFail: (to) => (pay.fail = to),
+      // Escape closes the thing on top, one at a time.
+      escape: () => {
+        if (B.classList.contains('sheet-open')) sheetB(false);
+        else if (B.classList.contains('search-open')) search(false);
+        else if (netSel.classList.contains('open')) netMenu(false);
+        else if (B.classList.contains('send-open') && flow.dataset.stage === 'form') closeSend();
+      },
+      reset: () => { closeSend(); search(false); sheetB(false); netMenu(false); go('home'); setTab('tokens'); setNet(null); },
+    };
+    B.addEventListener('pointerenter', () => (lastB = api));
+    B.addEventListener('focusin', () => (lastB = api));
+    return api;
+  };
+  const dark = makeB($('#B'), 3800);
+  const light = makeB($('#BL'), 5600);
+  lastB = dark;
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { dark.escape(); light.escape(); return; }
+    const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '');
+    if ((e.key === '/' && !typing) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) { e.preventDefault(); lastB.search(true); }
+  });
+
+  /* ---------- the controls below the screens ---------- */
+  const screens = { B: dark.screen, BL: light.screen };
+  const resets = { B: dark.reset, BL: light.reset };
+  $$('[data-replay]').forEach((x) => x.addEventListener('click', () => { resets[x.dataset.replay](); screens[x.dataset.replay].intro(); }));
+  $$('[data-empty]').forEach((x) =>
+    x.addEventListener('click', () => {
+      const to = x.getAttribute('aria-pressed') !== 'true';
+      x.setAttribute('aria-pressed', String(to));
+      resets[x.dataset.empty]();
+      screens[x.dataset.empty].setEmpty(to);
+    }),
+  );
+  const instances = { B: dark, BL: light };
+  $$('[data-fail]').forEach((x) =>
+    x.addEventListener('click', () => {
+      const to = x.getAttribute('aria-pressed') !== 'true';
+      x.setAttribute('aria-pressed', String(to));
+      instances[x.dataset.fail].setFail(to);
+    }),
+  );
+  window.mock = { ...dark, b: dark.screen, light };
+  // The screens are complete from the start. The first show plays when a screen comes into view.
+  Object.entries(screens).forEach(([id, screen]) => { screen.paint(); });
+  const seen = new IntersectionObserver(
+    (entries) =>
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        seen.unobserve(entry.target);
+        document.fonts.ready.then(() => screens[entry.target.id].intro());
+      }),
+    { threshold: 0.25 },
+  );
+  Object.keys(screens).forEach((id) => seen.observe($(`#${id}`)));
+})();
+</script>
+</body>
+</html>

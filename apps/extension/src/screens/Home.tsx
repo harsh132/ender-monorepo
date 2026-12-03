@@ -1,101 +1,254 @@
+/** Home: the eye on its stage, the total, the three actions, and the lists with the network selector. */
+import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+import { amount, day, motion, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { usd } from '../format';
 import { useNav } from '../nav';
-import { Amount, Button, Chip, Icon, IconButton, SectionHeader, Sigil } from '../ui';
+import { Amount, Button, Disc, Eye, Icon, Menu, Row, Segmented, Stages, TokenMark, Veiled, lessMotion } from '../ui';
 import { useWallet } from '../wallet';
-import { ActivityRow, TokenRow, tokenValue } from './rows';
+import type { Activity, TransferState } from '../wallet';
+import { listedAddresses } from '../wallet/addresses';
+import { amountOf, networksUsed, worthOf } from '../wallet/holdings';
+import { labelIn, stagesOf, transferParts } from './parts';
+import { ActivityRow } from './rows';
 
-export const Home = () => {
+const TABS = [
+  { value: 'tokens', label: 'Tokens' },
+  { value: 'nfts', label: 'NFTs' },
+  { value: 'activity', label: 'Activity' },
+] as const;
+export type HomeTab = (typeof TABS)[number]['value'];
+
+/** The network selector's value for every network. */
+const ALL = '';
+
+// The first show, in milliseconds from the start: the eye opens, then the rest comes and the total
+// counts up, then the order of the parts is over.
+const EYE_OPENS = 280;
+const REST_COMES = 500;
+const SETTLED = 2000;
+const COUNT = 1150;
+
+/** The place of a part in the order of the first show. */
+const nth = (i: number): CSSProperties => ({ '--i': i }) as CSSProperties;
+
+/** A transaction that the user must still see: one that runs, or one that did not go through. */
+type Live = TransferState & { draft: NonNullable<TransferState['draft']> };
+
+/** The transaction that runs, at the top of the activity. It opens the screen of the transaction. */
+const Running = ({ state, labelOf, onOpen }: { state: Live; labelOf: (address: string) => string; onOpen: () => void }) => {
+  const parts = transferParts(state.draft, labelOf);
+  const failed = state.phase === 'failed';
+  return (
+    <section aria-label={failed ? 'It did not go through' : 'In progress'}>
+      <div className="sec">
+        <h2>{failed ? 'It did not go through' : 'In progress'}</h2>
+      </div>
+      <div className={failed ? 'prog bad' : 'prog'} data-progress={state.phase}>
+        <button type="button" className="prog-top" onClick={onOpen}>
+          <Disc icon={parts.icon} />
+          <span className="row-main">
+            <span className="row-title">{parts.name}</span>
+            <span className="row-meta">
+              <Veiled unit={parts.token}>{amount(state.draft.amount)}</Veiled> {parts.where}
+            </span>
+          </span>
+          <span className="chev">
+            <Icon name="chevronRight" size={16} />
+          </span>
+        </button>
+        {failed ? <p className="prog-note">Nothing left your wallet. Open it to try again.</p> : <Stages {...stagesOf(state, parts.proof)} />}
+      </div>
+    </section>
+  );
+};
+
+/**
+ * The frame keeps the list that shows and the chosen network: the search changes
+ * them too. `network`: the key of a network, or an empty text for every network.
+ */
+export const Home = ({
+  hidden,
+  onHide,
+  tab,
+  onTab,
+  network: chosen,
+  onNetwork,
+}: {
+  hidden: boolean;
+  onHide: () => void;
+  tab: HomeTab;
+  onTab: (tab: HomeTab) => void;
+  network: string;
+  onNetwork: (network: string) => void;
+}) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { accounts, active } = useStore(wallet.accounts);
-  const network = useStore(wallet.networks).active;
-  const { tokens } = useStore(wallet.portfolio);
+  const { tokens, holdings } = useStore(wallet.portfolio);
   const activity = useStore(wallet.activity);
+  const { networks } = useStore(wallet.networks);
+  const { accounts } = useStore(wallet.accounts);
+  const { sites } = useStore(wallet.sites);
+  const transfer = useStore(wallet.transfers);
 
-  const account = accounts.find((a) => a.index === active) ?? accounts[0];
-  // Each part is rounded to cents first, so that the total is the sum of the two numbers below it.
-  const cents = (value: number): number => Math.round(value * 100) / 100;
-  const privateValue = cents(tokens.reduce((sum, t) => sum + t.private * t.price, 0));
-  const publicValue = cents(tokens.reduce((sum, t) => sum + t.public * t.price, 0));
-  const total = privateValue + publicValue;
+  // 0: the eye is shut and the rest is not in view. 1: the eye opens. 2: the rest comes. 3: over.
+  const [step, setStep] = useState(() => (lessMotion() ? 3 : 0));
+  // The total while it counts up.
+  const [counted, setCounted] = useState(0);
+  const total = worthOf(holdings, tokens);
+  const target = useRef(total);
+  target.current = total;
+  useEffect(() => {
+    if (step === 3) return;
+    const timers = [setTimeout(() => setStep(1), EYE_OPENS), setTimeout(() => setStep(2), REST_COMES), setTimeout(() => setStep(3), SETTLED)];
+    return () => timers.forEach(clearTimeout);
+    // Once, at the first show.
+  }, []);
+  useEffect(() => {
+    if (step !== 2) return;
+    let frame = 0;
+    const start = performance.now();
+    const tick = (now: number): void => {
+      const k = Math.min(1, (now - start) / COUNT);
+      // Fast at the start, and slow to its end.
+      setCounted(target.current * (k === 1 ? 1 : 1 - 2 ** (-10 * k)));
+      if (k < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [step]);
+
+  // The list of a tab comes in from the side of its tab.
+  const list = useRef<HTMLDivElement>(null);
+  const shown = useRef(tab);
+  useEffect(() => {
+    if (shown.current === tab) return;
+    const from = TABS.findIndex((t) => t.value === tab) > TABS.findIndex((t) => t.value === shown.current) ? 20 : -20;
+    shown.current = tab;
+    if (!lessMotion()) list.current?.animate([{ opacity: 0, transform: `translateX(${from}px)` }, {}], { duration: 450, easing: `cubic-bezier(${motion.ease.join(',')})` });
+  }, [tab]);
+
+  // The selector has each network that the wallet has something on. It is a filter on the lists, not on the total.
+  const used = networksUsed(holdings, activity);
+  const network = used.has(chosen) ? chosen : ALL;
+  const where = network ? { network } : {};
+  const networkOptions = [
+    { value: ALL, label: 'All networks', short: 'All', leading: <Icon name="globe" size={16} /> },
+    ...networks.filter((n) => used.has(n.key)).map((n) => ({ value: n.key, label: n.shortName, leading: <i className="net-dot" style={{ background: n.color }} /> })),
+  ];
+
+  const empty = holdings.length === 0;
+  const held = tokens
+    .map((t) => ({ ...t, held: amountOf(holdings, { token: t.symbol, ...where }), worth: worthOf(holdings, tokens, { token: t.symbol, ...where }) }))
+    .filter((t) => t.held > 0)
+    .sort((a, b) => b.worth - a.worth);
+  const days = new Map<string, Activity[]>();
+  for (const a of activity.filter((a) => !network || a.network === network)) days.set(day(a.at), [...(days.get(day(a.at)) ?? []), a]);
+
+  // The user can leave the screen of a transaction. Home then shows it: in the activity, and as a dot on that tab.
+  const live: Live | null = transfer.draft && transfer.phase !== 'idle' && transfer.phase !== 'done' ? { ...transfer, draft: transfer.draft } : null;
+  const stopped = live?.phase === 'failed';
+  const tabs = TABS.map((t) => (t.value === 'activity' && live ? { ...t, signal: { label: stopped ? 'A transaction did not go through' : 'A transaction runs', bad: stopped } } : t));
+  const addresses = listedAddresses(accounts, sites, holdings);
+  const running = live && (!network || live.draft.network === network) ? <Running state={live} labelOf={labelIn(addresses)} onOpen={() => nav.go({ name: 'transfer' })} /> : null;
+  /** The name of the other side of an activity, when it is one of the wallet's addresses. */
+  const ownOf = (other?: string): string | undefined => addresses.find((a) => a.address.toLowerCase() === other?.toLowerCase())?.label;
+
+  const lists: Record<HomeTab, ReactNode> = {
+    tokens: empty ? (
+      <>
+        <div className="ghost">
+          <i />
+          Your tokens show here.
+        </div>
+        <div className="ghost">
+          <i />
+        </div>
+        <div className="ghost">
+          <i />
+        </div>
+      </>
+    ) : held.length === 0 ? (
+      <p className="list-note">No token on this network.</p>
+    ) : (
+      held.map((t, i) => (
+        <div key={t.symbol} style={nth(i + 4)}>
+          <Row
+            leading={<TokenMark symbol={t.symbol} />}
+            title={t.name}
+            meta={<Veiled unit={t.symbol}>{amount(t.held)}</Veiled>}
+            trailing={<Veiled>{usd(t.worth)}</Veiled>}
+            onClick={() => nav.open({ token: t.symbol })}
+          />
+        </div>
+      ))
+    ),
+    nfts: (
+      <div className="void">
+        <Eye size={48} still shut={0.375} />
+        <h2>No NFTs yet</h2>
+        <p>An NFT that comes to one of your addresses shows here.</p>
+      </div>
+    ),
+    activity:
+      days.size === 0 && !running ? (
+        <p className="list-note">{activity.length === 0 ? 'No activity yet.' : 'Nothing on this network yet.'}</p>
+      ) : (
+        <>
+          {running}
+          {[...days].map(([name, rows]) => (
+            <section key={name} aria-label={name}>
+              <div className="sec">
+                <h2>{name}</h2>
+              </div>
+              {rows.map((a) => (
+                <ActivityRow key={a.id} activity={a} grouped own={ownOf(a.counterparty)} onClick={() => nav.open({ activity: a.id })} />
+              ))}
+            </section>
+          ))}
+        </>
+      ),
+  };
 
   return (
-    <>
-      <header className="bar">
-        {account && (
-          <button type="button" className="acct" aria-label={`Account: ${account.label}`} onClick={() => nav.go({ name: 'accounts' })}>
-            <Sigil seed={account.address} size={26} />
-            <span className="acct-name">{account.label}</span>
-            <Icon name="chevronDown" size={14} />
-          </button>
-        )}
-        <span className="grow" />
-        <Chip tone={network.isTestnet ? 'warning' : 'neutral'} dot>
-          {network.shortName}
-        </Chip>
-        <IconButton icon="lock" label="Lock the wallet" onClick={() => wallet.vault.lock()} />
-        <IconButton icon="settings" label="Settings" onClick={() => nav.go({ name: 'settings' })} />
-      </header>
-      <main className="scroll" data-screen="home">
-        <section className="summary" aria-label="Balance">
-          <Amount className="balance">{usd(total)}</Amount>
-          <div className="split">
-            <div className="cell">
-              <div className="cell-label">
-                <span className="accent">
-                  <Icon name="shield" size={13} />
-                </span>
-                Private
-              </div>
-              <div className="cell-value" data-balance="private">
-                {usd(privateValue)}
-              </div>
-            </div>
-            <div className="cell">
-              <div className="cell-label">
-                <span className="grow">Public</span>
-                {publicValue > 0 && (
-                  <button type="button" className="link" onClick={() => nav.go({ name: 'move', to: 'private' })}>
-                    Make private
-                  </button>
-                )}
-              </div>
-              <div className="cell-value" data-balance="public">
-                {usd(publicValue)}
-              </div>
-            </div>
-          </div>
-          <div className="trio">
-            <Button variant="secondary" icon="send" onClick={() => nav.go({ name: 'send' })}>
-              Send
-            </Button>
-            <Button variant="secondary" icon="receive" onClick={() => nav.go({ name: 'receive' })}>
-              Receive
-            </Button>
-            <Button variant="secondary" icon="swap" onClick={() => nav.go({ name: 'swap' })}>
-              Swap
-            </Button>
-          </div>
-        </section>
-        <SectionHeader title="Tokens" />
-        {tokens.map((t) => (
-          <TokenRow key={t.symbol} token={t} share={total ? tokenValue(t) / total : 0} onClick={() => nav.go({ name: 'token', symbol: t.symbol })} />
-        ))}
-        <SectionHeader
-          title="Recent"
-          action={
-            <button type="button" className="link" onClick={() => nav.go({ name: 'activity' })}>
-              See all
-            </button>
-          }
-        />
-        {activity.slice(0, 3).map((a) => (
-          <ActivityRow key={a.id} activity={a} onClick={() => nav.go({ name: 'activity-detail', id: a.id })} />
-        ))}
-        {activity.length === 0 && <p className="caption" style={{ padding: '6px 14px' }}>No activity yet.</p>}
-      </main>
-    </>
+    <div className={`home${step < 2 ? ' pre' : ''}${step === 3 ? ' settled' : ''}`}>
+      <div className="stage-bg" aria-hidden="true" />
+      <div className="stage">
+        <button type="button" className="stage-eye" aria-pressed={hidden} aria-label={hidden ? 'Show the balances' : 'Hide the balances'} title={hidden ? 'Show the balances' : 'Hide the balances'} onClick={onHide}>
+          <Eye size={128} shut={hidden || step === 0} />
+        </button>
+        <i className="floor" aria-hidden="true" />
+      </div>
+      <p>
+        <Amount className="total">{usd(step < 2 ? 0 : step === 2 ? counted : total)}</Amount>
+      </p>
+      {empty && (
+        <div className="total-none">
+          <h2>Nothing here yet</h2>
+          <p>Receive a token to start.</p>
+        </div>
+      )}
+      <div className="acts">
+        <Button variant="secondary" icon="send" className="stag" style={nth(0)} onClick={() => nav.go({ name: 'send' })}>
+          Send
+        </Button>
+        {/* An empty wallet has one thing to do. */}
+        <Button variant={empty ? 'primary' : 'secondary'} icon="receive" className="stag" style={nth(1)} onClick={() => nav.go({ name: 'receive' })}>
+          Receive
+        </Button>
+        <Button variant="secondary" icon="swap" className="stag" style={nth(2)} onClick={() => nav.go({ name: 'swap' })}>
+          Swap
+        </Button>
+      </div>
+      <div className="tabrow stag" style={nth(3)}>
+        <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />
+        <Menu label="Network" options={networkOptions} value={network} onChange={onNetwork} />
+      </div>
+      <div ref={list} data-list={tab}>
+        {lists[tab]}
+      </div>
+      <div className="tail" />
+    </div>
   );
 };

@@ -1,4 +1,4 @@
-/** How the screens write money, amounts, addresses and times. English only for now. */
+/** How the two apps write money, amounts, addresses and times. English only for now. */
 
 export const usd = (value: number): string => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
@@ -8,23 +8,32 @@ export const usd = (value: number): string => value.toLocaleString('en-US', { st
  */
 export const amount = (value: number, places = 4): string => value.toLocaleString('en-US', { maximumFractionDigits: places });
 
-/** An address with its middle cut out. A name such as `mira.eth` stays whole. */
-export const short = (address: string): string => {
+/**
+ * An address with its middle cut out. A name such as `mira.eth` stays whole. `tight`: four
+ * characters at each end, for a narrow place such as the name below a small picture.
+ */
+export const short = (address: string, tight = false): string => {
   const head = address.startsWith('0zk') ? 7 : address.startsWith('0x') ? 6 : 0;
-  return head && address.length > head + 5 ? `${address.slice(0, head)}…${address.slice(-4)}` : address;
+  return head && address.length > head + 5 ? `${address.slice(0, tight ? 4 : head)}…${address.slice(-4)}` : address;
 };
 
 const DAY = 86_400_000;
 const midnight = (at: number): number => new Date(at).setHours(0, 0, 0, 0);
 
-/** A time for a list: the hour today, then "Yesterday", the weekday in the last week, then the date. */
-export const when = (at: number, now = Date.now()): string => {
+/** The hour of a time, from `00:00` to `23:59`. */
+export const clock = (at: number): string => new Date(at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** The day of a time, for the head of a group in a list: "Today", "Yesterday", the weekday in the last week, then the date. */
+export const day = (at: number, now = Date.now()): string => {
   const days = Math.round((midnight(now) - midnight(at)) / DAY);
-  if (days <= 0) return new Date(at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (days <= 0) return 'Today';
   if (days === 1) return 'Yesterday';
   if (days < 7) return new Date(at).toLocaleDateString('en-US', { weekday: 'long' });
   return new Date(at).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 };
+
+/** A time for a list without groups: the hour today, then the day. */
+export const when = (at: number, now = Date.now()): string => (midnight(at) >= midnight(now) ? clock(at) : day(at, now));
 
 /**
  * A typed amount as a number: digits with at most one point and at most 18 decimals (no token has
@@ -69,3 +78,18 @@ export const addressKind = (text: string): AddressKind | null => {
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(typed)) return 'name';
   return null;
 };
+
+/** What a receiver is, in the words of a form and of the search. */
+export const addressKindText: Record<AddressKind, string> = { private: 'A private address', public: 'A public address', name: 'A name for a public address' };
+
+/**
+ * How many times the wallet paid a receiver before. The wallet says this before a payment: an
+ * address that was never paid can be a mistake, or one that only looks like a known one.
+ */
+export const paidText = (times: number): string => (times === 0 ? 'Never paid' : times === 1 ? 'Paid one time' : `Paid ${times} times`);
+
+/**
+ * The tokens for an amount of dollars: to 8 decimals, and never worth more than the dollars. The
+ * user confirms the amount with all its digits, so it must be a number that a person can read.
+ */
+export const tokensFor = (dollars: number, price: number): number => Math.floor((dollars / price) * 1e8 + 1e-6) / 1e8;

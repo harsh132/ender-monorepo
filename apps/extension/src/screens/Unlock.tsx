@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { short } from '../format';
 import { Button, Eye, Field, IconButton } from '../ui';
 import { useWallet } from '../wallet';
 
@@ -29,7 +29,8 @@ export const Unlock = () => {
     <main className="page page-hero" data-screen="unlock">
       <div className="hero">
         <div className="dots" />
-        <Eye fluid label="Ender" />
+        {/* A locked wallet shows nothing: the eye is shut. It opens on home. */}
+        <Eye fluid shut label="Ender" />
       </div>
       <h1 className="center">Welcome back</h1>
       {vault.address && <p className="lead center mono">{short(vault.address)}</p>}

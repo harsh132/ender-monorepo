@@ -1,30 +1,55 @@
-/** Where the unlocked wallet is: a stack of screens. The side panel has no address bar, so this is all the routing. */
+/**
+ * Where the unlocked wallet is: one of the three views of the dock, with a stack of screens above
+ * it, and the sheets over them. The side panel has no address bar, so this is all the routing.
+ */
 import { createContext, useContext } from 'react';
 
-import type { Side } from './wallet';
+import type { MoveDraft, SendDraft, Side, SwapDraft } from './wallet';
 
+/** A view of the dock. */
+export type View = 'home' | 'public' | 'settings';
+
+/** A screen above the views. */
 export type Route =
-  | { name: 'home' }
-  | { name: 'receive' }
-  | { name: 'send'; token?: string }
-  | { name: 'move'; to: Side; token?: string }
-  | { name: 'swap'; from?: string }
-  | { name: 'token'; symbol: string }
-  | { name: 'activity' }
-  | { name: 'activity-detail'; id: string }
-  | { name: 'settings' }
-  | { name: 'accounts' }
+  /** `address`: the address that the screen shows first, the private one or a public one. */
+  | { name: 'receive'; address?: string }
+  /** `from`: the owner that pays, the private balance or a public address. `again`: a whole payment, to check and send again. */
+  | { name: 'send'; token?: string; to?: string; from?: string; again?: SendDraft }
+  /** The transaction that runs, or its result. */
+  | { name: 'transfer' }
+  /** `address`: the public address of the move, the one that pays or the one that receives. */
+  | { name: 'move'; to: Side; token?: string; address?: string; again?: MoveDraft }
+  /** `from`: the token to pay. */
+  | { name: 'swap'; from?: string; again?: SwapDraft }
   | { name: 'networks' }
   | { name: 'sites' }
   | { name: 'security' };
+
+/** What a row, a button or a result of the search opens. */
+export type Target =
+  | { screen: Route }
+  | { view: View }
+  /** The sheet of a token. */
+  | { token: string }
+  /** The sheet of an activity: its details. */
+  | { activity: string }
+  /** The sheet of a public address, on the view of the public addresses. */
+  | { address: string }
+  /** Home's tokens, on this network only. */
+  | { network: string }
+  /** A site, in a new tab. */
+  | { url: string }
+  | { lock: true };
 
 export type Nav = {
   /** Opens a new screen on top of the present one, which keeps its state below. */
   go(route: Route): void;
   /** Closes the present screen. The one below shows as the user left it. */
   back(): void;
-  /** Leaves every screen: a new home, or a new home with one screen on it. */
+  /** Leaves every screen: home, or home with one screen on it. */
   home(then?: Route): void;
+  /** Opens a target: a screen, a view, or a sheet over what shows now. */
+  open(target: Target): void;
 };
 
 export const NavContext = createContext<Nav | null>(null);

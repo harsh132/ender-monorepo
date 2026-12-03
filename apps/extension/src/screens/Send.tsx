@@ -1,124 +1,226 @@
-import { useState } from 'react';
+/**
+ * A payment. The form asks one thing at a time: to whom, then from where, then how much. The review
+ * is a sheet, and the transaction has its own screen (`Transfer`).
+ */
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { addressKind, addressKindText, amount, chainShowsSend, day, paidText, short } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { addressKind, amount, parseAmount, short, usd } from '../format';
-import { chainShowsSend } from '../privacy';
-import { Button, Card, Fact, Field, KeyValue, Segmented } from '../ui';
-import { useWallet } from '../wallet';
-import type { Side } from '../wallet';
-import { AmountField, SIDE_OPTIONS, Screen, TransferProgress, amountError } from './parts';
+import { useNav } from '../nav';
+import { assetOf, paidTo, receiversOf, sameReceiver, sourceFor } from '../send';
+import type { Asset, Source } from '../send';
+import { Button, Fact, IconButton, Notice, Row, Sheet, Sigil } from '../ui';
+import { PRIVATE, useWallet } from '../wallet';
+import type { SendDraft } from '../wallet';
+import { AmountInput, AssetList, AssetPick, ReviewAmount, ReviewLine, SourceList, SourcePick, useAmount, useSources } from './form';
+import { Screen } from './parts';
 
-const KIND_HINT = { private: 'A private address.', public: 'A public address.', name: 'A name. It stands for a public address.' } as const;
+const SHEETS = { source: 'Pay from', asset: 'Token', review: 'Check the payment' } as const;
 
-/** A payment: the form, a review that says what the chain shows, then the transaction. */
-export const Send = ({ token: first }: { token?: string }) => {
+/** A text that can still become an address or a name: the user is typing it. */
+const UNFINISHED = /^(0x[0-9a-fA-F]{0,40}|0zk[0-9a-z]*|[a-z0-9-]+(\.[a-z0-9-]*)*)$/i;
+
+/** When the wallet paid a receiver last, for the end of a sentence. */
+const onDay = (at: number): string => {
+  const name = day(at);
+  return name === 'Today' || name === 'Yesterday' ? name.toLowerCase() : `on ${name}`;
+};
+
+/**
+ * What the form has at its start: a receiver, a token, the owner that pays (`from`: the private
+ * balance or a public address), or a whole payment to check again (`again`).
+ */
+export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: { token?: string; to?: string; from?: string; again?: SendDraft }) => {
   const wallet = useWallet();
-  const { tokens } = useStore(wallet.portfolio);
-  const [step, setStep] = useState<'form' | 'review' | 'run'>('form');
-  const [from, setFrom] = useState<Side>('private');
-  const [to, setTo] = useState('');
-  const [symbol, setSymbol] = useState(first ?? tokens[0]?.symbol ?? '');
-  const [text, setText] = useState('');
+  const nav = useNav();
+  const activity = useStore(wallet.activity);
+  const { sources, addresses, priceOf, networkName, busy } = useSources();
 
-  const token = tokens.find((t) => t.symbol === symbol) ?? tokens[0];
-  if (!token) return <Screen name="send" title="Send">{null}</Screen>;
+  // The choices at the start. After that, the user's.
+  const [first] = useState(() => {
+    const owner = again ? (again.from === 'private' ? PRIVATE : again.address) : wantOwner;
+    const source = sourceFor(sources, { owner, token: again?.token ?? wantToken });
+    return { owner: source?.owner ?? PRIVATE, asset: assetOf(source?.assets ?? [], { token: again?.token ?? wantToken, network: again?.network }) };
+  });
+  const [to, setTo] = useState(again?.to ?? wantTo ?? '');
+  const [owner, setOwner] = useState(first.owner);
+  const [chosen, setChosen] = useState<{ token: string; network: string } | undefined>(first.asset);
+  const [sheet, setSheet] = useState<keyof typeof SHEETS | null>(again ? 'review' : null);
+  const amountInput = useRef<HTMLInputElement>(null);
+
+  const source: Source | undefined = sources.find((s) => s.owner === owner) ?? sources[0];
+  const asset = assetOf(source?.assets ?? [], chosen);
+  const secret = source?.owner === PRIVATE;
+  const side = secret ? 'private' : 'public';
+  const value = useAmount(source?.owner, asset, priceOf(asset?.token), again?.amount);
+  // The review is of an amount: when the amount starts again, the review is over.
+  const amountGone = sheet === 'review' && value.count === 0;
+  useEffect(() => {
+    if (amountGone) setSheet(null);
+  }, [amountGone]);
 
   const receiver = to.trim();
   const kind = addressKind(receiver);
-  const value = parseAmount(text);
-  const ready = kind !== null && value !== null && !amountError(text, token[from], token.symbol, from);
+  const own = addresses.find((a) => sameReceiver(a.address, receiver));
+  const paid = paidTo(activity, receiver);
+  // A public address cannot pay itself.
+  const self = !!kind && !secret && !!source && sameReceiver(source.owner, receiver);
+  const ready = !!kind && !self && !!asset && value.count > 0 && !value.over && !value.wrong;
 
-  if (step === 'run') {
-    return (
-      <TransferProgress
-        name="send"
-        doneTitle="Sent"
-        onAgain={() => setStep('review')}
-        summary={
-          <>
-            <KeyValue label="To">
-              <span className="mono">{short(receiver)}</span>
-            </KeyValue>
-            <KeyValue label="Amount">
-              {amount(value ?? 0, 18)} {token.symbol}
-            </KeyValue>
-          </>
-        }
-      />
-    );
-  }
+  // The next thing to do gets the focus: the amount, when there is a receiver.
+  const known = !!kind;
+  useEffect(() => {
+    if (known) amountInput.current?.focus({ preventScroll: true });
+  }, [known]);
 
-  if (step === 'review' && kind && value !== null) {
-    return (
-      <Screen
-        name="send-review"
-        title="Check the payment"
-        onBack={() => setStep('form')}
-        footer={
-          <Button
-            size="lg"
-            block
-            onClick={() => {
-              wallet.transfers.send({ from, to: receiver, token: token.symbol, amount: value });
-              setStep('run');
-            }}
-          >
-            Send {amount(value, 18)} {token.symbol}
-          </Button>
-        }
-      >
-        <div className="body">
-          <Card>
-            <KeyValue label="From">Your {from} balance</KeyValue>
-            <KeyValue label="To">
-              <span className="mono">{short(receiver)}</span>
-            </KeyValue>
-            <KeyValue label="Amount">
-              {amount(value, 18)} {token.symbol}
-            </KeyValue>
-            <KeyValue label="Value">{usd(value * token.price)}</KeyValue>
-            <KeyValue label="Network fee">{wallet.transfers.fee(from)}</KeyValue>
-          </Card>
-          <Card>
-            <Fact label="The chain shows">{chainShowsSend(from, kind)}</Fact>
-          </Card>
-        </div>
-      </Screen>
-    );
-  }
-
+  const pickSource = (next: Source): void => {
+    // The new source keeps the token if it has it. If not, the amount was for another token.
+    const has = assetOf(next.assets, asset);
+    has?.token === asset?.token ? value.keep(next.owner, has) : value.clear();
+    setOwner(next.owner);
+    setChosen(has);
+    setSheet(null);
+  };
+  const pickAsset = (next: Asset): void => {
+    next.token === asset?.token ? value.keep(source?.owner, next) : value.clear();
+    setChosen(next);
+    setSheet(null);
+  };
   const review = (e: FormEvent): void => {
     e.preventDefault();
-    if (ready) setStep('review');
+    if (ready) setSheet('review');
   };
+  const confirm = (): void => {
+    if (!asset || !source || busy) return;
+    wallet.transfers.send({ from: side, to: receiver, token: asset.token, amount: value.count, network: asset.network, ...(!secret && { address: source.owner }) });
+    // The transaction has its own screen, and the form is over.
+    nav.home({ name: 'transfer' });
+  };
+
+  const receivers = receiversOf(activity).slice(0, 5);
+  const hint = receiver && !kind && !UNFINISHED.test(receiver) ? 'This is not an address or a name.' : self ? 'This address pays. Choose another receiver, or another source.' : null;
+
   return (
     <form style={{ display: 'contents' }} onSubmit={review}>
       <Screen
         name="send"
         title="Send"
         footer={
-          <Button type="submit" size="lg" block disabled={!ready}>
-            Review
-          </Button>
+          kind && asset ? (
+            <Button type="submit" size="lg" block disabled={!ready}>
+              Review
+            </Button>
+          ) : undefined
         }
       >
-        <div className="body">
-          <Segmented label="Pay from" options={SIDE_OPTIONS} value={from} onChange={setFrom} />
-          <Field
-            label="To"
-            placeholder="0zk…, 0x… or a name"
-            autoComplete="off"
-            spellCheck={false}
-            autoFocus
-            value={to}
-            onText={setTo}
-            error={receiver && !kind ? 'This is not an address or a name.' : null}
-            hint={kind ? KIND_HINT[kind] : null}
-          />
-          <AmountField tokens={tokens} token={token} side={from} text={text} onText={setText} onToken={setSymbol} />
+        <h2 className="send-label">To</h2>
+        <div className="send-card">
+          {kind ? (
+            <div className="to-row" data-to="chosen">
+              <Sigil seed={receiver} size={36} />
+              <span className="row-main">
+                <span className="row-title">{own ? own.label : <span className="addr">{short(receiver)}</span>}</span>
+                <span className="row-meta">{own ? `Your address · ${short(receiver)}` : `${addressKindText[kind]} · ${paidText(paid.times)}`}</span>
+              </span>
+              <IconButton icon="close" label="Change the receiver" onClick={() => setTo('')} />
+            </div>
+          ) : (
+            <div className="to-row">
+              <input
+                className="to-input"
+                type="text"
+                aria-label="To"
+                aria-invalid={hint ? true : undefined}
+                aria-describedby="send-hint"
+                placeholder="0zk…, 0x… or a name"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                autoFocus
+                value={to}
+                onChange={(e) => setTo(e.currentTarget.value)}
+              />
+            </div>
+          )}
         </div>
+        <p id="send-hint" className={hint ? 'send-hint bad' : 'send-hint'} role={hint ? 'alert' : undefined}>
+          {hint ?? (receiver && !kind ? 'Type the whole address, or a name such as mira.eth.' : '')}
+        </p>
+
+        {!receiver && (
+          <>
+            {receivers.length > 0 && (
+              <section aria-label="Recent">
+                <h2 className="send-label">Recent</h2>
+                {receivers.map((r) => (
+                  <Row
+                    key={r}
+                    leading={<Sigil seed={r} />}
+                    title={<span className="addr">{short(r)}</span>}
+                    meta={addressKindText[addressKind(r) ?? 'public']}
+                    end={<span className="row-value dim">{paidText(paidTo(activity, r).times)}</span>}
+                    onClick={() => setTo(r)}
+                  />
+                ))}
+              </section>
+            )}
+            {addresses.length > 0 && (
+              <section aria-label="Your addresses">
+                <h2 className="send-label">Your addresses</h2>
+                {addresses.map((a) => (
+                  <Row key={a.address} leading={<Sigil seed={a.address} />} title={a.label} meta={<span className="mono">{short(a.address)}</span>} onClick={() => setTo(a.address)} />
+                ))}
+              </section>
+            )}
+          </>
+        )}
+
+        {kind && !asset && <p className="send-hint">The wallet has nothing to send. Receive a token first.</p>}
+        {kind && asset && source && (
+          <div className="send-rest">
+            <h2 className="send-label">From</h2>
+            <div className="send-card">
+              <SourcePick source={source} onClick={() => setSheet('source')} />
+              <AssetPick asset={asset} onClick={() => setSheet('asset')} />
+            </div>
+            <AmountInput value={value} asset={asset} holder={secret ? 'The private balance' : source.label} inputRef={amountInput} />
+            <div className="send-facts">
+              <Fact label="The chain shows">{chainShowsSend(side, kind)}</Fact>
+              <ReviewLine label="Network fee">{wallet.transfers.fee(side)}</ReviewLine>
+            </div>
+          </div>
+        )}
       </Screen>
+
+      <Sheet title={sheet ? SHEETS[sheet] : ''} open={!!sheet} onClose={() => setSheet(null)}>
+        {sheet === 'source' && (
+          <SourceList sources={sources} chosen={source?.owner} why={(s) => (s.owner !== PRIVATE && sameReceiver(s.owner, receiver) ? 'The receiver' : undefined)} onPick={pickSource} />
+        )}
+        {sheet === 'asset' && source && <AssetList source={source} chosen={asset} onPick={pickAsset} />}
+        {sheet === 'review' && kind && asset && source && (
+          <div data-sheet="review">
+            <ReviewAmount count={value.count} token={asset.token} worth={value.priced ? value.worth : undefined} />
+            <div className="part">
+              <ReviewLine label="To">{own ? `${own.label} · ${short(receiver)}` : <span className="mono">{short(receiver)}</span>}</ReviewLine>
+              {!own && <ReviewLine label="Paid before">{paid.last === null ? 'Never' : paid.times === 1 ? `One time, ${onDay(paid.last)}` : `${paid.times} times, last ${onDay(paid.last)}`}</ReviewLine>}
+              <ReviewLine label="From">
+                {source.label} · {networkName(asset.network)}
+              </ReviewLine>
+              <ReviewLine label="Network fee">{wallet.transfers.fee(side)}</ReviewLine>
+            </div>
+            <div className="part">
+              <Fact label="The chain shows">{chainShowsSend(side, kind)}</Fact>
+            </div>
+            <div className="sheet-pad">
+              {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}
+              <Button size="lg" block disabled={busy || !ready} onClick={confirm}>
+                Send {amount(value.count, 18)} {asset.token}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Sheet>
     </form>
   );
 };

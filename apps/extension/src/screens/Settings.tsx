@@ -1,14 +1,15 @@
-/** The settings: the menu, and the screens for the accounts, the networks and the connected sites. */
+/** The settings: the menu, and the screens for the networks and the connected sites. */
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { short, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import type { MockRequest } from '../background';
-import { short } from '../format';
 import { useNav } from '../nav';
 import { setTheme, useTheme } from '../theme';
-import { Button, Disc, Eye, Field, Icon, Notice, Row, SectionHeader, Segmented, Sigil } from '../ui';
+import { Button, Eye, Field, Icon, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Veiled } from '../ui';
 import { useWallet } from '../wallet';
+import { worthOf } from '../wallet/holdings';
 import { Screen } from './parts';
 
 const THEMES = [
@@ -17,12 +18,15 @@ const THEMES = [
   { value: 'dark', label: 'Dark' },
 ] as const;
 
+/** The name of a wallet that the user gave no name. */
+export const NO_NAME = 'My wallet';
+
 const chevron = (
   <span className="chev">
     <Icon name="chevronRight" size={16} />
   </span>
 );
-/** A menu row's value, and the arrow that says it opens a screen. */
+/** A menu row's value, and the arrow that says it opens something. */
 const opens = (value?: string) => (
   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
     {value && <span className="dim row-value">{value}</span>}
@@ -33,11 +37,12 @@ const opens = (value?: string) => (
 export const Settings = () => {
   const wallet = useWallet();
   const nav = useNav();
-  const { accounts, active } = useStore(wallet.accounts);
-  const network = useStore(wallet.networks).active;
-  const sites = useStore(wallet.sites).connected;
+  const { name } = useStore(wallet.walletName);
+  const { networks } = useStore(wallet.networks);
+  const sites = useStore(wallet.sites).sites.filter((s) => s.connected);
   const vault = useStore(wallet.vault);
   const theme = useTheme();
+  const [naming, setNaming] = useState(false);
   // What the last action of the developer rows did.
   const [note, setNote] = useState<string | null>(null);
 
@@ -48,15 +53,16 @@ export const Settings = () => {
   };
 
   return (
-    <Screen name="settings" title="Settings">
+    <>
+      <h1 className="view-title">Settings</h1>
       <SectionHeader title="Wallet" />
-      <Row title="Accounts" end={opens(accounts.find((a) => a.index === active)?.label)} onClick={() => nav.go({ name: 'accounts' })} />
-      <Row title="Networks" end={opens(network.shortName)} onClick={() => nav.go({ name: 'networks' })} />
+      <Row title="Wallet name" end={opens(name ?? NO_NAME)} onClick={() => setNaming(true)} />
+      <Row title="Networks" end={opens(String(networks.length))} onClick={() => nav.go({ name: 'networks' })} />
       <Row title="Connected sites" end={opens(String(sites.length))} onClick={() => nav.go({ name: 'sites' })} />
       <Row title="Security" meta="Passkey, password, recovery phrase" end={opens(vault.quickUnlock ? 'Passkey on' : undefined)} onClick={() => nav.go({ name: 'security' })} />
 
       <SectionHeader title="Look" />
-      <div style={{ padding: '4px 14px 2px' }}>
+      <div style={{ padding: '4px 16px 2px' }}>
         <Segmented label="Theme" options={THEMES} value={theme} onChange={setTheme} />
       </div>
 
@@ -73,7 +79,7 @@ export const Settings = () => {
               setNote('The balances and the activity are reset.');
             }}
           />
-          <div style={{ padding: '6px 14px 0' }} aria-live="polite">
+          <div style={{ padding: '6px 16px 0' }} aria-live="polite">
             {note && <Notice>{note}</Notice>}
           </div>
         </>
@@ -81,74 +87,43 @@ export const Settings = () => {
 
       <SectionHeader title="About" />
       <Row title="Ender Wallet" end={<span className="dim">{chrome.runtime.getManifest().version}</span>} />
-    </Screen>
+      <div className="tail" />
+
+      <Sheet title="Wallet name" open={naming} onClose={() => setNaming(false)}>
+        <WalletName name={name} onClose={() => setNaming(false)} />
+      </Sheet>
+    </>
   );
 };
 
-export const Accounts = () => {
+/** The wallet's name: for the user only. A name with nothing in it takes the name away. */
+const WalletName = ({ name, onClose }: { name: string | null; onClose: () => void }) => {
   const wallet = useWallet();
-  const { accounts, active } = useStore(wallet.accounts);
-  const current = accounts.find((a) => a.index === active) ?? accounts[0];
-  const [name, setName] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-
-  const label = name ?? current?.label ?? '';
-  const rename = (e: FormEvent): void => {
+  const [text, setText] = useState(name ?? '');
+  const save = (e: FormEvent): void => {
     e.preventDefault();
-    if (current && label.trim()) void wallet.accounts.rename(current.index, label).then(() => setName(null));
+    void wallet.walletName.rename(text).then(onClose);
   };
-  const add = (): void => {
-    setAdding(true);
-    setName(null);
-    void wallet.accounts.create('').finally(() => setAdding(false));
-  };
-
   return (
-    <Screen
-      name="accounts"
-      title="Accounts"
-      footer={
-        <Button size="lg" block icon="plus" busy={adding} onClick={add}>
-          Add an account
-        </Button>
-      }
-    >
-      <p className="caption" style={{ padding: '12px 14px 4px' }}>
-        Each account is a public address from your recovery phrase. Your private balance is one, for all of them.
-      </p>
-      {accounts.map((a) => (
-        <Row
-          key={a.index}
-          leading={<Sigil seed={a.address} />}
-          title={a.label}
-          meta={<span className="mono">{short(a.address)}</span>}
-          end={
-            a.index === current?.index ? (
-              <span className="mark" role="img" aria-label="The account in use">
-                <Icon name="check" size={18} />
-              </span>
-            ) : undefined
-          }
-          onClick={() => {
-            wallet.accounts.select(a.index);
-            setName(null);
-          }}
-        />
-      ))}
-      {current && (
-        <form className="body" onSubmit={rename}>
-          <Field label="Name of the account in use" value={label} onText={setName} maxLength={32} trailing={<Button type="submit" variant="secondary" disabled={!label.trim() || label.trim() === current.label}>Save</Button>} />
-        </form>
-      )}
-    </Screen>
+    <form className="sheet-pad" data-sheet="wallet-name" onSubmit={save}>
+      <Field label="Name" placeholder={NO_NAME} value={text} onText={setText} maxLength={24} data-autofocus hint="A name for you only. It is not on the chain." />
+      <Button type="submit" size="lg" block>
+        Save
+      </Button>
+    </form>
   );
 };
 
+/** The networks that the wallet looks at, with what it has on each one. A token is on one network: a form chooses the two together. */
 export const Networks = () => {
   const wallet = useWallet();
-  const { networks, active } = useStore(wallet.networks);
+  const { networks } = useStore(wallet.networks);
+  const { tokens, holdings } = useStore(wallet.portfolio);
   return (
     <Screen name="networks" title="Networks">
+      <p className="caption" style={{ padding: '12px 24px 4px' }}>
+        The wallet looks for your funds on each of these networks.
+      </p>
       {networks.map((n) => (
         <Row
           key={n.key}
@@ -156,13 +131,10 @@ export const Networks = () => {
           title={n.name}
           meta={n.isTestnet ? 'Test network' : `Chain ${n.chainId}`}
           end={
-            n.key === active.key ? (
-              <span className="mark" role="img" aria-label="The network in use">
-                <Icon name="check" size={18} />
-              </span>
-            ) : undefined
+            <span className="row-value dim">
+              <Veiled>{usd(worthOf(holdings, tokens, { network: n.key }))}</Veiled>
+            </span>
           }
-          onClick={() => wallet.networks.select(n.key)}
         />
       ))}
     </Screen>
@@ -171,18 +143,19 @@ export const Networks = () => {
 
 export const Sites = () => {
   const wallet = useWallet();
-  const sites = useStore(wallet.sites).connected;
+  const sites = useStore(wallet.sites).sites.filter((s) => s.connected);
   return (
     <Screen name="sites" title="Connected sites">
       {sites.length > 0 && (
-        <p className="caption" style={{ padding: '12px 14px 4px' }}>
+        <p className="caption" style={{ padding: '12px 24px 4px' }}>
           Each site has its own address of yours, so two sites cannot tell that one person uses both.
         </p>
       )}
       {sites.map((s) => (
         <Row
           key={s.origin}
-          leading={<Disc icon="globe" />}
+          // The picture of the address, as in the list of the public addresses.
+          leading={<Sigil seed={s.address} />}
           title={new URL(s.origin).host}
           meta={<span className="mono">{short(s.address)}</span>}
           end={

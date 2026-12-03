@@ -1,50 +1,85 @@
+/** The addresses of the wallet, each as a code to scan and as text to copy: the private one, and each public one. */
 import { useState } from 'react';
+import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { Qr, Segmented } from '../ui';
-import { useWallet } from '../wallet';
-import type { Side } from '../wallet';
-import { CopyButton, SIDE_OPTIONS, Screen } from './parts';
+import { Qr, Row, Sheet } from '../ui';
+import { PRIVATE, useWallet } from '../wallet';
+import { listedAddresses } from '../wallet/addresses';
+import { Pick, SourcePicture, chosenMark } from './form';
+import { CopyButton, Screen } from './parts';
 
-/** The wallet's two addresses, each as a code to scan and as text to copy. */
-export const Receive = () => {
+/** `address`: the public address that shows first. Without it: the private address. */
+export const Receive = ({ address: first }: { address?: string }) => {
   const wallet = useWallet();
-  const { accounts, active, privateAddress } = useStore(wallet.accounts);
-  const [side, setSide] = useState<Side>('private');
+  const { accounts, privateAddress } = useStore(wallet.accounts);
+  const { sites } = useStore(wallet.sites);
+  const { holdings } = useStore(wallet.portfolio);
+  // `PRIVATE`, or one public address.
+  const [chosen, setChosen] = useState(first ?? PRIVATE);
+  const [choosing, setChoosing] = useState(false);
 
-  const account = accounts.find((a) => a.index === active) ?? accounts[0];
-  const address = side === 'private' ? privateAddress : (account?.address ?? '');
+  const addresses = listedAddresses(accounts, sites, holdings);
+  const entry = addresses.find((a) => a.address === chosen);
+  const address = entry?.address ?? privateAddress;
+  const choose = (next: string): void => {
+    setChosen(next);
+    setChoosing(false);
+  };
 
   return (
-    <Screen
-      name="receive"
-      title="Receive"
-      footer={
-        // A new button for the other address: "Copied" is about the address that was copied.
-        <CopyButton key={side} text={address} size="lg" block>
-          Copy the address
-        </CopyButton>
-      }
-    >
-      <div className="body" style={{ justifyItems: 'center' }}>
-        <div style={{ justifySelf: 'stretch' }}>
-          <Segmented
-            label="Address"
-            options={SIDE_OPTIONS}
-            value={side}
-            onChange={setSide}
+    <>
+      <Screen
+        name="receive"
+        title="Receive"
+        footer={
+          // A new button for another address: "Copied" is about the address that was copied.
+          <CopyButton key={address} text={address} size="lg" block>
+            Copy the address
+          </CopyButton>
+        }
+      >
+        <h2 className="send-label">Into</h2>
+        <div className="send-card">
+          <Pick
+            name="address"
+            picture={<SourcePicture owner={entry ? entry.address : PRIVATE} />}
+            title={entry ? entry.label : 'Private balance'}
+            meta={entry ? <span className="mono">{short(entry.address)}</span> : 'Only you see what comes in'}
+            onClick={() => setChoosing(true)}
           />
         </div>
-        <Qr text={address} size={208} label={`A code of your ${side} address`} />
-        <code className="address" data-address={side}>
-          {address}
-        </code>
-        <p className="caption center" style={{ maxWidth: 300 }}>
-          {side === 'private'
-            ? 'What comes to this address goes into your private balance. The sender needs a wallet that knows RAILGUN addresses.'
-            : `What comes to this address is public until you make it private. This is ${account?.label ?? 'your public address'}.`}
-        </p>
-      </div>
-    </Screen>
+        <div className="body" style={{ justifyItems: 'center', paddingTop: 18 }}>
+          <Qr text={address} size={208} label={entry ? `A code of the address of ${entry.label}` : 'A code of your private address'} />
+          <code className="address" data-address={entry ? 'public' : 'private'}>
+            {address}
+          </code>
+          <p className="caption center" style={{ maxWidth: 300 }}>
+            {!entry
+              ? 'What comes to this address goes into your private balance. The sender needs a wallet that knows RAILGUN addresses.'
+              : entry.site
+                ? `This is the address that ${entry.label} uses. What comes to it is public.`
+                : entry.account?.autoShield
+                  ? 'What comes to this address is public on the chain. The wallet then makes it private.'
+                  : 'What comes to this address is public until you make it private.'}
+          </p>
+        </div>
+      </Screen>
+      <Sheet title="Receive into" open={choosing} onClose={() => setChoosing(false)}>
+        <div data-sheet="receive-into">
+          <Row leading={<SourcePicture owner={PRIVATE} size={40} />} title="Private balance" meta="Only you see what comes in" end={entry ? undefined : chosenMark} onClick={() => choose(PRIVATE)} />
+          {addresses.map((a) => (
+            <Row
+              key={a.address}
+              leading={<SourcePicture owner={a.address} size={40} />}
+              title={a.label}
+              meta={<span className="mono">{short(a.address)}</span>}
+              end={a.address === entry?.address ? chosenMark : undefined}
+              onClick={() => choose(a.address)}
+            />
+          ))}
+        </div>
+      </Sheet>
+    </>
   );
 };

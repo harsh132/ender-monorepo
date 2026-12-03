@@ -36,15 +36,31 @@ try {
 
   // Visible: the screens below the top one stay in the page, hidden.
   const screen = (name) => page.waitForSelector(`[data-screen="${name}"]`, { visible: true, timeout: 10_000 });
-  /** A real mouse click on the control that shows `text`, inside `within`. It waits until the control is on. */
+  /**
+   * A real mouse click on the control that shows `text`, inside `within`. It waits until the control
+   * is on and in its place: a sheet or a screen that comes in has stopped. A motion without an end
+   * (the eye) does not count. A control that the user cannot see or use is not found: the closed
+   * search keeps its tiles in the page. A row at the end of a list can be behind the dock: such a
+   * control comes to the middle of the screen first, as a user scrolls to it.
+   */
   const click = async (text, tag = 'button', within = 'body') => {
     const found = await page.waitForFunction(
-      (text, tag, within) => [...document.querySelectorAll(`${within} ${tag}`)].find((el) => el.textContent.trim().includes(text) && !el.disabled && el.checkVisibility()) ?? false,
+      (text, tag, within) => {
+        const moves = (el) => el.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect.getComputedTiming().endTime));
+        const inPlace = (el) => !el || (!moves(el) && inPlace(el.parentElement));
+        const usable = (el) => !el.disabled && !el.closest('[inert]') && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        return [...document.querySelectorAll(`${within} ${tag}`)].find((el) => el.textContent.trim().includes(text) && usable(el) && inPlace(el)) ?? false;
+      },
       { timeout: 10_000 },
       text,
       tag,
       within,
     );
+    await found.asElement().evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      if (!top || !el.contains(top)) el.scrollIntoView({ block: 'center' });
+    });
     await found.asElement().click();
   };
   /** A picture of the page in each theme. The blink can be in any frame: these are for people, not for a comparison. */
@@ -56,6 +72,66 @@ try {
       await target.screenshot({ path: join(shots, `${name}-${theme}.png`) });
     }
   };
+  const text = (selector) => page.$eval(selector, (el) => el.textContent.trim());
+  const dollars = async (selector) => Number((await text(selector)).replace(/[$,]/g, ''));
+  /** A view of the dock. */
+  const view = async (label, name) => {
+    await page.locator(`.dock button[aria-label="${label}"]`).click();
+    await screen(name);
+  };
+  /** Home's total: all the networks, the private balance and the public addresses. */
+  const total = () => dollars('.total');
+  /** What the public addresses have: their view shows the sum. */
+  const publicTotal = async () => {
+    await view('Public addresses', 'public');
+    const sum = await dollars('[data-balance="public"]');
+    await view('Home', 'home');
+    return sum;
+  };
+  const back = async (to = 'home') => {
+    await page.locator('button[aria-label="Back"]').click();
+    await screen(to);
+  };
+  /** A sheet, by the name of what it shows. One sheet is open at a time. */
+  const sheet = 'dialog[open]';
+  const sheetIs = (name) => page.waitForSelector(`${sheet} [data-sheet="${name}"]`, { visible: true });
+  const sheetGone = () => page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  // The forms that pay: the receiver of a payment, and the amount.
+  const receiverField = 'input[placeholder^="0zk"]';
+  const amountField = 'input[inputmode="decimal"]';
+  /** Chooses what pays, in its sheet. */
+  const payFrom = async (label) => {
+    await page.locator('[data-pick="source"]').click();
+    await sheetIs('source');
+    await click(label, 'button', sheet);
+    await sheetGone();
+  };
+  /**
+   * The next transaction stays on its way to the network until `release`: the page keeps each wait
+   * of a second or more, and the mock's last wait is one. A step can then do its work while the
+   * transaction runs, on a computer of any speed.
+   */
+  const hold = () =>
+    page.evaluate(() => {
+      const real = window.setTimeout;
+      const kept = [];
+      window.setTimeout = (run, ms, ...rest) => (ms >= 1000 ? (kept.push(() => run(...rest)), 0) : real(run, ms, ...rest));
+      window.release = () => {
+        window.setTimeout = real;
+        for (const run of kept) run();
+      };
+    });
+  const release = async () => {
+    if (!(await page.$('[data-screen="home"] .seg .live'))) errors.push('the transaction that the walk holds was over before its step was ready');
+    await page.evaluate(() => window.release());
+  };
+  /** The amount is in dollars at the start: this types it in the token. */
+  const typeTokens = async (count) => {
+    if (!(await page.$('.amt-unit'))) await page.locator('[data-tool="flip"]').click();
+    await page.waitForSelector('.amt-unit');
+    await page.locator(amountField).fill(count);
+  };
+  const password = 'a long test password';
 
   /** From the welcome page to the passkey offer: the phrase, the password. */
   const toPasskeyOffer = async (pictures) => {
@@ -79,11 +155,11 @@ try {
     await click('I wrote the words down', 'label');
     await click('Continue');
     await screen('password');
-    await page.type('input[autocomplete="new-password"]', 'a long test password');
+    await page.type('input[autocomplete="new-password"]', password);
     // Tab goes to "Password again", not to the button that shows the password.
     await page.keyboard.press('Tab');
-    await page.keyboard.type('a long test password');
-    if ((await page.$eval('.field-wrap:nth-of-type(2) input', (el) => el.value)) !== 'a long test password') errors.push('Tab after the password does not go to "Password again"');
+    await page.keyboard.type(password);
+    if ((await page.$eval('.field-wrap:nth-of-type(2) input', (el) => el.value)) !== password) errors.push('Tab after the password does not go to "Password again"');
     await shot('password');
     await click('Create the wallet');
     await screen('quick');
@@ -96,14 +172,16 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v4'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v7'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
   await screen('home');
-  const balance = await page.$eval('.balance', (el) => el.textContent);
-  if (!/^\$[\d,]+\.\d\d$/.test(balance)) errors.push(`the balance reads "${balance}"`);
-  if ((await page.$$('.row')).length < 5) errors.push('home shows fewer than five rows');
+  // The first show of home: the eye opens, the total counts up, then the rest comes.
+  await page.waitForSelector('.home.settled');
+  const balance = await page.$eval('.total', (el) => el.textContent);
+  if (!/^\$[\d,]+\.\d\d$/.test(balance)) errors.push(`the total reads "${balance}"`);
+  if ((await page.$$('[data-screen="home"] .row')).length !== 4) errors.push('home does not show the four tokens of the sample wallet');
   await shoot('home');
 
   // Lock, a refused password, then the right one.
@@ -113,7 +191,7 @@ try {
   await click('Unlock');
   await page.waitForSelector('[role="alert"]', { timeout: 10_000 });
   await shoot('unlock-refused');
-  await page.locator('input[type="password"]').fill('a long test password');
+  await page.locator('input[type="password"]').fill(password);
   await click('Unlock');
   await screen('home');
 
@@ -121,19 +199,23 @@ try {
   await page.reload();
   await screen('home');
 
-  // Receive: a code and the address, for each balance.
-  const text = (selector) => page.$eval(selector, (el) => el.textContent.trim());
-  const dollars = async (side) => Number((await text(`[data-balance="${side}"]`)).replace(/[$,]/g, ''));
-  const back = async (to = 'home') => {
-    await page.locator('button[aria-label="Back"]').click();
-    await screen(to);
-  };
+  // The sums of the sample wallet. The first show is over: the total does not count up now.
+  await page.waitForSelector('.home.settled');
+  if ((await total()) !== 9648.79) errors.push(`the total of the sample wallet is ${await total()}`);
+  if ((await publicTotal()) !== 1236.18) errors.push('the public addresses of the sample wallet do not have $1,236.18');
+
+  // Receive: the private address first, then one public address from the list, each as a code and as text.
   await click('Receive');
   await screen('receive');
   if (!(await text('[data-address="private"]')).startsWith('0zk1')) errors.push('receive does not show the private address');
   await shoot('receive');
-  await click('Public', 'label');
+  await page.locator('[data-pick="address"]').click();
+  await sheetIs('receive-into');
+  if ((await page.$$('dialog[open] .row')).length !== 5) errors.push('receive does not offer the private balance and the four public addresses');
+  await click('Account 1', 'button', 'dialog[open]');
+  await sheetGone();
   if (!/^0x[0-9a-f]{40}$/.test(await text('[data-address="public"]'))) errors.push('receive does not show the public address');
+  if (!(await text('[data-pick="address"]')).includes('Account 1')) errors.push('receive does not name the public address that it shows');
   if (!(await page.$('.qr path'))) errors.push('receive shows no code');
   // The browser refuses the clipboard: the page says so, and has no error.
   await page.evaluate(() => (navigator.clipboard.writeText = () => Promise.reject(new DOMException('refused', 'NotAllowedError'))));
@@ -142,18 +224,34 @@ try {
   await page.evaluate(() => delete navigator.clipboard.writeText);
   await back();
 
-  // A payment from the private balance to a public address: the form refuses too much, then the
-  // review, the proof, the result, and details that name the balance that paid.
-  const privateBefore = await dollars('private');
+  // A payment from the private balance to a public address. The form asks for the receiver first:
+  // the last receivers and the wallet's own addresses are there. The rest comes with a receiver, and
+  // the amount gets the focus. The form refuses too much. Then the review in a sheet, the proof,
+  // the result, and details that name the balance that paid.
+  const totalBefore = await total();
   await click('Send');
   await screen('send');
-  await page.type('input[placeholder^="0zk"]', '0x1111111111111111111111111111111111111111');
-  await page.type('input[inputmode="decimal"]', '25');
-  await page.waitForSelector('[role="alert"]');
+  if ((await page.$$('[aria-label="Recent"] .row')).length !== 2 || (await page.$$('[aria-label="Your addresses"] .row')).length !== 4) errors.push('the form of a payment does not offer the two last receivers and the four addresses of the wallet');
+  await shoot('send-to');
+  await page.type(receiverField, '0x1111111111111111111111111111');
+  if (await page.$('.send-rest')) errors.push('the form of a payment shows the amount before it has a receiver');
+  if (await page.$('#send-hint.bad')) errors.push('the form complains about an address that the user still types');
+  await page.type(receiverField, '111111111111');
+  await page.waitForSelector('.send-rest');
+  if (!(await text('[data-to="chosen"]')).includes('Never paid')) errors.push('the form does not say that the receiver was never paid');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Amount in dollars');
+  await page.keyboard.type('100');
+  if ((await text('[data-tool="flip"]')) !== '0.02930402 ETH') errors.push(`100 dollars are ${await text('[data-tool="flip"]')}`);
   await shoot('send');
-  await page.locator('input[inputmode="decimal"]').fill('0.1');
+  await typeTokens('25');
+  await page.waitForSelector('.amt.bad');
+  if (!(await text('#amount-note')).includes('The private balance has')) errors.push('the form does not say what the source has, for an amount that is too large');
+  if (!(await page.$eval('.actions .btn', (el) => el.disabled))) errors.push('the form lets an amount that is too large go to the review');
+  await typeTokens('0.1');
   await click('Review');
-  await screen('send-review');
+  await sheetIs('review');
+  const review = await text('dialog[open] [data-sheet="review"]');
+  for (const part of ['0.1 ETH', '0x1111…1111', 'Paid beforeNever', 'Private balance · Ethereum', 'Sponsored', 'Not who sent it']) if (!review.includes(part)) errors.push(`the review of a payment does not show "${part}"`);
   await shoot('send-review');
   await click('Send 0.1 ETH');
   await screen('send-running');
@@ -161,105 +259,456 @@ try {
   await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
   await shoot('send-done');
   await click('See the details');
-  await screen('activity-detail');
-  const details = await text('[data-screen="activity-detail"]');
+  await screen('home');
+  await sheetIs('activity');
+  const details = await text('dialog[open]');
   if (!details.includes('BalancePrivate')) errors.push('the details of a payment from the private balance do not name that balance');
   if (!details.includes('Not who sent it')) errors.push('the details of a payment do not say what the chain shows');
-  await back();
-  const privateAfter = await dollars('private');
-  if (!(privateAfter < privateBefore)) errors.push(`the private balance did not go down after a payment: ${privateBefore} to ${privateAfter}`);
+  await page.keyboard.press('Escape');
+  await sheetGone();
 
-  // A payment that the network refuses: the error, and nothing leaves.
-  const publicBefore = await dollars('public');
-  await click('Send');
+  // The user leaves the screen of a payment that runs. Home shows it: a dot on the tab of the
+  // activity, and the steps at the top of the list. No second transaction starts.
+  await click('Send', 'button', '.acts');
   await screen('send');
-  await click('Public', 'label');
-  await page.type('input[placeholder^="0zk"]', '0x000000000000000000000000000000000000dead');
-  await page.type('input[inputmode="decimal"]', '0.01');
+  await click('mira.eth', 'button', '[aria-label="Recent"]');
+  await page.waitForSelector('.send-rest');
+  if (!(await text('[data-to="chosen"]')).includes('Paid one time')) errors.push('the form does not say that the wallet paid the receiver before');
+  await page.keyboard.type('1');
   await click('Review');
-  await click('Send 0.01 ETH');
-  await page.waitForSelector('[data-screen="send-failed"]', { timeout: 20_000 });
-  await shoot('send-failed');
+  await sheetIs('review');
+  await click('Send ', 'button', 'dialog[open]');
+  await screen('send-running');
+  await click('Back to the wallet');
+  await screen('home');
+  await page.waitForSelector('.seg .live:not(.bad)');
+  await click('Activity', 'label');
+  await page.waitForSelector('.prog');
+  if (!(await text('.prog')).includes('to mira.eth') || !(await text('.prog .stages')).includes('Proof')) errors.push(`home shows this of the payment that runs: ${await text('.prog')}`);
+  await page.screenshot({ path: join(shots, 'home-progress-dark.png') });
+  await click('Send', 'button', '.acts');
+  await screen('send');
+  await click('mira.eth', 'button', '[aria-label="Recent"]');
+  await page.waitForSelector('.send-rest');
+  await page.keyboard.type('1');
+  await click('Review');
+  await sheetIs('review');
+  if (!(await page.$('dialog[open] .sheet-pad .btn:disabled')) || !(await page.$('dialog[open] .notice'))) errors.push('a second payment can start while one runs');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await back();
+  // At its end, it is in the activity, and the dot goes.
+  await page.waitForFunction(() => !document.querySelector('.prog') && !document.querySelector('.seg .live'), { timeout: 20_000 });
+  if (!(await text('[data-list="activity"] .row')).includes('mira.eth')) errors.push('the payment that the user left is not the first activity at its end');
+  // A payment fails after the user left its screen: home says so, and the screen of the payment is one click away.
+  await click('Send', 'button', '.acts');
+  await screen('send');
+  await page.type(receiverField, '0x000000000000000000000000000000000000dead');
+  await page.waitForSelector('.send-rest');
+  await page.keyboard.type('1');
+  await click('Review');
+  await sheetIs('review');
+  await click('Send ', 'button', 'dialog[open]');
+  await screen('send-running');
+  await click('Back to the wallet');
+  await screen('home');
+  await page.waitForSelector('.seg .live.bad', { timeout: 20_000 });
+  await page.waitForSelector('.prog.bad');
+  await shoot('home-failed');
+  await page.locator('.prog-top').click();
+  await screen('send-failed');
   await click('Close');
   await screen('home');
-  if ((await dollars('public')) !== publicBefore) errors.push('a refused payment changed the public balance');
+  if (await page.$('.prog')) errors.push('home still shows the payment that failed, after the user closed it');
+  await click('Tokens', 'label');
+  const totalAfter = await total();
+  if (!(totalAfter < totalBefore)) errors.push(`the total did not go down after a payment: ${totalBefore} to ${totalAfter}`);
 
-  // Make the public funds private.
+  // A payment that the network refuses: the error, and nothing leaves.
+  const publicBefore = await publicTotal();
+  await click('Send');
+  await screen('send');
+  await page.type(receiverField, '0x000000000000000000000000000000000000dead');
+  await page.waitForSelector('.send-rest');
+  await payFrom('Account 1');
+  await typeTokens('0.01');
+  await click('Review');
+  await sheetIs('review');
+  if (!(await text('dialog[open] [data-sheet="review"]')).includes('Your address, the receiver and the amount.')) errors.push('the review of a public payment does not say what the chain shows');
+  await click('Send 0.01 ETH');
+  // A public payment has no proof: it has two steps, not three.
+  await screen('send-running');
+  if (await page.$('.run .stages li:nth-child(3)')) errors.push('a public payment has the step of a proof');
+  await page.waitForSelector('[data-screen="send-failed"]', { timeout: 20_000 });
+  await shoot('send-failed');
+  // The way to try again is the review of the same payment.
+  await click('Try again');
+  await screen('send');
+  await sheetIs('review');
+  const again = await text('dialog[open] [data-sheet="review"]');
+  for (const part of ['0.01 ETH', '0x0000…dead', 'Account 1 · Ethereum']) if (!again.includes(part)) errors.push(`the review of the payment to try again does not show "${part}"`);
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await back();
+  if ((await publicTotal()) !== publicBefore || (await total()) !== totalAfter) errors.push('a refused payment changed a balance');
+
+  // The public addresses: one address in its sheet, a new address, the archive.
+  await view('Public addresses', 'public');
+  await shoot('public');
+  const addressRows = () => page.$$eval('[data-screen="public"] > .row .row-title:first-child', (titles) => titles.map((el) => el.textContent));
+  if ((await addressRows()).join() !== 'Account 1,NFT drops,Payroll,app.uniswap.org') errors.push(`the public addresses are ${await addressRows()}`);
+  if ((await page.$$('[data-screen="public"] .marks [role="img"]')).length !== 2) errors.push('the list does not mark the address of the connected site and the address that makes incoming funds private');
+  await click('Account 1');
+  await sheetIs('address');
+  if (!/^0x[0-9a-f]{40}$/.test(await text('dialog[open] .address'))) errors.push('the sheet of an address does not show the address');
+  // An address with funds does not go to the archive.
+  if (!(await page.$$eval('dialog[open] .btn:disabled', (buttons) => buttons.some((el) => el.textContent.includes('Archive'))))) errors.push('an address with funds can go to the archive');
+  // The name of the address, changed and changed back.
+  const sheetTitle = () => text('dialog[open] .sheet-top .row-title');
+  await page.locator('dialog[open] [data-part="name"] input').fill('Main');
+  await click('Save', 'button', 'dialog[open]');
+  await page.waitForFunction(() => document.querySelector('dialog[open] .sheet-top .row-title').textContent === 'Main');
+  await page.locator('dialog[open] [data-part="name"] input').fill('Account 1');
+  await click('Save', 'button', 'dialog[open]');
+  await page.waitForFunction(() => document.querySelector('dialog[open] .sheet-top .row-title').textContent === 'Account 1');
+  if ((await sheetTitle()) !== 'Account 1') errors.push('the name of an address does not change in its sheet');
+  await page.locator('dialog[open] button[role="switch"]').click();
+  await page.waitForSelector('dialog[open] button[role="switch"][aria-checked="true"]');
+  await shoot('address-sheet');
+  await page.locator('dialog[open] button[role="switch"]').click();
+  // The address pays, from its sheet. One of the wallet's own addresses is the receiver, with its name.
+  await click('Send from this address', 'button', 'dialog[open]');
+  await screen('send');
+  if (await page.$('dialog[open]')) errors.push('the sheet of the address stays open over the Send screen');
+  await click('Payroll', 'button', '[aria-label="Your addresses"]');
+  await page.waitForSelector('.send-rest');
+  if (!(await text('[data-pick="source"]')).includes('Account 1')) errors.push('Send from the sheet of an address does not pay from that address');
+  if (!(await text('[data-to="chosen"]')).includes('Payroll')) errors.push('the form does not name the address of the wallet that receives');
+  // An address cannot pay itself.
+  await page.locator('[aria-label="Change the receiver"]').click();
+  await click('Account 1', 'button', '[aria-label="Your addresses"]');
+  await page.waitForSelector('#send-hint.bad');
+  await page.keyboard.type('1');
+  if (!(await page.$eval('.actions .btn', (el) => el.disabled))) errors.push('an address can pay itself');
+  await back('public');
+  await click('New');
+  await sheetIs('new');
+  await page.keyboard.type('Cold');
+  await shoot('new-address');
+  await click('Make the address', 'button', 'dialog[open]');
+  await sheetGone();
+  if (!(await addressRows()).includes('Cold')) errors.push('the new address is not in the list');
+  await click('Cold');
+  await sheetIs('address');
+  await click('Archive this address', 'button', 'dialog[open]');
+  await sheetGone();
+  if ((await addressRows()).includes('Cold')) errors.push('the archived address is still in the list');
+  await page.locator('button[aria-label="Archived addresses"]').click();
+  await sheetIs('archive');
+  await shoot('archive');
+  await click('Restore', 'button', 'dialog[open]');
+  await page.waitForFunction(() => document.querySelector('dialog[open] .sheet-note'));
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  if (!(await addressRows()).includes('Cold')) errors.push('the address that came back from the archive is not in the list');
+
+  // Make the public funds of one address private, from the same view. The form is the form of a
+  // payment, with the private balance as the receiver. A public address pays: no proof.
   await click('Make private');
   await screen('move');
-  await click('Use all');
+  if (!(await text('[data-pick="source"]')).includes('Account 1') || !(await text('[data-pick="receiver"]')).includes('Private balance')) errors.push('"make private" does not start from the first address that has funds, to the private balance');
+  // An address without the chosen token pays with what it has. The amount is for that token: back
+  // at the first address, the token stays, and does not go back to the choice before it.
+  await page.locator('[data-pick="asset"]').click();
+  await sheetIs('asset');
+  await click('Dai', 'button', sheet);
+  await sheetGone();
+  await payFrom('NFT drops');
+  if (!(await text('[data-pick="asset"]')).includes('EtherArbitrum')) errors.push(`an address without the chosen token pays with ${await text('[data-pick="asset"]')}`);
+  await typeTokens('0.01');
+  await payFrom('Account 1');
+  if (!(await text('[data-pick="asset"]')).includes('EtherEthereum') || (await page.$eval(amountField, (el) => el.value)) !== '0.01') errors.push(`after a change of the address that pays, the form has ${await page.$eval(amountField, (el) => el.value)} of ${await text('[data-pick="asset"]')}`);
+  await page.locator('[data-tool="max"]').click();
   await shoot('move');
   await click('Review');
-  await screen('move-review');
-  await click('Make private');
+  await sheetIs('review');
+  const moved = await text('dialog[open] [data-sheet="review"]');
+  for (const part of ['0.15 ETH', 'FromAccount 1', 'ToPrivate balance', 'NetworkEthereum', 'After that, the funds are private']) if (!moved.includes(part)) errors.push('the review of "make private" does not show "' + part + '"');
+  await shoot('move-review');
+  await click('Make private', 'button', 'dialog[open]');
+  await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
+  if (!(await text('.run')).includes('from Account 1') || !(await text('.run')).includes('Now private')) errors.push('the result of "make private" does not name the address that paid');
+  await click('Done');
+  await screen('home');
+  const publicLess = await publicTotal();
+  if (!(publicLess < publicBefore)) errors.push('the public addresses did not go down after "make private"');
+  // A move between the two balances does not change the total.
+  if ((await total()) !== totalAfter) errors.push('"make private" changed the total');
+
+  // Make public: the private balance pays an address of the wallet, here from the sheet of that
+  // address. The other direction is one choice away on the same form.
+  await view('Public addresses', 'public');
+  await click('Cold');
+  await sheetIs('address');
+  await click('Top up from the private balance', 'button', 'dialog[open]');
+  await screen('move');
+  if ((await text('.bar h1')) !== 'Make public' || !(await text('[data-pick="receiver"]')).includes('Cold') || !(await text('[data-pick="source"]')).includes('Private balance')) errors.push('the top-up of an address is not "make public" to that address');
+  await click('Make private', 'label');
+  await page.waitForFunction(() => document.querySelector('.bar h1').textContent === 'Make private' && document.querySelector('[data-pick="receiver"]').textContent.includes('Private balance'));
+  await click('Make public', 'label');
+  await page.waitForFunction(() => document.querySelector('[data-pick="receiver"]').textContent.includes('Cold'));
+  await page.locator(amountField).fill('10');
+  await shoot('move-public');
+  await click('Review');
+  await sheetIs('review');
+  if (!(await text('dialog[open] [data-sheet="review"]')).includes('ToCold')) errors.push('the review of "make public" does not name the address that receives');
+  await click('Make public', 'button', 'dialog[open]');
+  // The private balance pays: the eye shuts for the proof.
+  await screen('move-running');
+  await page.waitForSelector('.run .stages li:nth-child(3)');
   await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
   await click('Done');
   await screen('home');
-  if (!((await dollars('public')) < publicBefore)) errors.push('the public balance did not go down after "make private"');
+  if ((await publicTotal()) !== Math.round((publicLess + 10) * 100) / 100) errors.push('the public addresses do not have 10 dollars more after "make public"');
+  if ((await total()) !== totalAfter) errors.push('"make public" changed the total');
 
   // A swap, and from its result to its details.
   await click('Swap');
   await screen('swap');
-  await page.type('input[aria-label="Amount to pay"]', '0.5');
+  await typeTokens('0.5');
   await page.waitForSelector('[data-quote="ready"]');
+  if (!(await text('[data-pick="get"]')).includes('USD Coin') || !(await text('.send-facts')).includes('1 ETH = ')) errors.push('the swap does not show what it gives, and at what rate');
   await shoot('swap');
-  await click('Swap privately');
+  // The token to get, from its list. Then the first one again.
+  await page.locator('[data-pick="get"]').click();
+  await sheetIs('get');
+  await click('Dai', 'button', 'dialog[open]');
+  await sheetGone();
+  await page.waitForFunction(() => document.querySelector('[data-pick="get"] [data-quote="ready"]')?.textContent.includes('DAI'));
+  await page.locator('[data-pick="get"]').click();
+  await sheetIs('get');
+  await click('USD Coin', 'button', 'dialog[open]');
+  await sheetGone();
+  await page.waitForFunction(() => document.querySelector('[data-pick="get"] [data-quote="ready"]')?.textContent.includes('USDC'));
+  await click('Review');
+  await sheetIs('review');
+  const swapped = await text('dialog[open] [data-sheet="review"]');
+  for (const part of ['0.5 ETH', 'You get≈ ', 'At least', 'InPrivate balance · Ethereum', 'A swap by RAILGUN']) if (!swapped.includes(part)) errors.push('the review of a swap does not show "' + part + '"');
+  await shoot('swap-review');
+  await click('Swap 0.5 ETH');
   await page.waitForSelector('[data-screen="swap-done"]', { timeout: 20_000 });
+  if (!/^to [\d,.]+ USDC$/.test(await text('.run-where'))) errors.push('the result of a swap says "' + (await text('.run-where')) + '", not what it gave');
   await click('See the details');
-  await screen('activity-detail');
-  await shoot('activity-detail');
-  await back();
+  await sheetIs('activity');
+  if (!(await text('dialog[open]')).includes('Got') || !(await text('dialog[open]')).includes('A swap by RAILGUN')) errors.push('the details of a swap do not show what it gave, and what the chain shows');
+  await shoot('activity-sheet');
+  await page.keyboard.press('Escape');
+  await sheetGone();
 
-  // A token, and the activity list.
-  await click('Ether');
-  await screen('token');
-  await shoot('token');
+  // A token opens in a sheet: its two parts, each network, and the public addresses that have it.
+  await click('USD Coin');
+  await sheetIs('token');
+  const usdc = await text('dialog[open]');
+  for (const part of ['Private', 'Public', 'Ethereum', 'Arbitrum', 'app.uniswap.org', '316.29 USDC', 'Make private']) if (!usdc.includes(part)) errors.push(`the sheet of USDC does not show "${part}"`);
+  await shoot('token-sheet');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // A token with no public part has no way to make it private. Its Send goes to the Send screen with the token.
+  await click('Wrapped Ether');
+  await sheetIs('token');
+  if ((await text('dialog[open] .sheet-acts')).includes('Make private')) errors.push('the sheet of a token with no public part offers "Make private"');
+  await click('Send', 'button', 'dialog[open]');
+  await screen('send');
+  if (await page.$('dialog[open]')) errors.push('the sheet of the token stays open over the Send screen');
+  // The wallet has its WETH in the private balance, on Arbitrum only.
+  await click('mira.eth', 'button', '[aria-label="Recent"]');
+  await page.waitForSelector('.send-rest');
+  if (!(await text('[data-pick="asset"]')).includes('Wrapped EtherArbitrum') || !(await text('[data-pick="source"]')).includes('Private balance')) errors.push(`Send from the sheet of a token has ${await text('[data-pick="asset"]')}`);
+  // The token list has the network of each token, and a choice of one network.
+  await page.locator('[data-pick="asset"]').click();
+  await sheetIs('asset');
+  await shoot('send-asset');
+  await click('Ethereum', 'button', 'dialog[open] .chips');
+  await page.waitForFunction(() => [...document.querySelectorAll('dialog[open] .row .row-main .row-meta')].every((el) => el.textContent === 'Ethereum'));
+  await click('USD Coin', 'button', 'dialog[open]');
+  await sheetGone();
+  if (!(await text('[data-pick="asset"]')).includes('USD CoinEthereum')) errors.push('the token list does not change the token of the payment');
   await back();
-  await click('See all');
-  await screen('activity');
-  const rows = (await page.$$('[data-screen="activity"] .row')).length;
-  if (rows !== 8) errors.push(`the activity list has ${rows} rows, not the 5 samples and 3 new ones`);
+  // The lists of home: the hidden balances, the activity in days, one network.
+  const list = (name) => page.waitForSelector(`[data-list="${name}"]`, { visible: true });
+  const tab = () => page.$eval('[data-screen="home"] .seg label:has(input:checked)', (el) => el.textContent);
+  const totalText = () => text('.total');
+  const afterSwap = await total();
+  await page.locator('.stage-eye').click();
+  await page.waitForFunction(() => !/\d/.test(document.querySelector('.total').textContent));
+  const dots = (await page.$$('[data-screen="home"] [aria-label="Hidden"]')).length;
+  if (dots !== 9) errors.push(`the shut eye hides ${dots} amounts of home, not the total and the two amounts of each of the four tokens`);
+  await shoot('home-hidden');
+  // The choice stays when the page opens again.
+  await page.reload();
+  await screen('home');
+  if (!(await page.$('.stage-eye[aria-pressed="true"]')) || /\d/.test(await totalText())) errors.push('the balances show again after the page opens again');
+  await page.locator('.stage-eye').click();
+  await page.waitForSelector('.home.settled');
+  await page.waitForFunction(() => /\d/.test(document.querySelector('.total').textContent));
+  if ((await total()) !== afterSwap) errors.push('the total is not the same after the eye opens again');
+  await click('Activity', 'label');
+  await list('activity');
+  const rows = (await page.$$('[data-list="activity"] .row')).length;
+  if (rows !== 10) errors.push(`the activity list has ${rows} rows, not the 5 samples and 5 new ones`);
+  if ((await text('[data-list="activity"] .sec h2')) !== 'Today') errors.push('the activity is not in days, with today first');
   await shoot('activity');
-  // "Back" shows the screen below as the user left it: the filter stays.
-  const filter = () => page.$eval('[data-screen="activity"] .seg label:has(input:checked)', (el) => el.textContent);
-  await click('Public', 'label');
+  // The network selector is a filter on the lists, not on the total.
+  await page.locator('.menu-btn').click();
+  await shoot('networks-menu');
+  await click('Arbitrum', '.menu label');
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 1 && !document.querySelector(':popover-open'));
+  if ((await total()) !== afterSwap) errors.push('the network selector changed the total');
+  await page.locator('.menu-btn').click();
+  await click('All networks', '.menu label');
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 10 && !document.querySelector(':popover-open'));
+  // A row of the activity opens its details in a sheet. The public address of the wallet that paid has its name.
   await click('mira.eth');
-  await screen('activity-detail');
-  await back('activity');
-  if ((await filter()) !== 'Public') errors.push(`after "Back" from a detail, the activity filter is "${await filter()}", not "Public"`);
+  await sheetIs('activity');
+  if (!(await text('dialog[open]')).includes('AddressAccount 1') || !(await text('dialog[open]')).includes('Tomira.eth')) errors.push('the details of a payment from a public address do not name the address and the receiver');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // "Back" shows the view below as the user left it: the tab stays.
+  await click('Receive', 'button', '.acts');
+  await screen('receive');
   await back();
+  if ((await tab()) !== 'Activity') errors.push('after "Back" from a screen, the tab of home is "' + (await tab()) + '", not "Activity"');
+  await click('NFTs', 'label');
+  await list('nfts');
+  await click('Tokens', 'label');
+  await list('tokens');
   // A screen that a button opens is new: it has nothing of its last time.
-  await click('See all');
-  await screen('activity');
-  if ((await filter()) !== 'All') errors.push(`the activity screen, opened again, has the filter "${await filter()}"`);
+  await click('Send');
+  await screen('send');
+  await page.type(receiverField, 'typed and left');
+  await back();
+  await click('Send');
+  await screen('send');
+  if ((await page.$eval(receiverField, (el) => el.value)) !== '') errors.push('the Send screen, opened again, has the text of its last time');
   await back();
 
-  // Settings: the theme, an account and its name, a network.
-  const password = 'a long test password';
-  const sheet = 'dialog[open]';
-  await page.locator('button[aria-label="Settings"]').click();
-  await screen('settings');
+  // The search: "/" opens its field with the focus in it. Before the user types, it shows the last
+  // receivers and tokens, and the grid.
+  const searchOpen = async () => {
+    await page.keyboard.press('/');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search the wallet');
+  };
+  const searchGone = () => page.waitForFunction(() => !document.querySelector('.search-open'));
+  /** Types into the open search, and waits for what it finds. */
+  const find = async (typed) => {
+    await page.keyboard.type(typed);
+    await page.waitForSelector('.search-results');
+  };
+  /** The titles of the results, from the field up. ">" is before the chosen one. */
+  const results = () => page.$$eval('[role="option"]', (options) => options.map((el) => `${el.getAttribute('aria-selected') === 'true' ? '>' : ''}${el.querySelector('.row-title').textContent}`));
+  await searchOpen();
+  const recent = await page.$$eval('.search-recent button', (buttons) => buttons.map((el) => el.lastElementChild.textContent));
+  if (recent.length !== 5 || !['0zk1…t7e2', 'mira.eth', 'USDC'].every((name) => recent.includes(name))) errors.push(`the search shows these recent ones: ${recent}`);
+  if ((await page.$$('.search-grid button')).length !== 9) errors.push('the grid of the search does not have nine tiles');
+  await shoot('search');
+  // Escape closes it, and the focus goes back to its button.
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search' && !document.querySelector('.search-open'));
+  // The best result is next to the field. "Up" goes to the next one, and Enter opens the chosen
+  // one: here, home's lists on one network.
+  await searchOpen();
+  await find('eth');
+  if ((await results()).join() !== '>Ether,Ethereum Mainnet,Wrapped Ether') errors.push(`"eth" finds ${await results()}`);
+  await shoot('search-results');
+  await page.keyboard.press('ArrowUp');
+  await page.waitForFunction(() => document.querySelectorAll('[role="option"]')[1]?.getAttribute('aria-selected') === 'true');
+  await page.keyboard.press('Enter');
+  await searchGone();
+  await page.waitForFunction(() => document.querySelector('.menu-btn').textContent.includes('Ethereum'));
+  await page.locator('.menu-btn').click();
+  await click('All networks', '.menu label');
+  await page.waitForFunction(() => !document.querySelector(':popover-open'));
+  // A token opens in its sheet.
+  await searchOpen();
+  await find('usd');
+  await page.keyboard.press('Enter');
+  await sheetIs('token');
+  if (!(await text('dialog[open] .sheet-top')).includes('USD Coin')) errors.push('the search does not open the sheet of the token that it found');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // A public address opens in its sheet, on the view of the public addresses.
+  await searchOpen();
+  await find('payroll');
+  await page.keyboard.press('Enter');
+  await screen('public');
+  await sheetIs('address');
+  if (!(await text('dialog[open] .sheet-top')).includes('Payroll')) errors.push('the search does not open the sheet of the address that it found');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // A whole address is a receiver: the form of the payment has it.
+  const receiver = '0x2222222222222222222222222222222222222222';
+  await searchOpen();
+  await find(receiver);
+  if ((await results())[0] !== '>Send to 0x2222…2222') errors.push(`a typed address finds ${await results()}`);
+  await page.keyboard.press('Enter');
+  await screen('send');
+  if (!(await text('[data-to="chosen"]')).includes('0x2222…2222')) errors.push('Send from the search does not have the receiver');
+  // A screen is above the views: "/" does not open the search.
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('/');
+  if (await page.$('.search-open')) errors.push('the search opens over a screen');
+  await back('public');
+  await view('Home', 'home');
+  // Nothing matches. A click on the view behind closes the search.
+  await searchOpen();
+  await find('zzzz');
+  if (!(await text('.search-results')).includes('Nothing in this wallet matches')) errors.push('the search does not say that nothing matches');
+  await page.locator('.veil').click({ offset: { x: 40, y: 40 } });
+  await searchGone();
+  // A tile of the grid opens its place. The tile of a site opens the site in a tab of its own.
+  await searchOpen();
+  await click('Networks', 'button', '.search-grid');
+  await screen('networks');
+  await back();
+  await page.evaluate(() => (window.open = (...args) => void (window.opened = args)));
+  await searchOpen();
+  await click('Uniswap', 'button', '.search-grid');
+  await searchGone();
+  const opened = await page.evaluate(() => window.opened);
+  if (opened?.[0] !== 'https://app.uniswap.org' || opened[1] !== '_blank' || !opened[2].includes('noreferrer')) errors.push(`the tile of a site opened ${opened}`);
+
+  // Settings: the theme, the wallet's name, the networks.
+  await view('Settings', 'settings');
   await shoot('settings');
   const forced = () => page.evaluate(() => document.documentElement.dataset.theme ?? null);
   await click('Dark', 'label');
   if ((await forced()) !== 'dark') errors.push('the dark theme is not set on the page');
   await click('System', 'label');
   if ((await forced()) !== null) errors.push('the system theme leaves a theme on the page');
-  await click('Accounts');
-  await screen('accounts');
-  await click('Add an account');
-  await page.waitForFunction(() => document.querySelectorAll('[data-screen="accounts"] .row').length === 2);
-  await page.locator('[data-screen="accounts"] input').fill('Savings');
-  await click('Save');
-  await page.waitForFunction(() => [...document.querySelectorAll('.row-title')].some((el) => el.textContent === 'Savings'));
-  await shoot('accounts');
-  await back('settings');
+  // The wallet's name: the bar of the views has it. A name with nothing in it takes the name away.
+  await click('Wallet name');
+  await sheetIs('wallet-name');
+  await page.keyboard.type('Cold storage');
+  await shoot('wallet-name');
+  await page.keyboard.press('Enter');
+  await sheetGone();
+  if ((await text('.wname')) !== 'Cold storage') errors.push('the bar does not show the new name of the wallet');
+  await click('Wallet name');
+  await sheetIs('wallet-name');
+  await page.keyboard.down('Control');
+  await page.keyboard.press('A');
+  await page.keyboard.up('Control');
+  await page.keyboard.press('Backspace');
+  await click('Save', 'button', 'dialog[open]');
+  await sheetGone();
+  if ((await text('.wname')) !== 'My wallet') errors.push('a wallet without a name is not "My wallet"');
+  // The networks: what the wallet has on each one. No network is "in use": a form chooses the network with the token.
   await click('Networks');
   await screen('networks');
-  await click('Arbitrum One');
-  await page.waitForFunction(() => document.querySelector('.row:has(.mark)')?.textContent.includes('Arbitrum One'));
+  const nets = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((row) => row.textContent));
+  if (nets.length !== 4 || !/^Ethereum MainnetChain 1\$[\d,]+\.\d\d$/.test(nets[0]) || !nets[3].endsWith('$0.00')) errors.push('the networks are ' + nets.join(' | '));
+  if (await page.$('[data-screen="networks"] button.row')) errors.push('a network is a choice, and the choice does nothing');
   await shoot('networks');
-  await click('Sepolia Testnet');
   await back('settings');
 
   // Security: the passkey needs the password; the phrase shows after it.
@@ -272,7 +721,7 @@ try {
   await page.locator(`${sheet} input[type="password"]`).fill(password);
   await click('Turn on the passkey', 'button', sheet);
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   // The answer comes after its sheet was closed and another one was opened: that one stays.
   await click('Delete the wallet from this browser');
   await click('I have my recovery phrase', 'label', sheet);
@@ -280,7 +729,7 @@ try {
   await new Promise((done) => setTimeout(done, 300));
   if (!(await page.$(`${sheet} input[type="checkbox"]:checked`))) errors.push('a late answer of the passkey closed the sheet that was opened after it');
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   // The same sheet opened again during its operation: the late answer leaves the new opening as it is.
   await click('Change the password');
   const fields = `${sheet} input[type="password"]`;
@@ -291,14 +740,14 @@ try {
   await fill([password, password, password]);
   await click('Change the password', 'button', sheet);
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   await click('Change the password');
   await fill(['typed in the new opening']);
   await page.waitForSelector('button[role="switch"][aria-checked="false"]');
   await new Promise((done) => setTimeout(done, 300));
   if ((await page.$eval(fields, (el) => el.value).catch(() => null)) !== 'typed in the new opening') errors.push('a late answer of the password change closed or cleared the sheet that was opened again');
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   await page.locator('button[role="switch"]').click();
   await page.type(fields, password);
   await click('Turn on the passkey', 'button', sheet);
@@ -309,7 +758,7 @@ try {
   await page.type(`${sheet} input[type="password"]`, password);
   await click('Show the phrase', 'button', sheet);
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  await sheetGone();
   await new Promise((done) => setTimeout(done, 1200));
   await click('Show the recovery phrase');
   await page.waitForSelector(`${sheet} input[type="password"]`);
@@ -323,15 +772,14 @@ try {
   await click('Done', 'button', sheet);
   await shoot('security');
   await back('settings');
-  await back();
+  await view('Home', 'home');
   await page.locator('button[aria-label="Lock the wallet"]').click();
   await screen('unlock');
   await click('Unlock with a passkey');
   await screen('home');
 
   // A site asks to connect. This page is a tab, not the side panel, so the request gets its own window.
-  await page.locator('button[aria-label="Settings"]').click();
-  await screen('settings');
+  await view('Settings', 'settings');
   await click('A site asks to connect');
   const popup = await (await browser.waitForTarget((t) => t.url().includes('/request.html'), { timeout: 20_000 })).asPage();
   popup.on('pageerror', (e) => errors.push(`request window error: ${e.message}`));
@@ -343,7 +791,11 @@ try {
   await page.bringToFront();
   await click('Connected sites');
   await screen('sites');
-  await page.waitForFunction(() => document.querySelector('[data-screen="sites"] .row')?.textContent.includes('app.example.org'));
+  // The sample wallet has one site from the start. Each site has its own address.
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] .row').length === 2);
+  const siteRows = await page.$$eval('[data-screen="sites"] .row', (rows) => rows.map((row) => [row.querySelector('.row-title').textContent, row.querySelector('.row-meta').textContent]));
+  if (siteRows.map(([site]) => site).join() !== 'app.uniswap.org,app.example.org') errors.push(`the connected sites are ${siteRows.map(([site]) => site)}`);
+  if (siteRows[0][1] === siteRows[1][1]) errors.push(`two sites show the same address: ${siteRows[0][1]}`);
   await shoot('sites');
 
   // Two requests while the wallet's page is open: each comes over the screen. Escape says no to the
@@ -358,11 +810,112 @@ try {
   await page.waitForSelector(`${sheet} [data-request="sign"]`);
   await shoot('request-sheet');
   await click('Sign', 'button', sheet);
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
-  if ((await page.$$('[data-screen="sites"] .row')).length !== 1) errors.push('the connect request that Escape refused changed the connected sites');
+  await sheetGone();
+  if ((await page.$$('[data-screen="sites"] .row')).length !== 2) errors.push('the connect request that Escape refused changed the connected sites');
+  await click('Disconnect');
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] .row').length === 1);
   await click('Disconnect');
   await page.waitForFunction(() => document.querySelector('[data-screen="sites"] .empty'));
   await back('settings');
+  // A site that is not connected keeps its address. The address is in the list while it has funds.
+  await view('Public addresses', 'public');
+  const afterDisconnect = await page.$$eval('[data-screen="public"] > .row .row-title:first-child', (titles) => titles.map((el) => el.textContent));
+  if (!afterDisconnect.includes('app.uniswap.org') || afterDisconnect.includes('app.example.org')) errors.push(`after the two disconnects, the public addresses are ${afterDisconnect}`);
+  if (await page.$('[data-screen="public"] .marks [aria-label="The site is connected"]')) errors.push('a site that is not connected has the mark of a connected site');
+
+  // A balance that is too small for the amount field: an address gets a very small amount, and
+  // "Max" moves all of it. In dollars the field shows nothing of it, and in the token all its digits:
+  // eight decimals would cut the last one.
+  const dust = '0.000000123';
+  await click('Account 1');
+  await sheetIs('address');
+  await click('Send from this address', 'button', sheet);
+  await screen('send');
+  await click('Payroll', 'button', '[aria-label="Your addresses"]');
+  await page.waitForSelector('.send-rest');
+  await typeTokens(dust);
+  await click('Review');
+  await sheetIs('review');
+  await click('Send ', 'button', sheet);
+  await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
+  await click('Done');
+  await screen('home');
+  await view('Public addresses', 'public');
+  await click('Make private');
+  await screen('move');
+  await payFrom('Payroll');
+  const reviewOff = () => page.$eval('.actions .btn', (el) => el.disabled);
+  await page.locator('[data-tool="max"]').click();
+  if ((await page.$eval(amountField, (el) => el.value)) !== '0.00' || (await page.$('.amt.bad')) || (await reviewOff())) errors.push('"Max" of a balance that is worth less than a cent does not go to the review');
+  await page.locator('[data-tool="flip"]').click();
+  await page.waitForSelector('.amt-unit');
+  if ((await page.$eval(amountField, (el) => el.value)) !== dust || (await page.$('.amt.bad')) || (await reviewOff())) errors.push(`"Max" of a very small balance shows ${await page.$eval(amountField, (el) => el.value)} in the token`);
+  await click('Review');
+  await sheetIs('review');
+  if (!(await text(`${sheet} [data-sheet="review"]`)).includes(`${dust} DAI`)) errors.push('the review of "Max" of a very small balance does not show all its digits');
+  await click('Make private', 'button', sheet);
+  await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
+  await click('Done');
+  await screen('home');
+
+  // The token of a form goes while the form is open: a payment that runs takes all of it. The form
+  // then shows another token, and the amount that the user typed was not for that one.
+  // The private balance has Dai on one network only: without it, the form has no Dai to show.
+  const payPayroll = async () => {
+    await click('Send', 'button', '.acts');
+    await screen('send');
+    await click('Payroll', 'button', '[aria-label="Your addresses"]');
+    await page.waitForSelector('.send-rest');
+    await page.locator('[data-pick="asset"]').click();
+    await sheetIs('asset');
+    await click('Dai', 'button', sheet);
+    await sheetGone();
+  };
+  await payPayroll();
+  await page.locator('[data-tool="max"]').click();
+  await click('Review');
+  await sheetIs('review');
+  await hold();
+  await click('Send ', 'button', sheet);
+  await screen('send-running');
+  await click('Back to the wallet');
+  await screen('home');
+  await payPayroll();
+  await typeTokens('1');
+  const pays = await text('[data-pick="asset"] .row-title');
+  await release();
+  await page.waitForFunction((pays) => document.querySelector('[data-pick="asset"] .row-title')?.textContent.trim() !== pays, { timeout: 20_000 }, pays);
+  const left = await page.$eval(amountField, (el) => el.value);
+  if (left !== '') errors.push(`the token of a form went, and the form gives the amount ${left} to ${await text('[data-pick="asset"] .row-title')}`);
+  await back();
+
+  // What pays goes out of the list while its review is open. The address of a site that is not
+  // connected is in the list only while it has funds, and a payment that runs takes all of them.
+  // The second payment must not go on from another source: its "Max" would be all of that one.
+  const allOfSite = async () => {
+    await click('Send', 'button', '.acts');
+    await screen('send');
+    await click('Payroll', 'button', '[aria-label="Your addresses"]');
+    await page.waitForSelector('.send-rest');
+    await payFrom('app.uniswap.org');
+    await page.locator('[data-tool="max"]').click();
+    await click('Review');
+    await sheetIs('review');
+  };
+  await allOfSite();
+  await hold();
+  await click('Send ', 'button', sheet);
+  await screen('send-running');
+  await click('Back to the wallet');
+  await screen('home');
+  await allOfSite();
+  await release();
+  await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .seg .live'), { timeout: 20_000 });
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'), { timeout: 5_000 }).catch(() => errors.push('the review of a payment stays open after its source went out of the list'));
+  const stays = await page.$eval(amountField, (el) => el.value);
+  if (stays !== '') errors.push(`the source of a form went, and the form gives the amount ${stays} to ${await text('[data-pick="source"] .row-title')}`);
+  await back();
+  await view('Settings', 'settings');
 
   // The end of the wallet on this browser: the setup starts again.
   await click('Security');

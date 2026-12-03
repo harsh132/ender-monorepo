@@ -1,47 +1,42 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
+import type { IconName } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { NavContext } from './nav';
-import type { Nav, Route } from './nav';
-import { Activity, ActivityDetail } from './screens/Activity';
+import type { Nav, Route, Target, View } from './nav';
+import { ActivitySheet } from './screens/ActivitySheet';
 import { Home } from './screens/Home';
+import type { HomeTab } from './screens/Home';
 import { Move } from './screens/Move';
 import { Onboarding } from './screens/Onboarding';
+import { Public } from './screens/Public';
+import type { PublicSheet } from './screens/Public';
 import { Security } from './screens/Security';
-import { Accounts, Networks, Settings, Sites } from './screens/Settings';
+import { NO_NAME, Networks, Settings, Sites } from './screens/Settings';
 import { SiteRequestBody, requestTitle } from './screens/SiteRequest';
 import { Receive } from './screens/Receive';
+import { Search } from './screens/Search';
 import { Send } from './screens/Send';
 import { Swap } from './screens/Swap';
-import { TokenScreen } from './screens/TokenScreen';
+import { TokenSheet } from './screens/TokenSheet';
+import { Transfer } from './screens/Transfer';
 import { Unlock } from './screens/Unlock';
-import { Eye, Sheet } from './ui';
+import { Eye, HiddenProvider, Icon, IconButton, Sheet, Sigil } from './ui';
 import { useWallet } from './wallet';
-
-const HOME: Route = { name: 'home' };
 
 const screenOf = (route: Route) => {
   switch (route.name) {
-    case 'home':
-      return <Home />;
     case 'receive':
-      return <Receive />;
+      return <Receive address={route.address} />;
     case 'send':
-      return <Send token={route.token} />;
+      return <Send token={route.token} to={route.to} from={route.from} again={route.again} />;
+    case 'transfer':
+      return <Transfer />;
     case 'move':
-      return <Move to={route.to} token={route.token} />;
+      return <Move to={route.to} token={route.token} address={route.address} again={route.again} />;
     case 'swap':
-      return <Swap from={route.from} />;
-    case 'token':
-      return <TokenScreen symbol={route.symbol} />;
-    case 'activity':
-      return <Activity />;
-    case 'activity-detail':
-      return <ActivityDetail id={route.id} />;
-    case 'settings':
-      return <Settings />;
-    case 'accounts':
-      return <Accounts />;
+      return <Swap from={route.from} again={route.again} />;
     case 'networks':
       return <Networks />;
     case 'sites':
@@ -51,45 +46,160 @@ const screenOf = (route: Route) => {
   }
 };
 
+/** The views that the dock goes between, in the dock's order. */
+const VIEWS = [
+  { name: 'home', label: 'Home', icon: 'home' },
+  { name: 'public', label: 'Public addresses', icon: 'globe' },
+  { name: 'settings', label: 'Settings', icon: 'settings' },
+] as const satisfies readonly { name: View; label: string; icon: IconName }[];
+const place = (view: View): number => VIEWS.findIndex((v) => v.name === view);
+
 /** One screen on the stack. The number is its React key: a screen that is opened again is a new one. */
 type Layer = { id: number; route: Route };
 let layers = 0;
 const layer = (route: Route): Layer => ({ id: layers++, route });
 
+/** Where the choice to hide the balances stays: it is the same when the panel opens again. */
+const HIDDEN_KEY = 'ender.hidden';
+
 /**
- * The open wallet: a stack of screens with home at the bottom. A lock unmounts it, so each unlock starts at home.
+ * The open wallet: the three views of the dock, and a stack of screens above them. A lock unmounts
+ * it, so each unlock starts at home.
  *
- * The screens below the top one stay alive, and hidden. "Back" shows the screen below as the user
- * left it: its filter, its typed text, its scroll position. A screen that a button opens is new,
- * and the end of a flow (`home`) makes every screen new.
+ * The views and the screens below the top one stay alive, and hidden. "Back" shows the one below as
+ * the user left it: its filter, its typed text, its scroll position. A screen that a button opens
+ * is new.
  */
 const Wallet = () => {
-  const [stack, setStack] = useState<Layer[]>(() => [layer(HOME)]);
+  const wallet = useWallet();
+  const [stack, setStack] = useState<Layer[]>([]);
+  const [view, setView] = useState<View>('home');
+  // The side that a screen or a view comes in from: 1 from the right, -1 from the left, 0 at the start.
+  const [dir, setDir] = useState(0);
+  const [hidden, setHidden] = useState(() => localStorage.getItem(HIDDEN_KEY) === '1');
+  const [search, setSearch] = useState(false);
+  // The content is below the bar: the bar gets a ground.
+  const [scrolled, setScrolled] = useState(false);
+  const scroller = useRef<HTMLElement>(null);
+  // What the views show, and the search can change: home's list and its network (none: all of them),
+  // the token whose sheet is open, and the sheet of the public addresses.
+  const [tab, setTab] = useState<HomeTab>('tokens');
+  const [network, setNetwork] = useState('');
+  const [token, setToken] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<PublicSheet>(null);
+  // The activity whose details are open.
+  const [activity, setActivity] = useState<string | null>(null);
+  // `nav` does not change, and `open` reads the present view: the newest `open` is here.
+  const opener = useRef<(to: Target) => void>(() => {});
+
+  const show = (to: View): void => {
+    if (to === view) return;
+    setDir(place(to) > place(view) ? 1 : -1);
+    setView(to);
+    scroller.current?.scrollTo(0, 0);
+  };
   const nav = useMemo<Nav>(
     () => ({
-      go: (route) => setStack((s) => [...s, layer(route)]),
-      back: () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)),
-      home: (then) => setStack(then ? [layer(HOME), layer(then)] : [layer(HOME)]),
+      go: (route) => {
+        setDir(1);
+        setStack((s) => [...s, layer(route)]);
+      },
+      back: () => {
+        setDir(-1);
+        setStack((s) => s.slice(0, -1));
+      },
+      home: (then) => {
+        setDir(then ? 1 : -1);
+        setView('home');
+        setStack(then ? [layer(then)] : []);
+      },
+      open: (to) => opener.current(to),
     }),
     [],
   );
+  const hide = (): void => {
+    localStorage.setItem(HIDDEN_KEY, hidden ? '0' : '1');
+    setHidden(!hidden);
+  };
+
+  /** Opens a target: a screen, a view, or a sheet over what shows now. */
+  opener.current = (to) => {
+    if ('screen' in to) nav.go(to.screen);
+    else if ('view' in to) show(to.view);
+    else if ('token' in to) setToken(to.token);
+    else if ('activity' in to) setActivity(to.activity);
+    else if ('address' in to) {
+      show('public');
+      setSheet({ kind: 'address', address: to.address });
+    } else if ('network' in to) {
+      show('home');
+      setTab('tokens');
+      setNetwork(to.network);
+    } else if ('url' in to) {
+      // The site does not learn where the user came from, and gets no handle on this page.
+      window.open(to.url, '_blank', 'noopener,noreferrer');
+    } else wallet.vault.lock();
+  };
+  const based = stack.length === 0;
+
+  const name = useStore(wallet.walletName).name;
+  const { privateAddress } = useStore(wallet.accounts);
   // A site's request comes over the screen, whatever it is, and the screen keeps its state below.
-  const wallet = useWallet();
   const request = useStore(wallet.sites).requests[0];
+  const side = { '--dir': dir } as CSSProperties;
   return (
     <NavContext.Provider value={nav}>
-      {/* The top screen is first in the document, so a search of the page finds it before a hidden one. */}
-      {stack
-        .map((l, depth) => (
-          <div key={l.id} className="layer" hidden={depth < stack.length - 1}>
-            {screenOf(l.route)}
-          </div>
-        ))
-        .reverse()}
-      {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
-      <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => request && wallet.sites.answer(request.id, false)}>
-        {request && <SiteRequestBody key={request.id} request={request} />}
-      </Sheet>
+      <HiddenProvider value={hidden}>
+        {/* The top screen is first in the document, so a search of the page finds it before a hidden one. */}
+        {stack
+          .map((l, depth) => (
+            <div key={l.id} className="layer" hidden={depth < stack.length - 1} style={side}>
+              {screenOf(l.route)}
+            </div>
+          ))
+          .reverse()}
+        <div className={`layer base${scrolled ? ' scrolled' : ''}${search ? ' search-open' : ''}${hidden ? ' is-hidden' : ''}`} hidden={!based} style={side}>
+          <main ref={scroller} className="scroll" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 6)} inert={search}>
+            <header className="bar bar-top">
+              <span className="wname">
+                <Sigil seed={privateAddress} size={30} />
+                <span>{name ?? NO_NAME}</span>
+              </span>
+              <span className="grow" />
+              <IconButton icon="lock" label="Lock the wallet" onClick={() => wallet.vault.lock()} />
+            </header>
+            {VIEWS.map((v) => (
+              <section key={v.name} className="view" data-screen={v.name} aria-label={v.label} hidden={v.name !== view}>
+                {v.name === 'home' ? (
+                  <Home hidden={hidden} onHide={hide} tab={tab} onTab={setTab} network={network} onNetwork={setNetwork} />
+                ) : v.name === 'public' ? (
+                  <Public open={sheet} onOpen={setSheet} />
+                ) : (
+                  <Settings />
+                )}
+              </section>
+            ))}
+          </main>
+          <div className="scrim" />
+          <nav className="dock" aria-label="Wallet">
+            <div className="capsule" style={{ '--i': place(view) } as CSSProperties} inert={search}>
+              <i className="lens" />
+              {VIEWS.map((v) => (
+                <button key={v.name} type="button" aria-label={v.label} title={v.label} aria-current={v.name === view ? 'page' : undefined} onClick={() => show(v.name)}>
+                  <Icon name={v.icon} size={22} />
+                </button>
+              ))}
+            </div>
+          </nav>
+          <Search open={search} ready={based} onOpen={setSearch} />
+        </div>
+        <TokenSheet symbol={token} onClose={() => setToken(null)} />
+        <ActivitySheet id={activity} onClose={() => setActivity(null)} />
+        {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
+        <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => request && wallet.sites.answer(request.id, false)}>
+          {request && <SiteRequestBody key={request.id} request={request} />}
+        </Sheet>
+      </HiddenProvider>
     </NavContext.Provider>
   );
 };

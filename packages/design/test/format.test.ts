@@ -1,7 +1,7 @@
-// `bun test` in apps/extension: how the screens write amounts, addresses and times.
+// `bun test` in packages/design: how the apps write amounts, addresses and times, and what they say the chain shows.
 import { expect, test } from 'bun:test';
 
-import { addressKind, amount, parseAmount, plainAmount, short, usd, when } from '../src/format';
+import { addressKind, addressKindText, amount, clock, day, paidText, parseAmount, plainAmount, short, tokensFor, usd, when } from '../src/format';
 import { chainShowsMove, chainShowsSend, chainShowsSwap } from '../src/privacy';
 
 test('money and token amounts', () => {
@@ -21,6 +21,9 @@ test('an address loses its middle, and a name stays whole', () => {
   expect(short(`0zk1qy8${'a'.repeat(100)}k4x9`)).toBe('0zk1qy8…k4x9');
   expect(short('mira.eth')).toBe('mira.eth');
   expect(short('0x4f2a')).toBe('0x4f2a');
+  expect(short('0x4f2a9c1b7e3d5a6082f1b4c7d9e0a3b5c6d7c81e', true)).toBe('0x4f…c81e');
+  expect(short(`0zk1qy8${'a'.repeat(100)}k4x9`, true)).toBe('0zk1…k4x9');
+  expect(short('mira.eth', true)).toBe('mira.eth');
 });
 
 test('a time is the hour today, then the day, then the date', () => {
@@ -31,6 +34,15 @@ test('a time is the hour today, then the day, then the date', () => {
   expect(when(at(9, 9), now)).toBe('Monday');
   expect(when(at(6, 9), now)).toBe('Friday');
   expect(when(at(5, 9), now)).toBe('Nov 5, 2026');
+  // A list in groups: the day is the head of the group, and each row has its hour.
+  expect(day(at(12, 9), now)).toBe('Today');
+  expect(day(at(11, 23), now)).toBe('Yesterday');
+  expect(day(at(9, 9), now)).toBe('Monday');
+  expect(day(at(5, 9), now)).toBe('Nov 5, 2026');
+  expect(clock(at(12, 9))).toBe('09:05');
+  // The hour after midnight is 00, not 24.
+  expect(clock(at(12, 0))).toBe('00:05');
+  expect(clock(at(12, 23))).toBe('23:05');
 });
 
 test('a typed amount', () => {
@@ -75,6 +87,27 @@ test('the form of a receiver', () => {
   expect(addressKind('mira.eth')).toBe('name');
   expect(addressKind('pay.mira.eth')).toBe('name');
   for (const bad of ['', '0x4f2a', '0zk1short', 'mira', 'mira.com', '0x' + 'g'.repeat(40)]) expect(addressKind(bad)).toBeNull();
+});
+
+test('a payment says what its receiver is, and if the wallet paid it before', () => {
+  expect(addressKindText[addressKind('mira.eth')!]).toBe('A name for a public address');
+  expect([0, 1, 2].map(paidText)).toEqual(['Never paid', 'Paid one time', 'Paid 2 times']);
+});
+
+test('dollars give a token amount of 8 decimals, never worth more than the dollars', () => {
+  expect(tokensFor(0.29, 1)).toBe(0.29);
+  expect(tokensFor(250, 1)).toBe(250);
+  expect(tokensFor(100, 3412.5)).toBe(0.02930402);
+  for (const [dollars, price] of [
+    [100, 3412.5],
+    [0.01, 3412.5],
+    [1234.56, 0.9997],
+    [7, 3],
+  ] as const) {
+    const count = tokensFor(dollars, price);
+    expect(count * price).toBeLessThanOrEqual(dollars + 1e-9);
+    expect(count).toBe(Number(count.toFixed(8)));
+  }
 });
 
 test('each transaction says what the chain shows', () => {
