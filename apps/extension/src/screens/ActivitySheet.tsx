@@ -47,7 +47,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
       onClose={onClose}
       head={
         <SheetTop
-          leading={item.counterparty ? <Sigil seed={item.counterparty} size={44} /> : <Disc icon={iconOf(item)} size={44} />}
+          leading={item.counterparty && !claim ? <Sigil seed={item.counterparty} size={44} /> : <Disc icon={iconOf(item)} size={44} />}
           title={KIND[item.kind]}
           // The day only: the line is short, next to the value. The time is in the list below.
           meta={dayOf(item)}

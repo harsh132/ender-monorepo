@@ -12,7 +12,7 @@ import type { Activity, Holding, NetworksState, Scan, TokenInfo, TransferState }
 import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, holdingsOf, networksUsed, tokenAt, worthOf } from '../wallet/holdings';
 import { OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
-import { ActivityRow, dayOf } from './rows';
+import { ActivityRow, claimed, dayOf } from './rows';
 
 const TABS = [
   { value: 'tokens', label: 'Tokens' },
@@ -318,7 +318,7 @@ export const Home = ({
                 <h2>{name}</h2>
               </div>
               {rows.map((a) => (
-                <ActivityRow key={a.id} activity={a} grouped own={ownOf(a.counterparty)} onClick={() => nav.open({ activity: a.id })} />
+                <ActivityRow key={a.id} activity={a} grouped own={claimed(a) ? undefined : ownOf(a.counterparty)} onClick={() => nav.open({ activity: a.id })} />
               ))}
             </section>
           ))}
