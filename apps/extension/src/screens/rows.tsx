@@ -10,7 +10,7 @@ import { tokenAt } from '../wallet/holdings';
 /** The tokens of an activity: the one that it paid or got, and a swap's other side. */
 export const tokensIn = (a: Activity, tokens: TokenInfo[]): { token: TokenInfo; to?: TokenInfo } => ({
   token: tokenAt(tokens, a.network, a.token),
-  ...(a.toAmount !== undefined && { to: tokenAt(tokens, a.network, a.toToken ?? null) }),
+  ...(a.toToken !== undefined && { to: tokenAt(tokens, a.network, a.toToken) }),
 });
 
 /**
@@ -35,7 +35,7 @@ export const describe = (a: Activity, tokens: TokenInfo[]): { title: string; wha
       return { title: 'Made public', what: 'From private', value: worth, incoming: false };
     // Nothing left the address but its fee: the value is the allowance, in the token.
     case 'approve':
-      return { title: `${token.symbol} approve`, what: 'For a make private', value: `${amount(a.amount)} ${token.symbol}`, incoming: false };
+      return { title: `${token.symbol} approve`, what: a.approves === 'swap' ? 'For a swap' : 'For a make private', value: `${amount(a.amount)} ${token.symbol}`, incoming: false };
   }
 };
 
@@ -53,7 +53,7 @@ const tokensOf = (a: Activity, tokens: TokenInfo[]): { count: string; unit: stri
 export const STATUS: Record<Activity['status'], string> = { pending: 'Waiting for a block', confirmed: 'Confirmed', failed: 'Failed' };
 
 /** The icon of an activity that has no other side to draw. */
-export const iconOf = (a: Activity) => (a.kind === 'swap' ? 'swap' : a.kind === 'send' ? 'send' : a.kind === 'receive' ? 'receive' : 'shield');
+export const iconOf = (a: Activity) => (a.kind === 'swap' || a.approves === 'swap' ? 'swap' : a.kind === 'send' ? 'send' : a.kind === 'receive' ? 'receive' : 'shield');
 
 /**
  * `grouped`: the row is below the head of its day, and has the hour only. `own`: the name of the

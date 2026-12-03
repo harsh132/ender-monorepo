@@ -1,12 +1,12 @@
 // `bun test` in apps/extension: the real wallet's public payment, make private, make public and private payment, on fixtures of the SDK's shapes.
 import { expect, test } from 'bun:test';
 
-import { BUILT_IN_NETWORKS, SendError } from '@ender/sdk';
+import { BUILT_IN_NETWORKS, PERMIT2, SWAPS, SendError } from '@ender/sdk';
 import type { AccountsState, NetworksState, SendPreview, SendState, SitesState, TxRecord } from '@ender/sdk';
 
-import { IDLE, candidatesOf, clearable, maxPreview, maxShield, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf } from '../src/core/payment';
+import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf } from '../src/core/payment';
 import { NotYet } from '../src/wallet';
-import { PRIVATE_PAYMENT, SITE_PAYMENT, SITE_SHIELD, activityOf, sdkDraftOf, shieldDraftOf, spendAskOf } from '../src/wallet/adapt';
+import { PRIVATE_PAYMENT, SITE_PAYMENT, SITE_SHIELD, SITE_SWAP, activityOf, sdkDraftOf, shieldDraftOf, spendAskOf, swapAskOf } from '../src/wallet/adapt';
 
 const ME = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 const SECOND = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
@@ -101,7 +101,7 @@ test('a record of a public payment is an activity with its state; the dollar val
       record({ id: 'b', hash: '0xbb', status: 'confirmed', token: '0xabc', decimals: 6, amount: '1234567', submittedAt: 30 }),
       record({}),
       // A kind of record that a later step shows, and a network that the user removed.
-      record({ id: 'c', kind: 'swap' }),
+      record({ id: 'c', kind: 'nft' }),
       record({ id: 'd', chainId: 999 }),
     ],
     error: null,
@@ -251,13 +251,18 @@ test('"Max" of a make private of the native currency is the balance less the mos
   const balance = 1_000_000_000_000_000_000n;
   const first = preview({ kind: 'shield', to: RAILGUN, amount: '1', gasLimit: '120000', maxFee: '240000000000000' });
   const second = preview({ kind: 'shield', to: RAILGUN, amount: (balance - 240_000_000_000_000n).toString(), gasLimit: '120600', maxFee: '200000000000000', maxFeePerGas: '1' });
-  const max = maxShield(first, second, balance);
+  const max = maxCall(first, second, balance);
   expect(BigInt(max.amount) + BigInt(max.maxFee)).toBe(balance);
   expect(max).toEqual({ ...second, gasLimit: '120000', maxFeePerGas: first.maxFeePerGas, maxFee: '240000000000000' });
   // A second estimate that the first gas limit cannot hold, or another balance: no review.
-  expect(() => maxShield(first, { ...second, gasLimit: '150000' }, balance)).toThrow('The network fee changed.');
-  expect(() => maxShield(first, second, balance + 1n)).toThrow('The balance changed.');
-  expect(() => maxShield(first, { ...second, token: WETH }, balance)).toThrow();
+  expect(() => maxCall(first, { ...second, gasLimit: '150000' }, balance)).toThrow('The network fee changed.');
+  expect(() => maxCall(first, second, balance + 1n)).toThrow('The balance changed.');
+  expect(() => maxCall(first, { ...second, token: WETH }, balance)).toThrow();
+  // A public swap of the native currency: the same rule. A payment has `maxPreview`.
+  const swap = { ...first, kind: 'public-swap' } as const;
+  expect(maxCall(swap, { ...second, kind: 'public-swap' }, balance)).toMatchObject({ kind: 'public-swap', gasLimit: '120000', maxFee: '240000000000000' });
+  expect(() => maxCall(swap, second, balance)).toThrow();
+  expect(() => maxCall(preview(), preview(), balance)).toThrow();
   // The first preview gets 10% more gas limit, and its most fee with it: the second one's own check passes.
   expect(roomFor(first)).toMatchObject({ gasLimit: '132000', maxFee: '264000000000000' });
 });
@@ -285,5 +290,97 @@ test('a make private and its approve are activities of the public balance', () =
   expect(activityOf(send, networks)).toEqual([
     { id: 's', kind: 'shield', side: 'public', token: WETH, amount: '0.02', usd: null, network: 'sepolia', address: ME, at: 20, hash: '0xaa', status: 'confirmed' },
     { id: 'a', kind: 'approve', side: 'public', token: WETH, amount: '0.02', usd: null, network: 'sepolia', address: ME, at: 20, hash: '0xaa', status: 'pending' },
+  ]);
+});
+
+const USDC = SWAPS.sepolia!.usdc;
+const ROUTER = SWAPS.sepolia!.router;
+const sepolia = BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!;
+
+test('a swap is the native currency and USDC of a network with Uniswap v4; any other is not available yet', () => {
+  const sell = { side: 'private', from: null, to: USDC, amount: '0.01', network: 'sepolia' } as const;
+  expect(swapAskOf(sell, book, sepolia)).toEqual({ network: 'sepolia', sell: null, amount: '0.01' });
+  expect(swapAskOf({ ...sell, from: USDC.toUpperCase().replace('0X', '0x'), to: null }, book, sepolia)).toEqual({ network: 'sepolia', sell: USDC, amount: '0.01' });
+  // A public swap pays from the HD index of its address.
+  expect(swapAskOf({ ...sell, side: 'public', address: SECOND }, book, sepolia)).toEqual({ network: 'sepolia', sell: null, amount: '0.01', from: 3 });
+  // Another pair: WETH, or one token on both sides.
+  expect(() => swapAskOf({ ...sell, from: WETH }, book, sepolia)).toThrow(NotYet);
+  expect(() => swapAskOf({ ...sell, to: WETH }, book, sepolia)).toThrow('Only ETH and USDC can be swapped on Sepolia now.');
+  expect(() => swapAskOf({ ...sell, from: USDC }, book, sepolia)).toThrow(NotYet);
+  expect(() => swapAskOf({ ...sell, to: null }, book, sepolia)).toThrow(NotYet);
+  // A network with no swap: one that the user added, also with a built-in network's key.
+  expect(() => swapAskOf(sell, book, { ...sepolia, builtIn: false })).toThrow(new NotYet('Swaps on Sepolia are not available yet.'));
+  expect(() => swapAskOf(sell, book, undefined)).toThrow(NotYet);
+  // The address of a site.
+  expect(() => swapAskOf({ ...sell, side: 'public', address: SITE }, book, sepolia)).toThrow(new NotYet(SITE_SWAP));
+});
+
+const details = { buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '25000000', minOut: '24750000', deadline: 2_000_000_000, calls: [], shield: [] };
+
+test("the review of a private swap: the quote, the least, and RAILGUN's fees on the way out and back", () => {
+  const spend = { token: WETH, unwrap: false, gasEstimate: '1', session: 's', swap: details };
+  const p = preview({ kind: 'swap', from: 'sponsor', fromAddress: null, to: SWAPS.sepolia!.relayAdapt, amount: '10000000000000000', railgunFee: '25000000000000', maxFee: '0', spend });
+  expect(reviewOf('w', p, 18, 25)).toEqual({
+    id: 'w',
+    kind: 'swap',
+    to: SWAPS.sepolia!.relayAdapt,
+    from: null,
+    amount: '0.01',
+    fee: null,
+    railgunFee: '0.000025',
+    left: 1,
+    // 24.75 USDC less 0.25%, rounded down as RAILGUN's contract takes it.
+    swap: { token: USDC, quote: '25', least: '24.75', backFee: 25, arrives: '24.688125' },
+  });
+  expect(reviewOf('w', { ...p, from: 0, fromAddress: ME, maxFee: '50400000000000' }, 18, 25)).toMatchObject({ from: ME, fee: '0.0000504' });
+});
+
+test('the review of a public swap: no RAILGUN fee; a swap of USDC has the approve of Permit2 and its approve of the router first', () => {
+  const swap = preview({ kind: 'public-swap', to: ROUTER, amount: '10000000000000000', swap: details });
+  expect(reviewOf('p', swap, 18, 25)).toMatchObject({ kind: 'swap', from: ME, railgunFee: null, left: 1, swap: { quote: '25', least: '24.75', backFee: null, arrives: '24.75' } });
+  const toPermit2 = preview({ kind: 'approve', to: PERMIT2, token: USDC, symbol: 'USDC', decimals: 6, amount: '5000000' });
+  expect(reviewOf('a', toPermit2, 18)).toMatchObject({ kind: 'approve', amount: '5', left: 3 });
+  expect(reviewOf('a', { ...toPermit2, to: ROUTER }, 18)).toMatchObject({ kind: 'approve', amount: '5', left: 2 });
+  expect(reviewOf('a', toPermit2, 18).swap).toBeUndefined();
+});
+
+test('what the screens show of a swap comes from the preview that the core keeps', () => {
+  const spend = { token: WETH, unwrap: false, gasEstimate: '1', session: 's', swap: details };
+  const own = preview({ kind: 'swap', from: 'sponsor', fromAddress: null, to: SWAPS.sepolia!.relayAdapt, amount: '10000000000000000', spend });
+  // A private swap has no public address of the wallet.
+  expect(runningOf({ preview: own, amount: '0.01' }, [ME])).toEqual({ draft: { kind: 'swap', side: 'private', from: null, to: USDC, amount: '0.01', network: 'sepolia', address: '' }, approve: null });
+  const sold = preview({ kind: 'public-swap', to: ROUTER, token: USDC, decimals: 6, amount: '5000000', swap: { ...details, buy: null } });
+  expect(runningOf({ preview: sold, amount: '5' })).toEqual({ draft: { kind: 'swap', side: 'public', from: USDC, to: null, amount: '5', network: 'sepolia', address: ME }, approve: null });
+  // An approve of the swap: its amount is the allowance, and the swap keeps the amount of its draft.
+  const approve = preview({ kind: 'approve', to: PERMIT2, token: USDC, decimals: 6, amount: '5000000' });
+  expect(runningOf({ preview: approve, amount: '5' })).toEqual({ draft: { kind: 'swap', side: 'public', from: USDC, to: null, amount: '5', network: 'sepolia', address: ME }, approve: '5' });
+  expect(runningOf({ preview: { ...approve, to: ROUTER }, amount: '5' }).draft?.kind).toBe('swap');
+  // An approve for RAILGUN is a make private's.
+  expect(runningOf({ preview: { ...approve, to: RAILGUN }, amount: '5' }).draft?.kind).toBe('move');
+});
+
+test("a swap's record is an activity with the pair and what it sold; an approve of a swap says so", () => {
+  const zk = '0zk1me';
+  const send: SendState = {
+    phase: 'ready',
+    transactions: [
+      record({ id: 'w', kind: 'swap', account: zk, to: SWAPS.sepolia!.relayAdapt, status: 'confirmed', amount: '10000000000000000' }),
+      record({ id: 'b', kind: 'swap', account: ME, to: SWAPS.sepolia!.relayAdapt, token: USDC, decimals: 6, amount: '1000000', status: 'failed' }),
+      record({ id: 'p', kind: 'public-swap', to: ROUTER, token: USDC, decimals: 6, amount: '5000000' }),
+      record({ id: 'r', kind: 'approve', to: ROUTER, token: USDC, decimals: 6, amount: '5000000' }),
+      record({ id: 'a', kind: 'approve', to: PERMIT2, token: USDC, decimals: 6, amount: '5000000' }),
+      record({ id: 's', kind: 'approve', to: RAILGUN, token: WETH, amount: '1' }),
+    ],
+    error: null,
+  };
+  const rows = activityOf(send, networks, book);
+  expect(rows.map((r) => [r.id, r.kind, r.side, r.token, r.amount, r.toToken, r.toAmount, r.address, r.approves, r.status])).toEqual([
+    // What a swap gave is not in its record: no `toAmount`. The account that paid a private swap's fee is not its address.
+    ['w', 'swap', 'private', null, '0.01', USDC, undefined, undefined, undefined, 'confirmed'],
+    ['b', 'swap', 'private', USDC, '1', null, undefined, undefined, undefined, 'failed'],
+    ['p', 'swap', 'public', USDC, '5', null, undefined, ME, undefined, 'pending'],
+    ['r', 'approve', 'public', USDC, '5', undefined, undefined, ME, 'swap', 'pending'],
+    ['a', 'approve', 'public', USDC, '5', undefined, undefined, ME, 'swap', 'pending'],
+    ['s', 'approve', 'public', WETH, '0.000000000000000001', undefined, undefined, ME, undefined, 'pending'],
   ]);
 });

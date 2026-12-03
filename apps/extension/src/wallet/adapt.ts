@@ -6,7 +6,7 @@
  * an empty value for a locked service, so that no screen can show what an earlier unlock had.
  */
 import { fromUnits } from '@ender/design';
-import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, priceKey, shownNetworks } from '@ender/sdk';
+import { PERMIT2, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, priceKey, shownNetworks } from '@ender/sdk';
 import type {
   AccountsState as SdkAccounts,
   BalancesState,
@@ -22,8 +22,9 @@ import type {
   TokensState,
 } from '@ender/sdk';
 
+import type { SwapAsk } from '../core/payment';
 import { NotYet, PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, MoveDraft, SendDraft, NetworksState, Pending, PortfolioState, Scan, SitesState, TokenInfo } from './index';
+import type { AccountsState, Activity, Holding, MoveDraft, SendDraft, NetworksState, Pending, PortfolioState, Scan, SitesState, SwapDraft, TokenInfo } from './index';
 
 /** RAILGUN's buckets of notes that wait on proof of innocence: they clear by themselves. */
 // ponytail: `ShieldBlocked` (a shield that proof of innocence refused) is not shown; it does not
@@ -189,12 +190,36 @@ export const shieldDraftOf = (draft: MoveDraft & { network: string }, book: SdkA
   return { network: draft.network, from: from.index, token: draft.token, amount: draft.amount };
 };
 
+/** The SDK swaps from an account only, as it pays. */
+export const SITE_SWAP = 'Swaps from the address of a site are not available yet.';
+
+/**
+ * A form's swap as the core takes it. The SDK swaps one pair: the native currency and USDC of a
+ * network that has Uniswap v4 (`SWAPS`). Another pair, another network, or the address of a site
+ * is `NotYet`: the form offers them, and the review says so. A public swap pays from the HD index of
+ * its address.
+ */
+export const swapAskOf = (draft: SwapDraft & { network: string }, book: SdkAccounts | null, network: NetworkInfo | undefined): SwapAsk => {
+  const venue = network?.builtIn ? SWAPS[network.key] : undefined;
+  if (!network || !venue) throw new NotYet(`Swaps on ${network?.shortName ?? 'this network'} are not available yet.`);
+  const [sell, buy] = [draft.from?.toLowerCase() ?? null, draft.to?.toLowerCase() ?? null];
+  if (!((sell === null && buy === venue.usdc) || (sell === venue.usdc && buy === null))) {
+    throw new NotYet(`Only ${network.nativeCurrency.symbol} and USDC can be swapped on ${network.shortName} now. Other swaps are not available yet.`);
+  }
+  const ask = { network: network.key, sell, amount: draft.amount };
+  if (draft.side === 'private') return ask;
+  const from = book?.accounts.find((a) => a.address === draft.address?.toLowerCase());
+  if (!from) throw new NotYet(SITE_SWAP);
+  return { ...ask, from: from.index };
+};
+
 /** The kinds of the SDK's records that the activity shows, as its kinds. A spend of the private balance: below. */
-const KINDS: Record<string, Activity['kind'] | undefined> = { send: 'send', shield: 'shield', approve: 'approve', unshield: 'send', transfer: 'send' };
+const KINDS: Record<string, Activity['kind'] | undefined> = { send: 'send', shield: 'shield', approve: 'approve', unshield: 'send', transfer: 'send', swap: 'swap', 'public-swap': 'swap' };
 
 /**
  * The transactions that the wallet sent, from the SDK's records, newest first: public payments, make
- * private with its approves, make public, and payments from the private balance. An approve is a
+ * private with its approves, make public, payments from the private balance, and swaps (a public
+ * one with its approves). A swap has the pair and what it sold: what it gave is not in the record. An approve is a
  * transaction with a fee of its own, so it shows, with its allowance as its amount. A make public to
  * one of the wallet's public addresses (`book`, `sites`) is "made public" to that address; to another
  * address, it is a payment from the private balance, as a private send is. A spend's record has the
@@ -207,11 +232,17 @@ export const activityOf = (send: SendState | null, networks: SdkNetworks | null,
   const own = new Set([...(book && book.phase !== 'locked' ? book.accounts : []), ...(sites && sites.phase !== 'locked' ? sites.sites : [])].map((a) => a.address.toLowerCase()));
   return send.transactions.flatMap((r): Activity[] => {
     const network = networks.networks.find((n) => n.chainId === r.chainId);
-    const spends = r.kind === 'unshield' || r.kind === 'transfer';
+    const spends = r.kind === 'unshield' || r.kind === 'transfer' || r.kind === 'swap';
     const moved = r.kind === 'unshield' && !!r.to && own.has(r.to.toLowerCase());
     const kind = moved ? 'unshield' : KINDS[r.kind];
     // A network that the user removed: its token and its name are not known any more.
     if (!kind || !network || !r.to) return [];
+    // A swap sells one of the pair and buys the other one. Its record has what it sold, not what it gave.
+    const usdc = SWAPS[network.key]?.usdc;
+    const swapped = kind === 'swap' && usdc ? { toToken: r.token === null ? usdc : null } : {};
+    // An approve before a public swap lets Permit2, or Uniswap's router through Permit2, move the token.
+    const to = r.to.toLowerCase();
+    const forSwap = kind === 'approve' && (to === PERMIT2 || to === SWAPS[network.key]?.router);
     return [
       {
         id: r.id,
@@ -219,8 +250,10 @@ export const activityOf = (send: SendState | null, networks: SdkNetworks | null,
         side: spends ? 'private' : 'public',
         // The other side of a payment. A make private and its approve go to RAILGUN's contract.
         ...(kind === 'send' && { counterparty: r.to }),
+        ...(forSwap && { approves: 'swap' as const }),
         token: r.token,
         amount: fromUnits(BigInt(r.amount), r.decimals),
+        ...swapped,
         usd: null,
         network: network.key,
         // The public address of the wallet that paid or received: a make public's receiver; none for a private payment.

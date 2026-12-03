@@ -92,6 +92,8 @@ export const OldMark = ({ reason }: { reason: string }) => (
 
 /** What the chain shows of an approve before a make private. */
 export const APPROVE_SHOWS = 'Your address, the token, and how much of it RAILGUN may move.';
+/** What the chain shows of an approve before a public swap. */
+export const APPROVE_SWAP_SHOWS = 'Your address, the token, and how much of it Permit2 or Uniswap may move.';
 
 /**
  * What a transaction says of itself, on its own screen and on home while it runs. `labelOf` gives
@@ -106,6 +108,7 @@ export const transferParts = (
 ): { name: string; done: string; icon: IconName; token: TokenInfo; where: string; proof: boolean; shows: string } => {
   const token = (address: string | null): TokenInfo => tokenAt(tokens, t.network, address);
   if (approve !== null && t.kind === 'move') return { name: 'Approve', done: 'Approved', icon: 'shield', token: token(t.token), where: `for a make private from ${labelOf(t.address)}`, proof: false, shows: APPROVE_SHOWS };
+  if (approve !== null && t.kind === 'swap') return { name: 'Approve', done: 'Approved', icon: 'swap', token: token(t.from), where: `for a swap in ${labelOf(t.address)}`, proof: false, shows: APPROVE_SWAP_SHOWS };
   switch (t.kind) {
     case 'send':
       // A name stands for a public address.

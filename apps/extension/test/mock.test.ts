@@ -6,7 +6,7 @@ import { BUILT_IN_TOKENS } from '@ender/sdk';
 
 import { countOf } from '../src/send';
 import { PRIVATE } from '../src/wallet';
-import type { Holding, MoveDraft, SendDraft, Wallet } from '../src/wallet';
+import type { Holding, MoveDraft, SendDraft, SwapDraft, Wallet } from '../src/wallet';
 import { listedAddresses } from '../src/wallet/addresses';
 import { amountOf, assetKey, holdingsOf, tokenAt, worthOf } from '../src/wallet/holdings';
 
@@ -29,6 +29,7 @@ const { createMockWallet, FAILING_ADDRESS, MOCK_FEE, UNLISTED_USDC, WRONG_PASSWO
 const pay = async (wallet: Wallet, draft: SendDraft): Promise<void> => wallet.transfers.send((await wallet.transfers.review({ kind: 'send', ...draft })).id);
 /** A move as a screen makes it: the review, then the send of that review. */
 const move = async (wallet: Wallet, draft: MoveDraft): Promise<void> => wallet.transfers.send((await wallet.transfers.review({ kind: 'move', ...draft })).id);
+const swap = async (wallet: Wallet, draft: SwapDraft): Promise<void> => wallet.transfers.send((await wallet.transfers.review({ kind: 'swap', ...draft })).id);
 
 /** The contracts of the sample wallet's built-in tokens: the SDK's. ETH is each network's native currency. */
 const CONTRACT: Record<string, Record<string, string | null>> = {
@@ -249,7 +250,7 @@ test('every balance that a transaction leaves is exact text that "Max" sends, an
     if (kind === 'swap' && (token.price === null || others.length === 0)) continue;
     if (kind === 'send') await pay(wallet, { from: side, to: PRIVATE_RECEIVER, token: token.address, amount });
     else if (kind === 'move') await move(wallet, { to: side === 'private' ? 'public' : 'private', token: token.address, amount });
-    else wallet.transfers.swap({ side, from: token.address, to: pick(others).address, amount });
+    else await swap(wallet, { side, from: token.address, to: pick(others).address, amount });
     expect(await settled()).toMatchObject({ phase: 'done', error: null });
     wallet.transfers.clear();
     done++;
@@ -435,16 +436,29 @@ test("a move takes from one balance and gives to the other, less RAILGUN's fee i
 test('a swap pays one token and gives what the quote said, in the same balance', async () => {
   const { wallet, settled, held } = await openWallet();
   const draft = { side: 'private', from: null, to: T('USDC'), amount: '0.5' } as const;
-  const quote = await wallet.transfers.quote(draft);
+  const review = await wallet.transfers.review({ kind: 'swap', ...draft });
   // 0.5 × 3412.5 less 0.3%, in USDC's 6 decimals, and 0.5% less for the least, rounded down.
-  expect(quote).toMatchObject({ toAmount: '1701.13125', minimum: '1692.625593' });
-  expect(quote.rate).toBeCloseTo(3402.2625, 9);
+  expect(review).toMatchObject({ kind: 'swap', amount: '0.5', fee: null, railgunFee: null, left: 1, swap: { token: T('USDC'), quote: '1701.13125', least: '1692.625593', backFee: null, arrives: '1692.625593' } });
   const usdc = held('USDC');
-  wallet.transfers.swap(draft);
+  await wallet.transfers.send(review.id);
   expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'swap', side: 'private', toToken: T('USDC'), toAmount: '1701.13125' } });
   expect(held('ETH').private).toBe('0.7');
   expect(held('USDC').private).toBe('2701.13125');
   expect(held('USDC').public).toBe(usdc.public);
+});
+
+test('a public swap has its review with the most fee; "Max" of the native currency leaves it', async () => {
+  const { wallet, settled, held } = await openWallet();
+  const all = held('ETH').public;
+  const review = await wallet.transfers.review({ kind: 'swap', side: 'public', from: null, to: T('USDC'), amount: all, max: true });
+  expect(review).toMatchObject({ kind: 'swap', fee: MOCK_FEE, left: 1, amount: fromUnits(toUnits(all, 18)! - toUnits(MOCK_FEE, 18)!, 18) });
+  // The review checks the balance: more than the address has is refused, and nothing is sent.
+  await expect(wallet.transfers.review({ kind: 'swap', side: 'public', from: null, to: T('USDC'), amount: '1000' })).rejects.toThrow('Not enough ETH');
+  await wallet.transfers.send(review.id);
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'swap', side: 'public', toToken: T('USDC') } });
+  expect(held('ETH').public).toBe(MOCK_FEE);
+  // One use each.
+  await expect(wallet.transfers.send(review.id)).rejects.toThrow('This review is not valid any more.');
 });
 
 test('a second transaction does not start while one runs, and a locked wallet sends nothing', async () => {

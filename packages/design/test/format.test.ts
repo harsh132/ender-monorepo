@@ -155,6 +155,8 @@ test('each transaction says what the chain shows', () => {
   expect(chainShowsMove('public', 'Account 1')).toContain('the chain links that address');
   expect(chainShowsMove('private', 'Account 1')).toBe(chainShowsMove('private'));
   expect(chainShowsSend('public', 'public', 'Account 1')).toBe(chainShowsSend('public', 'public'));
-  expect(chainShowsSwap('private')).toContain('RAILGUN');
-  expect(chainShowsSwap('public')).toBe('A swap by your address.');
+  expect(chainShowsSwap('private')).toContain('A swap by RAILGUN');
+  expect(chainShowsSwap('private', 'Account 1')).toContain('Not who swapped. It also shows that Account 1 paid the network fee');
+  expect(chainShowsSwap('public')).toBe('Your address, the swap, the tokens and the amounts.');
+  expect(chainShowsSwap('public', 'Account 1')).toBe(chainShowsSwap('public'));
 });

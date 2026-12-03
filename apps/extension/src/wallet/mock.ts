@@ -12,7 +12,7 @@ import { fromUnits, toUnits } from '@ender/design';
 import type { Account, NetworkInfo, SessionState, VaultState } from '@ender/sdk';
 
 import { PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, Review, Reviewed, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
+import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Review, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
 
 const KEY = 'ender.mock.v9';
 
@@ -100,6 +100,8 @@ const fakeAddress = (text: string): string => {
 };
 /** The RAILGUN contract that a move of the mock names: an address that the mock makes. */
 const RAILGUN = fakeAddress('RAILGUN');
+/** The contract that a public swap goes through. */
+const ROUTER = fakeAddress('Uniswap router');
 
 // The sample wallet's public addresses: three accounts, and the address of the one site that it is
 // connected to. Each site has its own address: it comes from the site's name.
@@ -307,7 +309,7 @@ export const createMockWallet = (pace = 1): Wallet => {
       return at < 0 ? [...holdings, made] : holdings.map((h, i) => (i === at ? made : h));
     }, saved.holdings);
   /** In base units: the `to` tokens that are worth the `from` tokens, less the pool's part, rounded down. */
-  const quote = (draft: SwapDraft): Quote & { units: bigint } => {
+  const quote = (draft: SwapDraft): { units: bigint; toAmount: string; minimum: string } => {
     const network = draft.network ?? saved.network;
     const [from, to] = [tokenOf(network, draft.from), tokenOf(network, draft.to)];
     if (from.price === null || to.price === null) throw new Error('The wallet has no price for this swap.');
@@ -315,7 +317,6 @@ export const createMockWallet = (pace = 1): Wallet => {
     return {
       units,
       toAmount: fromUnits(units, to.decimals),
-      rate: (from.price / to.price) * (1 - Number(POOL_FEE) / 1000),
       minimum: fromUnits((units * (1000n - SLIPPAGE)) / 1000n, to.decimals),
     };
   };
@@ -362,7 +363,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     if (transfers.getState().draft === draft) transfers.set({ ...IDLE, draft, phase: 'done', activity: done });
   };
   /** The transactions that the user checked, by the ID of their review: what `send` sends, with the amount of the review and RAILGUN's fee in base units. */
-  const reviews = new Map<string, Reviewed & Required<Place> & { railgunFee: bigint }>();
+  const reviews = new Map<string, Transfer & Required<Place> & { railgunFee: bigint }>();
   /** The holder of an address that is the wallet's own: a payment to it moves the funds inside the wallet. */
   const ownerOf = (to: string): string | null =>
     to === PRIVATE_ADDRESS ? PRIVATE : ([...saved.accounts, ...saved.sites].find((a) => a.address.toLowerCase() === to.toLowerCase())?.address ?? null);
@@ -520,6 +521,30 @@ export const createMockWallet = (pace = 1): Wallet => {
         await sleep(300);
         reread();
         const { network, address, owner } = placeOf({ network: draft.network ?? saved.network, address: draft.address ?? activeAddress() });
+        // A swap of any two tokens with a price. Its quote is the mock's prices, less the pool's part.
+        if (draft.kind === 'swap') {
+          const info = tokenOf(network, draft.from);
+          const fee = draft.side === 'public' ? MOCK_FEE : null;
+          let units = unitsOf(info, draft.amount);
+          if (draft.max && fee !== null && draft.from === null) units -= toUnits(fee, info.decimals)!;
+          if (units <= 0n) throw new Error(`There is not enough ${info.symbol} to pay the network fee.`);
+          moved(network, [{ token: draft.from, owner: owner(draft.side), by: -units }]);
+          const amount = fromUnits(units, info.decimals);
+          const { toAmount, minimum } = quote({ ...draft, amount, network });
+          const id = `r${Date.now()}-${randomHash().slice(2, 8)}`;
+          reviews.set(id, { ...draft, amount, network, address, railgunFee: 0n });
+          return {
+            id,
+            kind: 'swap',
+            to: draft.side === 'private' ? RAILGUN : ROUTER,
+            from: draft.side === 'public' ? address : null,
+            amount,
+            fee,
+            railgunFee: null,
+            left: 1,
+            swap: { token: draft.to, quote: toAmount, least: minimum, backFee: null, arrives: minimum },
+          };
+        }
         const info = tokenOf(network, draft.token);
         const from: Side = draft.kind === 'send' ? draft.from : draft.to === 'private' ? 'public' : 'private';
         const fee = from === 'public' ? MOCK_FEE : null;
@@ -567,6 +592,22 @@ export const createMockWallet = (pace = 1): Wallet => {
         if (!draft) throw new Error('This review is not valid any more. Check it again.');
         if (phase === 'proving' || phase === 'sending') throw new Error('Another transaction is on its way. Wait until it is over.');
         reviews.delete(id);
+        if (draft.kind === 'swap') {
+          const { railgunFee: _, ...swap } = draft;
+          void perform(draft.side === 'private', swap, ({ network, address, owner }) => {
+            const { units, toAmount } = quote(draft);
+            const info = tokenOf(network, draft.from);
+            const paid = unitsOf(info, draft.amount);
+            return {
+              holdings: moved(network, [
+                { token: draft.from, owner: owner(draft.side), by: -paid },
+                { token: draft.to, owner: owner(draft.side), by: units },
+              ]),
+              activity: { kind: 'swap', side: draft.side, token: draft.from, amount: fromUnits(paid, info.decimals), toToken: draft.to, toAmount, usd: usdOf(info, draft.amount), network, ...(draft.side === 'public' && { address }) },
+            };
+          });
+          return;
+        }
         if (draft.kind === 'move') {
           const { railgunFee, ...move } = draft;
           // Only the way out of the private balance needs a proof.
@@ -598,25 +639,6 @@ export const createMockWallet = (pace = 1): Wallet => {
             activity: { kind: 'send', side: from, counterparty: to, token, amount: fromUnits(units, info.decimals), usd: usdOf(info, amount), network, ...(from === 'public' && { address }) },
           };
         });
-      },
-      swap: (draft) =>
-        void perform(draft.side === 'private', { kind: 'swap', ...draft }, ({ network, address, owner }) => {
-          const placed = { ...draft, network };
-          const { units, toAmount } = quote(placed);
-          const info = tokenOf(network, draft.from);
-          const paid = unitsOf(info, draft.amount);
-          return {
-            holdings: moved(network, [
-              { token: draft.from, owner: owner(draft.side), by: -paid },
-              { token: draft.to, owner: owner(draft.side), by: units },
-            ]),
-            activity: { kind: 'swap', side: draft.side, token: draft.from, amount: fromUnits(paid, info.decimals), toToken: draft.to, toAmount, usd: usdOf(info, draft.amount), network, ...(draft.side === 'public' && { address }) },
-          };
-        }),
-      quote: async (draft) => {
-        await sleep(150);
-        const { toAmount, rate, minimum } = quote(draft);
-        return { toAmount, rate, minimum };
       },
       // As in the real wallet: the review gives a public payment's fee.
       fee: (side) => (side === 'private' ? 'Sponsored' : 'In the review'),

@@ -4,8 +4,9 @@
  *
  * Connected: the vault, the session, the wallet's name, the addresses, the networks, the sites, both
  * balances with their prices, a payment and a make private from a public address, make public and a
- * payment from the private balance, with their records in the activity, and the transaction that
- * runs, which the core keeps (the mapping is in `adapt.ts`). The other transactions, the rest of the activity and the sites' requests come in
+ * payment from the private balance, a swap in the private balance or in an account, with their
+ * records in the activity, and the transaction that runs, which the core keeps (the mapping is in
+ * `adapt.ts`). The other transactions, the rest of the activity and the sites' requests come in
  * later steps. Until then each one is empty, and each of their actions fails with an
  * error that says so.
  */
@@ -15,7 +16,7 @@ import { checkAddress, generateMnemonic, isName, type SessionState, type Store, 
 import type { CoreServices, PasskeyAsk } from '../core/offscreen';
 import { IDLE } from '../core/payment';
 import { connect } from '../link';
-import { PRIVATE_RECEIVER, accountsOf, activityOf, networksOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf } from './adapt';
+import { PRIVATE_RECEIVER, accountsOf, activityOf, networksOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf, swapAskOf } from './adapt';
 import { NotYet } from './index';
 import type { Accounts, Networks, Portfolio, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
 import { answerPasskey } from './passkey';
@@ -34,7 +35,6 @@ const refuse =
   (): never => {
     throw notYet(part);
   };
-const reject = (part: string) => (): Promise<never> => Promise.reject(notYet(part));
 
 /**
  * A store made from the core's states: `make` runs again only when one of them changed, so that a
@@ -121,6 +121,7 @@ export const createRemoteWallet = (): Wallet => {
     review: async (draft) => {
       const active = nets.getState()?.active.key ?? '';
       const placed = { ...draft, network: draft.network ?? active, address: draft.address ?? accountsOf(book.getState(), null).accounts[0]?.address ?? '' };
+      if (placed.kind === 'swap') return payments.call('previewSwap', swapAskOf(placed, book.getState(), nets.getState()?.networks.find((n) => n.key === placed.network)), !!placed.max);
       // Make public: a spend of the private balance to the chosen public address.
       if (placed.kind === 'move') {
         return placed.to === 'public' ? payments.call('previewSpend', spendAskOf(placed, placed.address), !!placed.max) : payments.call('previewShield', shieldDraftOf(placed, book.getState()), !!placed.max);
@@ -132,9 +133,6 @@ export const createRemoteWallet = (): Wallet => {
       return payments.call('preview', sdkDraftOf(placed, to, book.getState()), !!placed.max);
     },
     send: (id) => payments.call('confirm', id),
-    // No quote comes, so no screen gets here: the swap's slice connects it.
-    swap: refuse('Swaps'),
-    quote: reject('Swaps'),
     // The fee comes from the network at the review: a form does not ask the network at each key. For
     // a private transaction, the review also says who pays it: the sponsor or an account.
     fee: () => 'In the review',
