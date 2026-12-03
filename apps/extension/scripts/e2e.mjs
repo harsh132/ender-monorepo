@@ -13,7 +13,9 @@
 // their limit, and their rows in the activity. The user's tokens and networks (step 8a): the local
 // chain and the test tokens come in through the network's form and the token's form, with their
 // refusals; an RPC URL with a made-up key (a small proxy in front of anvil) never reaches a page;
-// a removed token and a removed network stay away after a lock. Every transaction is on the local
+// a removed token and a removed network stay away after a lock. The NFTs (step 8b): the SDK's test
+// contracts, with metadata and images as `data:` URIs, come in through the NFT's form, show, are
+// hidden, sent, and refused; no page asks a server for anything of an NFT. Every transaction is on the local
 // chain, which runs the Prague hard fork (EIP-7702) with Simple7702Account's code at its address.
 // `anvil` (Foundry) must be on the PATH.
 //   CHROME=<a Chromium or Chrome for Testing binary> bun run e2e
@@ -23,9 +25,10 @@ import { createServer } from 'node:http';
 import { readFileSync, readdirSync, rmSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getAddress, verifyMessage, verifyTypedData } from 'ethers';
+import { AbiCoder, Interface, getAddress, verifyMessage, verifyTypedData } from 'ethers';
 import puppeteer from 'puppeteer-core';
 
+import { NFT1155_CODE, NFT721_CODE } from '../../../packages/sdk/test/nft-contracts.ts';
 import { ACCOUNT_CODE } from '../../../packages/sdk/test/simple-7702.ts';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -483,10 +486,12 @@ try {
   await keyWatch.evaluate((keys) => {
     window.leaks = [];
     window.states = 0;
+    window.largest = 0;
     const port = chrome.runtime.connect({ name: 'ender-core' });
     port.onMessage.addListener((m) => {
       window.states++;
       const t = JSON.stringify(m);
+      window.largest = Math.max(window.largest, t.length);
       if (keys.some((k) => t.includes(k))) window.leaks.push(t.slice(0, 300));
     });
   }, [MADE_UP_KEY, MADE_UP_QUERY]);
@@ -1564,6 +1569,335 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await recorder.close();
   log("a site's transactions");
 
+  // The NFTs (step 8b), on the local chain: the SDK's test contracts, which anvil's last test account
+  // deploys and mints, with each metadata as a `data:application/json` URI and each image as a
+  // `data:image/svg+xml` URI: no server, no real site. From here to the end of this part, every
+  // request of the side panel's page is recorded: none may go to a server.
+  const nftRequests = [];
+  const onNftRequest = (r) => nftRequests.push(r.url());
+  page.on('request', onNftRequest);
+  const nftDialogs = [];
+  const onNftDialog = (d) => (nftDialogs.push(d.message()), void d.dismiss());
+  page.on('dialog', onNftDialog);
+  for (const p of await browser.pages()) if (p !== page) p.on('dialog', onNftDialog);
+  const NFT_ABI = new Interface([
+    'function mint(address to, uint256 id, string u)',
+    'function mint(address to, uint256 id, uint256 v)',
+    'function ownerOf(uint256 id) view returns (address)',
+    'function balanceOf(address a, uint256 id) view returns (uint256)',
+  ]);
+  const deployNft = (code, arg) => deploy(code + AbiCoder.defaultAbiCoder().encode(['string'], [arg]).slice(2));
+  const fromDeployer = async (to, data) => receiptOf(await rpc('eth_sendTransaction', [{ from: deployer, to, data, gas: '0x1c9c380' }]));
+  const svg = (mark, inside = '') =>
+    `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${inside}<rect width="64" height="64" fill="#2f6f73"/><text x="32" y="40" font-family="sans-serif" font-size="18" text-anchor="middle" fill="#fff">${mark}</text></svg>`).toString('base64')}`;
+  const meta = (o) => `data:application/json;base64,${Buffer.from(JSON.stringify(o)).toString('base64')}`;
+  const mint721 = (c, id, to, m) => fromDeployer(c, NFT_ABI.encodeFunctionData('mint(address,uint256,string)', [to, id, meta(m)]));
+  const ownerOf = async (c, id) => NFT_ABI.decodeFunctionResult('ownerOf', await rpc('eth_call', [{ to: c, data: NFT_ABI.encodeFunctionData('ownerOf', [id]) }, 'latest']))[0].toLowerCase();
+  const held1155 = async (c, who, id) => NFT_ABI.decodeFunctionResult('balanceOf', await rpc('eth_call', [{ to: c, data: NFT_ABI.encodeFunctionData('balanceOf', [who, id]) }, 'latest']))[0];
+  await rpc('anvil_setBalance', [ANVIL_ADDRESS, '0x29a2241af62c0000']); // 3 ETH
+  // A second account of the wallet, with no ETH on the local chain: anvil gives its test accounts funds.
+  const empty = (await fromCore([['accounts', 'create', ['No ETH']]])).answers[1]?.value?.address?.toLowerCase();
+  check(!!empty, 'the second account for the NFTs was not made');
+  await rpc('anvil_setBalance', [empty, '0x0']);
+  const ART = await deployNft(NFT721_CODE, 'Harbor Art');
+  const TICKETS = await deployNft(NFT1155_CODE, meta({ name: 'Harbor Ticket', image: svg('5') }));
+  const TILES = await deployNft(NFT721_CODE, 'Tiles');
+  // A script and a request inside an SVG: an <img> runs neither.
+  const TRAP_SVG = svg('S', '<script>alert("svg");fetch("https://img.nft-a.test/svg")</script><image href="https://img.nft-a.test/2.png" width="8" height="8"/>');
+  const HTML_NAME = '<img src=x onerror=alert(1)>';
+  await mint721(ART, 1n, ANVIL_ADDRESS, { name: 'Harbor #1', image: svg('H1') });
+  await mint721(ART, 2n, ANVIL_ADDRESS, { name: 'Far image', image: 'https://img.nft-a.test/1.png' });
+  await mint721(ART, 3n, ANVIL_ADDRESS, { name: HTML_NAME, image: TRAP_SVG });
+  await mint721(ART, 4n, OUTSIDE, { name: 'Not ours', image: svg('4') });
+  await mint721(ART, 5n, empty, { name: 'No fee', image: svg('5') });
+  await fromDeployer(TICKETS, NFT_ABI.encodeFunctionData('mint(address,uint256,uint256)', [ANVIL_ADDRESS, 7n, 5n]));
+  for (let i = 1n; i <= 20n; i++) await mint721(TILES, i, ANVIL_ADDRESS, { name: `Tile ${i}`, image: svg(`T${i}`) });
+  const ART_SHORT = short4(ART);
+  log('the test NFTs are on the local chain');
+
+  const nftState = async () => (await fromCore([], 300)).states.nfts;
+  const nftKeysNow = async () => ((await nftState())?.nfts ?? []).filter((x) => x.chainId === 31337).map((x) => `${x.contract}:${x.tokenId}:${x.owner}:${x.balance}`).sort();
+  /** The NFT's form on Anvil: what the wallet read, or the refusal on the screen. */
+  const nftForm = async (contract, tokenId) => {
+    if (!(await onScreen('add-nft'))) {
+      await view('Home', 'home');
+      await click('NFTs', 'label');
+      // Below a long list: in the middle of the screen first, as it can be behind the dock.
+      await page.waitForSelector('[data-list="nfts"]', { visible: true });
+      await page.$$eval('button.row', (rows) => rows.find((r) => r.textContent.startsWith('Add an NFT') && r.checkVisibility())?.scrollIntoView({ block: 'center' }));
+      await click('Add an NFT', 'button.row');
+      await screen('add-nft');
+      await page.locator('[data-pick="network"]').click();
+      await page.waitForSelector(`${sheet} [data-sheet="network-list"]`, { visible: true });
+      await click('Anvil', 'button', sheet);
+      await sheetGone();
+    }
+    await page.locator('[data-screen="add-nft"] input[name="contract"]').fill(contract);
+    await page.locator('[data-screen="add-nft"] input[name="tokenId"]').fill(tokenId);
+    await click('Read the NFT');
+    const end = await new Promise((done) => {
+      page.waitForSelector('[data-screen="add-nft"] [data-problem]', { visible: true, timeout: 60_000 }).then(() => done('refused'), () => {});
+      page.waitForSelector('[data-added]', { visible: true, timeout: 60_000 }).then(() => done('read'), () => {});
+      setTimeout(() => done('timeout'), 61_000);
+    });
+    if (end === 'timeout') throw new Error(`the NFT's form gave no answer in 60 s for ${contract} ${tokenId}`);
+    return end === 'refused' ? { refusal: await text('[data-screen="add-nft"] [data-problem]') } : { read: await text('[data-added]') };
+  };
+  /** Home's NFTs, with the picture of each: an `<img>` and its `src`, or the placeholder. */
+  const nftRows = async () => {
+    await view('Home', 'home');
+    await click('NFTs', 'label');
+    await page.waitForSelector('[data-list="nfts"]', { visible: true });
+    return page.$$eval('[data-list="nfts"] .row', (rows) => rows.map((r) => ({ text: r.textContent, src: r.querySelector('img')?.getAttribute('src') ?? null, picture: r.querySelector('[data-picture]')?.getAttribute('data-picture') })));
+  };
+  const rowOf = async (name) => (await nftRows()).find((r) => r.text.startsWith(name));
+  /** Opens the sheet of home's NFT `name`, in the middle of the screen first: a long list has rows behind the dock. */
+  const nftSheet = async (name) => {
+    await nftRows();
+    await page.$$eval('[data-list="nfts"] button.row', (rows, name) => rows.find((r) => r.textContent.startsWith(name))?.scrollIntoView({ block: 'center' }), name);
+    await click(name, 'button.row', '[data-list="nfts"]');
+    await page.waitForSelector(`${sheet} [data-sheet="nft"]`, { visible: true });
+  };
+  /** Waits until home's row of `name` passes `ok`, for `ms` at most. */
+  const rowUntil = async (name, ok, ms = 30_000) => {
+    const until = Date.now() + ms;
+    let row = await rowOf(name);
+    while (!ok(row) && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 500));
+      row = await rowOf(name);
+    }
+    return row;
+  };
+
+  // 2. The refusals: each one shows its reason, and the list does not change.
+  const listBefore = await nftKeysNow();
+  await view('Home', 'home');
+  await click('NFTs', 'label');
+  await page.waitForSelector('[data-list="nfts"]', { visible: true });
+  await shoot('nft-list-before');
+  for (const [contract, tokenId, said] of [
+    [OUTSIDE, '1', 'That address is not an ERC-721 or ERC-1155 contract on Anvil.'],
+    [TST, '1', 'That address is not an ERC-721 or ERC-1155 contract on Anvil.'],
+    [ART, '4', "None of the wallet's addresses holds that NFT."],
+    [ART, '1e3', 'The token ID must be a whole number.'],
+  ]) {
+    const { refusal } = await nftForm(contract, tokenId);
+    check(refusal === said, `the NFT's form with ${contract} ${tokenId} says "${refusal}", not "${said}"`);
+    if (tokenId === '4') await shoot('add-nft-refused');
+  }
+  check(JSON.stringify(await nftKeysNow()) === JSON.stringify(listBefore), `a refused NFT changed the list: ${await nftKeysNow()}`);
+  // 1. The form adds an ERC-721 of Account 1: what it read, then the list and the sheet.
+  const artRead = (await nftForm(ART, '1')).read ?? '';
+  for (const part of ['NameHarbor #1', 'CollectionHarbor Art', 'NetworkAnvil', 'Held byAccount 1', 'StandardERC-721', 'Token ID1', ART, 'The wallet does not know this NFT']) check(artRead.includes(part), `what the wallet read of the NFT does not have "${part}": ${artRead}`);
+  await shoot('add-nft-read');
+  await click('Done');
+  await screen('home');
+  const art1 = await rowUntil('Harbor #1', (r) => !!r?.src);
+  check(!!art1?.text.includes('Harbor Art · Account 1') && !!art1.src?.startsWith('data:image/'), `home's row of the added NFT: ${JSON.stringify(art1)}`);
+  await nftSheet('Harbor #1');
+  const artSheet = (await text(`${sheet} [data-sheet="nft"]`)) ?? '';
+  check(artSheet.includes(`Contract${ART}`) && artSheet.includes('Token ID1') && artSheet.includes(`Held byAccount 1 · ${SHORT}`) && artSheet.includes('NetworkAnvil'), `the sheet of the added NFT: ${artSheet}`);
+  await shoot('nft-sheet');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // 3. An ERC-1155 of which Account 1 holds 5.
+  await nftForm(TICKETS, '7');
+  await click('Done');
+  await screen('home');
+  const ticket = await rowUntil('Harbor Ticket', (r) => !!r?.src);
+  check(!!ticket?.text.includes('×5'), `home's row of the ERC-1155: ${ticket?.text}`);
+  await nftSheet('Harbor Ticket');
+  check(((await text(`${sheet} [data-sheet="nft"]`)) ?? '').includes('How many5') && ((await text(`${sheet} [data-sheet="nft"]`)) ?? '').includes('StandardERC-1155'), `the sheet of the ERC-1155: ${await text(`${sheet} [data-sheet="nft"]`)}`);
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // The rest come in through the same action that the form calls: the image of another host, the name with markup, the NFT of the account with no ETH, and the 20 tiles.
+  const adds = [[ART, '2'], [ART, '3'], [ART, '5'], ...Array.from({ length: 20 }, (_, i) => [TILES, String(i + 1)])];
+  const added = await fromCore(adds.map(([c, id]) => ['nfts', 'add', [31337, c, id]]));
+  check(Object.values(added.answers).every((a) => !a.error && a.value?.length === 1 && a.value[0].image === true), `the adds of the other NFTs: ${JSON.stringify(Object.values(added.answers).filter((a) => a.error))}`);
+  // No state of the NFTs has a URL of an image: a page names the NFT.
+  const pageNfts = JSON.stringify(await nftState());
+  check(!pageNfts.includes('nft-a.test') && !pageNfts.includes('data:image') && !pageNfts.includes('ipfs'), 'the state of the NFTs that a page gets has an image URL');
+  // 4, 5. The image of a made-up host is never asked by a page: its row has the placeholder. The name with markup is text, and the SVG's script runs no script.
+  const rows20 = await nftRows();
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-list="nfts"] .row')].filter((r) => /^Tile \d+/.test(r.textContent) && r.querySelector('img')).length === 20, { timeout: 60_000 }).catch(() => check(false, 'the 20 tiles do not all have their picture'));
+  check(rows20.filter((r) => /^Tile \d+/.test(r.text)).length === 20, 'home does not list the 20 tiles');
+  const htmlRow = await rowUntil(HTML_NAME, (r) => !!r?.src);
+  check(!!htmlRow && htmlRow.text.startsWith(HTML_NAME) && !!htmlRow.src?.startsWith('data:image/svg+xml'), `the row of the NFT whose name is markup: ${JSON.stringify(htmlRow)}`);
+  check(!(await page.$('img[src="x"]')) && !(await page.$('[data-screen="home"] :is(object, iframe, embed)')), 'the name of an NFT became an element, or a page has an object, a frame or an embed');
+  const farAnswer = (await fromCore([['nfts', 'image', [31337, ART, '2']]])).answers[1];
+  check(farAnswer && !farAnswer.error && farAnswer.value === null, `the core gave an image for the made-up host: ${JSON.stringify(farAnswer).slice(0, 200)}`);
+  const far = await rowOf('Far image');
+  check(!!far && far.picture === 'none' && far.src === null, `the row of the NFT of the made-up host: ${JSON.stringify(far)}`);
+  const srcs = await page.$$eval('[data-picture] img', (imgs) => imgs.map((i) => i.getAttribute('src')));
+  check(srcs.length >= 22 && srcs.every((src) => src.startsWith('data:image/')), `an NFT's picture is not a data:image URL: ${srcs.filter((x) => !x.startsWith('data:image/')).join(' | ')}`);
+  await page.$eval('[data-list="nfts"]', (el) => el.scrollIntoView({ block: 'start' }));
+  await shoot('nft-list');
+  // The size: one image for each call, and every state without images. The largest message of this page's port, for the 20 tiles.
+  const sizes = await page.evaluate(
+    (tiles) =>
+      new Promise((done) => {
+        const port = chrome.runtime.connect({ name: 'ender-core' });
+        let largest = 0;
+        let state = 0;
+        let image = 0;
+        let left = tiles.length;
+        port.onMessage.addListener((m) => {
+          const n = JSON.stringify(m).length;
+          largest = Math.max(largest, n);
+          if (m.type === 'state') state = Math.max(state, n);
+          if (m.type === 'result') {
+            image = Math.max(image, n);
+            if (--left === 0) setTimeout(() => (port.disconnect(), done({ largest, state, image })), 300);
+          }
+        });
+        tiles.forEach((id, i) => port.postMessage({ type: 'call', id: i + 1, service: 'nfts', action: 'image', args: [31337, ...id] }));
+      }),
+    Array.from({ length: 20 }, (_, i) => [TILES, String(i + 1)]),
+  );
+  log(`the largest message of a page with 20 NFTs with images: ${sizes.largest} characters (the largest state ${sizes.state}, the largest image ${sizes.image})`);
+  check(sizes.image < 10_000 && sizes.state < 400_000, `the messages of the NFTs are too large: ${JSON.stringify(sizes)}`);
+
+  // 6. The hide, from the sheet: the NFT leaves the list and stays away after a lock and an unlock,
+  // also after a scan that reads its transfer again; the chain does not change. An add brings it back.
+  await nftSheet('Harbor #1');
+  await click('Hide it from the list', 'button', sheet);
+  check(((await text(`${sheet} [data-part="hide"]`)) ?? '').includes('The NFT stays on the chain, at the same address.'), 'the hide does not say that the NFT stays on the chain');
+  await shoot('nft-hide');
+  await click('Hide it', 'button', `${sheet} [data-part="hide"]`);
+  await sheetGone();
+  const hiddenKey = (k) => k.startsWith(`${ART}:1:`);
+  check(!(await nftKeysNow()).some(hiddenKey) && !(await rowOf('Harbor #1')), 'the hidden NFT is still in the list');
+  // A new NFT that no one adds: the scan of the logs after the unlock finds it, and so has read the hidden one's transfer again.
+  await mint721(ART, 6n, ANVIL_ADDRESS, { name: 'Found later', image: svg('6') });
+  const keysBeforeLock = (await nftKeysNow()).filter((k) => !k.startsWith(`${ART}:6:`));
+  await lock();
+  const lockedNfts = await nftState();
+  check(!lockedNfts?.nfts.length, 'the page has NFTs while the wallet is locked');
+  await unlock(PASSWORD);
+  await screen('home', 180_000);
+  const nftFoundAt = Date.now();
+  let nftScanned = false;
+  while (Date.now() - nftFoundAt < 90_000 && !(nftScanned = (await nftKeysNow()).some((k) => k.startsWith(`${ART}:6:`)))) await new Promise((r) => setTimeout(r, 2_000));
+  log(nftScanned ? `the scan of the logs found the new NFT ${((Date.now() - nftFoundAt) / 1000).toFixed(0)} s after the unlock: it read the hidden one's transfer again` : "NOT PROVED in this run: the NFTs' scan of the logs did not come in 90 s after the unlock (it waits for the scan of the real networks through Nox); the list is the wallet database's");
+  check(!(await nftKeysNow()).some(hiddenKey), 'the hidden NFT came back after the lock');
+  check((await ownerOf(ART, 1n)) === ANVIL_ADDRESS, 'the hide changed the owner on the chain');
+  // 10. After the lock and the unlock, the same NFTs, and the images come again (the core forgot them at the lock).
+  const keysAfter = (await nftKeysNow()).filter((k) => !k.startsWith(`${ART}:6:`));
+  check(JSON.stringify(keysAfter) === JSON.stringify(keysBeforeLock), `the NFTs after the lock: ${keysAfter.length}, before: ${keysBeforeLock.length}`);
+  const ticketAgain = await rowUntil('Harbor Ticket', (r) => !!r?.src?.startsWith('data:image/'), 60_000);
+  check(!!ticketAgain?.src?.startsWith('data:image/'), `the image of the ERC-1155 did not come again after the unlock: ${JSON.stringify(ticketAgain)}`);
+  await shoot('nft-list-unlocked');
+  const back1 = (await nftForm(ART, '1')).read ?? '';
+  check(back1.includes('NameHarbor #1') && (await nftKeysNow()).some(hiddenKey), 'an add does not bring the hidden NFT back');
+  await click('Done');
+  await screen('home');
+  log('the NFTs: the form, the list, the pictures, the hide');
+
+  // 9. The send's refusals, each with a reason and no transaction.
+  const openSend = async (name) => {
+    await nftSheet(name);
+    await click('Send', 'button', sheet);
+    await screen('send-nft');
+  };
+  const nftTo = '[data-screen="send-nft"] input[aria-label="To"]';
+  const nftReview = `${sheet} [data-sheet="review-nft"]`;
+  /** Review: the text of the review, or the refusal under the form. */
+  const reviewNft = async () => {
+    await click('Review');
+    const end = await new Promise((done) => {
+      page.waitForSelector(nftReview, { visible: true, timeout: 60_000 }).then(() => done('review'), () => {});
+      page.waitForSelector('[data-screen="send-nft"] [data-problem]', { visible: true, timeout: 60_000 }).then(() => done('refused'), () => {});
+      setTimeout(() => done('timeout'), 61_000);
+    });
+    if (end === 'timeout') throw new Error('the review of an NFT gave no answer in 60 s');
+    return end === 'review' ? { review: await text(nftReview) } : { refusal: await text('[data-screen="send-nft"] [data-problem]') };
+  };
+  const noncesBefore = [await nonceOf(ANVIL_ADDRESS), await nonceOf(empty)];
+  await openSend('Harbor #1');
+  await page.type(nftTo, '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9');
+  await page.waitForFunction(() => document.querySelector('[data-screen="send-nft"] .send-hint.bad')?.textContent.includes('An NFT cannot go to a private address.'), { timeout: 10_000 }).catch(() => check(false, 'the form does not refuse a private receiver of an NFT'));
+  check(!(await page.$('[data-screen="send-nft"] ~ .actions button[type="submit"]:not([disabled])')), 'the send of an NFT to a private address can go to its review');
+  await shoot('send-nft-private');
+  await page.locator('[data-screen="send-nft"] button[aria-label="Change the receiver"]').click();
+  // The address of the payments' check, with one letter in the other case (`bad`).
+  await page.type(nftTo, bad);
+  const sumRefusal = await reviewNft();
+  check(sumRefusal.refusal === 'Invalid address, or its checksum does not match.', `the send of an NFT to an address with a bad checksum: ${JSON.stringify(sumRefusal)}`);
+  await back('home');
+  await openSend('No fee');
+  await page.type(nftTo, OUTSIDE);
+  const feeRefusal = await reviewNft();
+  check(feeRefusal.refusal === 'There is not enough ETH to pay the network fee.', `the send of an NFT from an address with no ETH: ${JSON.stringify(feeRefusal)}`);
+  await shoot('send-nft-no-fee');
+  await back('home');
+  await openSend('Harbor Ticket');
+  await page.type(nftTo, OUTSIDE);
+  await page.locator('[data-screen="send-nft"] input[name="count"]').fill('6');
+  await page.waitForFunction(() => document.querySelector('[data-screen="send-nft"] .field-note-bad')?.textContent === 'Account 1 holds 5.', { timeout: 10_000 }).catch(() => check(false, 'the form does not refuse more than the address holds'));
+  check(!(await page.$('[data-screen="send-nft"] ~ .actions button[type="submit"]:not([disabled])')), 'the send of more than the address holds can go to its review');
+  const coreOver = (await fromCore([['send', 'previewNft', [{ network: 'custom-31337', from: 0, to: OUTSIDE, contract: TICKETS, tokenId: '7', amount: '6' }]]])).answers[1];
+  check(coreOver?.error === 'The address holds 5 of it.', `the core's refusal of more than the address holds: ${JSON.stringify(coreOver)}`);
+  await back('home');
+  check(JSON.stringify([await nonceOf(ANVIL_ADDRESS), await nonceOf(empty)]) === JSON.stringify(noncesBefore), 'a refused send of an NFT sent a transaction');
+
+  // 7. The ERC-721 to an address outside the wallet: the review names the NFT, the account that pays, the receiver whole and the most fee.
+  const ethBefore = await balanceOf(ANVIL_ADDRESS);
+  await openSend('Harbor #1');
+  await page.type(nftTo, OUTSIDE);
+  await page.waitForSelector('[data-screen="send-nft"] .send-rest', { timeout: 10_000 });
+  await shoot('send-nft');
+  const artReview = (await reviewNft()).review ?? '';
+  const nftFee = feeIn(artReview);
+  check(!!nftFee && artReview.includes('Harbor #1') && artReview.includes(`To${getAddress(OUTSIDE)}`) && artReview.includes('FromAccount 1 · Anvil') && artReview.includes('paid by Account 1') && artReview.includes('How many1'), `the review of the NFT's send: ${artReview}`);
+  await shoot('send-nft-review');
+  await click('Send the NFT', 'button', sheet);
+  await page.waitForSelector('[data-screen="nft-done"]', { timeout: 90_000 }).catch(async () => check(false, `the NFT's send did not end in a block: ${await text('.run')}`));
+  await shoot('send-nft-done');
+  const nftHash = (await fromCore([], 300)).states.send?.transactions?.find((t) => t.kind === 'nft')?.hash;
+  await click('Done');
+  await screen('home');
+  check((await ownerOf(ART, 1n)) === OUTSIDE.toLowerCase(), 'the NFT is not the receiver\'s on the chain');
+  const tookNft = nftHash ? await feeOf(nftHash) : null;
+  check(tookNft !== null && tookNft <= units(nftFee ?? '0', 18) && ethBefore - (await balanceOf(ANVIL_ADDRESS)) === tookNft, `the NFT's send took ${tookNft} wei, more than the review's ${nftFee} ETH, or another amount`);
+  // The SDK reads the list again after a confirmed send of an NFT.
+  await page.waitForFunction(() => ![...document.querySelectorAll('[data-list="nfts"] .row')].some((r) => r.textContent.startsWith('Harbor #1')), { timeout: 120_000 }).catch(() => check(false, 'the list has the sent NFT 120 s after its confirmation'));
+  check(!(await nftKeysNow()).some(hiddenKey), 'the state of the NFTs has the sent one');
+  // 8. Two of the five of the ERC-1155.
+  await openSend('Harbor Ticket');
+  await page.type(nftTo, OUTSIDE);
+  await page.locator('[data-screen="send-nft"] input[name="count"]').fill('2');
+  const ticketReview = (await reviewNft()).review ?? '';
+  check(ticketReview.includes('How many2') && ticketReview.includes('2 of 5'), `the review of 2 of the ERC-1155: ${ticketReview}`);
+  await click('Send 2', 'button', sheet);
+  await page.waitForSelector('[data-screen="nft-done"]', { timeout: 90_000 }).catch(async () => check(false, `the send of 2 did not end in a block: ${await text('.run')}`));
+  await click('Done');
+  await screen('home');
+  check((await held1155(TICKETS, ANVIL_ADDRESS, 7n)) === 3n && (await held1155(TICKETS, OUTSIDE, 7n)) === 2n, 'the chain does not have 3 at Account 1 and 2 at the receiver');
+  const ticket3 = await rowUntil('Harbor Ticket', (r) => !!r?.text.includes('×3'), 120_000);
+  check(!!ticket3?.text.includes('×3'), `home's row of the ERC-1155 after the send of 2: ${ticket3?.text}`);
+  // The activity has both rows: the NFT and the receiver, with no dollar value.
+  await click('Activity', 'label');
+  await page.waitForSelector('[data-list="activity"] .row', { timeout: 10_000 });
+  const nftActivity = await page.$$eval('[data-list="activity"] .row', (rows) => rows.map((r) => r.textContent).filter((t) => t.includes('NFT sent')));
+  check(nftActivity.length === 2 && nftActivity.some((t) => t.startsWith('Harbor Art #1') && t.includes('NFT sent to 0x1234…5678')) && nftActivity.some((t) => t.startsWith('Harbor Ticket #7') && t.includes('−2')) && !nftActivity.some((t) => /\$/.test(t)), `the activity's rows of the NFTs: ${nftActivity.join(' | ')}`);
+  await shoot('nft-activity');
+  // 11. The Send form's receivers never have an NFT's contract.
+  await view('Home', 'home');
+  await click('Send', 'button', '.acts');
+  await screen('send');
+  await new Promise((done) => setTimeout(done, 500));
+  const recentNow = ((await text('[data-screen="send"]')) ?? '').toLowerCase();
+  for (const c of [ART, TICKETS, TILES]) check(!recentNow.includes(short4(c)), `the Send form offers the NFT contract ${c}`);
+  await back('home');
+  // 4. No request of the side panel's page went to a server.
+  page.off('request', onNftRequest);
+  page.off('dialog', onNftDialog);
+  const outsideRequests = nftRequests.filter((u) => !u.startsWith(`${origin}/`) && !u.startsWith('data:'));
+  check(nftRequests.length > 0 && outsideRequests.length === 0, `the side panel asked a server: ${outsideRequests.join(' | ')}`);
+  check(!nftRequests.some((u) => u.includes('nft-a.test')), 'a page asked the made-up host of an NFT');
+  check(nftDialogs.length === 0, `a dialog opened: ${nftDialogs.join(' | ')}`);
+  log(`the NFTs: the send, its refusals and its rows; the side panel made ${nftRequests.length} requests, each to the extension or a data: URL`);
+
   // 6. The local network's removal, from its sheet: its tokens, its balances and its rows in the
   // activity go from the lists, also after a lock; the chain keeps the funds (anvil says).
   const chainBefore = [await balanceOf(ANVIL_ADDRESS), await tokenOf(TST, ANVIL_ADDRESS), await tokenOf(FOUND, ANVIL_ADDRESS)];
@@ -1600,8 +1934,10 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   log('a removed network stays away');
 
   // 3. No state that a page got, from the network's form to here, has the made-up key.
-  const watched = await keyWatch.evaluate(() => ({ leaks: window.leaks, states: window.states }));
+  // 12. The states of the NFTs' part too. The largest state that a page got, for the size of the NFTs' states.
+  const watched = await keyWatch.evaluate(() => ({ leaks: window.leaks, states: window.states, largest: window.largest }));
   check(watched.states > 50 && watched.leaks.length === 0, `the states that a page got (${watched.states}) have the made-up key: ${watched.leaks.join(' | ')}`);
+  log(`the largest state that the watching page got: ${watched.largest} characters`);
   check(![MADE_UP_KEY, MADE_UP_QUERY].some((k) => errors.some((e) => e.includes(k))), 'an error of this check quotes the made-up key');
   await keyWatch.close();
   log('locked and unlocked');

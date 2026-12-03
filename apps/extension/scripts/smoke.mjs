@@ -172,7 +172,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v12'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v13'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
@@ -562,7 +562,7 @@ try {
   await click('Activity', 'label');
   await list('activity');
   const rows = (await page.$$('[data-list="activity"] .row')).length;
-  if (rows !== 12) errors.push(`the activity list has ${rows} rows, not the 7 samples and 5 new ones`);
+  if (rows !== 13) errors.push(`the activity list has ${rows} rows, not the 8 samples and 5 new ones`);
   if ((await text('[data-list="activity"] .sec h2')) !== 'Today') errors.push('the activity is not in days, with today first');
   // A row of an unknown time is not new: its group is the last one, and it says that it moved NFTs too.
   const heads = await page.$$eval('[data-list="activity"] .sec h2', (h) => h.map((x) => x.textContent));
@@ -579,7 +579,7 @@ try {
   if ((await total()) !== afterSwap) errors.push('the network selector changed the total');
   await page.locator('.menu-btn').click();
   await click('All networks', '.menu label');
-  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 12 && !document.querySelector(':popover-open'));
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 13 && !document.querySelector(':popover-open'));
   // A row of the activity opens its details in a sheet. The public address of the wallet that paid has its name.
   await click('mira.eth');
   await sheetIs('activity');
@@ -1272,6 +1272,160 @@ try {
   // No page has the URL, with its key: only its host.
   if ((await page.content()).includes(KEY_IN_URL) || JSON.stringify(await page.evaluate(() => ({ ...localStorage }))).includes(KEY_IN_URL)) errors.push('a page or its storage has the URL of the network that the user added');
   await back('settings');
+
+  // The NFTs (step 8b): one row for each NFT on each address that holds it, with its picture, its
+  // name, its collection and its holder, and how many of an ERC-1155. A picture is only a
+  // `data:image/…` URL in an <img>, and its SVG's script never runs. No dollar value.
+  const dialogs = [];
+  page.on('dialog', (d) => (dialogs.push(d.message()), void d.dismiss()));
+  /** An NFT's row, in the middle of the screen first: a row at the end of the list can be behind the dock. */
+  const nftClick = async (name) => {
+    await list('nfts');
+    await page.$$eval('[data-list="nfts"] button.row', (rows, name) => rows.find((r) => r.textContent.includes(name))?.scrollIntoView({ block: 'center' }), name);
+    await click(name, 'button.row');
+  };
+  await view('Home', 'home');
+  await click('NFTs', 'label');
+  await list('nfts');
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="nfts"] img').length === 4);
+  const nftRows = await page.$$eval('[data-list="nfts"] .row', (rows) => rows.map((r) => ({ text: r.textContent, picture: r.querySelector('[data-picture]')?.getAttribute('data-picture') })));
+  const nftRow = (name) => nftRows.find((r) => r.text.includes(name));
+  if (nftRows.length !== 5) errors.push(`home's NFTs are ${nftRows.map((r) => r.text).join(' | ')}`);
+  if (!nftRow('Harbor Day Ticket')?.text.includes('×5') || !nftRow('Harbor Day Ticket')?.text.includes('Harbor Tickets · NFT drops')) errors.push(`the ERC-1155 row: ${nftRow('Harbor Day Ticket')?.text}`);
+  if (nftRow('Field Notes #7')?.picture !== 'none') errors.push('the NFT with no image does not show the placeholder');
+  if (nftRows.some((r) => dollarValue.test(r.text))) errors.push('a row of an NFT has a dollar value');
+  const srcs = await page.$$eval('[data-screen="home"] img', (imgs) => imgs.map((i) => i.getAttribute('src')));
+  if (!srcs.length || srcs.some((src) => !src.startsWith('data:image/'))) errors.push(`home has an image that is not a data:image URL: ${srcs.map((x) => x.slice(0, 40)).join(' | ')}`);
+  if (await page.$('[data-screen="home"] :is(object, iframe, embed)')) errors.push('home has an object, a frame or an embed');
+  const cut = await page.evaluate(() => [...document.querySelectorAll('[data-list="nfts"] .row-title')].find((t) => t.textContent.startsWith('The very long name'))?.matches(':is(*)') && [...document.querySelectorAll('[data-list="nfts"] .row-title')].some((t) => t.textContent.startsWith('The very long name') && t.scrollWidth > t.clientWidth));
+  if (!cut) errors.push('the long name of an NFT is not cut at the end of its row');
+  await shoot('nfts');
+  // The eye hides the pictures and the counts, as it hides an amount.
+  await page.locator('.stage-eye').click();
+  await page.waitForFunction(() => !document.querySelector('[data-list="nfts"] img'));
+  if ((await text('[data-list="nfts"]')).includes('×5')) errors.push('the shut eye shows how many of the ERC-1155');
+  await shoot('nfts-hidden');
+  await page.locator('.stage-eye').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="nfts"] img').length === 4);
+  // The network selector: the NFTs of one network.
+  await page.locator('.menu-btn').click();
+  await click('Arbitrum', '.menu label');
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="nfts"] .row').length === 2 && !document.querySelector(':popover-open'));
+  await page.locator('.menu-btn').click();
+  await click('All networks', '.menu label');
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="nfts"] .row').length === 5 && !document.querySelector(':popover-open'));
+  // One NFT in its sheet: the words as text, its holder, the token ID and the contract whole, and that the wallet does not know it.
+  await nftClick('Harbor Day Ticket');
+  await sheetIs('nft');
+  const nftSheet = await text(sheet);
+  for (const part of ['NameHarbor Day Ticket', 'CollectionHarbor Tickets', 'NetworkArbitrum One', 'Held byNFT drops · 0x9e3c…b0d4', 'StandardERC-1155', 'How many5', 'Token ID1', 'Contract0x', 'The wallet does not know this NFT', 'Do not open a site that an NFT names'])
+    if (!nftSheet.includes(part)) errors.push(`the sheet of an NFT does not show "${part}": ${nftSheet}`);
+  if (/\bsafe\b/i.test(nftSheet) || dollarValue.test(nftSheet)) errors.push(`the sheet of an NFT says "safe" or has a dollar value: ${nftSheet}`);
+  await page.waitForFunction((sheet) => [...document.querySelectorAll(`${sheet} img`)].filter((i) => i.getAttribute('src').startsWith('data:image/')).length === 2, { timeout: 5_000 }, sheet).catch(() => errors.push('the sheet of an NFT does not show its picture'));
+  if (await page.$(`${sheet} [data-sheet="nft"] a`)) errors.push('the sheet of an NFT has a link');
+  await shoot('nft-sheet');
+  // The send: a private address is refused in the form, before any request; more than the address holds too.
+  await click('Send', 'button', sheet);
+  await screen('send-nft');
+  await page.type('[data-screen="send-nft"] input[aria-label="To"]', '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9');
+  await page.waitForFunction(() => document.querySelector('[data-screen="send-nft"] .send-hint.bad')?.textContent.includes('An NFT cannot go to a private address.'));
+  if (await page.$('[data-screen="send-nft"] ~ .actions button[type="submit"]:not([disabled])')) errors.push('the send of an NFT to a private address can go to its review');
+  await shoot('send-nft-private');
+  await page.locator('[data-screen="send-nft"] button[aria-label="Change the receiver"]').click();
+  const NFT_TO = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+  await page.type('[data-screen="send-nft"] input[aria-label="To"]', NFT_TO);
+  await page.locator('[data-screen="send-nft"] input[name="count"]').fill('6');
+  await page.waitForFunction(() => document.querySelector('[data-screen="send-nft"] .field-note-bad')?.textContent === 'NFT drops holds 5.');
+  await page.locator('[data-screen="send-nft"] input[name="count"]').fill('2');
+  await shoot('send-nft');
+  await click('Review');
+  await sheetIs('review-nft');
+  const nftReview = await text(sheet);
+  for (const part of ['Harbor Day Ticket', '2 of 5', `To${NFT_TO}`, 'FromNFT drops · Arbitrum', 'How many2', 'Network feeAt most 0.000123 ETH', 'paid by NFT drops', 'Send 2'])
+    if (!nftReview.includes(part)) errors.push(`the review of an NFT's send does not show "${part}": ${nftReview}`);
+  await shoot('send-nft-review');
+  await click('Send 2', 'button', sheet);
+  await screen('nft-done');
+  await shoot('send-nft-done');
+  await click('Done');
+  await screen('home');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-list="nfts"] .row')].some((r) => r.textContent.includes('Harbor Day Ticket') && r.textContent.includes('×3')));
+  // Its row in the activity: the NFT and the receiver, with no dollar value; the forms never offer the receiver or the contract.
+  await click('Activity', 'label');
+  await list('activity');
+  const sentRow = await page.$$eval('[data-list="activity"] .row', (rows) => rows.map((r) => r.textContent).find((t) => t.includes('Harbor Tickets #1')));
+  if (!sentRow?.includes('NFT sent to 0x5aAe…eAed') || !sentRow.includes('−2') || dollarValue.test(sentRow)) errors.push(`the activity's row of the sent NFT: ${sentRow}`);
+  await click('Harbor Tickets #1', 'button.row');
+  await sheetIs('activity');
+  const sentSheet = await text(sheet);
+  for (const part of ['NFT sent', 'NFTHarbor Tickets #1', 'How many2', 'Token ID1', 'Contract0x', `To0x5aAe…eAed`, 'The chain shows'])
+    if (!sentSheet.includes(part)) errors.push(`the details of a sent NFT do not show "${part}": ${sentSheet}`);
+  if (dollarValue.test(sentSheet)) errors.push(`the details of a sent NFT have a dollar value: ${sentSheet}`);
+  await shoot('activity-nft');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await click('Send', 'button', '.acts');
+  await screen('send');
+  if ((await text('[data-screen="send"]')).includes('0x5aAe')) errors.push("the Send form offers the receiver of an NFT's send");
+  await back();
+  // An NFT that a site's address holds: its sheet shows it and its holder, and "Send" is not available yet.
+  await click('NFTs', 'label');
+  await list('nfts');
+  await nftClick('Pool position #4021');
+  await sheetIs('nft');
+  if (!(await text(sheet)).includes('Held byapp.uniswap.org')) errors.push(`the sheet of a site's NFT: ${await text(sheet)}`);
+  await click('Send', 'button', sheet);
+  await page.waitForFunction(() => document.querySelector('.toast')?.textContent === 'Sends of an NFT from the address of a site are not available yet.', { timeout: 5_000 }).catch(() => errors.push("the send of a site's NFT gives no toast"));
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // The hide asks first, and says what it does.
+  await nftClick('Field Notes #7');
+  await sheetIs('nft');
+  await click('Hide it from the list', 'button', sheet);
+  if (!(await text(`${sheet} [data-part="hide"]`)).includes('The NFT stays on the chain, at the same address.')) errors.push('the hide does not say that the NFT stays on the chain');
+  await shoot('nft-hide');
+  await click('Hide it', 'button', `${sheet} [data-part="hide"]`);
+  await sheetGone();
+  await page.waitForFunction(() => ![...document.querySelectorAll('[data-list="nfts"] .row')].some((r) => r.textContent.includes('Field Notes')));
+  // The add: by its contract and its token ID, with a refusal, what the wallet read, and the way back.
+  await click('Add an NFT');
+  await screen('add-nft');
+  await shoot('add-nft');
+  await page.type('[data-screen="add-nft"] input[name="contract"]', '0x000000000000000000000000000000000000dead');
+  await page.type('[data-screen="add-nft"] input[name="tokenId"]', '1');
+  await click('Read the NFT');
+  await page.waitForSelector('[data-screen="add-nft"] [data-problem]', { visible: true });
+  if ((await text('[data-screen="add-nft"] [data-problem]')) !== 'That address is not an ERC-721 or ERC-1155 contract on Ethereum.') errors.push(`the NFT's form says "${await text('[data-screen="add-nft"] [data-problem]')}"`);
+  await shoot('add-nft-refused');
+  const ART = `0x${'34'.repeat(20)}`;
+  await page.locator('[data-screen="add-nft"] input[name="contract"]').fill(ART);
+  await page.locator('[data-screen="add-nft"] input[name="tokenId"]').fill('9');
+  await click('Read the NFT');
+  await page.waitForSelector('[data-added]', { visible: true });
+  const readNft = await text('[data-added]');
+  for (const part of ['NameAdded Art #9', 'CollectionAdded Art', 'NetworkEthereum Mainnet', 'Held byAccount 1', 'StandardERC-721', 'Token ID9', ART, 'The wallet does not know this NFT']) if (!readNft.includes(part)) errors.push(`what the wallet read of the NFT does not have "${part}": ${readNft}`);
+  await shoot('add-nft-read');
+  await click('Hide it');
+  await page.waitForFunction(() => !document.querySelector('[data-added]'));
+  await back();
+  if ((await text('[data-list="nfts"]')).includes('Added Art')) errors.push('the NFT that the form took back is in the list');
+  // With no NFT: the empty state. Another page of the extension writes the wallet, as the mock's storage is the wallet.
+  const writer = await browser.newPage();
+  await writer.goto(`${origin}/gallery.html`);
+  const keptNfts = await writer.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('ender.mock.v13'));
+    localStorage.setItem('ender.mock.v13', JSON.stringify({ ...saved, nfts: [] }));
+    return saved.nfts;
+  });
+  await page.bringToFront();
+  await page.waitForSelector('[data-list="nfts"] .void', { visible: true });
+  await shoot('nfts-empty');
+  await writer.evaluate((nfts) => localStorage.setItem('ender.mock.v13', JSON.stringify({ ...JSON.parse(localStorage.getItem('ender.mock.v13')), nfts })), keptNfts);
+  await writer.close();
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="nfts"] .row').length === 4);
+  if (dialogs.length) errors.push(`a dialog opened: ${dialogs.join(' | ')}`);
+  await click('Tokens', 'label');
+  await view('Settings', 'settings');
 
   // The end of the wallet on this browser: the setup starts again.
   await click('Security');

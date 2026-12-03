@@ -545,3 +545,4 @@ button.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .nft-review { display: flex; align-items: center; gap: 12px; border-top: 0; }
 .nft-review .row-main { display: grid; min-width: 0; }
 .wrap { overflow-wrap: anywhere; white-space: normal; }
+.kvrow .q.mono { font-size: 12.5px; text-align: right; }
