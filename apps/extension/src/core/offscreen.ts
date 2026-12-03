@@ -4,11 +4,13 @@
  * link (`../link.ts`) and the registry at the end of this file.
  */
 import { fromUnits } from '@ender/design';
-import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type NetworkInfo, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type ShieldDraft, type SpendDraft, type Store } from '@ender/sdk';
+import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type ShieldDraft, type SpendDraft, type Store } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
 import { ask, expose, serve } from '../link';
+import type { PageNfts } from '../wallet/adapt';
+import { nftImageSrc } from '../wallet/nfts';
 import { draftError, hideQuestions, hostOf, keyHider, serveSites } from './site';
 import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
 
@@ -161,7 +163,7 @@ const wallet = createWallet({
   sponsor: SPONSOR,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
-const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, shield, spend, publicSwap } = wallet;
+const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, shield, spend, publicSwap, nfts, nftImages } = wallet;
 vault.load().catch(() => {});
 
 /**
@@ -409,6 +411,48 @@ const previewSwap = async (ask: SwapAsk, max: boolean) => {
   return keep(p, amount, native.decimals, fees.shield);
 };
 
+/**
+ * The send of an NFT from the account that holds it: the SDK's preview, kept as a payment's is. The
+ * page gives the HD index of the account, as for a payment; the core signs only what it kept.
+ */
+const previewNft = async (draft: NftSendDraft) => keep(await nfts.preview(draft), String(draft.amount ?? '1'), networkOf(draft.network).nativeCurrency.decimals);
+
+/**
+ * The NFTs as a page gets them: with no image URL. The URL is the contract's choice, and the page
+ * must never load it: the page names an NFT, and the core finds its URL in its own list (`imageOf`).
+ */
+const nftForPage = (x: Nft) => ({ ...x, image: x.image !== null });
+const nftsForPage = (s: NftsState): PageNfts => ({ ...s, nfts: s.nfts.map(nftForPage), error: hideKeys(s.error) });
+
+/** How long a page waits for an image that the core reads through Nox. After it, the page shows the placeholder. */
+const IMAGE_WAIT_MS = 20_000;
+
+/**
+ * The image of an NFT of the list, as a `data:image/…` URL that `nftImages` made: it reads the URL
+ * through the transport (Nox), at most 2 MB, and forgets it at each lock. Null: the NFT has no image,
+ * the read failed, or it did not come in time. One image for each call: a state with every image
+ * would send them all to each page at each change.
+ */
+const imageOf = (chainId: number, contract: string, tokenId: string): Promise<string | null> => {
+  const url = nfts.getState().nfts.find((x) => x.chainId === chainId && x.contract === String(contract).toLowerCase() && x.tokenId === String(tokenId))?.image;
+  if (!url) return Promise.resolve(null);
+  const have = (): string | null => nftImageSrc(nftImages.getState().icons[url]);
+  // A `data:` image comes at once, inside the call: the state has it before `icon` returns.
+  const first = nftImageSrc(nftImages.icon(url)) ?? have();
+  if (first) return Promise.resolve(first);
+  return new Promise((done) => {
+    const end = (src: string | null): void => {
+      off();
+      clearTimeout(timer);
+      done(src);
+    };
+    const off = nftImages.subscribe(() => {
+      if (have()) end(have());
+    });
+    const timer = setTimeout(() => end(null), IMAGE_WAIT_MS);
+  });
+};
+
 /** The wallet's public addresses: its accounts and the addresses of its sites. */
 const ownAddresses = (): string[] => [...accounts.getState().accounts.map((a) => a.address), ...sites.getState().sites.map((s) => s.address)];
 
@@ -546,6 +590,15 @@ const registry = (page: chrome.runtime.Port) => ({
     view(balances, (s) => ({ ...s, error: hideKeys(s.error), scans: s.scans.map((x) => ({ ...x, error: hideKeys(x.error) })) })),
     { refresh: () => balances.refresh() },
   ),
+  // The NFTs of the accounts, with no image URL. The page asks for an image by the NFT; the add, the
+  // hide and the refresh are the user's. Not `known` and `learn` (the discovery's), and not `open`
+  // or `close` (the session's). An error can quote an RPC's URL.
+  nfts: expose(view(nfts, nftsForPage), {
+    add: (chainId: number, contract: string, tokenId: string) => hidden(nfts.add(chainId, contract, tokenId)).then((list) => list.map(nftForPage)),
+    hide: (chainId: number, contract: string, tokenId: string) => hidden(nfts.hide(chainId, contract, tokenId)),
+    refresh: () => hidden(nfts.refresh()),
+    image: (chainId: number, contract: string, tokenId: string) => imageOf(chainId, contract, tokenId),
+  }),
   // The private activity, which a lock empties. No action: each new read of the private balance reads
   // it again. An error of a read can quote an RPC's URL.
   privateHistory: expose(
@@ -564,6 +617,8 @@ const registry = (page: chrome.runtime.Port) => ({
     previewSpend: (ask: SpendAsk, max: boolean) => hidden(previewSpend(ask, max)),
     /** The next transaction of a swap: a private one, or one of an account. */
     previewSwap: (ask: SwapAsk, max: boolean) => hidden(previewSwap(ask, max)),
+    /** The send of an NFT from the account that holds it, which pays the network fee. */
+    previewNft: (draft: NftSendDraft) => hidden(previewNft(draft)),
     confirm: (id: string) => confirm(id),
   }),
   // The transaction that runs: its errors name a keyed RPC by its host only.

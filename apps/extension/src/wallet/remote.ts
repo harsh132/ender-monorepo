@@ -6,8 +6,9 @@
  * their questions (a connect, a signature, a transaction and a batch of calls), both balances with their prices, a payment and a make
  * private from a public address, make public and a payment from the private balance, a swap in the
  * private balance or in an account, the activity (their records, joined with the private history),
- * the user's tokens and networks (an add and a removal of each), and the transaction that runs,
- * which the core keeps (the mapping is in `adapt.ts`). The NFTs come in a later step.
+ * the user's tokens and networks (an add and a removal of each), the NFTs of the accounts (an add, a
+ * hide, a send, and their images by the NFT), and the transaction that runs, which the core keeps
+ * (the mapping is in `adapt.ts`).
  */
 import { addressKind } from '@ender/design';
 import { checkAddress, generateMnemonic, isName, type SessionState, type Store, type VaultState } from '@ender/sdk';
@@ -15,9 +16,10 @@ import { checkAddress, generateMnemonic, isName, type SessionState, type Store, 
 import type { CoreServices, PasskeyAsk } from '../core/offscreen';
 import { IDLE } from '../core/payment';
 import { connect } from '../link';
-import { PRIVATE_RECEIVER, accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf, swapAskOf, tokenInfoOf } from './adapt';
+import { PRIVATE_RECEIVER, accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, nftDraftOf, nftsOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf, swapAskOf, tokenInfoOf } from './adapt';
 import { NotYet } from './index';
-import type { Accounts, Networks, Portfolio, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
+import type { Accounts, Networks, Nfts, Portfolio, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
+import { PRIVATE_NFT, nftImageSrc, nftKey } from './nfts';
 import { answerPasskey } from './passkey';
 
 const LOADING: VaultState = { status: 'loading', address: null, quickUnlock: false, busy: null, progress: null, error: null };
@@ -69,6 +71,7 @@ export const createRemoteWallet = (): Wallet => {
   const payments = core.service('send');
   const running = core.service('transfer');
   const privateHistory = core.service('privateHistory');
+  const nftList = core.service('nfts');
 
   // What the wallet sent, joined with what the chain did in the private balance.
   const activity = derive([payments, privateHistory, nets, tokens, book, siteList], () =>
@@ -120,6 +123,12 @@ export const createRemoteWallet = (): Wallet => {
     review: async (draft) => {
       const active = nets.getState()?.active.key ?? '';
       const placed = { ...draft, network: draft.network ?? active, address: draft.address ?? accountsOf(book.getState(), null).accounts[0]?.address ?? '' };
+      if (placed.kind === 'nft') {
+        // The holder first: a send that cannot start does not resolve a name. Never to a private address.
+        nftDraftOf(placed, '', book.getState());
+        const to = await receiverOf(placed.to.trim(), placed.network, 'public').catch((e: unknown) => Promise.reject(e instanceof NotYet ? new Error(PRIVATE_NFT) : e));
+        return payments.call('previewNft', nftDraftOf(placed, to, book.getState()));
+      }
       if (placed.kind === 'swap') return payments.call('previewSwap', swapAskOf(placed, book.getState(), nets.getState()?.networks.find((n) => n.key === placed.network)), !!placed.max);
       // Make public: a spend of the private balance to the chosen public address.
       if (placed.kind === 'move') {
@@ -178,6 +187,35 @@ export const createRemoteWallet = (): Wallet => {
     addToken: async (network, address) => tokenInfoOf(await tokens.call('add', chainOf(network), address), network),
     removeToken: async (network, address) => tokens.call('remove', chainOf(network), address),
   };
+  /**
+   * The images that this page has, by the NFT: one call for each NFT that a screen shows, and none
+   * again while the page is open. A lock empties it, as the core's `nftImages` forgets them: after an
+   * unlock, the core reads each one again. An image that did not come is asked for again by the next screen.
+   */
+  const images = new Map<string, Promise<string | null>>();
+  vault.subscribe(() => {
+    if (vault.getState()?.status !== 'unlocked') images.clear();
+  });
+  const nfts: Nfts = {
+    ...derive([nftList, nets], () => nftsOf(nftList.getState(), nets.getState())),
+    add: async (network, contract, tokenId) => nftsOf({ phase: 'ready', nfts: await nftList.call('add', chainOf(network), contract, tokenId), refreshing: false, error: null }, nets.getState()).nfts,
+    hide: async (n) => nftList.call('hide', chainOf(n.network), n.contract, n.tokenId),
+    refresh: () => nftList.call('refresh'),
+    image: (n) => {
+      const key = nftKey(n);
+      const had = images.get(key);
+      if (had) return had;
+      // Only a `data:image/…` URL, also from the core.
+      const asked = Promise.resolve()
+        .then(() => nftList.call('image', chainOf(n.network), n.contract, n.tokenId))
+        .then(nftImageSrc, () => null);
+      images.set(key, asked);
+      void asked.then((src) => {
+        if (!src && images.get(key) === asked) images.delete(key);
+      });
+      return asked;
+    },
+  };
   const name: WalletName = {
     getState: () => walletName.getState() ?? NO_NAME,
     subscribe: walletName.subscribe,
@@ -205,6 +243,7 @@ export const createRemoteWallet = (): Wallet => {
     accounts,
     networks,
     portfolio,
+    nfts,
     activity,
     transfers,
     sites,

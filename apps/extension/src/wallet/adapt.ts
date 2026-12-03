@@ -23,6 +23,9 @@ import type {
   SpendDraft,
   ListedToken,
   NetworkDraft,
+  Nft as SdkNft,
+  NftSendDraft as SdkNftSendDraft,
+  NftsState as SdkNftsState,
   SiteRequest as SdkSiteRequest,
   SitesState as SdkSites,
   TokensState,
@@ -31,7 +34,8 @@ import type {
 import type { SwapAsk } from '../core/payment';
 import type { SiteQuestions } from '../core/site';
 import { NotYet, PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, MoveDraft, Network, NetworkForm, SendDraft, NetworksState, Pending, PortfolioState, Scan, SiteRequest, SitesState, SwapDraft, TokenInfo } from './index';
+import { SITE_NFT } from './nfts';
+import type { AccountsState, Activity, Holding, MoveDraft, Network, NetworkForm, Nft, NftSendDraft, NftsState, SendDraft, NetworksState, Pending, PortfolioState, Scan, SiteRequest, SitesState, SwapDraft, TokenInfo } from './index';
 
 /** RAILGUN's buckets of notes that wait on proof of innocence: they clear by themselves. */
 // ponytail: `ShieldBlocked` (a shield that proof of innocence refused) is not shown; it does not
@@ -225,6 +229,55 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
   };
 };
 
+/**
+ * An NFT as the core gives it to a page: with no image URL. `image` says only that the core has one:
+ * a page asks the core for the image by the NFT, and never learns the URL.
+ */
+export type PageNft = Omit<SdkNft, 'image'> & { image: boolean };
+export type PageNfts = Omit<SdkNftsState, 'nfts'> & { nfts: PageNft[] };
+
+/** Text of a contract or of a metadata document, at most `max` characters: the SDK bounds it too. */
+const clip = (text: string | null, max: number): string | null => (typeof text === 'string' ? text.slice(0, max) || null : null);
+
+/**
+ * The NFTs as the screens show them: one entry for each address that holds one, on the networks that
+ * the wallet shows. The first read (`opening`, and the refresh after it) is `loading`. A list that did
+ * not open says why.
+ */
+export const nftsOf = (s: PageNfts | null, networks: SdkNetworks | null): NftsState => {
+  if (!s || s.phase === 'locked' || !networks) return { nfts: [], loading: s?.phase === 'opening', error: null };
+  const shown = shownNetworks(networks);
+  const nfts = s.nfts.flatMap((x): Nft[] => {
+    const n = shown.find((m) => m.chainId === x.chainId);
+    if (!n) return [];
+    return [
+      {
+        network: n.key,
+        contract: x.contract.toLowerCase(),
+        tokenId: x.tokenId,
+        standard: x.standard,
+        owner: x.owner.toLowerCase(),
+        count: x.balance,
+        name: clip(x.name, 100),
+        collection: clip(x.collection, 64),
+        image: x.image === true,
+        metadata: x.metadata,
+      },
+    ];
+  });
+  return { nfts, loading: s.phase === 'opening' || s.refreshing, error: s.phase === 'error' ? (s.error ?? 'The NFT list did not open.') : null };
+};
+
+/**
+ * A form's send of an NFT as the SDK's draft: the address that holds it becomes its HD index in the
+ * address book, as for a payment, and `to` is the 0x address that the receiver gave.
+ */
+export const nftDraftOf = (draft: NftSendDraft & { network: string }, to: string, book: SdkAccounts | null): SdkNftSendDraft => {
+  const from = book?.accounts.find((a) => a.address === draft.address?.toLowerCase());
+  if (!from) throw new NotYet(SITE_NFT);
+  return { network: draft.network, from: from.index, to, contract: draft.contract, tokenId: draft.tokenId, amount: draft.amount };
+};
+
 /** The SDK pays from an account only: a site's address has no HD index that the book gives. */
 export const SITE_PAYMENT = 'Payments from the address of a site are not available yet.';
 /** The SDK's public send pays a 0x address only. */
@@ -295,7 +348,7 @@ const KINDS: Record<string, Activity['kind'] | undefined> = { send: 'send', shie
 /**
  * The transactions that the wallet sent, from the SDK's records, newest first: public payments, make
  * private with its approves, make public, payments from the private balance, swaps (a public
- * one with its approves), and what it sent for a site (`siteRowOf`). A swap has the pair and what it sold: what it gave is not in the record. An approve is a
+ * one with its approves), the NFTs that it sent (`nftRowOf`), and what it sent for a site (`siteRowOf`). A swap has the pair and what it sold: what it gave is not in the record. An approve is a
  * transaction with a fee of its own, so it shows, with its allowance as its amount. A make public to
  * one of the wallet's public addresses (`book`, `sites`) is "made public" to that address; to another
  * address, it is a payment from the private balance, as a private send is. A spend's record has the
@@ -312,6 +365,7 @@ export const activityOf = (send: SendState | null, networks: SdkNetworks | null,
     const moved = r.kind === 'unshield' && !!r.to && own.has(r.to.toLowerCase());
     // A network that the user removed: its token and its name are not known any more.
     if (r.kind === 'site') return network ? [siteRowOf(r, network.key, sites)] : [];
+    if (r.kind === 'nft') return network && r.to && r.token ? [nftRowOf(r, network.key)] : [];
     const kind = moved ? 'unshield' : KINDS[r.kind];
     if (!kind || !network || !r.to) return [];
     // A swap sells one of the pair and buys the other one. Its record has what it sold, not what it gave.
@@ -367,6 +421,27 @@ const siteRowOf = (r: SendState['transactions'][number], network: string, sites:
     status: r.status,
   };
 };
+
+/**
+ * An NFT that an account sent (`nfts.preview`, the kind `nft`): its record has the contract as
+ * `token`, how many as `amount` (0 decimals), and what the wallet called it as `symbol`. The receiver
+ * is the address that the user gave; the contract is never a receiver.
+ */
+const nftRowOf = (r: SendState['transactions'][number], network: string): Activity => ({
+  id: r.id,
+  kind: 'nft',
+  side: 'public',
+  counterparty: r.to!,
+  nft: { contract: r.token!.toLowerCase(), tokenId: r.tokenId ?? '', name: r.symbol },
+  token: null,
+  amount: fromUnits(BigInt(r.amount), r.decimals),
+  usd: null,
+  network,
+  address: r.account.toLowerCase(),
+  at: r.submittedAt,
+  hash: r.hash,
+  status: r.status,
+});
 
 /** The wallet's public addresses, lower case: its accounts and the addresses of its sites. */
 const ownOf = (book: SdkAccounts | null, sites: SdkSites | null): Set<string> =>

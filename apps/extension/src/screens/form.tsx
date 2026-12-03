@@ -9,7 +9,7 @@ import { useStore } from '@ender/react';
 
 import { countOf, sameToken, sourcesOf } from '../send';
 import type { Asset, Source } from '../send';
-import { Disc, Icon, Row, Sigil, TokenMark, lessMotion } from '../ui';
+import { Disc, Icon, IconButton, Row, Sigil, TokenMark, lessMotion } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
@@ -52,6 +52,50 @@ export const useSources = () => {
     busy: phase === 'proving' || phase === 'sending',
   };
 };
+
+/** A text that can still become an address or a name: the user is typing it. */
+export const UNFINISHED = /^(0x[0-9a-fA-F]{0,40}|0zk[0-9a-z]*|[a-z0-9-]+(\.[a-z0-9-]*)*)$/i;
+
+/**
+ * The receiver of a form: a field, or the receiver that the user chose (`chosen`, once the text is a
+ * whole address or a name), with a way to change it. `hint`: a fault, in words for the user.
+ */
+export const ReceiverField = ({ to, onTo, chosen, placeholder, hint }: { to: string; onTo: (to: string) => void; chosen: { title: ReactNode; meta: string } | null; placeholder: string; hint: string | null }) => (
+  <>
+    <div className="send-card">
+      {chosen ? (
+        <div className="to-row" data-to="chosen">
+          <Sigil seed={to.trim()} size={36} />
+          <span className="row-main">
+            <span className="row-title">{chosen.title}</span>
+            <span className="row-meta">{chosen.meta}</span>
+          </span>
+          <IconButton icon="close" label="Change the receiver" onClick={() => onTo('')} />
+        </div>
+      ) : (
+        <div className="to-row">
+          <input
+            className="to-input"
+            type="text"
+            aria-label="To"
+            aria-invalid={hint ? true : undefined}
+            aria-describedby="send-hint"
+            placeholder={placeholder}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            autoFocus
+            value={to}
+            onChange={(e) => onTo(e.currentTarget.value)}
+          />
+        </div>
+      )}
+    </div>
+    <p id="send-hint" className={hint ? 'send-hint bad' : 'send-hint'} role={hint ? 'alert' : undefined}>
+      {hint ?? (to.trim() && !chosen ? 'Type the whole address, or a name such as mira.eth.' : '')}
+    </p>
+  </>
+);
 
 /** The picture of a source: a shield for the private balance, the sigil of a public address. */
 export const SourcePicture = ({ owner, size = 36 }: { owner: string; size?: number }) => (owner === PRIVATE ? <Disc icon="shield" size={size} /> : <Sigil seed={owner} size={size} />);

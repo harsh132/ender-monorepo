@@ -7,11 +7,12 @@ import { useWallet } from '../wallet';
 import type { Activity } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { ReviewLine } from './form';
-import { APPROVE_SHOWS, APPROVE_SWAP_SHOWS, CopyButton, TokenNote } from './parts';
+import { sentTitle } from '../wallet/nfts';
+import { APPROVE_SHOWS, APPROVE_SWAP_SHOWS, CopyButton, NFT_SHOWS, TokenNote } from './parts';
 import { STATUS, claimed, dayOf, describe, iconOf, tokensIn } from './rows';
 import { siteName } from './SiteRequest';
 
-const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public', approve: 'Approve', site: 'Sent for a site' };
+const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public', approve: 'Approve', site: 'Sent for a site', nft: 'NFT sent' };
 
 /** `id`: the activity to show. Null closes the sheet. */
 export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () => void }) => {
@@ -40,7 +41,9 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
     approve: item.approves === 'swap' ? APPROVE_SWAP_SHOWS : APPROVE_SHOWS,
     send: to ? chainShowsSend(item.side, to) : null,
     site: null,
+    nft: NFT_SHOWS,
   }[item.kind];
+  const nft = item.nft;
 
   return (
     <Sheet
@@ -54,7 +57,14 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
           // The day only: the line is short, next to the value. The time is in the list below.
           meta={dayOf(item)}
           // With no dollar value at that time, the value is the token amount.
-          value={<Veiled>{`${d.incoming ? '+' : item.kind === 'send' || (item.kind === 'site' && Number(item.amount) > 0) ? '−' : ''}${item.usd === null ? `${amount(item.amount)} ${token.symbol}` : usd(item.usd)}`}</Veiled>}
+          value={
+            // An NFT has no price: how many.
+            nft ? (
+              <Veiled>{`−${amount(item.amount)} ${item.amount === '1' ? 'NFT' : 'NFTs'}`}</Veiled>
+            ) : (
+              <Veiled>{`${d.incoming ? '+' : item.kind === 'send' || (item.kind === 'site' && Number(item.amount) > 0) ? '−' : ''}${item.usd === null ? `${amount(item.amount)} ${token.symbol}` : usd(item.usd)}`}</Veiled>
+            )
+          }
           onClose={onClose}
         />
       }
@@ -75,11 +85,30 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
           </>
         )}
         {item.counterparty && !claim && <ReviewLine label={item.kind === 'receive' ? 'From' : 'To'}>{named(item.counterparty)}</ReviewLine>}
+        {/* A sent NFT: what the wallet called it, its ID and its contract whole. The contract is no receiver. */}
+        {nft && (
+          <>
+            <ReviewLine label="NFT">{sentTitle(nft)}</ReviewLine>
+            <ReviewLine label="How many">
+              <Veiled>{exactAmount(item.amount)}</Veiled>
+            </ReviewLine>
+            <div className="kvrow">
+              <span className="k">Token ID</span>
+              <span className="q mono wrap">{nft.tokenId}</span>
+            </div>
+            <div className="kvrow">
+              <span className="k">Contract</span>
+              <span className="q mono wrap">{nft.contract}</span>
+            </div>
+          </>
+        )}
         {/* All the digits, from the text. */}
-        <ReviewLine label={item.kind === 'swap' ? 'Paid' : item.kind === 'approve' ? (item.approves === 'swap' ? 'Allowance' : 'RAILGUN may move') : 'Amount'}>
-          <Veiled unit={token.symbol}>{exactAmount(item.amount)}</Veiled>
-        </ReviewLine>
-        {!token.builtIn && (
+        {!nft && (
+          <ReviewLine label={item.kind === 'swap' ? 'Paid' : item.kind === 'approve' ? (item.approves === 'swap' ? 'Allowance' : 'RAILGUN may move') : 'Amount'}>
+            <Veiled unit={token.symbol}>{exactAmount(item.amount)}</Veiled>
+          </ReviewLine>
+        )}
+        {!token.builtIn && !nft && (
           <ReviewLine label="Token">
             <TokenNote token={token} />
           </ReviewLine>

@@ -6,6 +6,7 @@ import { Disc, Row, Sigil, Veiled } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity, TokenInfo } from '../wallet';
 import { tokenAt } from '../wallet/holdings';
+import { sentTitle } from '../wallet/nfts';
 import { TokenNote } from './parts';
 import { siteName } from './SiteRequest';
 
@@ -39,6 +40,9 @@ export const describe = (a: Activity, tokens: TokenInfo[]): { title: string; wha
     // Nothing left the address but its fee: the value is the allowance, in the token.
     case 'approve':
       return { title: `${token.symbol} approve`, what: a.approves === 'swap' ? 'For a swap' : 'For a make private', value: `${amount(a.amount)} ${token.symbol}`, incoming: false };
+    // An NFT has no price and no token amount: how many, only when it is more than one.
+    case 'nft':
+      return { title: a.nft ? sentTitle(a.nft) : 'An NFT', what: `NFT sent${a.counterparty ? ` to ${short(a.counterparty)}` : ''}`, value: a.amount === '1' ? '' : `−${amount(a.amount)}`, incoming: false };
     // Sent for a site, from its own address. Its receiver is not a title: most of the time it is a contract.
     case 'site':
       return {
@@ -55,6 +59,7 @@ export const describe = (a: Activity, tokens: TokenInfo[]): { title: string; wha
  * move was in tokens. Nothing when the value is the token amount already.
  */
 const tokensOf = (a: Activity, tokens: TokenInfo[]): { count: string; unit: string } | null => {
+  if (a.kind === 'nft') return null;
   const { token, to } = tokensIn(a, tokens);
   if (to && a.toAmount !== undefined) return { count: amount(a.toAmount), unit: to.symbol };
   return a.usd === null ? null : { count: amount(a.amount), unit: token.symbol };
@@ -75,7 +80,7 @@ export const STATUS: Record<Activity['status'], string> = { pending: 'Waiting fo
 
 /** The icon of an activity that has no other side to draw. */
 export const iconOf = (a: Activity) =>
-  a.kind === 'site' ? 'globe' : a.kind === 'swap' || a.approves === 'swap' ? 'swap' : a.kind === 'send' ? 'send' : a.kind === 'receive' ? 'receive' : 'shield';
+  a.kind === 'site' ? 'globe' : a.kind === 'nft' ? 'send' : a.kind === 'swap' || a.approves === 'swap' ? 'swap' : a.kind === 'send' ? 'send' : a.kind === 'receive' ? 'receive' : 'shield';
 
 /**
  * `grouped`: the row is below the head of its day, and has the hour only. `own`: the name of the
@@ -83,22 +88,24 @@ export const iconOf = (a: Activity) =>
  */
 export const ActivityRow = ({ activity, grouped, own, onClick }: { activity: Activity; grouped?: boolean; own?: string; onClick?: () => void }) => {
   const { tokens } = useStore(useWallet().portfolio);
-  const d = describe(activity, tokens);
+  const nft = activity.kind === 'nft';
+  // A sent NFT's title is the NFT: the name of one of the wallet's addresses goes on its line.
+  const d = { ...describe(activity, tokens), ...(nft && own && { what: `NFT sent to ${own}` }) };
   const below = tokensOf(activity, tokens);
   const { token } = tokensIn(activity, tokens);
-  // A claimed sender gets no sigil: a sigil looks like an address that the wallet knows.
-  const other = claimed(activity) ? undefined : activity.counterparty;
+  // A claimed sender gets no sigil: a sigil looks like an address that the wallet knows. A sent NFT's title is the NFT, and its receiver is on its line.
+  const other = claimed(activity) || activity.kind === 'nft' ? undefined : activity.counterparty;
   // Below the head of the group "Time unknown", the row has no time.
   const time = activity.at === null ? (grouped ? null : UNKNOWN_TIME) : grouped ? clock(activity.at) : when(activity.at);
   return (
     <Row
       leading={other ? <Sigil seed={other} /> : <Disc icon={iconOf(activity)} />}
       // An address is in the font of addresses. A name is a word.
-      title={own ?? (other && addressKind(other) !== 'name' ? <span className="addr">{d.title}</span> : d.title)}
+      title={nft ? d.title : (own ?? (other && addressKind(other) !== 'name' ? <span className="addr">{d.title}</span> : d.title))}
       meta={
         <>
           {`${d.what}${activity.nfts ? ' · NFTs too' : ''}${activity.status === 'confirmed' ? '' : ` · ${STATUS[activity.status]}`}${time ? ` · ${time}` : ''}`}
-          {!token.builtIn && (
+          {!token.builtIn && activity.kind !== 'nft' && (
             <>
               <br />
               <TokenNote token={token} />
@@ -107,9 +114,11 @@ export const ActivityRow = ({ activity, grouped, own, onClick }: { activity: Act
         </>
       }
       trailing={
-        <span className={d.incoming ? 'accent' : undefined}>
-          <Veiled>{d.value}</Veiled>
-        </span>
+        d.value && (
+          <span className={d.incoming ? 'accent' : undefined}>
+            <Veiled>{d.value}</Veiled>
+          </span>
+        )
       }
       trailingMeta={below && <Veiled unit={below.unit}>{below.count}</Veiled>}
       onClick={onClick}

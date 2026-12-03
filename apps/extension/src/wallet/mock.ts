@@ -12,10 +12,11 @@ import { fromUnits, sumAmounts, toUnits } from '@ender/design';
 import { colorForChainId } from '@ender/sdk';
 import type { Account, SessionState, VaultState } from '@ender/sdk';
 
-import { PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, Network, NetworksState, Place, PortfolioState, Review, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, TxPreview, Wallet } from './index';
+import { NotYet, PRIVATE } from './index';
+import type { AccountsState, Activity, Holding, Network, NetworksState, Nft, NftsState, Place, PortfolioState, Review, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, TxPreview, Wallet } from './index';
+import { PRIVATE_NFT, SITE_NFT, nftKey } from './nfts';
 
-const KEY = 'ender.mock.v12';
+const KEY = 'ender.mock.v13';
 
 /** Shown as the new wallet's phrase, and by "show the recovery phrase". Sample words: not a wallet. */
 export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sketch tunnel maple dawn';
@@ -102,6 +103,10 @@ type Saved = {
   activity: Activity[];
   sites: Site[];
   requests: SiteRequest[];
+  /** The NFTs of the public addresses: one entry for each address that holds one. */
+  nfts: Nft[];
+  /** The NFTs that the user hid (`nftKey`): an add brings one back. */
+  hiddenNfts: string[];
 };
 
 /** Forty hex digits from a text: a made-up address that is the same each time. */
@@ -172,6 +177,45 @@ const PAYROLL = '0x2b7d8e1f3a5c7092b4d6f8e0a1c3e5072b9d0a17';
 const UNISWAP_SITE = 'https://app.uniswap.org';
 const UNISWAP = fakeAddress(UNISWAP_SITE);
 
+/**
+ * A sample NFT's image, which the mock makes: a `data:` SVG, as the real wallet gives a page. No file
+ * from the web. Its SVG has a script, which an `<img>` never runs.
+ */
+const picture = (a: string, b: string, mark: string): string =>
+  `data:image/svg+xml;base64,${btoa(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><script>alert(1)</script><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><text x="32" y="41" font-family="sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#fff">${mark}</text></svg>`,
+  )}`;
+/** The sample NFTs' contracts, and their images by `nftKey` (the real wallet's are in the core). */
+const HARBOR = fakeAddress('Quiet Harbor');
+const TICKETS = fakeAddress('Harbor Tickets');
+const NOTES = fakeAddress('Field Notes');
+const LONG = fakeAddress('Long name');
+const POOLS = fakeAddress('Pool position');
+/** What the mock "reads" of an NFT that the user adds: an ERC-721 that the first account holds. A contract that ends in `dead` is no NFT, and one that ends in `beef` is held by no address of the wallet. */
+export const MOCK_NFT_COLLECTION = 'Added Art';
+const IMAGES: Record<string, string> = {
+  [`ethereum ${HARBOR} 12`]: picture('#2f6f73', '#a3c9a8', 'QH'),
+  [`ethereum ${HARBOR} 3`]: picture('#5b3f8c', '#c9a3d6', 'QH'),
+  [`arbitrum ${TICKETS} 1`]: picture('#b4532a', '#f2c46d', '5'),
+  [`ethereum ${LONG} 88`]: picture('#264653', '#e9c46a', 'LN'),
+  [`ethereum ${POOLS} 4021`]: picture('#ff007a', '#ffd1e8', 'U'),
+};
+/** The image of an NFT that the user adds in the mock. */
+const ADDED_IMAGE = picture('#3d405b', '#81b29a', '+');
+/** The sample: two networks, two accounts, an ERC-1155 with more than 1, one with no image, one with a long name, and one that a site's address holds. */
+const sampleNfts = (): Nft[] => {
+  const nft = (network: string, contract: string, tokenId: string, owner: string, x: Partial<Nft>): Nft => ({ network, contract, tokenId, standard: 'erc721', owner, count: '1', name: null, collection: null, image: true, metadata: true, ...x });
+  return [
+    nft('ethereum', HARBOR, '12', ACCOUNT_1, { name: 'Quiet Harbor #12', collection: 'Quiet Harbor' }),
+    nft('arbitrum', TICKETS, '1', NFT_DROPS, { standard: 'erc1155', count: '5', name: 'Harbor Day Ticket', collection: 'Harbor Tickets' }),
+    // No image in its metadata, and no name: the collection and its ID.
+    nft('arbitrum', NOTES, '7', NFT_DROPS, { collection: 'Field Notes', image: false }),
+    nft('ethereum', LONG, '88', ACCOUNT_1, { name: 'The very long name of an NFT whose metadata says much more than a row of a list can hold', collection: 'Long Names of the Open Sea' }),
+    // A site's address holds it: the wallet does not send from such an address yet.
+    nft('ethereum', POOLS, '4021', UNISWAP, { name: 'Pool position #4021', collection: 'Pool Positions' }),
+  ];
+};
+
 const HOUR = 3_600_000;
 const sample = (): Saved => {
   const now = Date.now();
@@ -190,6 +234,8 @@ const sample = (): Saved => {
     tokens: [UNLISTED],
     sites: [{ origin: UNISWAP_SITE, address: UNISWAP, since: now - 400 * HOUR, connected: true }],
     requests: [],
+    nfts: sampleNfts(),
+    hiddenNfts: [],
     // Two networks, the private balance on each, and three public addresses that have funds. Payroll
     // has none: what arrives there goes to the private balance. NFT drops also has the token that is
     // not built in: it has no price, so no total counts it.
@@ -215,6 +261,8 @@ const sample = (): Saved => {
       { id: 'a1', kind: 'send', side: 'public', counterparty: 'mira.eth', token: at('DAI', 'ethereum'), amount: '40', usd: 40, network: 'ethereum', address: ACCOUNT_1, at: now - 74 * HOUR, hash: '0x0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b8', status: 'confirmed' },
       // A transaction that the wallet sent for the connected site, from the site's own address, to a contract.
       { id: 'a6', kind: 'site', side: 'public', site: { origin: UNISWAP_SITE, to: fakeAddress('Uniswap router'), calls: false }, token: null, amount: '0.02', usd: 68.25, network: 'ethereum', address: UNISWAP, at: now - 50 * HOUR, hash: '0x4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2e5b8d1f', status: 'confirmed' },
+      // An NFT that Account 1 sent: the row names it and the receiver, with no amount and no dollar value.
+      { id: 'a7', kind: 'nft', side: 'public', counterparty: fakeAddress('A friend'), nft: { contract: HARBOR, tokenId: '3', name: 'Quiet Harbor' }, token: null, amount: '1', usd: null, network: 'ethereum', address: ACCOUNT_1, at: now - 28 * HOUR, hash: '0x6e9b2d5f8a1c47d23be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c', status: 'confirmed' },
       // An old private note that the engine has no time for: of an unknown time, and last. It moved an NFT too.
       { id: 'a0', kind: 'receive', side: 'private', token: at('DAI', 'ethereum'), amount: '25', usd: null, network: 'ethereum', at: null, hash: '0x5d2a8c1f4e7b0a3d6c9f2e5b8a1d4c7f0e3b6a9d2c5f8e1b4a7d0c3f6e9b2a58', status: 'confirmed', nfts: true },
     ],
@@ -224,7 +272,7 @@ const sample = (): Saved => {
 const read = (): Saved => {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Saved | null;
-    if (saved && [saved.accounts, saved.networks, saved.tokens, saved.holdings, saved.activity, saved.sites, saved.requests].every(Array.isArray)) return saved;
+    if (saved && [saved.accounts, saved.networks, saved.tokens, saved.holdings, saved.activity, saved.sites, saved.requests, saved.nfts, saved.hiddenNfts].every(Array.isArray)) return saved;
   } catch {
     // A damaged value: start again from the sample.
   }
@@ -287,6 +335,8 @@ export const createMockWallet = (pace = 1): Wallet => {
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [] });
   const portfolio = cell<PortfolioState>(portfolioOf());
   const activity = cell<Activity[]>(shown(saved.activity));
+  const nftsOf = (): NftsState => ({ nfts: shown(saved.nfts), loading: false, error: null });
+  const nfts = cell<NftsState>(nftsOf());
   const IDLE: TransferState = { draft: null, phase: 'idle', progress: null, error: null, unclear: false, activity: null, approve: null };
   const transfers = cell<TransferState>(IDLE);
 
@@ -300,6 +350,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     networks.set({ networks: allNetworks(), active: networkOf() });
     portfolio.set(portfolioOf());
     activity.set(shown(saved.activity));
+    nfts.set(nftsOf());
     sites.set({ sites: saved.sites, requests: saved.requests, held: [] });
   };
   // The payments that this page made. Their receivers were typed: they stay in this page's memory,
@@ -636,9 +687,9 @@ export const createMockWallet = (pace = 1): Wallet => {
       },
       reset: () => {
         reread();
-        const { holdings, activity: samples, sites: first, requests } = sample();
+        const { holdings, activity: samples, sites: first, requests, nfts: firstNfts, hiddenNfts } = sample();
         typed.clear();
-        save({ holdings, activity: samples, sites: first, requests });
+        save({ holdings, activity: samples, sites: first, requests, nfts: firstNfts, hiddenNfts });
       },
     },
     portfolio: {
@@ -667,6 +718,39 @@ export const createMockWallet = (pace = 1): Wallet => {
         save({ tokens: saved.tokens.filter((t) => !(t.network === key && t.address === address)), holdings: saved.holdings.filter((h) => !(h.network === key && h.token === address && h.owner !== PRIVATE)) });
       },
     },
+    // The SDK's refusals, with a moment for the read on the chain. The images are the mock's own `data:` URLs.
+    nfts: {
+      getState: nfts.getState,
+      subscribe: nfts.subscribe,
+      add: async (key, input, idInput) => {
+        const n = allNetworks().find((x) => x.key === key);
+        if (!n) throw new Error('That network is not in the list.');
+        if (!/^0x[0-9a-f]{40}$/i.test(input.trim())) throw new Error('That is not a valid contract address.');
+        if (!/^\d+$/.test(idInput.trim())) throw new Error('The token ID must be a whole number.');
+        const contract = input.trim().toLowerCase();
+        const tokenId = BigInt(idInput.trim()).toString();
+        await sleep(1500);
+        if (contract.endsWith('dead')) throw new Error(`That address is not an ERC-721 or ERC-1155 contract on ${n.shortName}.`);
+        if (contract.endsWith('beef')) throw new Error("None of the wallet's addresses holds that NFT.");
+        reread();
+        const id = { network: key, contract, tokenId };
+        const had = saved.nfts.filter((x) => nftKey(x) === nftKey(id));
+        const added: Nft[] = had.length ? had : [{ ...id, standard: 'erc721', owner: saved.accounts[0]!.address, count: '1', name: `${MOCK_NFT_COLLECTION} #${tokenId}`, collection: MOCK_NFT_COLLECTION, image: true, metadata: true }];
+        save({ nfts: [...saved.nfts.filter((x) => nftKey(x) !== nftKey(id)), ...added], hiddenNfts: saved.hiddenNfts.filter((k) => k !== nftKey(id)) });
+        return added;
+      },
+      hide: async (id) => {
+        await sleep(300);
+        reread();
+        save({ nfts: saved.nfts.filter((x) => nftKey(x) !== nftKey(id)), hiddenNfts: [...new Set([...saved.hiddenNfts, nftKey(id)])] });
+      },
+      refresh: async () => {},
+      image: async (id) => {
+        await sleep(200);
+        const x = saved.nfts.find((y) => nftKey(y) === nftKey(id));
+        return x?.image ? (IMAGES[nftKey(id)] ?? ADDED_IMAGE) : null;
+      },
+    },
     activity,
     transfers: {
       getState: transfers.getState,
@@ -678,6 +762,18 @@ export const createMockWallet = (pace = 1): Wallet => {
         await sleep(300);
         reread();
         const { network, address, owner } = placeOf({ network: draft.network ?? saved.network, address: draft.address ?? activeAddress() });
+        // An NFT: from the account that holds it, which pays the fee; never to a private address.
+        if (draft.kind === 'nft') {
+          if (!saved.accounts.some((a) => a.address === address)) throw new NotYet(SITE_NFT);
+          if (draft.to.trim().startsWith('0zk')) throw new Error(PRIVATE_NFT);
+          const held = saved.nfts.find((x) => x.network === network && x.contract === draft.contract && x.tokenId === draft.tokenId && x.owner === address);
+          if (!held) throw new Error('That address does not hold that NFT.');
+          if (!/^\d+$/.test(draft.amount) || BigInt(draft.amount) === 0n) throw new Error('Enter a whole number, more than zero.');
+          if (BigInt(draft.amount) > BigInt(held.count)) throw new Error(`The address holds ${held.count} of it.`);
+          const id = `r${Date.now()}-${randomHash().slice(2, 8)}`;
+          reviews.set(id, { ...draft, network, address, railgunFee: 0n });
+          return { id, kind: 'nft', to: /\.eth$/i.test(draft.to) ? fakeAddress(draft.to) : draft.to, from: address, amount: draft.amount, fee: MOCK_FEE, railgunFee: null, left: 1 };
+        }
         // A swap of any two tokens with a price. Its quote is the mock's prices, less the pool's part.
         if (draft.kind === 'swap') {
           const info = tokenOf(network, draft.from);
@@ -749,6 +845,24 @@ export const createMockWallet = (pace = 1): Wallet => {
         if (!draft) throw new Error('This review is not valid any more. Check it again.');
         if (phase === 'proving' || phase === 'sending') throw new Error('Another transaction is on its way. Wait until it is over.');
         reviews.delete(id);
+        if (draft.kind === 'nft') {
+          const { railgunFee: _, ...nft } = draft;
+          void perform(false, nft, ({ network, address }) => {
+            if (nft.to.toLowerCase() === FAILING_ADDRESS) throw new Error('The network refused the transaction.');
+            const left = (x: Nft): Nft[] => {
+              if (x.network !== network || x.contract !== nft.contract || x.tokenId !== nft.tokenId || x.owner !== address) return [x];
+              const count = BigInt(x.count) - BigInt(nft.amount);
+              return count > 0n ? [{ ...x, count: count.toString() }] : [];
+            };
+            // The holdings do not change: an NFT is not one. The list loses what left.
+            saved = { ...saved, nfts: saved.nfts.flatMap(left) };
+            return {
+              holdings: saved.holdings,
+              activity: { kind: 'nft', side: 'public', counterparty: nft.to, nft: { contract: nft.contract, tokenId: nft.tokenId, name: nft.name }, token: null, amount: nft.amount, usd: null, network, address },
+            };
+          });
+          return;
+        }
         if (draft.kind === 'swap') {
           const { railgunFee: _, ...swap } = draft;
           void perform(draft.side === 'private', swap, ({ network, address, owner }) => {

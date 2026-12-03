@@ -8,6 +8,7 @@ import { useNav } from '../nav';
 import { Button, Disclosure, Icon, IconButton, Notice } from '../ui';
 import type { Place, TokenInfo, Transfer, TransferState } from '../wallet';
 import { tokenAt } from '../wallet/holdings';
+import { sentTitle } from '../wallet/nfts';
 
 /**
  * A button that copies `text`. It says "Copied" for a short time. The browser can refuse the
@@ -92,6 +93,8 @@ export const OldMark = ({ reason }: { reason: string }) => (
 
 /** What the chain shows of an approve before a make private. */
 export const APPROVE_SHOWS = 'Your address, the token, and how much of it RAILGUN may move.';
+/** What the chain shows of an NFT's send. */
+export const NFT_SHOWS = 'Your address, the receiver, the NFT, and its contract.';
 /** What the chain shows of an approve before a public swap. */
 export const APPROVE_SWAP_SHOWS = 'Your address, the token, and how much of it Permit2 or Uniswap may move.';
 
@@ -119,6 +122,17 @@ export const transferParts = (
         : { name: 'Make public', done: 'Now public', icon: 'show', token: token(t.token), where: `to ${labelOf(t.address)}`, proof: true, shows: chainShowsMove(t.to) };
     case 'swap':
       return { name: 'Swap', done: 'Swapped', icon: 'swap', token: token(t.from), where: `to ${token(t.to).symbol}`, proof: t.side === 'private', shows: chainShowsSwap(t.side) };
+    // An NFT has no token: its unit is "NFT", with no mark of a token that is not built in.
+    case 'nft':
+      return {
+        name: 'Send',
+        done: 'Sent',
+        icon: 'send',
+        token: { network: t.network, address: t.contract, symbol: t.amount === '1' ? 'NFT' : 'NFTs', name: t.name, decimals: 0, builtIn: true, price: null },
+        where: `${sentTitle(t)} to ${labelOf(t.to)}`,
+        proof: false,
+        shows: NFT_SHOWS,
+      };
   }
 };
 

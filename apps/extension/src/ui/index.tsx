@@ -159,6 +159,8 @@ export const TokenMark = ({ symbol, size = 40, builtIn = true }: { symbol: strin
 const HiddenContext = createContext(false);
 /** Above the screens: true while the eye hides the balances. */
 export const HiddenProvider = HiddenContext.Provider;
+/** True while the eye hides the balances: a part that is no text hides itself (an NFT's picture). */
+export const useHidden = (): boolean => useContext(HiddenContext);
 
 const Dots = ({ count }: { count: number }) => (
   <span className="mdots" role="img" aria-label="Hidden">

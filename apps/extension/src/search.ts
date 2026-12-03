@@ -52,6 +52,7 @@ const LOCK = action('Lock the wallet', 'lock', { lock: true }, '');
 const NETWORKS = setting('Networks', 'nodes', { screen: { name: 'networks' } }, 'chain rpc');
 const TOKENS = setting('Tokens', 'portfolio', { screen: { name: 'tokens' } }, 'custom contract erc20');
 const ADD_TOKEN = action('Add a token', 'plus', { screen: { name: 'add-token' } }, 'custom contract import erc20');
+const ADD_NFT = action('Add an NFT', 'plus', { screen: { name: 'add-nft' } }, 'nft erc721 erc1155 collectible contract id');
 const ADD_NETWORK = action('Add a network', 'plus', { screen: { name: 'add-network' } }, 'chain rpc custom');
 const CONNECTED = setting('Connected sites', 'link', { screen: { name: 'sites' } }, 'dapp');
 const SECURITY = setting('Security', 'lock', { screen: { name: 'security' } }, 'passkey password');
@@ -85,6 +86,7 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
     MAKE_PRIVATE,
     MAKE_PUBLIC,
     ADD_TOKEN,
+    ADD_NFT,
     ADD_NETWORK,
     LOCK,
     // One result for each asset, as home's list has. A token that the wallet has nothing of has an

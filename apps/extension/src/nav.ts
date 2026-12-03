@@ -4,7 +4,7 @@
  */
 import { createContext, useContext } from 'react';
 
-import type { MoveDraft, SendDraft, Side, SwapDraft } from './wallet';
+import type { MoveDraft, NftSendDraft, SendDraft, Side, SwapDraft } from './wallet';
 
 /** A view of the dock. */
 export type View = 'home' | 'public' | 'settings';
@@ -30,6 +30,10 @@ export type Route =
   | { name: 'tokens' }
   /** `network`: the network that the form starts with. */
   | { name: 'add-token'; network?: string }
+  /** `network`: the network that the form starts with. */
+  | { name: 'add-nft'; network?: string }
+  /** `nft`: the NFT on the address that holds it (`entryKey`). `again`: a whole send, to check and send again. */
+  | { name: 'send-nft'; nft?: string; again?: NftSendDraft }
   | { name: 'sites' }
   | { name: 'security' };
 
@@ -39,6 +43,8 @@ export type Target =
   | { view: View }
   /** The sheet of a token, by its `assetKey`: the token on every network. */
   | { token: string }
+  /** The sheet of an NFT on the address that holds it, by its `entryKey`. */
+  | { nft: string }
   /** The sheet of an activity: its details. */
   | { activity: string }
   /** The sheet of a public address, on the view of the public addresses. */
