@@ -160,7 +160,7 @@ const wallet = createWallet({
   sponsor: SPONSOR,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
-const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, sites, send, shield, spend, publicSwap } = wallet;
+const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, send, shield, spend, publicSwap } = wallet;
 vault.load().catch(() => {});
 
 /**
@@ -501,6 +501,12 @@ const services = (page: chrome.runtime.Port) => ({
   balances: expose(
     view(balances, (s) => ({ ...s, error: hideKeys(s.error), scans: s.scans.map((x) => ({ ...x, error: hideKeys(x.error) })) })),
     { refresh: () => balances.refresh() },
+  ),
+  // The private activity, which a lock empties. No action: each new read of the private balance reads
+  // it again. An error of a read can quote an RPC's URL.
+  privateHistory: expose(
+    view(privateHistory, (s) => ({ ...s, errors: Object.fromEntries(Object.entries(s.errors).map(([k, e]) => [k, hideKeys(e) ?? ''])) })),
+    {},
   ),
   sites: expose(sites, { disconnect: (origin: string) => sites.disconnect(origin) }),
   // The public transactions, and their records. No `track`: only the core records what it sends.

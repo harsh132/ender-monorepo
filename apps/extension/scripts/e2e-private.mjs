@@ -8,20 +8,22 @@
 // from the environment or `.env`), and builds the wallet into `.cache/dist-fork` with Sepolia's RPC
 // on the fork, a closed port for the other mainnets (their scans fail at once, so Sepolia's runs
 // first and alone), and no proof-of-innocence checks (`ENDER_FORK=1`: no aggregator watches a
-// fork). The wallet is a new one, with a new random phrase at each run, and a password. Its first
-// address gets ETH, WETH and USDC on the fork. Then, in the side panel, as a user does: 0.01 ETH
+// fork). Two new wallets, each with a new random phrase at each run, a password and a profile of its
+// own: the second one only gives its 0zk address, and at the end reads what it received. The first
+// wallet's first address gets ETH, WETH and USDC on the fork. Then, in the side panel, as a user does: 0.01 ETH
 // made private (one transaction), a check that fails, 0.02 WETH made private (an approve of exactly
 // that amount, then the shield, each with its own review; the page closes while the approve waits for
 // a block, and a new page finds the next step), "Max" of ETH, 5 USDC made private, then the spends,
-// each with its proof: make public of ETH and of USDC, a private payment to another 0zk address, a
-// payment to a 0x address outside the wallet; the page closes during the first proof. Then the
+// each with its proof: make public of ETH and of USDC, a private payment to the second wallet's 0zk
+// address, a payment to a 0x address outside the wallet; the page closes during the first proof. Then the
 // swaps on Sepolia's Uniswap v4 pools: 0.002 ETH for USDC and 1 USDC back in the private balance,
-// each with its proof; 0.002 ETH for USDC from Account 1, and 5 USDC for ETH from Account 1 (an
+// each with its proof, and what each gave in its row and its details, from the private history; 0.002 ETH for USDC from Account 1, and 5 USDC for ETH from Account 1 (an
 // approve of Permit2, Permit2's approve of the router, then the swap; the page closes while the
 // second approve waits); a pair that the wallet cannot swap. Then "Max" of a payment, and the
-// activity before and after a lock. The amounts are read from the fork and from
-// the core's state. The sponsor's build has the stand-in's URL; the build stops the check at once if
-// it has the real sponsor's URL.
+// activity before and after a lock: each private transaction is in the private history and one time
+// in the list. Then the second wallet's activity: the receive, from its private history alone. The
+// amounts are read from the fork and from the core's state. The sponsor's build has the stand-in's
+// URL; the build stops the check at once if it has the real sponsor's URL.
 //
 // RAILGUN's Squid still gives the history: a real RAILGUN event on Sepolia after the fork's block can
 // make the fork's merkletree wrong. Run it again then.
@@ -29,7 +31,12 @@
 // Not proved here: a swap that fills only in part (the pools of the fork fill these amounts whole,
 // so the exact amounts out of each balance hold), a quote that is too old at the send (15 minutes),
 // and a sponsored private swap with no spare WETH for its fee note (the SDK refuses it: its own test
-// proves that for a swap of ETH).
+// proves that for a swap of ETH). Of the activity: a sender's address and text (Ender's private
+// payment gives neither, and the check sends nothing outside the wallet's UI), a transaction that
+// moved NFTs, a private transaction of another device with the same phrase, and a network whose
+// history did not load: the unit tests and the smoke check prove the screens' rules for these. The
+// time of the receive is what the engine gives: on the fork it has none so far, and the check then
+// proves the row of an unknown time.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -46,6 +53,8 @@ if (PAY !== 'sponsor' && PAY !== 'account') throw new Error('Say who pays: spons
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(app, '.cache', `dist-fork-${PAY}`);
 const profile = join(app, '.cache', `e2e-private-profile-${PAY}`);
+/** The profile of the second wallet, which receives the private payment. */
+const profileB = join(app, '.cache', `e2e-private-receiver-${PAY}`);
 const shots = join(app, '.cache', `e2e-private-shots-${PAY}`);
 const env = {};
 if (existsSync(join(app, '.env'))) {
@@ -68,8 +77,6 @@ const SPONSOR_PORT = 18547;
 const SPONSOR_URL = `http://127.0.0.1:${SPONSOR_PORT}`;
 /** anvil's last test account: the stand-in sends the relayed calls from it, and pays their gas. */
 const RELAYER_KEY = '0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6';
-/** The 0zk address of the phrase "test test test test test test test test test test test junk": the private payment's receiver. */
-const OTHER_ZK = '0zk1qyk9nn28x0u3rwn5pknglda68wrn7gw6anjw8gg94mcj6eq5u48tlrv7j6fe3z53lama02nutwtcqc979wnce0qwly4y7w4rls5cq040g7z8eagshxrw5ajy990';
 /** A 0x address outside the wallet, new at each run: it has nothing on the fork before the payments. */
 const OUTSIDE = Wallet.createRandom().address;
 const PASSWORD = 'a long e2e private password 3';
@@ -83,6 +90,7 @@ const check = (ok, message) => {
   if (!ok) errors.push(message);
 };
 rmSync(profile, { recursive: true, force: true });
+rmSync(profileB, { recursive: true, force: true });
 rmSync(shots, { recursive: true, force: true });
 mkdirSync(shots, { recursive: true });
 
@@ -184,20 +192,27 @@ try {
   if (bundle.includes(SPONSOR_URL) !== (PAY === 'sponsor')) throw new Error(`the fork build ${PAY === 'sponsor' ? 'does not have' : 'has'} the stand-in's URL`);
   if (PAY === 'sponsor') sponsor = await startSponsor();
 
-  browser = await puppeteer.launch({
-    executablePath: process.env.CHROME,
-    headless: true,
-    userDataDir: profile,
-    protocolTimeout: 900_000,
-    args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--no-first-run'],
-  });
-  const worker = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20_000 });
-  const origin = `chrome-extension://${new URL(worker.url()).host}`;
-  const core = await (await browser.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20_000 })).asPage();
-  // As in `e2e.mjs`: RAILGUN's engine starts its proof-of-innocence refresh with no `await`, and a
-  // lock that stops it is an unhandled rejection of the engine's own. The check logs that one.
-  core.on('pageerror', (e) => (e.message === 'Failed to refresh POIs' ? log(`the engine: ${e.message}`) : errors.push(`core page error: ${e.message}`)));
-  core.on('console', (m) => coreLog.push(`${((Date.now() - t0) / 1000).toFixed(1)}s ${m.type()} ${m.text().slice(0, 300)}`));
+  /** Chromium with the fork's build, in a profile of its own. Its core's page errors fail the check. */
+  const launch = async (dir) => {
+    const b = await puppeteer.launch({
+      executablePath: process.env.CHROME,
+      headless: true,
+      userDataDir: dir,
+      protocolTimeout: 900_000,
+      args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--no-first-run'],
+    });
+    const worker = await b.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20_000 });
+    const core = await (await b.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20_000 })).asPage();
+    // As in `e2e.mjs`: RAILGUN's engine starts its proof-of-innocence refresh with no `await`, and a
+    // lock that stops it is an unhandled rejection of the engine's own. The check logs that one.
+    core.on('pageerror', (e) => (e.message === 'Failed to refresh POIs' ? log(`the engine: ${e.message}`) : errors.push(`core page error: ${e.message}`)));
+    core.on('console', (m) => coreLog.push(`${((Date.now() - t0) / 1000).toFixed(1)}s ${m.type()} ${m.text().slice(0, 300)}`));
+    return { b, o: `chrome-extension://${new URL(worker.url()).host}` };
+  };
+  let origin;
+  // The receiver of the private payment: a second new wallet, in a profile of its own. It gets its
+  // 0zk address now, and reads what it received at the end.
+  ({ b: browser, o: origin } = await launch(profileB));
 
   /** A side panel's page in a tab. No passkey here: the check uses the password only. */
   const open = async () => {
@@ -277,21 +292,33 @@ try {
   /** The newest record of the core, and its hash. */
   const newest = async () => (await states()).send?.transactions?.[0];
 
-  // A new wallet, with a new phrase. The check reads the phrase from the screen, as a user does.
-  await screen('welcome');
-  await click('Create a new wallet');
-  await screen('phrase');
-  const phrase = (await page.$$eval('.words li', (items) => items.map((li) => li.textContent))).join(' ');
-  await click('I wrote the words down', 'label');
-  await click('Continue');
-  await screen('password');
-  await page.type('input[autocomplete="new-password"]', PASSWORD);
-  await page.keyboard.press('Tab');
-  await page.keyboard.type(PASSWORD);
-  await click('Create the wallet');
-  await screen('quick');
-  await click('Not now');
-  await screen('home');
+  /** A new wallet, with a new phrase. The check reads the phrase from the screen, as a user does. */
+  const newWallet = async () => {
+    await screen('welcome');
+    await click('Create a new wallet');
+    await screen('phrase');
+    const words = (await page.$$eval('.words li', (items) => items.map((li) => li.textContent))).join(' ');
+    await click('I wrote the words down', 'label');
+    await click('Continue');
+    await screen('password');
+    await page.type('input[autocomplete="new-password"]', PASSWORD);
+    await page.keyboard.press('Tab');
+    await page.keyboard.type(PASSWORD);
+    await click('Create the wallet');
+    await screen('quick');
+    await click('Not now');
+    await screen('home');
+    return words;
+  };
+  await newWallet();
+  const theirs = await until(async () => (await states()).balances?.railgunAddress || false, 5 * 60_000);
+  if (!theirs?.startsWith('0zk')) throw new Error('the second wallet has no 0zk address');
+  log(`the second wallet: ${theirs.slice(0, 12)}…`);
+  await browser.close();
+
+  ({ b: browser, o: origin } = await launch(profile));
+  page = await open();
+  const phrase = await newWallet();
   const me = HDNodeWallet.fromPhrase(phrase, undefined, "m/44'/60'/0'/0/0").connect(fork);
   const address = me.address.toLowerCase();
   log(`a new wallet: ${address}`);
@@ -680,21 +707,21 @@ try {
   await privateTokenIs(USDC, usdc - spent, 'after make public 1.5 USDC');
   log('1.5 USDC is public');
 
-  // 5c. A private payment of 0.002 ETH to another 0zk address: no RAILGUN fee; the first account pays the gas.
+  // 5c. A private payment of 0.002 ETH to the second wallet's 0zk address: no RAILGUN fee; the first account pays the gas.
   wethLeft = await privateOf(WETH);
   spent = units('0.002');
   let before1 = await ethOf(me.address);
-  await payForm(OTHER_ZK, 'Sepolia Ether', '0.002');
+  await payForm(theirs, 'Sepolia Ether', '0.002');
   shown = await spendReview();
   await shoot('transfer-review');
   check(shown.startsWith('0.002 ETH') && line(shown, 'RAILGUN fee') === null && shown.includes('FromPrivate balance') && shown.includes('A RAILGUN transaction'), `the review of the private payment shows: ${shown}`);
   paysRight(shown, 'Account 1', 'the private payment');
   r = await spendConfirm('Send 0.002 ETH', 'send', 'transfer');
   await spendRecord(r, 'transfer', address, 'the private payment');
-  check(r?.to === OTHER_ZK, `the private payment went to ${r?.to}`);
+  check(r?.to === theirs, `the private payment went to ${r?.to}`);
   if (!sponsored) check((await ethOf(me.address)) === before1 - (await feeOf(r.hash)), 'Account 1 did not pay exactly the fee of the private payment');
   await privateTokenIs(WETH, wethLeft - spent, 'after the private payment');
-  log('0.002 ETH went to another 0zk address');
+  log("0.002 ETH went to the second wallet's 0zk address");
 
   // 5d. A payment of 0.001 ETH from the private balance to a 0x address outside the wallet.
   wethLeft = await privateOf(WETH);
@@ -748,6 +775,26 @@ try {
     return newest();
   };
 
+  /**
+   * What a private swap gave, as its row and its details show it: the private history gives it, some
+   * seconds after the balances (`want`: the private balance's real change of the bought token).
+   */
+  const gaveShown = async (title, unit, decimals, want, name) => {
+    await screen('home');
+    await activityTab();
+    const rowOf = () => page.$$eval('[data-list="activity"] .row', (rows, title) => rows.find((x) => x.textContent.includes(`${title}Private swap`))?.textContent.trim() ?? '', title);
+    const row = await until(async () => ((await rowOf()).endsWith(unit) ? rowOf() : false), 2 * 60_000);
+    check(!!row, `the row of the private swap ${title} does not show what it gave: "${await rowOf()}"`);
+    await page.$$eval('[data-list="activity"] .row', (rows, title) => rows.find((x) => x.textContent.includes(`${title}Private swap`))?.click(), title);
+    await sheetIs('activity');
+    const details = (await text(`${sheet} [data-sheet="activity"]`)) ?? '';
+    const got = /Got([\d,.]+)/.exec(details)?.[1]?.replaceAll(',', '');
+    check(!!want && got !== undefined && units(got, decimals) === want, `the details of the private swap ${title} say "Got ${got}", not the private balance's change of ${formatUnits(want || 0n, decimals)} ${unit}: ${details}`);
+    await shoot(`${name}-details`);
+    await page.keyboard.press('Escape');
+    await sheetGone();
+  };
+
   // 5e-1. A private swap of 0.002 ETH for USDC. The review shows the quote, the least, RAILGUN's fee
   // on the way out and on what comes back, and who pays the network fee, before the confirmation.
   wethLeft = await privateOf(WETH);
@@ -773,6 +820,7 @@ try {
   const gotUsdc = await until(async () => ((await privateOf(USDC)) - usdc >= usdcArrives ? (await privateOf(USDC)) - usdc : false), 5 * 60_000);
   check(!!gotUsdc, `after the private swap, the private balance has ${(await privateOf(USDC)) - usdc} base units of USDC more, not at least ${usdcArrives}`);
   log(`0.002 ETH swapped privately for ${formatUnits(gotUsdc || 0n, 6)} USDC (at least ${formatUnits(usdcArrives, 6)})`);
+  await gaveShown('ETH to USDC', 'USDC', 6, gotUsdc, 'swap-private');
 
   // 5e-2. The private swap back: 1 USDC for ETH. The SDK holds it until the last swap is settled.
   wethLeft = await privateOf(WETH);
@@ -790,6 +838,7 @@ try {
   const gotWeth = await until(async () => ((await privateOf(WETH)) - wethLeft >= wethArrives ? (await privateOf(WETH)) - wethLeft : false), 5 * 60_000);
   check(!!gotWeth, `after the swap back, the private balance has ${(await privateOf(WETH)) - wethLeft} wei of WETH more, not at least ${wethArrives}`);
   log(`1 USDC swapped privately for ${formatUnits(gotWeth || 0n, 18)} ETH`);
+  await gaveShown('USDC to ETH', 'ETH', 18, gotWeth, 'swap-back');
   if (sponsored) check(sponsor.sent.length === 6, `the stand-in sent ${sponsor.sent.length} spends, not 6`);
 
   // 5e-3. A public swap of 0.002 ETH for USDC from Account 1: one transaction. The address pays
@@ -912,51 +961,116 @@ try {
   // 6. The activity: four make private, two approves of a make private, two make public, three
   // payments from the private balance, two private swaps, two public swaps and their two approves,
   // each in a block, also after a lock. A payment from the private balance has no public address of
-  // the wallet: the sponsor's record has the 0zk address as its account.
+  // the wallet: the sponsor's record has the 0zk address as its account. The eleven private
+  // transactions are in the private history too, by the same hash: each is still one row.
   const ROWS = 17;
-  const activity = async () => {
+  const PRIVATE_KINDS = ['shield', 'unshield', 'transfer', 'swap'];
+  /** Waits until the private history that the pages get has each private transaction of the records, and nothing else. */
+  const historyLoaded = async (what) => {
+    const ok = await until(async () => {
+      const s = await states();
+      const hashes = (s.send?.transactions ?? []).filter((t) => PRIVATE_KINDS.includes(t.kind)).map((t) => t.hash.toLowerCase());
+      const items = s.privateHistory?.items ?? [];
+      return hashes.length === 11 && items.length === 11 && items.every((i) => hashes.includes(i.txid.toLowerCase())) && !Object.keys(s.privateHistory.errors).length;
+    }, 3 * 60_000);
+    const s = await states();
+    check(ok, `${what}: the private history has ${JSON.stringify((s.privateHistory?.items ?? []).map((i) => [i.kind, i.txid.slice(0, 10)]))}, errors ${JSON.stringify(s.privateHistory?.errors)}`);
+  };
+  const activity = async (n = ROWS) => {
     await screen('home');
     await activityTab();
-    await page.waitForFunction((n) => document.querySelectorAll('[data-list="activity"] .row').length === n, { timeout: 30_000 }, ROWS).catch(() => {});
+    await page.waitForFunction((n) => document.querySelectorAll('[data-list="activity"] .row').length === n, { timeout: 30_000 }, n).catch(() => {});
     return page.$$eval('[data-list="activity"] .row', (r) => r.map((x) => x.textContent));
   };
-  let rows = await activity();
+  let rows = [];
   const count = (label) => rows.filter((x) => x.includes(label)).length;
-  check(
+  const rowsRight = () =>
     rows.length === ROWS &&
-      count('Made private') === 4 &&
-      count('For a make private') === 2 &&
-      count('For a swap') === 2 &&
-      count('Made public') === 2 &&
-      count('Private · Sent') === 3 &&
-      count('Private swap') === 2 &&
-      rows.filter((x) => /(ETH to USDC|USDC to ETH)Swap/.test(x)).length === 2 &&
-      !rows.some((x) => /Waiting|Failed/.test(x)),
-    `the activity shows: ${rows.join(' | ')}`,
-  );
+    count('Made private') === 4 &&
+    count('For a make private') === 2 &&
+    count('For a swap') === 2 &&
+    count('Made public') === 2 &&
+    count('Private · Sent') === 3 &&
+    count('Private swap') === 2 &&
+    rows.filter((x) => /(ETH to USDC|USDC to ETH)Swap/.test(x)).length === 2 &&
+    !rows.some((x) => /Waiting|Failed|Received|Time unknown/.test(x));
+  await historyLoaded('before the lock');
+  rows = await activity();
+  check(rowsRight(), `the activity shows: ${rows.join(' | ')}`);
   await shoot('activity', '[data-list="activity"]');
-  // The private payment to the 0zk address.
-  await page.$$eval('[data-list="activity"] .row', (r) => r.find((x) => x.textContent.includes('0zk1')).click());
-  await sheetIs('activity');
-  const details = (await text(`${sheet} [data-sheet="activity"]`)) ?? '';
+  /** The details of the first row that has `label`: each kind says what the chain shows. */
+  const detailsOf = async (label, name) => {
+    await page.$$eval('[data-list="activity"] .row', (r, label) => r.find((x) => x.textContent.toLowerCase().includes(label.toLowerCase())).click(), label);
+    await sheetIs('activity');
+    const shown = (await text(`${sheet} [data-sheet="activity"]`)) ?? '';
+    check(((await text(sheet)) ?? '').includes('The chain shows'), `the details of "${label}" do not say what the chain shows`);
+    await shoot(`activity-${name}`);
+    await page.keyboard.press('Escape');
+    await sheetGone();
+    return shown;
+  };
+  // The private payment to the second wallet's 0zk address.
+  const details = await detailsOf('0zk1', 'transfer');
   check(details.includes('StatusConfirmed') && details.includes('BalancePrivate') && details.includes('To0zk1') && !details.includes('Address'), `the details of the private payment say: ${details}`);
-  await shoot('activity-transfer');
-  await page.keyboard.press('Escape');
-  await sheetGone();
+  await detailsOf('Made private', 'shield');
+  await detailsOf('Made public', 'unshield');
+  await detailsOf(OUTSIDE.slice(0, 6), 'unshield-outside');
+  await detailsOf('For a swap', 'approve');
   await page.locator('button[aria-label="Lock the wallet"]').click();
   await screen('unlock');
   const locked = await states();
-  check(locked.transfer?.phase === 'idle' && !locked.send?.transactions.length, 'the core keeps a transaction or a record for the pages after the lock');
+  check(locked.transfer?.phase === 'idle' && !locked.send?.transactions.length && !locked.privateHistory?.items.length, 'the core keeps a transaction, a record or the private history for the pages after the lock');
   const unlockedAt = Date.now();
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.locator('[data-screen="unlock"] button[type="submit"]:not([disabled])').click();
   await screen('home', 180_000);
   log(`home ${((Date.now() - unlockedAt) / 1000).toFixed(1)} s after the unlock`);
+  await historyLoaded('after the lock');
   rows = await activity();
   const records = (await states()).send?.transactions ?? [];
-  check(rows.length === ROWS && records.length === ROWS && records.every((x) => x.status === 'confirmed') && count('Made public') === 2 && count('Private · Sent') === 3 && count('Private swap') === 2 && count('For a swap') === 2, `after the lock: ${rows.join(' | ')}; records ${JSON.stringify(records.map((x) => [x.kind, x.status]))}`);
+  check(rowsRight() && records.length === ROWS && records.every((x) => x.status === 'confirmed'), `after the lock: ${rows.join(' | ')}; records ${JSON.stringify(records.map((x) => [x.kind, x.status]))}`);
+  await gaveShown('ETH to USDC', 'USDC', 6, gotUsdc, 'swap-private-unlocked');
   await shoot('activity-unlocked', '[data-list="activity"]');
   log('activity');
+
+  // 7. The second wallet received the private payment: its activity has it from the private history
+  // alone, with its amount, and no sender (Ender's private payment does not give the sender's address,
+  // nor a text). Its private balance got that amount.
+  await browser.close();
+  ({ b: browser, o: origin } = await launch(profileB));
+  page = await open();
+  await screen('unlock', 60_000);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.locator('[data-screen="unlock"] button[type="submit"]:not([disabled])').click();
+  await screen('home', 180_000);
+  const read = await until(async () => {
+    const scan = (await states()).balances?.scans?.find((x) => x.network === 'sepolia');
+    return scan?.status === 'done' || scan?.status === 'error' ? scan : false;
+  }, SCAN_MINUTES * 60_000);
+  if (read?.status !== 'done') throw new Error(`the second wallet's read of Sepolia did not end: ${JSON.stringify(read)}`);
+  await privateIs(units('0.002'), 'the second wallet');
+  const got = await until(async () => {
+    const items = (await states()).privateHistory?.items ?? [];
+    return items.length ? items : false;
+  }, 3 * 60_000);
+  check(got && got.length === 1 && got[0].kind === 'receive' && got[0].received[0]?.raw === units('0.002').toString() && got[0].received[0]?.address === null && got[0].received[0]?.memo === null, `the second wallet's private history: ${JSON.stringify(got)}`);
+  rows = await activity(1);
+  check(rows.length === 1 && rows[0].includes('ETH payment') && rows[0].includes('Private · Received') && rows[0].includes('+0.002 ETH'), `the second wallet's activity shows: ${rows.join(' | ')}`);
+  // The engine gives a note that its scan found on the fork no time: the row is then of an unknown time, last and not new.
+  const unknown = got?.[0]?.time === null;
+  const heads = await page.$$eval('[data-list="activity"] .sec h2', (h) => h.map((x) => x.textContent));
+  check(unknown ? heads.join() === 'Time unknown' : !heads.includes('Time unknown'), `the receive's time is ${unknown ? 'not known' : 'known'}, and its group is "${heads.join()}"`);
+  log(`the receive's time is ${unknown ? 'not known' : 'known'}`);
+  await shoot('receiver-activity', '[data-list="activity"]');
+  await page.$$eval('[data-list="activity"] .row', (r) => r[0].click());
+  await sheetIs('activity');
+  const receipt = (await text(sheet)) ?? '';
+  check(
+    receipt.includes('Received') && receipt.includes('Amount0.002 ETH') && receipt.includes(unknown ? 'TimeNot known' : 'Time') && (!unknown || receipt.includes('Time unknown')) && receipt.includes('A RAILGUN transaction. Not the sender, the receiver or the amount.') && !(await page.$(`${sheet} [data-claim]`)) && !receipt.includes('From'),
+    `the details of the receive say: ${receipt}`,
+  );
+  await shoot('receiver-details');
+  log('the second wallet received 0.002 ETH');
 } catch (e) {
   errors.push(e?.message ?? String(e));
   for (const p of (await browser?.pages()) ?? []) {

@@ -8,5 +8,5 @@ export { sigilSvg } from './sigil';
 export type { SigilOptions } from './sigil';
 export { addressKind, addressKindText, amount, clock, day, exactAmount, fromUnits, paidText, parseAmount, short, sumAmounts, toUnits, tokensFor, usd, when } from './format';
 export type { AddressKind } from './format';
-export { chainShowsMove, chainShowsSend, chainShowsSwap } from './privacy';
+export { chainShowsMove, chainShowsReceive, chainShowsSend, chainShowsSwap } from './privacy';
 export type { Side } from './privacy';

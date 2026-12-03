@@ -4,9 +4,9 @@
  *
  * Connected: the vault, the session, the wallet's name, the addresses, the networks, the sites, both
  * balances with their prices, a payment and a make private from a public address, make public and a
- * payment from the private balance, a swap in the private balance or in an account, with their
- * records in the activity, and the transaction that runs, which the core keeps (the mapping is in
- * `adapt.ts`). The other transactions, the rest of the activity and the sites' requests come in
+ * payment from the private balance, a swap in the private balance or in an account, the activity
+ * (their records, joined with the private history), and the transaction that runs, which the core
+ * keeps (the mapping is in `adapt.ts`). The other transactions and the sites' requests come in
  * later steps. Until then each one is empty, and each of their actions fails with an
  * error that says so.
  */
@@ -16,7 +16,7 @@ import { checkAddress, generateMnemonic, isName, type SessionState, type Store, 
 import type { CoreServices, PasskeyAsk } from '../core/offscreen';
 import { IDLE } from '../core/payment';
 import { connect } from '../link';
-import { PRIVATE_RECEIVER, accountsOf, activityOf, networksOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf, swapAskOf } from './adapt';
+import { PRIVATE_RECEIVER, accountsOf, activityOf, historyOf, joinActivity, networksOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf, swapAskOf } from './adapt';
 import { NotYet } from './index';
 import type { Accounts, Networks, Portfolio, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
 import { answerPasskey } from './passkey';
@@ -76,8 +76,15 @@ export const createRemoteWallet = (): Wallet => {
   const siteList = core.service('sites');
   const payments = core.service('send');
   const running = core.service('transfer');
+  const privateHistory = core.service('privateHistory');
 
-  const activity = derive([payments, nets, book, siteList], () => activityOf(payments.getState(), nets.getState(), book.getState(), siteList.getState()));
+  // What the wallet sent, joined with what the chain did in the private balance.
+  const activity = derive([payments, privateHistory, nets, tokens, book, siteList], () =>
+    joinActivity(
+      activityOf(payments.getState(), nets.getState(), book.getState(), siteList.getState()),
+      historyOf(privateHistory.getState(), nets.getState(), tokens.getState(), book.getState(), siteList.getState()),
+    ),
+  );
 
   /**
    * The transaction that runs is the core's: each page shows it, also one that opens while it runs.
@@ -155,9 +162,17 @@ export const createRemoteWallet = (): Wallet => {
     disconnect: (origin) => siteList.call('disconnect', siteOrigin(origin)),
   };
   const portfolio: Portfolio = {
-    ...derive([nets, tokens, prices, publicBalances, balances], () =>
-      portfolioOf({ networks: nets.getState(), tokens: tokens.getState(), prices: prices.getState(), publicBalances: publicBalances.getState(), balances: balances.getState() }),
+    ...derive([nets, tokens, prices, publicBalances, balances, privateHistory], () =>
+      portfolioOf({
+        networks: nets.getState(),
+        tokens: tokens.getState(),
+        prices: prices.getState(),
+        publicBalances: publicBalances.getState(),
+        balances: balances.getState(),
+        privateHistory: privateHistory.getState(),
+      }),
     ),
+    // A new read of the private balance reads its activity again too.
     refresh: () => Promise.all([publicBalances.call('refresh'), balances.call('refresh'), prices.call('refresh')]).then(() => {}),
   };
   const name: WalletName = {

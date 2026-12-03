@@ -1,7 +1,7 @@
 /** Home: the eye on its stage, the total, the three actions, and the lists with the network selector. */
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { amount, day, motion, usd } from '@ender/design';
+import { amount, motion, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 import { etaText } from '@ender/sdk';
 
@@ -12,7 +12,7 @@ import type { Activity, Holding, NetworksState, Scan, TokenInfo, TransferState }
 import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, holdingsOf, networksUsed, tokenAt, worthOf } from '../wallet/holdings';
 import { OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
-import { ActivityRow } from './rows';
+import { ActivityRow, claimed, dayOf } from './rows';
 
 const TABS = [
   { value: 'tokens', label: 'Tokens' },
@@ -138,6 +138,7 @@ export const Home = ({
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
   const transfer = useStore(wallet.transfers);
+  const fail = useFail();
 
   // 0: the eye is shut and the rest is not in view. 1: the eye opens. 2: the rest comes. 3: over.
   const [step, setStep] = useState(() => (lessMotion() ? 3 : 0));
@@ -209,7 +210,10 @@ export const Home = ({
     .filter((t) => t.held !== '0')
     .sort((a, b) => b.worth - a.worth);
   const days = new Map<string, Activity[]>();
-  for (const a of activity.filter((a) => !network || a.network === network)) days.set(day(a.at), [...(days.get(day(a.at)) ?? []), a]);
+  // The rows of an unknown time are last: their group is last too.
+  for (const a of activity.filter((a) => !network || a.network === network)) days.set(dayOf(a), [...(days.get(dayOf(a)) ?? []), a]);
+  // A network whose private activity did not load: its rows can be old or missing.
+  const unread = scans.filter((s) => s.history !== null && (!network || s.network === network));
 
   // The user can leave the screen of a transaction. Home then shows it: in the activity, and as a dot on that tab.
   const live: Live | null = transfer.draft && transfer.phase !== 'idle' && (transfer.phase !== 'done' || transfer.approve !== null) ? { ...transfer, draft: transfer.draft } : null;
@@ -291,10 +295,22 @@ export const Home = ({
       </div>
     ),
     activity:
-      days.size === 0 && !running ? (
+      days.size === 0 && !running && !unread.length ? (
         <p className="list-note">{activity.length === 0 ? 'No activity yet.' : 'Nothing on this network yet.'}</p>
       ) : (
         <>
+          {unread.length > 0 && (
+            <div className="scans" data-history="failed">
+              {unread.map((s) => (
+                <Notice key={s.network} tone="negative">
+                  The private activity on {networks.find((n) => n.key === s.network)?.shortName ?? s.network} did not load. {s.history}{' '}
+                  <button type="button" className="link" onClick={() => void wallet.portfolio.refresh().catch(fail)}>
+                    Try again
+                  </button>
+                </Notice>
+              ))}
+            </div>
+          )}
           {running}
           {[...days].map(([name, rows]) => (
             <section key={name} aria-label={name}>
@@ -302,7 +318,7 @@ export const Home = ({
                 <h2>{name}</h2>
               </div>
               {rows.map((a) => (
-                <ActivityRow key={a.id} activity={a} grouped own={ownOf(a.counterparty)} onClick={() => nav.open({ activity: a.id })} />
+                <ActivityRow key={a.id} activity={a} grouped own={claimed(a) ? undefined : ownOf(a.counterparty)} onClick={() => nav.open({ activity: a.id })} />
               ))}
             </section>
           ))}

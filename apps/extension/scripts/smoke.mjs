@@ -172,7 +172,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v9'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v10'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
@@ -560,9 +560,15 @@ try {
   await click('Activity', 'label');
   await list('activity');
   const rows = (await page.$$('[data-list="activity"] .row')).length;
-  if (rows !== 10) errors.push(`the activity list has ${rows} rows, not the 5 samples and 5 new ones`);
+  if (rows !== 11) errors.push(`the activity list has ${rows} rows, not the 6 samples and 5 new ones`);
   if ((await text('[data-list="activity"] .sec h2')) !== 'Today') errors.push('the activity is not in days, with today first');
+  // A row of an unknown time is not new: its group is the last one, and it says that it moved NFTs too.
+  const heads = await page.$$eval('[data-list="activity"] .sec h2', (h) => h.map((x) => x.textContent));
+  const lastGroup = await page.$$eval('[data-list="activity"] section', (s) => s.at(-1)?.textContent ?? '');
+  if (heads.at(-1) !== 'Time unknown' || heads.indexOf('Time unknown') !== heads.length - 1 || !lastGroup.includes('NFTs too')) errors.push(`the row of an unknown time is not last, under "Time unknown", with its NFTs: ${heads.join(', ')}`);
   await shoot('activity');
+  await page.$eval('[data-list="activity"] section:last-of-type', (el) => el.scrollIntoView({ block: 'center' }));
+  await shoot('activity-unknown-time');
   // The network selector is a filter on the lists, not on the total.
   await page.locator('.menu-btn').click();
   await shoot('networks-menu');
@@ -571,11 +577,27 @@ try {
   if ((await total()) !== afterSwap) errors.push('the network selector changed the total');
   await page.locator('.menu-btn').click();
   await click('All networks', '.menu label');
-  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 10 && !document.querySelector(':popover-open'));
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 11 && !document.querySelector(':popover-open'));
   // A row of the activity opens its details in a sheet. The public address of the wallet that paid has its name.
   await click('mira.eth');
   await sheetIs('activity');
   if (!(await text('dialog[open]')).includes('AddressAccount 1') || !(await text('dialog[open]')).includes('Tomira.eth')) errors.push('the details of a payment from a public address do not name the address and the receiver');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // A private receive: the sender's address and text are the sender's claim, and the text is plain text.
+  await click('USDC payment');
+  await sheetIs('activity');
+  const claim = await page.$eval('dialog[open] [data-claim]', (el) => ({ text: el.textContent, markup: el.querySelectorAll('b, a').length })).catch(() => null);
+  if (!claim || !claim.text.includes('The sender says that it is0zk1') || !claim.text.includes('Rent for June <b>thanks</b> example.com') || !claim.text.includes('the wallet cannot check it') || claim.markup !== 0) errors.push(`the details of a private receive do not show the sender's claim as plain text: ${JSON.stringify(claim)}`);
+  if (!(await text('dialog[open]')).includes('A RAILGUN transaction. Not the sender, the receiver or the amount.')) errors.push('the details of a private receive do not say what the chain shows');
+  await shoot('activity-receive');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // The row of an unknown time: its time is not known, and it moved NFTs too.
+  await click('DAI payment');
+  await sheetIs('activity');
+  if (!(await text('dialog[open]')).includes('TimeNot known') || !(await text('dialog[open]')).includes('NFTsIt moved NFTs too') || (await page.$('dialog[open] [data-claim]'))) errors.push('the details of a receive of an unknown time do not say so, or its NFTs, or show a sender that it does not have');
+  await shoot('activity-unknown-time-sheet');
   await page.keyboard.press('Escape');
   await sheetGone();
   // "Back" shows the view below as the user left it: the tab stays.

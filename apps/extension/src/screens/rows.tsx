@@ -1,11 +1,12 @@
 /** The list rows that more than one screen shows. */
-import { addressKind, amount, clock, short, usd, when } from '@ender/design';
+import { addressKind, amount, clock, day, short, usd, when } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { Disc, Row, Sigil, Veiled } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity, TokenInfo } from '../wallet';
 import { tokenAt } from '../wallet/holdings';
+import { TokenNote } from './parts';
 
 /** The tokens of an activity: the one that it paid or got, and a swap's other side. */
 export const tokensIn = (a: Activity, tokens: TokenInfo[]): { token: TokenInfo; to?: TokenInfo } => ({
@@ -25,8 +26,9 @@ export const describe = (a: Activity, tokens: TokenInfo[]): { title: string; wha
     // The mock does not keep the receiver that the user typed: after a reload, a payment has none.
     case 'send':
       return { title: a.counterparty ? short(a.counterparty) : `${token.symbol} payment`, what: `${mark}Sent`, value: `−${worth}`, incoming: false };
+    // The sender of a private payment is only what the sender wrote: the details show it as that.
     case 'receive':
-      return { title: a.counterparty ? short(a.counterparty) : `${token.symbol} payment`, what: `${mark}Received`, value: `+${worth}`, incoming: true };
+      return { title: a.counterparty && !claimed(a) ? short(a.counterparty) : `${token.symbol} payment`, what: `${mark}Received`, value: `+${worth}`, incoming: true };
     case 'swap':
       return { title: `${token.symbol} to ${to?.symbol}`, what: a.side === 'private' ? 'Private swap' : 'Swap', value: `${amount(a.amount)} ${token.symbol}`, incoming: false };
     case 'shield':
@@ -49,6 +51,16 @@ const tokensOf = (a: Activity, tokens: TokenInfo[]): { count: string; unit: stri
   return a.usd === null ? null : { count: amount(a.amount), unit: token.symbol };
 };
 
+/**
+ * The sender's 0zk address and text of a payment into the private balance: the sender writes them
+ * into the note, and no one checks them. A screen shows them as the sender's claim.
+ */
+export const claimed = (a: Activity): boolean => a.kind === 'receive' && a.side === 'private';
+
+/** An activity with no time is of an unknown time: its group in a list, and its line. */
+export const UNKNOWN_TIME = 'Time unknown';
+export const dayOf = (a: Activity): string => (a.at === null ? UNKNOWN_TIME : day(a.at));
+
 /** The state of an activity on the chain, in words for the user. */
 export const STATUS: Record<Activity['status'], string> = { pending: 'Waiting for a block', confirmed: 'Confirmed', failed: 'Failed' };
 
@@ -63,12 +75,27 @@ export const ActivityRow = ({ activity, grouped, own, onClick }: { activity: Act
   const { tokens } = useStore(useWallet().portfolio);
   const d = describe(activity, tokens);
   const below = tokensOf(activity, tokens);
+  const { token } = tokensIn(activity, tokens);
+  // A claimed sender gets no sigil: a sigil looks like an address that the wallet knows.
+  const other = claimed(activity) ? undefined : activity.counterparty;
+  // Below the head of the group "Time unknown", the row has no time.
+  const time = activity.at === null ? (grouped ? null : UNKNOWN_TIME) : grouped ? clock(activity.at) : when(activity.at);
   return (
     <Row
-      leading={activity.counterparty ? <Sigil seed={activity.counterparty} /> : <Disc icon={iconOf(activity)} />}
+      leading={other ? <Sigil seed={other} /> : <Disc icon={iconOf(activity)} />}
       // An address is in the font of addresses. A name is a word.
-      title={own ?? (activity.counterparty && addressKind(activity.counterparty) !== 'name' ? <span className="addr">{d.title}</span> : d.title)}
-      meta={`${d.what}${activity.status === 'confirmed' ? '' : ` · ${STATUS[activity.status]}`} · ${grouped ? clock(activity.at) : when(activity.at)}`}
+      title={own ?? (other && addressKind(other) !== 'name' ? <span className="addr">{d.title}</span> : d.title)}
+      meta={
+        <>
+          {`${d.what}${activity.nfts ? ' · NFTs too' : ''}${activity.status === 'confirmed' ? '' : ` · ${STATUS[activity.status]}`}${time ? ` · ${time}` : ''}`}
+          {!token.builtIn && (
+            <>
+              <br />
+              <TokenNote token={token} />
+            </>
+          )}
+        </>
+      }
       trailing={
         <span className={d.incoming ? 'accent' : undefined}>
           <Veiled>{d.value}</Veiled>

@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 
 import { addressKind, addressKindText, amount, clock, day, exactAmount, fromUnits, paidText, parseAmount, short, sumAmounts, toUnits, tokensFor, usd, when } from '../src/format';
-import { chainShowsMove, chainShowsSend, chainShowsSwap } from '../src/privacy';
+import { chainShowsMove, chainShowsReceive, chainShowsSend, chainShowsSwap } from '../src/privacy';
 
 test('money and token amounts', () => {
   expect(usd(9648.79)).toBe('$9,648.79');
@@ -159,4 +159,9 @@ test('each transaction says what the chain shows', () => {
   expect(chainShowsSwap('private', 'Account 1')).toContain('Not who swapped. It also shows that Account 1 paid the network fee');
   expect(chainShowsSwap('public')).toBe('Your address, the swap, the tokens and the amounts.');
   expect(chainShowsSwap('public', 'Account 1')).toBe(chainShowsSwap('public'));
+  // What came to the wallet. A make private that the wallet has no record of shows an address that is not known to be the user's.
+  expect(chainShowsReceive('private')).toBe('A RAILGUN transaction. Not the sender, the receiver or the amount.');
+  expect(chainShowsReceive('shield')).toContain('The address that made the funds private');
+  expect(chainShowsReceive('shield')).not.toContain('Your address');
+  expect(chainShowsReceive('public')).toContain('your address');
 });
