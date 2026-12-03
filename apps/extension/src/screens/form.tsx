@@ -11,7 +11,7 @@ import { sourcesOf } from '../send';
 import type { Asset, Source } from '../send';
 import { Disc, Icon, Row, Sigil, TokenMark, lessMotion } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
-import { listedAddresses } from '../wallet/addresses';
+import { listedAddresses, publicAddresses } from '../wallet/addresses';
 
 /** The names of the tokens and the networks, as a form writes them. */
 const useNames = () => {
@@ -41,6 +41,11 @@ export const useSources = () => {
     addresses,
     /** The private balance first, then each public address. */
     sources: sourcesOf(holdings, names.tokens, addresses),
+    /**
+     * A public address of the wallet, also one that the list has no more. A form finds the address
+     * that it chose here: the choice must not go to another address when its last funds go.
+     */
+    addressOf: (address?: string) => publicAddresses(accounts, sites).find((a) => a.address === address),
     /** The address in use: the first choice where a form needs one public address. */
     inUse: accounts.find((a) => a.index === active)?.address,
     /** One transaction at a time: the user can leave the screen of one that runs. */
@@ -185,24 +190,29 @@ export const AddressList = ({ addresses, chosen, onPick }: { addresses: { addres
  * JavaScript's own text of a number has an exponent below one millionth, which the field cannot read.
  */
 const plain = (value: number, places: number): string => value.toLocaleString('en-US', { maximumFractionDigits: places, useGrouping: false });
-/** A token amount for the field: 8 decimals. A smaller one has all its digits: 8 decimals would show nothing. */
-const inToken = (value: number): string => (plain(value, 8) === '0' ? plain(value, 18) : plain(value, 8));
+/** A token amount for the field: 8 decimals. One below a millionth has all its digits: 8 decimals would cut most of it. */
+const inToken = (value: number): string => plain(value, value < 1e-6 ? 18 : 8);
+/** What an amount is for: one token on one network, of one source. */
+const forWhat = (owner?: string, asset?: Asset): string => (owner && asset ? `${owner} ${asset.token} ${asset.network}` : '');
 
 /**
- * The amount of a form: the typed text, in dollars or in the token, and what it is for `asset`.
- * "Max" is the whole of what the source has, to its last unit, whatever the field shows: the text
- * of "Max" can be `0.00`, for a balance that is worth less than a cent.
+ * The amount of a form: the typed text, in dollars or in the token, and what it is for `asset`
+ * of the source `owner`. "Max" is the whole of what the source has, to its last unit, whatever the
+ * field shows: the text of "Max" can be `0.00`, for a balance that is worth less than a cent.
  */
-export const useAmount = (asset: Asset | undefined, price: number, start?: number) => {
+export const useAmount = (owner: string | undefined, asset: Asset | undefined, price: number, start?: number) => {
   const [unit, setUnit] = useState<'usd' | 'token'>(start === undefined ? 'usd' : 'token');
   const [text, setText] = useState(start === undefined ? '' : plain(start, 18));
   const [max, setMax] = useState(false);
-  // The amount is for one token. The token of a form can change with no choice of the user: the
-  // balance of the chosen token went while the form was open. The amount then starts again.
-  const [token, setToken] = useState(asset?.token);
-  if (asset?.token !== token) {
-    setToken(asset?.token);
-    if (token) {
+  // What the amount is for can change with no choice of the user: the balance of the chosen token
+  // went while the form was open, so the form shows another token, another network or another
+  // source. The amount was not for that one, and "Max" would be all of it: the amount starts again.
+  // A choice of the user says what is next (`keep`), so it is not such a change.
+  const now = forWhat(owner, asset);
+  const [was, setWas] = useState(now);
+  if (now !== was) {
+    setWas(now);
+    if (was) {
       setText('');
       setMax(false);
     }
@@ -232,8 +242,11 @@ export const useAmount = (asset: Asset | undefined, price: number, start?: numbe
       setText('');
       setMax(false);
     },
-    /** The source or the network changed: the text stays, and it is not "Max" any more. */
-    keep: (): void => setMax(false),
+    /** The user chose another source or network for the same token: the text stays, and it is not "Max" any more. */
+    keep: (nextOwner?: string, next?: Asset): void => {
+      setMax(false);
+      setWas(forWhat(nextOwner, next));
+    },
     /** The same amount, in the other unit. */
     flip: (): void => {
       if (count > 0) setText(inUsd ? inToken(count) : (count * price).toFixed(2));

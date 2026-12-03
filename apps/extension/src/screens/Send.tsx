@@ -53,7 +53,12 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
   const asset = assetOf(source?.assets ?? [], chosen);
   const secret = source?.owner === PRIVATE;
   const side = secret ? 'private' : 'public';
-  const value = useAmount(asset, priceOf(asset?.token), again?.amount);
+  const value = useAmount(source?.owner, asset, priceOf(asset?.token), again?.amount);
+  // The review is of an amount: when the amount starts again, the review is over.
+  const amountGone = sheet === 'review' && value.count === 0;
+  useEffect(() => {
+    if (amountGone) setSheet(null);
+  }, [amountGone]);
 
   const receiver = to.trim();
   const kind = addressKind(receiver);
@@ -72,13 +77,13 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
   const pickSource = (next: Source): void => {
     // The new source keeps the token if it has it. If not, the amount was for another token.
     const has = assetOf(next.assets, asset);
-    has?.token === asset?.token ? value.keep() : value.clear();
+    has?.token === asset?.token ? value.keep(next.owner, has) : value.clear();
     setOwner(next.owner);
     setChosen(has);
     setSheet(null);
   };
   const pickAsset = (next: Asset): void => {
-    next.token === asset?.token ? value.keep() : value.clear();
+    next.token === asset?.token ? value.keep(source?.owner, next) : value.clear();
     setChosen(next);
     setSheet(null);
   };

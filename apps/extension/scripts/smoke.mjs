@@ -106,6 +106,25 @@ try {
     await click(label, 'button', sheet);
     await sheetGone();
   };
+  /**
+   * The next transaction stays on its way to the network until `release`: the page keeps each wait
+   * of a second or more, and the mock's last wait is one. A step can then do its work while the
+   * transaction runs, on a computer of any speed.
+   */
+  const hold = () =>
+    page.evaluate(() => {
+      const real = window.setTimeout;
+      const kept = [];
+      window.setTimeout = (run, ms, ...rest) => (ms >= 1000 ? (kept.push(() => run(...rest)), 0) : real(run, ms, ...rest));
+      window.release = () => {
+        window.setTimeout = real;
+        for (const run of kept) run();
+      };
+    });
+  const release = async () => {
+    if (!(await page.$('[data-screen="home"] .seg .live'))) errors.push('the transaction that the walk holds was over before its step was ready');
+    await page.evaluate(() => window.release());
+  };
   /** The amount is in dollars at the start: this types it in the token. */
   const typeTokens = async (count) => {
     if (!(await page.$('.amt-unit'))) await page.locator('[data-tool="flip"]').click();
@@ -805,8 +824,9 @@ try {
   if (await page.$('[data-screen="public"] .marks [aria-label="The site is connected"]')) errors.push('a site that is not connected has the mark of a connected site');
 
   // A balance that is too small for the amount field: an address gets a very small amount, and
-  // "Max" moves all of it. In dollars the field shows nothing of it, and in the token all its digits.
-  const dust = '0.000000000001';
+  // "Max" moves all of it. In dollars the field shows nothing of it, and in the token all its digits:
+  // eight decimals would cut the last one.
+  const dust = '0.000000123';
   await click('Account 1');
   await sheetIs('address');
   await click('Send from this address', 'button', sheet);
@@ -855,6 +875,7 @@ try {
   await page.locator('[data-tool="max"]').click();
   await click('Review');
   await sheetIs('review');
+  await hold();
   await click('Send ', 'button', sheet);
   await screen('send-running');
   await click('Back to the wallet');
@@ -862,11 +883,37 @@ try {
   await payPayroll();
   await typeTokens('1');
   const pays = await text('[data-pick="asset"] .row-title');
-  if (await page.$('[data-screen="home"] .seg .live')) {
-    await page.waitForFunction((pays) => document.querySelector('[data-pick="asset"] .row-title')?.textContent.trim() !== pays, { timeout: 20_000 }, pays);
-    const left = await page.$eval(amountField, (el) => el.value);
-    if (left !== '') errors.push(`the token of a form went, and the form gives the amount ${left} to ${await text('[data-pick="asset"] .row-title')}`);
-  } else errors.push('the payment was over before the form had its amount: the check of a token that goes did not run');
+  await release();
+  await page.waitForFunction((pays) => document.querySelector('[data-pick="asset"] .row-title')?.textContent.trim() !== pays, { timeout: 20_000 }, pays);
+  const left = await page.$eval(amountField, (el) => el.value);
+  if (left !== '') errors.push(`the token of a form went, and the form gives the amount ${left} to ${await text('[data-pick="asset"] .row-title')}`);
+  await back();
+
+  // What pays goes out of the list while its review is open. The address of a site that is not
+  // connected is in the list only while it has funds, and a payment that runs takes all of them.
+  // The second payment must not go on from another source: its "Max" would be all of that one.
+  const allOfSite = async () => {
+    await click('Send', 'button', '.acts');
+    await screen('send');
+    await click('Payroll', 'button', '[aria-label="Your addresses"]');
+    await page.waitForSelector('.send-rest');
+    await payFrom('app.uniswap.org');
+    await page.locator('[data-tool="max"]').click();
+    await click('Review');
+    await sheetIs('review');
+  };
+  await allOfSite();
+  await hold();
+  await click('Send ', 'button', sheet);
+  await screen('send-running');
+  await click('Back to the wallet');
+  await screen('home');
+  await allOfSite();
+  await release();
+  await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .seg .live'), { timeout: 20_000 });
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'), { timeout: 5_000 }).catch(() => errors.push('the review of a payment stays open after its source went out of the list'));
+  const stays = await page.$eval(amountField, (el) => el.value);
+  if (stays !== '') errors.push(`the source of a form went, and the form gives the amount ${stays} to ${await text('[data-pick="source"] .row-title')}`);
   await back();
   await view('Settings', 'settings');
 

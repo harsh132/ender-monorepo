@@ -42,7 +42,12 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   const asset = assetOf(source?.assets ?? [], chosen);
   const secret = source?.owner === PRIVATE;
   const side: Side = secret ? 'private' : 'public';
-  const value = useAmount(asset, priceOf(asset?.token), again?.amount);
+  const value = useAmount(source?.owner, asset, priceOf(asset?.token), again?.amount);
+  // The review is of an amount: when the amount starts again, the review is over.
+  const amountGone = sheet === 'review' && value.count === 0;
+  useEffect(() => {
+    if (amountGone) setSheet(null);
+  }, [amountGone]);
   // One token cannot be on both sides.
   const others = tokens.filter((t) => t.symbol !== asset?.token);
   const get = others.find((t) => t.symbol === wanted) ?? others[0];
@@ -69,8 +74,8 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   useEffect(() => amountInput.current?.focus({ preventScroll: true }), []);
 
   const ready = !!asset && !!get && count > 0 && quote !== null;
-  const takeAsset = (next: Asset | undefined): void => {
-    next?.token === asset?.token ? value.keep() : value.clear();
+  const takeAsset = (next: Asset | undefined, from = source?.owner): void => {
+    next?.token === asset?.token ? value.keep(from, next) : value.clear();
     // The other side takes the token that this side had.
     if (next && next.token === get?.symbol) setWanted(asset?.token);
     setChosen(next);
@@ -78,7 +83,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   };
   const pickSource = (next: Source): void => {
     setOwner(next.owner);
-    takeAsset(assetOf(next.assets, asset));
+    takeAsset(assetOf(next.assets, asset), next.owner);
   };
   const review = (e: FormEvent): void => {
     e.preventDefault();

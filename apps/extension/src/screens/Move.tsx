@@ -30,7 +30,7 @@ const SHEETS = { source: 'From', asset: 'Token', receiver: 'To', review: 'Check 
 export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, again }: { to: Side; token?: string; address?: string; again?: MoveDraft }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { sources, addresses, priceOf, networkName, inUse, busy } = useSources();
+  const { sources, addresses, addressOf, priceOf, networkName, inUse, busy } = useSources();
   const secret = sources.find((s) => s.owner === PRIVATE);
   const publics = sources.filter((s) => s.owner !== PRIVATE);
 
@@ -44,9 +44,14 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
 
   const source: Source | undefined = to === 'private' ? (publics.find((s) => s.owner === payer) ?? publics.find((s) => s.assets.length > 0) ?? publics[0]) : secret;
   const asset = assetOf(source?.assets ?? [], chosen);
-  const value = useAmount(asset, priceOf(asset?.token), again?.amount);
-  // The public side of the move.
-  const other = to === 'private' ? addresses.find((a) => a.address === source?.owner) : (addresses.find((a) => a.address === receiver) ?? addresses[0]);
+  const value = useAmount(source?.owner, asset, priceOf(asset?.token), again?.amount);
+  // The review is of an amount: when the amount starts again, the review is over.
+  const amountGone = sheet === 'review' && value.count === 0;
+  useEffect(() => {
+    if (amountGone) setSheet(null);
+  }, [amountGone]);
+  // The public side of the move. The address that receives stays the choice when the list has it no more.
+  const other = to === 'private' ? addresses.find((a) => a.address === source?.owner) : (addressOf(receiver) ?? addresses[0]);
   // The side that pays the network fee.
   const from: Side = to === 'private' ? 'public' : 'private';
   const title = to === 'private' ? 'Make private' : 'Make public';
@@ -64,13 +69,13 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
     // The new address keeps the token if it has it. If not, the amount was for another token. The
     // token of the form is the choice from now on: the next address must not go back to an older one.
     const has = assetOf(next.assets, asset);
-    has?.token === asset?.token ? value.keep() : value.clear();
+    has?.token === asset?.token ? value.keep(next.owner, has) : value.clear();
     setPayer(next.owner);
     setChosen(has ?? {});
     setSheet(null);
   };
   const pickAsset = (next: Asset): void => {
-    next.token === asset?.token ? value.keep() : value.clear();
+    next.token === asset?.token ? value.keep(source?.owner, next) : value.clear();
     setChosen(next);
     setSheet(null);
   };
