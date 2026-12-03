@@ -283,7 +283,8 @@ const services = (page: chrome.runtime.Port) => ({
     view(networks, (s) => ({ ...s, networks: s.networks.map((n) => ({ ...n, rpcUrls: [] })), active: { ...s.active, rpcUrls: [] } })),
     { add: (draft: NetworkDraft) => networks.add(draft).then((n) => n.key), remove: (key: string) => networks.remove(key) },
   ),
-  tokens: expose(tokens, {}),
+  // `add` has no screen yet (step 8): the e2e check adds its test token with it, as a user adds a token by its contract.
+  tokens: expose(tokens, { add: (chainId: number, address: string) => tokens.add(chainId, address).then((t) => t.address) }),
   prices: expose(prices, { refresh: () => prices.refresh() }),
   publicBalances: expose(publicBalances, { refresh: () => publicBalances.refresh() }),
   balances: expose(

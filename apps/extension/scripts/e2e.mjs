@@ -5,13 +5,16 @@
 // list, and that the password and the phrase are not on the disk. Then the read side, with no real
 // funds: the wallet of anvil's test phrase, a local anvil chain that the check adds as a network,
 // a balance on it, the address book, the toast of a part that is not there yet, Receive, and what
-// the page has after a lock. `anvil` (Foundry) must be on the PATH.
+// the page has after a lock. Then public payments on the same local chain: the native currency, a
+// test token that the check adds, "Max", the refusals, and the activity after a lock. Every
+// transaction is on the local chain. `anvil` (Foundry) must be on the PATH.
 //   CHROME=<a Chromium or Chrome for Testing binary> bun run e2e
 // `bun run e2e` builds first. The script uses dist/ and a new profile in .cache/e2e-profile.
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync, rmSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getAddress } from 'ethers';
 import puppeteer from 'puppeteer-core';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,6 +45,34 @@ const rpc = async (method, params = []) => {
   const body = await res.json();
   if (body.error) throw new Error(`${method}: ${body.error.message}`);
   return body.result;
+};
+/** A receiver outside the wallet, with nothing on the local chain at the start. */
+const OUTSIDE = '0x1234567890abcdef1234567890abcdef12345678';
+/** A token with 6 decimals: `balanceOf`, `transfer`, and a million TST to its deployer. The SDK's test has the same one (`packages/sdk/test/public.test.ts`). */
+const TOKEN_CODE =
+  '0x608060405234801561001057600080fd5b5033600090815260208190526040902064e8d4a5100090556102fa806100376000396000f3fe608060405234801561001057600080fd5b50600436106100575760003560e01c806306fdde031461005c578063313ce5671461009b57806370a08231146100b557806395d89b41146100e3578063a9059cbb14610105575b600080fd5b6100856040518060400160405280600a8152602001692a32b9ba102a37b5b2b760b11b81525081565b60405161009291906101d1565b60405180910390f35b6100a3600681565b60405160ff9091168152602001610092565b6100d56100c336600461023c565b60006020819052908152604090205481565b604051908152602001610092565b610085604051806040016040528060038152602001621514d560ea1b81525081565b61011861011336600461025e565b610128565b6040519015158152602001610092565b336000908152602081905260408120548211156101755760405162461bcd60e51b815260206004820152600760248201526662616c616e636560c81b604482015260640160405180910390fd5b336000908152602081905260408120805484929061019490849061029e565b90915550506001600160a01b038316600090815260208190526040812080548492906101c19084906102b1565b9091555060019150505b92915050565b60006020808352835180602085015260005b818110156101ff578581018301518582016040015282016101e3565b506000604082860101526040601f19601f8301168501019250505092915050565b80356001600160a01b038116811461023757600080fd5b919050565b60006020828403121561024e57600080fd5b61025782610220565b9392505050565b6000806040838503121561027157600080fd5b61027a83610220565b946020939093013593505050565b634e487b7160e01b600052601160045260246000fd5b818103818111156101cb576101cb610288565b808201808211156101cb576101cb61028856fea26469706673582212207ef226a73b666960603920c8a46149055879083c8a21bb10609bd3b9bdcd507564736f6c63430008180033';
+const word = (hex) => hex.replace(/^0x/, '').padStart(64, '0');
+const balanceOf = async (address) => BigInt(await rpc('eth_getBalance', [address, 'latest']));
+const tokenOf = async (token, address) => BigInt(await rpc('eth_call', [{ to: token, data: `0x70a08231${word(address)}` }, 'latest']));
+const nonceOf = async (address) => Number(await rpc('eth_getTransactionCount', [address, 'latest']));
+/** A transaction's receipt: anvil mines at once, but gives the receipt some milliseconds later. */
+const receiptOf = async (hash) => {
+  for (let i = 0; i < 100; i++) {
+    const r = await rpc('eth_getTransactionReceipt', [hash]);
+    if (r) return r;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(`anvil gave no receipt for ${hash}`);
+};
+/** What the chain took for a transaction: gas used × the price paid. */
+const feeOf = async (hash) => {
+  const r = await receiptOf(hash);
+  return BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice);
+};
+/** Whole tokens as base units. */
+const units = (text, decimals) => {
+  const [whole, part = ''] = text.split('.');
+  return BigInt(whole + part.padEnd(decimals, '0'));
 };
 
 /** Chromium with the build, and the side panel's page in a tab. */
@@ -352,6 +383,12 @@ try {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
+  // A test token comes to Account 1 from another address, as a user's token comes. Anvil's last
+  // test account deploys it and sends it, with no key here.
+  const deployer = (await rpc('eth_accounts')).at(-1);
+  const deployed = await receiptOf(await rpc('eth_sendTransaction', [{ from: deployer, data: TOKEN_CODE }]));
+  const TST = deployed.contractAddress.toLowerCase();
+  await rpc('eth_sendTransaction', [{ from: deployer, to: TST, data: `0xa9059cbb${word(ANVIL_ADDRESS)}${word((250_000_000n).toString(16))}` }]);
   await click('I have a recovery phrase');
   await screen('import');
   await page.type('textarea', ANVIL_PHRASE);
@@ -472,6 +509,168 @@ try {
   await back('home');
   log('read side');
 
+  // Public payments on the local chain. The form, its review with the network fee, and the screen
+  // of the transaction; the amounts on the chain are read from anvil, not from the screen.
+  const receiverField = 'input[placeholder^="0zk"]';
+  const amountField = 'input[inputmode="decimal"]';
+  const review = `${sheet} [data-sheet="review"]`;
+  /** The form of a payment from Account 1, with the receiver and the asset whose title is `asset` on Anvil. */
+  const payForm = async (to, asset) => {
+    await view('Home', 'home');
+    await click('Send', 'button', '.acts');
+    await screen('send');
+    await page.type(receiverField, to);
+    await page.waitForSelector('.send-rest', { timeout: 10_000 });
+    await page.locator('[data-pick="source"]').click();
+    await page.waitForSelector(`${sheet} [data-sheet="source"]`, { visible: true });
+    await click('Account 1', 'button', sheet);
+    await sheetGone();
+    await page.locator('[data-pick="asset"]').click();
+    await page.waitForSelector(`${sheet} [data-sheet="asset"]`, { visible: true });
+    // Only Anvil has a token with each of these names.
+    await click(asset, 'button.row', sheet);
+    await sheetGone();
+  };
+  /** Review, and gives the text of the review. */
+  const toReview = async () => {
+    await click('Review');
+    await page.waitForSelector(review, { visible: true, timeout: 60_000 });
+    return text(review);
+  };
+  /** The most fee that the review shows, in ETH. */
+  const feeIn = (shown) => /Network feeAt most ([\d.]+) ETH/.exec(shown ?? '')?.[1] ?? null;
+  /** Confirms the review, and waits until the payment is in a block. Gives the payment's hash. */
+  const confirm = async (label, name) => {
+    await click(label, 'button', sheet);
+    await page.waitForSelector('[data-screen="send-running"]', { timeout: 30_000 });
+    await shoot(`${name}-running`);
+    await page.waitForSelector('[data-screen="send-done"]', { timeout: 90_000 }).catch(async () => {
+      throw new Error(`the payment did not end in a block: the screen says "${await text('.run')}"`);
+    });
+    await shoot(`${name}-done`);
+    const hash = (await fromCore([], 300)).states.send?.transactions?.[0]?.hash;
+    await click('Done');
+    await screen('home');
+    return hash;
+  };
+  /** Nothing went: no transaction of Account 1, after a refusal. */
+  const sent = async () => nonceOf(ANVIL_ADDRESS);
+
+  // 1. The native currency, to an address outside the wallet. The review shows the most fee before
+  // the confirmation; the chain then takes the amount and a fee that is not more than it.
+  let before = await balanceOf(ANVIL_ADDRESS);
+  await payForm(OUTSIDE, 'Anvil Ether');
+  await shoot('pay-form');
+  await page.locator(amountField).fill('0.5');
+  const nativeShown = await toReview();
+  const fee = feeIn(nativeShown);
+  check(!!fee && /0\.5 ETH/.test(nativeShown) && nativeShown.includes('0x1234…5678'), `the review of a payment of 0.5 ETH shows: ${nativeShown}`);
+  await shoot('pay-review');
+  let hash = await confirm('Send 0.5 ETH', 'pay');
+  let paid = await feeOf(hash);
+  check((await balanceOf(OUTSIDE)) === units('0.5', 18), `the receiver has ${await balanceOf(OUTSIDE)} wei, not 0.5 ETH`);
+  check((await balanceOf(ANVIL_ADDRESS)) === before - units('0.5', 18) - paid, 'Account 1 did not pay exactly 0.5 ETH and the fee');
+  check(!!fee && paid <= units(fee, 18), `the chain took a fee of ${paid} wei, more than the review's ${fee} ETH`);
+  // The balances read again: the screen did not wait for that read.
+  await page
+    .waitForFunction(() => [...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes('Anvil Ether') && !/\b3 ETH/.test(r.textContent)), { timeout: 60_000 })
+    .catch(() => check(false, 'home still shows 3 ETH on Anvil a minute after the payment'));
+  log('paid the native currency');
+
+  // 2. The test token, added by its contract through the link, as a user adds a token (no screen
+  // adds one yet). The wallet's scan of the logs would find it too, but only after its first scan
+  // of the real networks' logs, which goes through Nox and can take many minutes.
+  const addedToken = await fromCore([['tokens', 'add', [31337, TST]]]);
+  check(addedToken.answers[1]?.value === TST, `the test token was not added: ${JSON.stringify(addedToken.answers[1])}`);
+  await page
+    .waitForFunction(() => [...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes('Test Token') && r.textContent.includes('TST')), { timeout: 60_000 })
+    .catch(() => {
+      throw new Error('home does not show the test token a minute after its add');
+    });
+  check(((await text('[data-list="tokens"]')) ?? '').includes('250 TST'), `home does not show 250 TST: ${await text('[data-list="tokens"]')}`);
+  await payForm(OUTSIDE, 'Test Token');
+  await page.locator(amountField).fill('12.5');
+  const tokenShown = await toReview();
+  check(/12\.5 TST/.test(tokenShown) && !!feeIn(tokenShown) && !!(await page.$(`${review} .review-amt [aria-label="Not a built-in token"]`)),`the review of a payment of 12.5 TST shows: ${tokenShown}`);
+  await shoot('pay-token-review');
+  await confirm('Send 12.5 TST', 'pay-token');
+  check((await tokenOf(TST, OUTSIDE)) === 12_500_000n && (await tokenOf(TST, ANVIL_ADDRESS)) === 237_500_000n, 'the token payment did not move exactly 12.5 TST');
+  log('paid the token');
+
+  // 3. What the wallet refuses sends nothing: an amount above the balance (in the form), the whole
+  // balance with no room for the fee (in the review's check), a mixed-case address with a bad
+  // checksum, and a private address from a public one (a toast).
+  const nonce = await sent();
+  const all = await balanceOf(ANVIL_ADDRESS);
+  const allText = (all / 10n ** 18n).toString() + '.' + (all % 10n ** 18n).toString().padStart(18, '0').replace(/0+$/, '');
+  await payForm(OUTSIDE, 'Anvil Ether');
+  await page.locator(amountField).fill(String(all / 10n ** 18n + 1n));
+  await page.waitForSelector('.amt.bad', { timeout: 10_000 });
+  check(await page.$eval('.actions .btn', (b) => b.disabled), 'the form lets an amount above the balance go to the review');
+  await page.locator(amountField).fill(allText);
+  await click('Review');
+  await page.waitForSelector('[data-problem]', { timeout: 60_000 });
+  const problem = await text('[data-problem]');
+  check(problem?.startsWith('There is not enough ETH for the amount and the network fee.'), `the whole balance says: ${problem}`);
+  check(!(await page.$(review)), 'the review opened for an amount that the balance cannot pay with the fee');
+  await shoot('pay-refused');
+  await page.locator('button[aria-label="Back"]').click();
+  await screen('home');
+  // One letter of the checksummed address in the other case.
+  const good = getAddress(OUTSIDE);
+  const at = [...good].findIndex((c, i) => i > 1 && /[a-f]/i.test(c));
+  const bad = good.slice(0, at) + (good[at] === good[at].toUpperCase() ? good[at].toLowerCase() : good[at].toUpperCase()) + good.slice(at + 1);
+  await payForm(bad, 'Anvil Ether');
+  await page.locator(amountField).fill('0.1');
+  await click('Review');
+  await page.waitForSelector('[data-problem]', { timeout: 30_000 });
+  check((await text('[data-problem]')) === 'Invalid address, or its checksum does not match.', `a bad checksum says: ${await text('[data-problem]')}`);
+  await page.locator('button[aria-label="Back"]').click();
+  await screen('home');
+  await payForm(zk, 'Anvil Ether');
+  await page.locator(amountField).fill('0.1');
+  await click('Review');
+  await page.waitForSelector('.toast[role="alert"]', { timeout: 30_000 });
+  check((await text('.toast')) === 'Payments from a public address to a private address are not available yet.', `the toast says "${await text('.toast')}"`);
+  check(!(await page.$(review)), 'the review opened for a payment to a private address');
+  await shoot('pay-toast');
+  await page.click('.toast');
+  await page.locator('button[aria-label="Back"]').click();
+  await screen('home');
+  check((await sent()) === nonce, 'a refused payment sent a transaction');
+  log('refusals');
+
+  // 4. "Max" of the native currency: the review's amount and most fee are the whole balance. After
+  // it, the address keeps what the fee did not use: the most fee less the fee that the chain took.
+  before = await balanceOf(ANVIL_ADDRESS);
+  await payForm(OUTSIDE, 'Anvil Ether');
+  await page.locator('[data-tool="max"]').click();
+  const maxShown = await toReview();
+  const maxFee = feeIn(maxShown);
+  const maxAmount = /^([\d.]+) ETH/.exec((await text(`${review} .review-amt`)) ?? '')?.[1];
+  check(!!maxFee && !!maxAmount && units(maxAmount, 18) + units(maxFee, 18) === before, `"Max" of ${before} wei shows ${maxAmount} ETH and a fee of ${maxFee} ETH`);
+  await shoot('pay-max-review');
+  hash = await confirm(`Send ${maxAmount} ETH`, 'pay-max');
+  paid = await feeOf(hash);
+  const left = await balanceOf(ANVIL_ADDRESS);
+  check(!!maxFee && left === units(maxFee, 18) - paid, `after "Max", Account 1 has ${left} wei, not the most fee less the fee that the chain took`);
+  log(`"Max" left ${left} wei`);
+
+  // 5. The activity: the three payments, newest first, each in a block.
+  await view('Home', 'home');
+  await click('Activity', 'label');
+  await page.waitForSelector('[data-list="activity"] .row', { timeout: 10_000 });
+  const rows = await page.$$eval('[data-list="activity"] .row', (r) => r.map((x) => x.textContent));
+  check(rows.length === 3 && rows.every((r) => r.includes('Sent') && r.includes('0x1234…5678')), `the activity shows: ${rows.join(' | ')}`);
+  await shoot('pay-activity');
+  await page.locator('[data-list="activity"] .row').click();
+  await page.waitForSelector(`${sheet} [data-sheet="activity"]`, { visible: true });
+  check((await text(`${sheet} [data-sheet="activity"]`))?.includes('StatusConfirmed'), `the details say: ${await text(`${sheet} [data-sheet="activity"]`)}`);
+  await shoot('pay-details');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  log('public payments');
+
   // A lock: no state of the page has an address or a balance. The vault keeps the keystore's
   // address while locked, as before this step: the lock screen can name the wallet.
   await lock();
@@ -480,13 +679,19 @@ try {
   const leak = JSON.stringify(locked).toLowerCase();
   check(!leak.includes(ANVIL_ADDRESS) && !leak.includes('0zk'), `a state of the page has an address after the lock: ${leak.slice(0, 400)}`);
   check(
-    !locked.accounts?.accounts.length && !locked.publicBalances?.balances.length && !locked.balances?.balances.length && !locked.sites?.sites.length && !Object.keys(locked.prices?.prices ?? {}).length,
+    !locked.accounts?.accounts.length && !locked.send?.transactions.length && !locked.publicBalances?.balances.length && !locked.balances?.balances.length && !locked.sites?.sites.length && !Object.keys(locked.prices?.prices ?? {}).length,
     'a state of the page has data after the lock',
   );
   // After an unlock, the address book still has the rename and the archive.
   await unlock(PASSWORD);
   await screen('home');
   const after = await book();
+  // The payments are still there, from the wallet database.
+  const records = (await fromCore([], 300)).states.send?.transactions ?? [];
+  check(records.length === 3 && records.every((r) => r.status === 'confirmed'), `the records after the lock: ${JSON.stringify(records.map((r) => [r.kind, r.status]))}`);
+  await click('Activity', 'label');
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 3, { timeout: 10_000 }).catch(() => check(false, 'the activity does not show the three payments after the lock'));
+  await click('Tokens', 'label');
   check(after.some((a) => a.label === 'Rainy day' && a.archived) && after.length === 2, `the address book after the lock: ${JSON.stringify(after.map((a) => [a.label, a.archived]))}`);
   await view('Public addresses', 'public');
   await page.locator('button[aria-label="Archived addresses"]').click();

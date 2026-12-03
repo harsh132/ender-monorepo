@@ -172,7 +172,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v8'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v9'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
