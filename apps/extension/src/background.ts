@@ -60,8 +60,12 @@ if (__MOCK__) {
   void ensureCore();
   // A page asks for the core before it connects: Chrome can close the offscreen document. The core
   // asks for the request window: a site's question waits, and no side panel is open.
-  chrome.runtime.onMessage.addListener((message: unknown, _sender, reply) => {
-    if ((message as OpenRequestWindow | null)?.type === 'open-request-window') return void openRequestWindow().catch(() => {});
+  chrome.runtime.onMessage.addListener((message: unknown, sender, reply) => {
+    if ((message as OpenRequestWindow | null)?.type === 'open-request-window') {
+      // Only the core asks for the window. A content script runs in a site's process, and it can send a message too.
+      if (sender.url === chrome.runtime.getURL('offscreen.html')) void openRequestWindow().catch(() => {});
+      return;
+    }
     if (message !== 'ensure-core') return;
     ensureCore().then(
       () => reply(true),

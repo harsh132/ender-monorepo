@@ -125,7 +125,7 @@ export type ToSite =
   | { event: 'accountsChanged' | 'chainChanged'; payload: unknown }
   | { init: string };
 
-type StateOf<E> =E extends Exposed<infer S, Record<string, Action>> ? S : never;
+type StateOf<E> = E extends Exposed<infer S, Record<string, Action>> ? S : never;
 type ActionsOf<E> = E extends Exposed<unknown, infer A> ? A : never;
 /** A service of the core, in a page. Its state is null until the core sends it, and after the port closes. */
 export type Remote<E> = Store<StateOf<E> | null> & {
