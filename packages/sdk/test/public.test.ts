@@ -380,6 +380,30 @@ it('tokens: a token from a private balance is learned on its chain, kept as foun
   expect(tokens.getState().tokens.some((t) => t.address === other)).toBe(false);
 });
 
+it('tokens: a removed token does not come back from a transfer log, also after a lock; a private balance and an add bring it back', async () => {
+  const w = await wallet();
+  const deployed = await (await funder.sendTransaction({ data: TOKEN_CODE })).wait();
+  const other = deployed!.contractAddress!.toLowerCase();
+  const tokens = createTokens({ networks: networksStore(ANVIL_NET) });
+  await tokens.open(w.db, w.words);
+  await tokens.add(31337, other);
+  await tokens.remove(31337, other);
+  // The discovery reads old blocks again: their log of it must not add it again.
+  await expect(tokens.learn(31337, other, 'logs')).rejects.toThrow('That token was removed from the list: it is not added.');
+  await tokens.close();
+  await tokens.open(w.db, w.words);
+  await expect(tokens.learn(31337, other, 'logs')).rejects.toThrow('was removed');
+  // Private funds show nowhere else: a private balance that holds it brings it back.
+  expect(await tokens.learn(31337, other)).toMatchObject({ address: other, builtIn: false });
+  await tokens.remove(31337, other);
+  // The user adds it again: from then on, a log can find it again.
+  await tokens.add(31337, other);
+  await tokens.remove(31337, other);
+  await tokens.add(31337, other);
+  expect(await tokens.learn(31337, other, 'logs')).toMatchObject({ address: other });
+  expect(await (w.db as SharedSql).all("SELECT value FROM meta WHERE key = 'tokens.removed.31337'")).toEqual([{ value: '[]' }]);
+});
+
 it('send: a pending transaction that the RPC does not know when its watch ends is dropped; one whose RPC does not answer stays pending', async () => {
   const w = await wallet();
   const db = w.db as SharedSql;
