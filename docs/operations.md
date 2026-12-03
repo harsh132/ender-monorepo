@@ -16,8 +16,8 @@ bun install
 | `bun run check:sdk` | Fails if `packages/sdk` imports React, React Native, Expo or `chrome` |
 | `bun test` in `packages/sdk` | The service, session, address book, network list, channel and database tests, with `bun:sqlite` as the SQL port and a scripted engine. The public balance, send and NFT tests start `anvil` and deploy a test token or test NFTs; without `anvil` they are skipped. The WalletConnect test pairs a dapp's client with the wallet on WalletConnect's real relay; it needs `anvil` and a project ID in `WC_PROJECT_ID`, else it is skipped. The public swap's fork test runs real swaps on an `anvil` fork of Sepolia; it needs a Sepolia RPC in `SWAP_FORK_RPC` (for example `https://ethereum-sepolia-rpc.publicnode.com`), else it is skipped. |
 | `bun test` in `packages/engine` | The engine store tests, through RAILGUN's own `Database` class, with `bun:sqlite` as the SQL port |
-| `bun test` in `packages/design` | The eye's grids and blink, the sigils, the text contrast of each theme, how the apps write amounts, addresses and times, and what each transaction says the chain shows |
-| `bun test` in `apps/extension` | The sample wallet's holdings and their sums; the mock wallet's transactions, each on its network and at its address; what the mock must never do (keep a phrase, a password or a receiver that the user types; write over another page's wallet); what the search finds, in what order; and what the form of a payment takes from the wallet's data |
+| `bun test` in `packages/design` | The eye's grids and blink, the sigils, the text contrast of each theme, how the apps write amounts, addresses and times, exact amounts (base units, sums, dollars to tokens rounded down), and what each transaction says the chain shows |
+| `bun test` in `apps/extension` | The sample wallet's holdings and their sums; the mock wallet's transactions, each on its network and at its address; what the mock must never do (keep a phrase, a password or a receiver that the user types; write over another page's wallet); what the search finds, in what order; what the form of a payment takes from the wallet's data; the exact amount that a form gives (typed, "Max", dollars) and that the mock keeps; and a token that is not built in (its own asset, with no dollar value) |
 
 ## Extension (`apps/extension`)
 
@@ -45,7 +45,7 @@ The mock wallet (`src/wallet/mock.ts`):
 
 `gallery.html` (open `chrome-extension://<id>/gallery.html`) shows every component in both themes.
 
-`bun run smoke` builds the mock and walks its screens and flows in headless Chromium, as a user does: the setup, a payment from its form to its result, a move, a swap, the search, the public addresses and the settings. It fails on a page error, a missing screen or a wrong result, and saves a picture of each screen in both themes to `.cache/shots`. `VIEW=420x1500` takes the pictures in a panel of that size. It needs `CHROME`: a Chromium or Chrome for Testing binary, because branded Chrome does not load an unpacked extension from the command line.
+`bun run smoke` builds the mock and walks its screens and flows in headless Chromium, as a user does: the setup, a payment from its form to its result, a move, a swap, the search, the public addresses, the settings, an exact "Max" of 18 decimals, and a token that is not built in (its mark and its contract where the user chooses or confirms it). It fails on a page error, a missing screen or a wrong result, and saves a picture of each screen in both themes to `.cache/shots`. `VIEW=420x1500` takes the pictures in a panel of that size. It needs `CHROME`: a Chromium or Chrome for Testing binary, because branded Chrome does not load an unpacked extension from the command line.
 
 ## Mobile proof of concept (`poc/mobile`)
 
