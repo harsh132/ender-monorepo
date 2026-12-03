@@ -3,7 +3,7 @@
  * link. Until the core's first state arrives, and after the port closes, the vault is `loading`.
  *
  * Connected: the vault, the session, the wallet's name, the addresses, the networks, the sites with
- * their questions (a connect and a signature), both balances with their prices, a payment and a make
+ * their questions (a connect, a signature, a transaction and a batch of calls), both balances with their prices, a payment and a make
  * private from a public address, make public and a payment from the private balance, a swap in the
  * private balance or in an account, the activity (their records, joined with the private history),
  * and the transaction that runs, which the core keeps (the mapping is in `adapt.ts`). The other
@@ -158,9 +158,9 @@ export const createRemoteWallet = (): Wallet => {
   };
   const networks: Networks = { ...derive([nets], () => networksOf(nets.getState())), select: refuse('Networks') };
   const sites: Sites = {
-    ...derive([siteList, siteAsks], () => sitesOf(siteList.getState(), siteAsks.getState())),
-    // A question that is not there any more (answered in another page) has nothing to answer.
-    answer: (id, approve) => void siteAsks.call(approve ? 'approve' : 'reject', id).catch(() => {}),
+    ...derive([siteList, siteAsks, nets], () => sitesOf(siteList.getState(), siteAsks.getState(), nets.getState())),
+    // The core gives the network's refusal of a transaction; its words have no key.
+    answer: (id, approve) => siteAsks.call(approve ? 'approve' : 'reject', id),
     disconnect: (origin) => siteList.call('disconnect', siteOrigin(origin)),
   };
   const portfolio: Portfolio = {

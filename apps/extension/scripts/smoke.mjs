@@ -172,7 +172,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v10'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v11'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
@@ -560,7 +560,7 @@ try {
   await click('Activity', 'label');
   await list('activity');
   const rows = (await page.$$('[data-list="activity"] .row')).length;
-  if (rows !== 11) errors.push(`the activity list has ${rows} rows, not the 6 samples and 5 new ones`);
+  if (rows !== 12) errors.push(`the activity list has ${rows} rows, not the 7 samples and 5 new ones`);
   if ((await text('[data-list="activity"] .sec h2')) !== 'Today') errors.push('the activity is not in days, with today first');
   // A row of an unknown time is not new: its group is the last one, and it says that it moved NFTs too.
   const heads = await page.$$eval('[data-list="activity"] .sec h2', (h) => h.map((x) => x.textContent));
@@ -577,7 +577,7 @@ try {
   if ((await total()) !== afterSwap) errors.push('the network selector changed the total');
   await page.locator('.menu-btn').click();
   await click('All networks', '.menu label');
-  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 11 && !document.querySelector(':popover-open'));
+  await page.waitForFunction(() => document.querySelectorAll('[data-list="activity"] .row').length === 12 && !document.querySelector(':popover-open'));
   // A row of the activity opens its details in a sheet. The public address of the wallet that paid has its name.
   await click('mira.eth');
   await sheetIs('activity');
@@ -591,6 +591,17 @@ try {
   if (!claim || !claim.text.includes('The sender says that it is0zk1') || !claim.text.includes('Rent for June <b>thanks</b> example.com') || !claim.text.includes('the wallet cannot check it') || claim.markup !== 0) errors.push(`the details of a private receive do not show the sender's claim as plain text: ${JSON.stringify(claim)}`);
   if (!(await text('dialog[open]')).includes('A RAILGUN transaction. Not the sender, the receiver or the amount.')) errors.push('the details of a private receive do not say what the chain shows');
   await shoot('activity-receive');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // A transaction that the wallet sent for a site: the site, its address, and the contract, which is
+  // not shown as a receiver. The chain shows nothing that the wallet must explain: it is the site's address.
+  await click('app.uniswap.org');
+  await sheetIs('activity');
+  const siteSheet = await text('dialog[open]');
+  for (const part of ['Sent for a site', 'Siteapp.uniswap.org', 'Addressapp.uniswap.org', 'To0x', 'Amount0.02 ETH', 'NetworkEthereum Mainnet', 'StatusConfirmed'])
+    if (!siteSheet.includes(part)) errors.push(`the details of a site's transaction do not show "${part}": ${siteSheet}`);
+  if (siteSheet.includes('The chain shows')) errors.push("the details of a site's transaction say what the chain shows");
+  await shoot('activity-site');
   await page.keyboard.press('Escape');
   await sheetGone();
   // The row of an unknown time: its time is not known, and it moved NFTs too.
@@ -815,6 +826,20 @@ try {
   const closed = new Promise((done) => popup.once('close', done));
   await popup.locator('.request .btn-primary').click();
   await Promise.race([closed, new Promise((_, fail) => setTimeout(() => fail(new Error('the request window did not close after the answer')), 10_000))]);
+  // A site's batch in its own window: the same question as in the sheet.
+  await page.bringToFront();
+  await click('A site asks to send calls');
+  const callsWindow = await (await browser.waitForTarget((t) => t.url().includes('/request.html?kind=calls'), { timeout: 20_000 })).asPage();
+  callsWindow.on('pageerror', (e) => errors.push(`request window error: ${e.message}`));
+  await callsWindow.waitForSelector('[data-request="calls"] [data-preview="pending"]', { timeout: 10_000 });
+  await shoot('site-calls-pending-window', callsWindow);
+  await callsWindow.waitForSelector('[data-preview="done"] ', { timeout: 10_000 });
+  if (!(await callsWindow.$('[data-warning="danger"]')) || !(await callsWindow.$('[data-part="delegates"]'))) errors.push("the batch in the request window has no danger warning, or does not say that the address gets the account's code");
+  await shoot('site-calls-window', callsWindow);
+  const callsClosed = new Promise((done) => callsWindow.once('close', done));
+  await callsWindow.locator('.request .check input').click();
+  await callsWindow.locator('.request .btn-primary').click();
+  await Promise.race([callsClosed, new Promise((_, fail) => setTimeout(() => fail(new Error('the request window did not close after the network took the batch')), 10_000))]);
   await page.bringToFront();
   await click('Connected sites');
   await screen('sites');
@@ -839,6 +864,66 @@ try {
   await click('Sign', 'button', sheet);
   await sheetGone();
   if ((await page.$$('[data-screen="sites"] .row')).length !== 2) errors.push('the connect request that Escape refused changed the connected sites');
+
+  // A site's transaction in the sheet: who pays, what it sends, the preview that runs, then ends, the
+  // most fee and the data. While the check runs, the yes needs the box.
+  const arrive = async (kind) => {
+    const h = await browser.newPage();
+    await h.goto(`${origin}/gallery.html`);
+    await h.evaluate((kind) => chrome.runtime.sendMessage({ type: 'mock-request-arrived', kind }), kind);
+    await h.close();
+    await page.bringToFront();
+  };
+  /** What a question of a site's transaction shows, with its checks. `on` is the page, `within` the question's box. */
+  const checkSend = async (on, within, kind) => {
+    await on.waitForSelector(`${within} [data-request="${kind}"] [data-preview="pending"]`, { visible: true, timeout: 10_000 });
+    const shown = await on.$eval(within, (el) => el.textContent);
+    for (const part of ['app.example.org', 'Your accounts and your private balance do not pay', 'Ender is checking it on the network now', 'Most network fee0.000123 ETH', 'NetworkEthereum Mainnet'])
+      if (!shown.includes(part)) errors.push(`the ${kind} question does not show "${part}"`);
+    if (!(await on.$(`${within} .request .btn-primary[disabled]`))) errors.push(`the ${kind} question takes a yes in one click while its check runs`);
+    if (!(await on.$(`${within} .request .check`))) errors.push(`the ${kind} question while its check runs has no box to send it before the check ends`);
+    await shoot(`site-${kind}-pending${on === page ? '' : '-window'}`, on);
+    await on.waitForSelector(`${within} [data-preview="done"]`, { visible: true, timeout: 10_000 });
+    const done = await on.$eval(within, (el) => el.textContent);
+    // A preview is advice: no screen says that a transaction is safe.
+    if (/\bsafe\b/i.test(done)) errors.push(`the ${kind} question says that it is safe`);
+    if (!done.includes('This is advice, not a promise')) errors.push(`the ${kind} question does not say that its preview is advice`);
+    return done;
+  };
+  await arrive('transaction');
+  const tx = await checkSend(page, sheet, 'transaction');
+  for (const part of ['Amount0.05 ETH · $17', 'Lose 0.05 ETH', 'Get 170.4 USDC', 'Data (68 bytes)'])
+    if (!tx.includes(part)) errors.push(`the transaction question does not show "${part}"`);
+  if (await page.$(`${sheet} [data-warning="danger"]`)) errors.push('the transaction question with no danger shows a danger warning');
+  if (await page.$(`${sheet} .request .btn-primary[disabled]`)) errors.push('the transaction question with no warning does not take a yes in one click');
+  if (await page.$(`${sheet} .request .check`)) errors.push('the transaction question with no warning still has the box');
+  // The data, whole, behind one click: the rest stays.
+  await click('Data (68 bytes)', 'summary', sheet);
+  if ((await page.$eval(`${sheet} [data-part="data"]`, (el) => el.textContent)).length !== 2 + 68 * 2) errors.push('the data of the transaction does not show whole');
+  await shoot('site-transaction');
+  await click('Send', 'button', sheet);
+  await sheetGone();
+
+  // A batch in the sheet: each call, the account's code, and a warning with danger that needs the box.
+  await arrive('calls');
+  const calls = await checkSend(page, sheet, 'calls');
+  for (const part of ['wants to send 2 calls in one transaction', 'Call 1', 'Call 2', 'Allow 0x', 'to spend unlimited USDC', 'Simple7702Account', 'The address keeps this code'])
+    if (!calls.includes(part)) errors.push(`the batch question does not show "${part}"`);
+  if (!(await page.$eval(`${sheet} [data-warning="danger"]`, (el) => el.closest('.notice-negative') !== null).catch(() => false))) errors.push('the danger warning of the batch is not in red');
+  if (!(await page.$(`${sheet} .request .btn-primary[disabled]`))) errors.push('the batch with a danger warning takes a yes in one click');
+  await shoot('site-calls');
+  await click('I read the warnings', 'label', sheet);
+  await click('Send', 'button', sheet);
+  await sheetGone();
+  await back('settings');
+  await view('Home', 'home');
+  await click('Activity', 'label');
+  await page.waitForSelector('[data-list="activity"]', { visible: true });
+  const sentRows = await page.$$eval('[data-list="activity"] .row', (rows) => rows.slice(0, 2).map((r) => r.textContent));
+  if (!sentRows[0]?.includes('app.example.org') || !sentRows[0]?.includes('Calls for a site') || !sentRows[1]?.includes('For a site')) errors.push(`the activity does not show the two transactions of the site first: ${sentRows.join(' | ')}`);
+  await view('Settings', 'settings');
+  await click('Connected sites');
+  await screen('sites');
   await click('Disconnect');
   await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] .row').length === 1);
   await click('Disconnect');

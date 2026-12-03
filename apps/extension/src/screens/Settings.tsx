@@ -71,6 +71,8 @@ export const Settings = () => {
           <SectionHeader title="Developer" />
           <Row title="A site asks to connect" meta="In 5 seconds. Close the side panel to see its own window." onClick={() => ask('connect')} />
           <Row title="A site asks for a signature" meta="In 5 seconds" onClick={() => ask('sign')} />
+          <Row title="A site asks to send a transaction" meta="In 5 seconds" onClick={() => ask('transaction')} />
+          <Row title="A site asks to send calls" meta="In 5 seconds. With a warning." onClick={() => ask('calls')} />
           <Row
             title="Reset the balances and the activity"
             meta="The connected sites too"

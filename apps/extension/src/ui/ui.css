@@ -503,6 +503,8 @@ button.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .request { padding: 4px 20px 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .request-site { display: flex; align-items: center; gap: 10px; }
 .request .trio .btn { height: 46px; }
+.preview-line { display: block; overflow-wrap: anywhere; }
+.request .notice, .request .caption { overflow-wrap: anywhere; }
 .message { margin: 0; max-height: 150px; overflow: auto; padding: 12px 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); font: 400 12.5px/19px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---------- the component gallery: a page for the developer, one column for each theme ---------- */

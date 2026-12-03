@@ -14,7 +14,7 @@ import { Public } from './screens/Public';
 import type { PublicSheet } from './screens/Public';
 import { Security } from './screens/Security';
 import { NO_NAME, Networks, Settings, Sites } from './screens/Settings';
-import { SiteRequestBody, requestTitle } from './screens/SiteRequest';
+import { SiteRequestBody, requestTitle, useQuestion } from './screens/SiteRequest';
 import { Receive } from './screens/Receive';
 import { Search } from './screens/Search';
 import { Send } from './screens/Send';
@@ -145,7 +145,8 @@ const Wallet = () => {
   const name = useStore(wallet.walletName).name;
   const { privateAddress } = useStore(wallet.accounts);
   // A site's request comes over the screen, whatever it is, and the screen keeps its state below.
-  const request = useStore(wallet.sites).requests[0];
+  const question = useQuestion();
+  const { request } = question;
   const side = { '--dir': dir } as CSSProperties;
   return (
     <NavContext.Provider value={nav}>
@@ -196,8 +197,9 @@ const Wallet = () => {
         <TokenSheet asset={token} onClose={() => setToken(null)} />
         <ActivitySheet id={activity} onClose={() => setActivity(null)} />
         {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
-        <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => request && wallet.sites.answer(request.id, false)}>
-          {request && <SiteRequestBody key={request.id} request={request} />}
+        {/* A transaction that the user approved stays until the network's answer. */}
+        <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => (question.error !== null ? question.dismiss() : question.sending ? undefined : question.answer(false))}>
+          {request && <SiteRequestBody key={request.id} question={{ ...question, request }} />}
         </Sheet>
       </HiddenProvider>
     </NavContext.Provider>

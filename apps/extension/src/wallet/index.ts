@@ -70,7 +70,41 @@ export type SiteRequest = {
    * the site move funds (a permit). Null: a message.
    */
   | { kind: 'sign'; message: string; typed: { domain: string; primaryType: string } | null }
+  /**
+   * A transaction from the site's address (`eth_sendTransaction`). `to`: the receiver or the
+   * contract that it calls; null: it makes a new contract. `value`: what it sends, in the network's
+   * native currency. `data`: as the site gave it, whole. `fee`: the most that the network fee can be,
+   * in the native currency. Amounts are decimal text in whole tokens.
+   */
+  | ({ kind: 'transaction'; to: string | null; value: string; data: string } & SiteTransaction)
+  /**
+   * A batch of calls (`wallet_sendCalls`): one transaction from the site's address to itself, all
+   * or none, through its EIP-7702 account. Each call as `transaction` has it. `delegates`: with this
+   * transaction the address gets the code of Simple7702Account, and keeps it.
+   */
+  | ({ kind: 'calls'; calls: Array<{ to: string; value: string; data: string }>; delegates: boolean } & SiteTransaction)
 );
+
+/** What a site's transaction and a batch have both. */
+export type SiteTransaction = {
+  /** The network's `key`: the site's network when it asked. */
+  network: string;
+  /** The most that the network fee can be: decimal text in the network's native currency. */
+  fee: string;
+  preview: TxPreview;
+};
+
+/**
+ * What a site's transaction would do, from a simulation on the network: advice only, never a proof
+ * that it is safe. `pending` while the simulation runs. `simulated`: false when no RPC could
+ * simulate it: the lines then come from the calldata alone. `ok`: whether every call would succeed
+ * (null: not simulated). `calls`: a line for each call. `changes`: what the address's balances would
+ * get (`in`) and lose. `danger`: an unlimited allowance, an operator for all, an NFT's approval, a
+ * call that would fail.
+ */
+export type TxPreview =
+  | { status: 'pending' }
+  | { status: 'done'; simulated: boolean; ok: boolean | null; calls: string[]; changes: { text: string; in: boolean }[]; warnings: { text: string; danger: boolean }[] };
 
 export type SitesState = {
   /** The sites that are not connected now, too. */
@@ -82,8 +116,13 @@ export type SitesState = {
 };
 
 export type Sites = Store<SitesState> & {
-  /** The user's answer. A `connect` that is approved adds the site, or connects it again. A `sign` that is approved signs with the site's address. */
-  answer(id: string, approve: boolean): void;
+  /**
+   * The user's answer: the question leaves the list at once. A `connect` that is approved adds the
+   * site, or connects it again. A `sign` that is approved signs with the site's address. A
+   * `transaction` or `calls` that is approved is signed and sent: it ends when the network took it,
+   * and fails with the network's words when the network refused it.
+   */
+  answer(id: string, approve: boolean): Promise<void>;
   disconnect(origin: string): Promise<void>;
 };
 
@@ -181,9 +220,17 @@ export type Activity = {
    * `approve`: a public address let a contract move a token (`amount` is the allowance): RAILGUN,
    * before a make private, or Permit2 and Uniswap's router, before a swap of a token (`approves`).
    */
-  kind: 'send' | 'receive' | 'swap' | 'shield' | 'unshield' | 'approve';
+  kind: 'send' | 'receive' | 'swap' | 'shield' | 'unshield' | 'approve' | 'site';
   /** An approve: the transaction that it is the first step of. None: a make private. */
   approves?: 'shield' | 'swap';
+  /**
+   * A `site` transaction: the wallet sent it for a site, from the site's own address (`address`).
+   * `origin`: that site, from the sites list (null: the list has no site of that address). `to`: the
+   * receiver or the contract that it called (the wallet cannot tell which); null for a new contract
+   * or a batch. `calls`: a batch of calls. It is never a `counterparty`: a contract must never be a
+   * receiver that a form offers.
+   */
+  site?: { origin: string | null; to: string | null; calls: boolean };
   /** The balance that paid. For a `receive`: the balance that got it. A `shield` and an `approve` pay from the public one, an `unshield` from the private one. */
   side: Side;
   /**
@@ -374,7 +421,7 @@ export type Wallet = {
   sites: Sites;
   /** Only the mock has this: what the settings' developer part does. */
   mock?: {
-    /** A sample site asks to connect or to sign, now. */
+    /** A sample site asks to connect, to sign, to send a transaction or a batch of calls, now. */
     request(kind: SiteRequest['kind']): void;
     /** The sample balances, activity and sites again. The wallet stays. */
     reset(): void;

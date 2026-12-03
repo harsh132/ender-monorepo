@@ -71,9 +71,9 @@ const asUrl = (key: string): string => (key.includes('://') ? key : `https://${k
 export const siteOrigin = (url: string): string => url.replace(/^https:\/\//, '');
 
 /** Each site with its address, connected or not, and the questions that wait (`requestOf`). */
-export const sitesOf = (s: SdkSites | null, q: SiteQuestions | null = null): SitesState => ({
+export const sitesOf = (s: SdkSites | null, q: SiteQuestions | null = null, networks: SdkNetworks | null = null): SitesState => ({
   sites: s && s.phase !== 'locked' ? s.sites.map((x) => ({ origin: asUrl(x.origin), address: x.address, since: x.firstSeenAt, connected: x.connected })) : [],
-  requests: q?.phase === 'ready' ? q.requests.map(requestOf).filter((r) => r !== null) : [],
+  requests: q?.phase === 'ready' ? q.requests.map((r) => requestOf(r, networks)) : [],
   held: (q?.held ?? []).map(asUrl),
 });
 
@@ -89,15 +89,23 @@ const primaryOf = (d: { types?: Record<string, Array<{ type?: string }>>; primar
 
 /**
  * A question of the SDK as the screens show it. The SDK gives typed data as one JSON text; the
- * screen shows its domain, its type and its message apart. A site's transaction is not shown before
- * the next step: the core refuses it before it can wait.
+ * screen shows its domain, its type and its message apart. A transaction's amounts are in wei: the
+ * screen gets whole tokens of its network's native currency, and the network's key. A network that
+ * is not in the list any more keeps its chain ID as its key, with 18 decimals: the question still
+ * shows, as a question with no screen would wait for ever.
  */
-export const requestOf = (r: SdkSiteRequest): SiteRequest | null => {
+export const requestOf = (r: SdkSiteRequest, networks: SdkNetworks | null = null): SiteRequest => {
   const origin = asUrl(r.origin);
   const risk = hostRisk(origin);
   const base = { id: r.id, origin, address: r.address, risk: risk.level === 'confusable' ? `${risk.reason} The host is ${risk.host}.` : null };
   if (r.kind === 'connect') return { ...base, kind: 'connect', name: r.name, known: r.known };
-  if (r.kind !== 'sign') return null;
+  if (r.kind === 'transaction' || r.kind === 'calls') {
+    const n = networks?.networks.find((x) => x.chainId === r.chainId);
+    const whole = (wei: string): string => fromUnits(BigInt(wei), n?.nativeCurrency.decimals ?? 18);
+    const shared = { ...base, network: n?.key ?? `chain-${r.chainId}`, fee: whole(r.fee), preview: r.preview };
+    if (r.kind === 'transaction') return { ...shared, kind: 'transaction', to: r.to, value: whole(r.value), data: r.data };
+    return { ...shared, kind: 'calls', calls: r.calls.map((c) => ({ to: c.to, value: whole(c.value), data: c.data })), delegates: r.delegates };
+  }
   if (r.method === 'personal_sign') return { ...base, kind: 'sign', message: r.message, typed: null };
   const d = JSON.parse(r.message) as { domain?: unknown; types?: Record<string, Array<{ type?: string }>>; message?: unknown; primaryType?: unknown };
   return { ...base, kind: 'sign', message: pretty(d.message), typed: { domain: pretty(d.domain), primaryType: primaryOf(d) } };
@@ -255,8 +263,8 @@ const KINDS: Record<string, Activity['kind'] | undefined> = { send: 'send', shie
 
 /**
  * The transactions that the wallet sent, from the SDK's records, newest first: public payments, make
- * private with its approves, make public, payments from the private balance, and swaps (a public
- * one with its approves). A swap has the pair and what it sold: what it gave is not in the record. An approve is a
+ * private with its approves, make public, payments from the private balance, swaps (a public
+ * one with its approves), and what it sent for a site (`siteRowOf`). A swap has the pair and what it sold: what it gave is not in the record. An approve is a
  * transaction with a fee of its own, so it shows, with its allowance as its amount. A make public to
  * one of the wallet's public addresses (`book`, `sites`) is "made public" to that address; to another
  * address, it is a payment from the private balance, as a private send is. A spend's record has the
@@ -271,8 +279,9 @@ export const activityOf = (send: SendState | null, networks: SdkNetworks | null,
     const network = networks.networks.find((n) => n.chainId === r.chainId);
     const spends = r.kind === 'unshield' || r.kind === 'transfer' || r.kind === 'swap';
     const moved = r.kind === 'unshield' && !!r.to && own.has(r.to.toLowerCase());
-    const kind = moved ? 'unshield' : KINDS[r.kind];
     // A network that the user removed: its token and its name are not known any more.
+    if (r.kind === 'site') return network ? [siteRowOf(r, network.key, sites)] : [];
+    const kind = moved ? 'unshield' : KINDS[r.kind];
     if (!kind || !network || !r.to) return [];
     // A swap sells one of the pair and buys the other one. Its record has what it sold, not what it gave.
     const usdc = SWAPS[network.key]?.usdc;
@@ -301,6 +310,31 @@ export const activityOf = (send: SendState | null, networks: SdkNetworks | null,
       },
     ];
   });
+};
+
+/**
+ * A transaction that the wallet sent for a site, from the site's own address (`send.track`, the
+ * kind `site`). Its `to` is never a receiver that a form offers: most of the time it is a contract.
+ * A batch goes to the address itself: no receiver.
+ */
+const siteRowOf = (r: SendState['transactions'][number], network: string, sites: SdkSites | null): Activity => {
+  const account = r.account.toLowerCase();
+  const site = sites && sites.phase !== 'locked' ? sites.sites.find((x) => x.address.toLowerCase() === account) : undefined;
+  const calls = r.to?.toLowerCase() === account;
+  return {
+    id: r.id,
+    kind: 'site',
+    side: 'public',
+    site: { origin: site ? asUrl(site.origin) : null, to: calls ? null : (r.to?.toLowerCase() ?? null), calls },
+    token: null,
+    amount: fromUnits(BigInt(r.amount), r.decimals),
+    usd: null,
+    network,
+    address: account,
+    at: r.submittedAt,
+    hash: r.hash,
+    status: r.status,
+  };
 };
 
 /** The wallet's public addresses, lower case: its accounts and the addresses of its sites. */
