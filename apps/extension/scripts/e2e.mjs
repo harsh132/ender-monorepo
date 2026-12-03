@@ -827,6 +827,8 @@ try {
   check((await tokenOf(COPY, ANVIL_ADDRESS)) === 1_234_500_000n, 'the chain does not have 1,234.5 of the copy at Account 1');
   await page.$eval('[data-list="tokens"]', (el) => el.scrollIntoView({ block: 'end' }));
   await shoot('tokens-added-home');
+  // Back to the top: the actions are there, and a long list (the test phrase has real tokens) keeps them out of view.
+  await page.$eval('.layer.base > main', (el) => el.scrollTo(0, 0));
   await payForm(OUTSIDE, 'Test Token');
   await page.locator(amountField).fill('12.5');
   const tokenShown = await toReview();
