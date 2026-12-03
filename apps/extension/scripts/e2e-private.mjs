@@ -1,4 +1,4 @@
-// A check of the real build's make private, make public and private payments, in Chromium, on a
+// A check of the real build's make private, make public, private payments and swaps, in Chromium, on a
 // local fork of Sepolia: no real funds, and no transaction on a real network.
 //   CHROME=<a Chromium or Chrome for Testing binary> bun run e2e:private   both ways to pay the network fee
 //   bun scripts/e2e-private.mjs sponsor   the sponsor pays: a local stand-in for `POST /relay` (port 18547)
@@ -14,13 +14,22 @@
 // that amount, then the shield, each with its own review; the page closes while the approve waits for
 // a block, and a new page finds the next step), "Max" of ETH, 5 USDC made private, then the spends,
 // each with its proof: make public of ETH and of USDC, a private payment to another 0zk address, a
-// payment to a 0x address outside the wallet, and "Max" of a payment; the page closes during the
-// first proof. Then the activity before and after a lock. The amounts are read from the fork and from
+// payment to a 0x address outside the wallet; the page closes during the first proof. Then the
+// swaps on Sepolia's Uniswap v4 pools: 0.002 ETH for USDC and 1 USDC back in the private balance,
+// each with its proof; 0.002 ETH for USDC from Account 1, and 5 USDC for ETH from Account 1 (an
+// approve of Permit2, Permit2's approve of the router, then the swap; the page closes while the
+// second approve waits); a pair that the wallet cannot swap. Then "Max" of a payment, and the
+// activity before and after a lock. The amounts are read from the fork and from
 // the core's state. The sponsor's build has the stand-in's URL; the build stops the check at once if
 // it has the real sponsor's URL.
 //
 // RAILGUN's Squid still gives the history: a real RAILGUN event on Sepolia after the fork's block can
 // make the fork's merkletree wrong. Run it again then.
+//
+// Not proved here: a swap that fills only in part (the pools of the fork fill these amounts whole,
+// so the exact amounts out of each balance hold), a quote that is too old at the send (15 minutes),
+// and a sponsored private swap with no spare WETH for its fee note (the SDK refuses it: its own test
+// proves that for a swap of ETH).
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -84,6 +93,12 @@ let browser;
 /** The stand-in for the sponsor, in the sponsor's run. */
 let sponsor = null;
 const ERC20 = new Interface(['function balanceOf(address) view returns (uint256)', 'function allowance(address, address) view returns (uint256)']);
+/** Uniswap's Permit2 and Sepolia's Uniswap v4 router: a public swap of USDC approves both. */
+const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+const ROUTER = '0x3a9d48ab9751398bbfa63ad67599bb04e4bdf98b';
+const PERMIT2_ALLOWANCE = new Interface(['function allowance(address, address, address) view returns (uint160 amount, uint48 expiration, uint48 nonce)']);
+const usdcAllowance = async (owner, spender) => BigInt(await fork.call({ to: USDC, data: ERC20.encodeFunctionData('allowance', [owner, spender]) }));
+const permit2Allowance = async (owner) => PERMIT2_ALLOWANCE.decodeFunctionResult('allowance', await fork.call({ to: PERMIT2, data: PERMIT2_ALLOWANCE.encodeFunctionData('allowance', [owner, USDC, ROUTER]) }))[0];
 const wethOf = async (owner) => BigInt(await fork.call({ to: WETH, data: ERC20.encodeFunctionData('balanceOf', [owner]) }));
 const usdcOf = async (owner) => BigInt(await fork.call({ to: USDC, data: ERC20.encodeFunctionData('balanceOf', [owner]) }));
 /** RAILGUN's fee of 0.25%, in base units, as its contract rounds it. */
@@ -696,7 +711,190 @@ try {
   await privateTokenIs(WETH, wethLeft - spent, 'after the payment to a 0x address');
   log('0.001 ETH went to a 0x address');
 
-  // 5e. "Max" of a payment of ETH to the same address: the whole spendable WETH; through the sponsor,
+  // 5e. The swaps: ETH and USDC, on Sepolia's Uniswap v4 pools on the fork. In the private balance,
+  // each with its proof, and who pays the network fee by the same rule (no receiver); in Account 1,
+  // with the approves of a swap of USDC. The review gives the quote; the amounts come from the fork
+  // and from the core's state.
+  /** The form of a swap: `source` pays (its title), `asset` is sold, `get` is bought. */
+  const swapForm = async (source, asset, amount, get) => {
+    await screen('home');
+    await click('Swap', 'button', '.acts');
+    await screen('swap');
+    if (!(await text('[data-pick="source"]'))?.includes(source)) {
+      await page.locator('[data-pick="source"]').click();
+      await sheetIs('source');
+      await click(source, 'button.row', sheet);
+      await sheetGone();
+    }
+    await fill(asset, amount);
+    if (!(await text('[data-pick="get"]'))?.includes(get)) {
+      await page.locator('[data-pick="get"]').click();
+      await sheetIs('get');
+      await click(get, 'button.row', sheet);
+      await sheetGone();
+    }
+    check(((await text('.send-facts')) ?? '').includes('You getIn the review'), `the swap form says before its review: ${await text('.send-facts')}`);
+  };
+  /** The least that a review says, in base units of the bought token: "At least" and, for a private swap, what arrives. */
+  const leastIn = (shown, name, decimals) => units(new RegExp(`${name}(?:At least )?([\\d,.]+) `).exec(shown ?? '')?.[1]?.replaceAll(',', '') ?? '0', decimals);
+  /** A transaction of a public swap: confirmed, then its screen's result. Gives the newest record. */
+  const publicStep = async (label, name) => {
+    await click(label, 'button', sheet);
+    await screen('swap-running');
+    await screen('swap-done', 120_000).catch(async () => {
+      throw new Error(`${name} did not end in a block: the screen says "${await text('.run')}"`);
+    });
+    await shoot(`${name}-done`);
+    return newest();
+  };
+
+  // 5e-1. A private swap of 0.002 ETH for USDC. The review shows the quote, the least, RAILGUN's fee
+  // on the way out and on what comes back, and who pays the network fee, before the confirmation.
+  wethLeft = await privateOf(WETH);
+  usdc = await privateOf(USDC);
+  spent = units('0.002');
+  before1 = await ethOf(me.address);
+  await swapForm('Private balance', 'Sepolia Ether', '0.002', 'USD Coin');
+  shown = await spendReview();
+  await shoot('swap-private-review');
+  const usdcLeast = leastIn(shown, 'At least', 6);
+  const usdcArrives = leastIn(shown, 'Arrives private', 6);
+  check(
+    shown.startsWith('0.002 ETH') && /You get≈ [\d,.]+ USDC/.test(shown) && shown.includes(`RAILGUN fee${formatUnits(railgunFeeOf(spent), 18)} ETH, and 0.25% of what comes back`) && usdcLeast > 0n && usdcArrives === usdcLeast - railgunFeeOf(usdcLeast),
+    `the review of the private swap shows: ${shown}`,
+  );
+  check(shown.includes('InPrivate balance · Sepolia') && shown.includes('A swap by RAILGUN'), `the review of the private swap does not say where it swaps: ${shown}`);
+  paysRight(shown, 'Account 1', 'the private swap');
+  fee = feeIn(shown);
+  r = await spendConfirm('Swap 0.002 ETH', 'swap', 'swap-private');
+  await spendRecord(r, 'swap', address, 'the private swap');
+  if (!sponsored) check((await ethOf(me.address)) === before1 - (await feeOf(r.hash)) && (await feeOf(r.hash)) <= units(fee ?? '0'), 'Account 1 did not pay exactly the fee of the private swap, within the review');
+  await privateTokenIs(WETH, wethLeft - spent, 'after the private swap');
+  const gotUsdc = await until(async () => ((await privateOf(USDC)) - usdc >= usdcArrives ? (await privateOf(USDC)) - usdc : false), 5 * 60_000);
+  check(!!gotUsdc, `after the private swap, the private balance has ${(await privateOf(USDC)) - usdc} base units of USDC more, not at least ${usdcArrives}`);
+  log(`0.002 ETH swapped privately for ${formatUnits(gotUsdc || 0n, 6)} USDC (at least ${formatUnits(usdcArrives, 6)})`);
+
+  // 5e-2. The private swap back: 1 USDC for ETH. The SDK holds it until the last swap is settled.
+  wethLeft = await privateOf(WETH);
+  usdc = await privateOf(USDC);
+  spent = units('1', 6);
+  await swapForm('Private balance', 'USD Coin', '1', 'Sepolia Ether');
+  shown = await spendReview();
+  await shoot('swap-back-review');
+  const wethArrives = leastIn(shown, 'Arrives private', 18);
+  check(shown.startsWith('1 USDC') && shown.includes(`RAILGUN fee${formatUnits(railgunFeeOf(spent), 6)} USDC, and 0.25% of what comes back`) && wethArrives > 0n, `the review of the swap back shows: ${shown}`);
+  paysRight(shown, 'Account 1', 'the swap back');
+  r = await spendConfirm('Swap 1 USDC', 'swap', 'swap-back');
+  await spendRecord(r, 'swap', address, 'the swap back');
+  await privateTokenIs(USDC, usdc - spent, 'after the swap back');
+  const gotWeth = await until(async () => ((await privateOf(WETH)) - wethLeft >= wethArrives ? (await privateOf(WETH)) - wethLeft : false), 5 * 60_000);
+  check(!!gotWeth, `after the swap back, the private balance has ${(await privateOf(WETH)) - wethLeft} wei of WETH more, not at least ${wethArrives}`);
+  log(`1 USDC swapped privately for ${formatUnits(gotWeth || 0n, 18)} ETH`);
+  if (sponsored) check(sponsor.sent.length === 6, `the stand-in sent ${sponsor.sent.length} spends, not 6`);
+
+  // 5e-3. A public swap of 0.002 ETH for USDC from Account 1: one transaction. The address pays
+  // exactly the amount and the fee, and gets at least the least.
+  let ethBefore = await ethOf(me.address);
+  let usdcBefore = await usdcOf(me.address);
+  spent = units('0.002');
+  await swapForm('Account 1', 'Sepolia Ether', '0.002', 'USD Coin');
+  shown = await toReview();
+  await shoot('swap-public-review');
+  const publicLeast = leastIn(shown, 'At least', 6);
+  check(shown.startsWith('0.002 ETH') && /You get≈ [\d,.]+ USDC/.test(shown) && publicLeast > 0n && !shown.includes('RAILGUN fee') && shown.includes('InAccount 1 · Sepolia') && !!feeIn(shown), `the review of the public swap shows: ${shown}`);
+  check(shown.includes('Your address, the swap, the tokens and the amounts.'), `the public swap's review says the chain shows: ${shown}`);
+  fee = feeIn(shown);
+  r = await publicStep('Swap 0.002 ETH', 'swap-public');
+  check(r?.kind === 'public-swap' && r.status === 'confirmed' && r.account === address, `the record of the public swap: ${JSON.stringify(r)}`);
+  paid = r ? await feeOf(r.hash) : 0n;
+  check((await ethOf(me.address)) === ethBefore - spent - paid && paid <= units(fee ?? '0'), 'Account 1 did not pay exactly 0.002 ETH and the fee, within the review');
+  const publicGot = (await usdcOf(me.address)) - usdcBefore;
+  check(publicGot >= publicLeast, `Account 1 got ${publicGot} base units of USDC, less than the least ${publicLeast}`);
+  // Both balances read again after the swap: the pages get the new USDC.
+  await publicIs(USDC, await usdcOf(me.address));
+  await click('Done');
+  log(`0.002 ETH swapped from Account 1 for ${formatUnits(publicGot, 6)} USDC`);
+
+  // 5e-4. A public swap of 5 USDC for ETH: an approve of Permit2, Permit2's approve of the router,
+  // then the swap, each with its own review and fee. The page closes while the second approve waits
+  // for a block; home then shows the next step.
+  spent = units('5', 6);
+  usdcBefore = await usdcOf(me.address);
+  ethBefore = await ethOf(me.address);
+  await swapForm('Account 1', 'USD Coin', '5', 'Sepolia Ether');
+  shown = await toReview();
+  await shoot('swap-approve-review');
+  check(shown.includes('A swap of USDC takes 3 transactions') && shown.includes('Permit2 may move5 USDC') && !!feeIn(shown) && (await page.$(`${review} .stages`)) !== null, `the review of the approve of Permit2 shows: ${shown}`);
+  fee = feeIn(shown);
+  r = await publicStep('Approve 5 USDC', 'swap-approve');
+  check(r?.kind === 'approve' && r.status === 'confirmed' && r.to?.toLowerCase() === PERMIT2, `the record of the approve of Permit2: ${JSON.stringify(r)}`);
+  paid = r ? await feeOf(r.hash) : 0n;
+  check((await usdcAllowance(me.address, PERMIT2)) === spent, `the allowance of Permit2 after its approve is ${await usdcAllowance(me.address, PERMIT2)}, not exactly 5 USDC`);
+  check((await ethOf(me.address)) === ethBefore - paid && paid <= units(fee ?? '0'), 'the approve of Permit2 did not cost exactly its fee, within the review');
+  await click('Go to the next step');
+  await page.waitForSelector(review, { visible: true, timeout: 120_000 });
+  shown = await text(review);
+  await shoot('swap-permit2-review');
+  check(shown.includes("Uniswap's router may move5 USDC") && shown.includes('The next one swaps') && !!feeIn(shown), `the review of Permit2's approve shows: ${shown}`);
+  fee = feeIn(shown);
+  ethBefore = await ethOf(me.address);
+  await rpc('evm_setAutomine', [false]);
+  await click('Approve 5 USDC', 'button', sheet);
+  await screen('swap-running');
+  await page.waitForSelector('[data-phase="pending"]', { timeout: 60_000 });
+  await page.close();
+  page = await open();
+  await screen('home', 60_000);
+  await activityTab();
+  await page.waitForSelector('[data-screen="home"] [data-progress="pending"]', { visible: true, timeout: 60_000 }).catch(() => check(false, "a page that opens while Permit2's approve waits does not show it"));
+  check(((await text('[data-progress="pending"]')) ?? '').includes('Approve'), `home shows "${await text('[data-progress="pending"]')}" for Permit2's approve`);
+  await rpc('evm_setAutomine', [true]);
+  await rpc('evm_mine');
+  await page.waitForSelector('[data-screen="home"] [data-progress="done"]', { visible: true, timeout: 60_000 }).catch(() => check(false, "home does not show the next step after Permit2's approve"));
+  check(((await text('[data-progress="done"]')) ?? '').includes('Open it to go on with the swap'), `the next step of the swap on home says "${await text('[data-progress="done"]')}"`);
+  await shoot('swap-next-step', '[data-progress]');
+  r = await newest();
+  check(r?.kind === 'approve' && r.status === 'confirmed' && r.to?.toLowerCase() === ROUTER, `the record of Permit2's approve: ${JSON.stringify(r)}`);
+  paid = r ? await feeOf(r.hash) : 0n;
+  check((await permit2Allowance(me.address)) === spent, `Permit2's allowance of the router is ${await permit2Allowance(me.address)}, not exactly 5 USDC`);
+  check((await ethOf(me.address)) === ethBefore - paid && paid <= units(fee ?? '0'), "Permit2's approve did not cost exactly its fee, within the review");
+  await page.locator('[data-progress="done"] .prog-top').click();
+  await screen('swap-done');
+  await click('Go to the next step');
+  await page.waitForSelector(review, { visible: true, timeout: 120_000 });
+  shown = await text(review);
+  await shoot('swap-usdc-review');
+  const ethLeast = leastIn(shown, 'At least', 18);
+  check(shown.startsWith('5 USDC') && /You get≈ [\d,.]+ ETH/.test(shown) && ethLeast > 0n && !shown.includes('transactions'), `the review of the swap of USDC shows: ${shown}`);
+  fee = feeIn(shown);
+  ethBefore = await ethOf(me.address);
+  r = await publicStep('Swap 5 USDC', 'swap-usdc');
+  check(r?.kind === 'public-swap' && r.status === 'confirmed', `the record of the swap of USDC: ${JSON.stringify(r)}`);
+  paid = r ? await feeOf(r.hash) : 0n;
+  check((await usdcOf(me.address)) === usdcBefore - spent, `Account 1 has ${await usdcOf(me.address)} USDC base units, not exactly 5 USDC less`);
+  const ethGot = (await ethOf(me.address)) - ethBefore + paid;
+  check(ethGot >= ethLeast && paid <= units(fee ?? '0'), `Account 1 got ${ethGot} wei for 5 USDC (at least ${ethLeast}), and paid ${paid} wei of fee (at most ${fee} ETH)`);
+  // Nothing stays allowed after the swap.
+  check((await usdcAllowance(me.address, PERMIT2)) === 0n && (await permit2Allowance(me.address)) === 0n, `after the swap, Permit2 has ${await usdcAllowance(me.address, PERMIT2)} and the router ${await permit2Allowance(me.address)} of USDC`);
+  await click('Done');
+  log(`5 USDC swapped from Account 1 for ${formatUnits(ethGot, 18)} ETH`);
+
+  // 5e-5. A pair that the wallet cannot swap (WETH for USDC) shows a toast at the review, and nothing is sent.
+  const swapNonce = await fork.getTransactionCount(me.address);
+  const recordCount = (await states()).send?.transactions?.length;
+  await swapForm('Account 1', 'Wrapped Ether', '0.001', 'USD Coin');
+  await click('Review');
+  await page.waitForSelector('.toast', { visible: true, timeout: 60_000 });
+  check(((await text('.toast')) ?? '').includes('Only ETH and USDC can be swapped on Sepolia now.'), `the swap of WETH says: ${await text('.toast')}`);
+  check(!(await page.$(review)), 'the swap of WETH opened a review');
+  await shoot('swap-not-yet');
+  check((await fork.getTransactionCount(me.address)) === swapNonce && (await states()).send?.transactions?.length === recordCount, 'the swap of WETH sent a transaction');
+  // The toast can cover the bar's button.
+  await page.$eval('button[aria-label="Back"]', (b) => b.click());
+  await screen('home');
+  log('the swaps');
+
+  // 5f. "Max" of a payment of ETH to the same address: the whole spendable WETH; through the sponsor,
   // 1 wei less, which RAILGUN's relay contract sends back to the wallet itself as its fee note.
   wethLeft = await privateOf(WETH);
   await payForm(OUTSIDE, 'Sepolia Ether', 'Max');
@@ -709,12 +907,13 @@ try {
   check((await ethOf(OUTSIDE)) === outside + max - railgunFeeOf(max), `after "Max", the address outside has ${await ethOf(OUTSIDE)} wei, not ${outside + max - railgunFeeOf(max)}`);
   await privateTokenIs(WETH, sponsored ? 1n : 0n, 'after "Max"');
   log(`"Max" left ${await privateOf(WETH)} wei of WETH in the private balance`);
-  if (sponsored) check(sponsor.sent.length === 5, `the stand-in sent ${sponsor.sent.length} spends, not 5`);
+  if (sponsored) check(sponsor.sent.length === 7, `the stand-in sent ${sponsor.sent.length} spends, not 7`);
 
-  // 6. The activity: four make private, two approves, two make public and three payments from the
-  // private balance, each in a block, also after a lock. A payment from the private balance has no
-  // public address of the wallet: the sponsor's record has the 0zk address as its account.
-  const ROWS = 11;
+  // 6. The activity: four make private, two approves of a make private, two make public, three
+  // payments from the private balance, two private swaps, two public swaps and their two approves,
+  // each in a block, also after a lock. A payment from the private balance has no public address of
+  // the wallet: the sponsor's record has the 0zk address as its account.
+  const ROWS = 17;
   const activity = async () => {
     await screen('home');
     await activityTab();
@@ -724,12 +923,20 @@ try {
   let rows = await activity();
   const count = (label) => rows.filter((x) => x.includes(label)).length;
   check(
-    rows.length === ROWS && count('Made private') === 4 && count('approve') === 2 && count('Made public') === 2 && count('Private · Sent') === 3 && !rows.some((x) => /Waiting|Failed/.test(x)),
+    rows.length === ROWS &&
+      count('Made private') === 4 &&
+      count('For a make private') === 2 &&
+      count('For a swap') === 2 &&
+      count('Made public') === 2 &&
+      count('Private · Sent') === 3 &&
+      count('Private swap') === 2 &&
+      rows.filter((x) => /(ETH to USDC|USDC to ETH)Swap/.test(x)).length === 2 &&
+      !rows.some((x) => /Waiting|Failed/.test(x)),
     `the activity shows: ${rows.join(' | ')}`,
   );
   await shoot('activity', '[data-list="activity"]');
-  // The private payment to the 0zk address: the newest but two.
-  await page.$$eval('[data-list="activity"] .row', (r) => r[2].click());
+  // The private payment to the 0zk address.
+  await page.$$eval('[data-list="activity"] .row', (r) => r.find((x) => x.textContent.includes('0zk1')).click());
   await sheetIs('activity');
   const details = (await text(`${sheet} [data-sheet="activity"]`)) ?? '';
   check(details.includes('StatusConfirmed') && details.includes('BalancePrivate') && details.includes('To0zk1') && !details.includes('Address'), `the details of the private payment say: ${details}`);
@@ -747,7 +954,7 @@ try {
   log(`home ${((Date.now() - unlockedAt) / 1000).toFixed(1)} s after the unlock`);
   rows = await activity();
   const records = (await states()).send?.transactions ?? [];
-  check(rows.length === ROWS && records.length === ROWS && records.every((x) => x.status === 'confirmed') && count('Made public') === 2 && count('Private · Sent') === 3, `after the lock: ${rows.join(' | ')}; records ${JSON.stringify(records.map((x) => [x.kind, x.status]))}`);
+  check(rows.length === ROWS && records.length === ROWS && records.every((x) => x.status === 'confirmed') && count('Made public') === 2 && count('Private · Sent') === 3 && count('Private swap') === 2 && count('For a swap') === 2, `after the lock: ${rows.join(' | ')}; records ${JSON.stringify(records.map((x) => [x.kind, x.status]))}`);
   await shoot('activity-unlocked', '[data-list="activity"]');
   log('activity');
 } catch (e) {

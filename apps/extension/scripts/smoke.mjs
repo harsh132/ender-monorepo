@@ -480,24 +480,24 @@ try {
   await click('Swap');
   await screen('swap');
   await typeTokens('0.5');
-  await page.waitForSelector('[data-quote="ready"]');
-  if (!(await text('[data-pick="get"]')).includes('USD Coin') || !(await text('.send-facts')).includes('1 ETH = ')) errors.push('the swap does not show what it gives, and at what rate');
+  // The quote comes in the review: the form asks the network nothing at each key.
+  if (!(await text('[data-pick="get"]')).includes('USD Coin') || !(await text('.send-facts')).includes('You getIn the review')) errors.push('the swap does not show what it gives, and that the review has the quote');
   await shoot('swap');
   // The token to get, from its list. Then the first one again.
   await page.locator('[data-pick="get"]').click();
   await sheetIs('get');
   await click('Dai', 'button', 'dialog[open]');
   await sheetGone();
-  await page.waitForFunction(() => document.querySelector('[data-pick="get"] [data-quote="ready"]')?.textContent.includes('DAI'));
+  await page.waitForFunction(() => document.querySelector('[data-pick="get"]')?.textContent.includes('Dai'));
   await page.locator('[data-pick="get"]').click();
   await sheetIs('get');
   await click('USD Coin', 'button', 'dialog[open]');
   await sheetGone();
-  await page.waitForFunction(() => document.querySelector('[data-pick="get"] [data-quote="ready"]')?.textContent.includes('USDC'));
+  await page.waitForFunction(() => document.querySelector('[data-pick="get"]')?.textContent.includes('USD Coin'));
   await click('Review');
   await sheetIs('review');
   const swapped = await text('dialog[open] [data-sheet="review"]');
-  for (const part of ['0.5 ETH', 'You get≈ ', 'At least', 'InPrivate balance · Ethereum', 'A swap by RAILGUN']) if (!swapped.includes(part)) errors.push('the review of a swap does not show "' + part + '"');
+  for (const part of ['0.5 ETH', 'You get≈ 1,701.13125 USDC', 'At least1,692.625593 USDC', 'InPrivate balance · Ethereum', 'A swap by RAILGUN']) if (!swapped.includes(part)) errors.push('the review of a swap does not show "' + part + '"');
   await shoot('swap-review');
   await click('Swap 0.5 ETH');
   await page.waitForSelector('[data-screen="swap-done"]', { timeout: 20_000 });
