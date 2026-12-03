@@ -161,7 +161,8 @@ export type SendService = Store<SendState> &
     /**
      * Signs a preview, records it, then broadcasts it. Gives the hash. Nothing is broadcast if the
      * record fails. A `network` error after the record: the RPC did not answer, the transaction can
-     * still arrive, and it shows as pending.
+     * still arrive, and it shows as pending. That error has the transaction's `hash`: a host shows it
+     * as a transaction that waits, not as one that failed.
      */
     send(preview: SendPreview): Promise<string>;
     /**
@@ -176,6 +177,8 @@ export class SendError extends Error {
   constructor(
     message: string,
     readonly kind: 'invalid' | 'insufficient-funds' | 'network' | 'unknown' = 'unknown',
+    /** Only a send's `network` error after the record has it: the hash of the transaction, which can still arrive. */
+    readonly hash?: string,
   ) {
     super(message);
     this.name = 'SendError';
@@ -665,7 +668,7 @@ export const createSend = ({
                 throw mapError((errors as unknown[])[0]);
               }
               watch(s, r);
-              throw new SendError('The network did not answer. The transaction can still arrive: it shows as pending.', 'network');
+              throw new SendError('The network did not answer. The transaction can still arrive: it shows as pending.', 'network', hash);
             }
             watch(s, r);
             return hash;

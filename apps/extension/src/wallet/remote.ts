@@ -97,6 +97,13 @@ export const createRemoteWallet = (): Wallet => {
   };
   /** The reviews that this page made: the payment as the form gave it, and what the core checked. */
   const reviews = new Map<string, { draft: SendDraft & Required<Place>; review: SendReview }>();
+  // A lock ends what this page knows of its transaction: the next unlock can be of another wallet.
+  // The record is in the activity.
+  payments.subscribe(() => {
+    if (payments.getState()?.phase !== 'locked') return;
+    reviews.clear();
+    if (own !== IDLE) set(IDLE);
+  });
 
   const transferState = derive([ownStore, activity], (): TransferState => {
     const base = { draft: own.draft, progress: null, error: own.error, activity: null };

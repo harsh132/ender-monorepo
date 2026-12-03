@@ -4,7 +4,7 @@
  * link (`../link.ts`) and the registry at the end of this file.
  */
 import { fromUnits } from '@ender/design';
-import { appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type Store } from '@ender/sdk';
+import { SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type Store } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
@@ -231,6 +231,11 @@ const confirmPayment = async (id: string): Promise<string> => {
   sending = true;
   try {
     return await send.send(p);
+  } catch (e) {
+    // No RPC answered the broadcast, and the record stays: the payment can still arrive. The page
+    // shows it as one that waits. As a failure, the user would send it a second time.
+    if (e instanceof SendError && e.hash) return e.hash;
+    throw e;
   } finally {
     sending = false;
     // The balances change: the screen does not wait for this read.
