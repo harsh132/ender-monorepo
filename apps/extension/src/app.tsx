@@ -15,6 +15,7 @@ import type { PublicSheet } from './screens/Public';
 import { Security } from './screens/Security';
 import { AddNetwork, NO_NAME, Networks, Settings, Sites } from './screens/Settings';
 import { AddToken, Tokens } from './screens/Tokens';
+import { AddNft, NftSheet, SendNft } from './screens/Nfts';
 import { SiteRequestBody, requestTitle, useQuestion } from './screens/SiteRequest';
 import { Receive } from './screens/Receive';
 import { Search } from './screens/Search';
@@ -46,6 +47,10 @@ const screenOf = (route: Route) => {
       return <Tokens />;
     case 'add-token':
       return <AddToken network={route.network} />;
+    case 'add-nft':
+      return <AddNft network={route.network} />;
+    case 'send-nft':
+      return <SendNft nft={route.nft} again={route.again} />;
     case 'sites':
       return <Sites />;
     case 'security':
@@ -94,8 +99,9 @@ const Wallet = () => {
   const [network, setNetwork] = useState('');
   const [token, setToken] = useState<string | null>(null);
   const [sheet, setSheet] = useState<PublicSheet>(null);
-  // The activity whose details are open.
+  // The activity whose details are open, and the NFT whose sheet is open.
   const [activity, setActivity] = useState<string | null>(null);
+  const [nft, setNft] = useState<string | null>(null);
   // `nav` does not change, and `open` reads the present view: the newest `open` is here.
   const opener = useRef<(to: Target) => void>(() => {});
 
@@ -135,6 +141,7 @@ const Wallet = () => {
     else if ('view' in to) show(to.view);
     else if ('token' in to) setToken(to.token);
     else if ('activity' in to) setActivity(to.activity);
+    else if ('nft' in to) setNft(to.nft);
     else if ('address' in to) {
       show('public');
       setSheet({ kind: 'address', address: to.address });
@@ -203,6 +210,7 @@ const Wallet = () => {
         </div>
         <TokenSheet asset={token} onClose={() => setToken(null)} />
         <ActivitySheet id={activity} onClose={() => setActivity(null)} />
+        <NftSheet entry={nft} onClose={() => setNft(null)} />
         {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
         {/* A transaction that the user approved stays until the network's answer. */}
         <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => (question.error !== null ? question.dismiss() : question.sending ? undefined : question.answer(false))}>

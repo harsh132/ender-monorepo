@@ -11,6 +11,8 @@ import { useWallet } from '../wallet';
 import type { Activity, Holding, NetworksState, Scan, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, holdingsOf, networksUsed, notCounted, tokenAt, unpriced, worthOf } from '../wallet/holdings';
+import { entryKey } from '../wallet/nfts';
+import { NftRow } from './Nfts';
 import { OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
 import { ActivityRow, claimed, dayOf } from './rows';
 
@@ -138,6 +140,7 @@ export const Home = ({
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
   const transfer = useStore(wallet.transfers);
+  const nftState = useStore(wallet.nfts);
   const fail = useFail();
 
   // 0: the eye is shut and the rest is not in view. 1: the eye opens. 2: the rest comes. 3: over.
@@ -178,7 +181,7 @@ export const Home = ({
   }, [tab]);
 
   // The selector has each network that the wallet has something on. It is a filter on the lists, not on the total.
-  const used = networksUsed(holdings, activity);
+  const used = networksUsed(holdings, [...activity, ...nftState.nfts]);
   const network = used.has(chosen) ? chosen : ALL;
   const where = network ? { network } : {};
   const networkOptions = [
@@ -224,6 +227,11 @@ export const Home = ({
   const running = live && (!network || live.draft.network === network) ? <Running state={live} labelOf={labelIn(addresses)} tokens={tokens} onOpen={() => nav.go({ name: 'transfer' })} /> : null;
   /** The name of the other side of an activity, when it is one of the wallet's addresses. */
   const ownOf = (other?: string): string | undefined => addresses.find((a) => a.address.toLowerCase() === other?.toLowerCase())?.label;
+
+  // An NFT is one row for each address that holds it: each address sends its own.
+  const nfts = nftState.nfts.filter((x) => !network || x.network === network);
+  const nftsReading = nftState.nfts.length === 0 && nftState.loading;
+  const holderOf = (owner: string): string => addresses.find((a) => a.address.toLowerCase() === owner)?.label ?? owner;
 
   const lists: Record<HomeTab, ReactNode> = {
     tokens: empty ? (
@@ -288,11 +296,38 @@ export const Home = ({
       </>
     ),
     nfts: (
-      <div className="void">
-        <Eye size={48} still shut={0.375} />
-        <h2>No NFTs yet</h2>
-        <p>An NFT that comes to one of your addresses shows here.</p>
-      </div>
+      <>
+        {nftState.error && (
+          <div className="scans" data-nfts="failed">
+            <Notice tone="negative">{nftState.error}</Notice>
+          </div>
+        )}
+        {nftsReading ? (
+          <>
+            <div className="ghost">
+              <i />
+              Reading your NFTs…
+            </div>
+            <div className="ghost">
+              <i />
+            </div>
+          </>
+        ) : nftState.nfts.length === 0 ? (
+          <div className="void">
+            <Eye size={48} still shut={0.375} />
+            <h2>No NFTs yet</h2>
+            <p>An NFT that comes to one of your accounts shows here. Add an older one by its contract and its token ID.</p>
+          </div>
+        ) : nfts.length === 0 ? (
+          <p className="list-note">No NFT on this network.</p>
+        ) : (
+          nfts.map((x, i) => (
+            <div key={entryKey(x)} style={nth(i + 4)}>
+              <NftRow nft={x} holder={holderOf(x.owner)} onClick={() => nav.open({ nft: entryKey(x) })} />
+            </div>
+          ))
+        )}
+      </>
     ),
     activity:
       days.size === 0 && !running && !unread.length ? (
@@ -366,6 +401,7 @@ export const Home = ({
         {lists[tab]}
       </div>
       {tab === 'tokens' && !reading && <Row leading={<Disc icon="plus" />} title="Add a token" meta="By its contract" onClick={() => nav.go({ name: 'add-token', ...(network && { network }) })} />}
+      {tab === 'nfts' && !nftsReading && <Row leading={<Disc icon="plus" />} title="Add an NFT" meta="By its contract and its token ID" onClick={() => nav.go({ name: 'add-nft', ...(network && { network }) })} />}
       <div className="tail" />
     </div>
   );

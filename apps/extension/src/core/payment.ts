@@ -204,6 +204,8 @@ export const runningOf = ({ preview: p, amount }: Kept, own: string[] = []): Pic
   const place = { token: p.token, network: p.network, address: p.fromAddress ?? '' };
   const count = fromUnits(BigInt(p.amount), p.decimals);
   if (p.kind === 'send') return { draft: { kind: 'send', from: 'public', to: p.to, amount: count, ...place }, approve: null };
+  // An NFT: `token` is its contract, `symbol` what the SDK calls it (its collection, or its name).
+  if (p.kind === 'nft') return { draft: { kind: 'nft', to: p.to, contract: p.token ?? '', tokenId: p.tokenId ?? '', amount: count, name: p.symbol, network: p.network, address: place.address }, approve: null };
   if (ownReceiver(p, own)) return { draft: { kind: 'move', to: 'public', amount: count, token: p.token, network: p.network, address: p.to.toLowerCase() }, approve: null };
   if (p.kind === 'unshield' || p.kind === 'transfer') return { draft: { kind: 'send', from: 'private', to: p.to, amount: count, token: p.token, network: p.network, address: '' }, approve: null };
   const swap = swapOf(p);

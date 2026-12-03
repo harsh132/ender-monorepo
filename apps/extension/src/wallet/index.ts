@@ -251,13 +251,80 @@ export type Portfolio = Store<PortfolioState> & {
   removeToken(network: string, address: string): Promise<void>;
 };
 
+/**
+ * An NFT (ERC-721 or ERC-1155) that one public address of the wallet holds. An NFT that two addresses
+ * hold is two entries, one for each holder: each address sends its own. It has no price.
+ *
+ * The name and the collection are the contract's own words, and the words of a metadata document
+ * that anyone can write: plain text, never a link. The page never gets the image's URL: it asks the
+ * wallet for the image by the NFT (`Nfts.image`).
+ */
+export type Nft = {
+  /** The network's `key`. */
+  network: string;
+  /** Lower case. */
+  contract: string;
+  /** In decimal. It can have 78 digits. */
+  tokenId: string;
+  standard: 'erc721' | 'erc1155';
+  /** The public address that holds it, lower case. */
+  owner: string;
+  /** How many the address holds: "1" for an ERC-721. */
+  count: string;
+  /** The metadata's name. Null: it has none, or the metadata did not come. */
+  name: string | null;
+  /** The contract's `name()`. Null: it has none. */
+  collection: string | null;
+  /** The wallet has an image URL for it. False: the metadata has none, or did not come. */
+  image: boolean;
+  /** False: the metadata did not come yet. The wallet tries again at a later read. */
+  metadata: boolean;
+};
+
+export type NftsState = {
+  /** In the order that they came. */
+  nfts: Nft[];
+  /** The first read runs: an empty list is not yet "none". */
+  loading: boolean;
+  /** The list did not open: why, in words for the user. */
+  error: string | null;
+};
+
+/** An NFT, on every address that holds it. */
+export type NftId = Pick<Nft, 'network' | 'contract' | 'tokenId'>;
+
+export type Nfts = Store<NftsState> & {
+  /**
+   * Reads the NFT on its network, and adds it when an address of the wallet holds it, also one that
+   * the user hid: its entries, as the wallet read them. It fails with a message for the user: not a
+   * contract of an NFT, an NFT that no address of the wallet holds, a token ID that is not a whole
+   * number, a network that did not answer.
+   */
+  add(network: string, contract: string, tokenId: string): Promise<Nft[]>;
+  /** The NFT leaves the list, on every address. It stays on the chain, and a later read does not bring it back. An `add` does. */
+  hide(nft: NftId): Promise<void>;
+  /** Reads again who holds each NFT, and the metadata that did not come. */
+  refresh(): Promise<void>;
+  /**
+   * The NFT's image as a `data:image/…` URL that the wallet made, or null: it has none, or it did not
+   * come. The page names the NFT, never a URL: the wallet reads the image, never the page.
+   */
+  image(nft: NftId): Promise<string | null>;
+};
+
 export type Activity = {
   id: string;
   /**
    * `approve`: a public address let a contract move a token (`amount` is the allowance): RAILGUN,
    * before a make private, or Permit2 and Uniswap's router, before a swap of a token (`approves`).
+   * `nft`: a public address sent an NFT (`nft`) to `counterparty`; `amount` is how many, and `token` is null.
    */
-  kind: 'send' | 'receive' | 'swap' | 'shield' | 'unshield' | 'approve' | 'site';
+  kind: 'send' | 'receive' | 'swap' | 'shield' | 'unshield' | 'approve' | 'site' | 'nft';
+  /**
+   * An NFT that the wallet sent. `name`: what the wallet called it at the send (its collection or its
+   * name): the list does not have a sent NFT any more. The contract is never a `counterparty`.
+   */
+  nft?: { contract: string; tokenId: string; name: string };
   /** An approve: the transaction that it is the first step of. None: a make private. */
   approves?: 'shield' | 'swap';
   /**
@@ -273,6 +340,7 @@ export type Activity = {
   /**
    * An address or a name. Not for a swap or a move between the two balances. A `receive` into the
    * private balance: the sender's 0zk address as the sender wrote it, a claim that no one checked.
+   * The receiver of a sent NFT: the forms do not offer it (`receiversOf` reads a `send` only).
    */
   counterparty?: string;
   /** A `receive` into the private balance: the sender's text, as the sender wrote it. Plain text, never markup. */
@@ -338,9 +406,10 @@ export type Review = {
    * one public address (`swap` has its quote). `approve`: a first transaction of a make private or
    * of a public swap of a token: it lets RAILGUN (`to`), Permit2 or Uniswap's router move exactly
    * `amount` of it (0: it sets an old allowance to 0 first, as some tokens require). The make private
-   * or the swap comes after it, with its own review.
+   * or the swap comes after it, with its own review. `nft`: the send of an NFT from the public
+   * address that holds it (`amount` is how many).
    */
-  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap';
+  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap' | 'nft';
   /**
    * The address that the transaction goes to: the receiver of a payment (for a name, the address
    * that it gave; a 0zk address for a `transfer`), the public address of a make public, RAILGUN's
@@ -389,8 +458,15 @@ export type MoveDraft = Place & { to: Side; token: string | null; amount: string
 /** A swap inside the private balance, or inside one public address. `from` is the token that it sells, `to` the one that it buys. */
 export type SwapDraft = Place & { side: Side; from: string | null; to: string | null; amount: string; max?: boolean };
 
-/** A transaction that the wallet runs: one of the three drafts, with its kind. Each one has a review first. */
-export type Transfer = ({ kind: 'send' } & SendDraft) | ({ kind: 'move' } & MoveDraft) | ({ kind: 'swap' } & SwapDraft);
+/**
+ * The send of an NFT from the public address that holds it (`address`), which pays the network fee.
+ * `to`: a 0x address or a name, never a private address. `amount`: how many, a whole number ("1" for
+ * an ERC-721). `name`: what the screens call it while it runs, as the list loses it after the send.
+ */
+export type NftSendDraft = Place & { to: string; contract: string; tokenId: string; amount: string; name: string };
+
+/** A transaction that the wallet runs: one of the four drafts, with its kind. Each one has a review first. */
+export type Transfer = ({ kind: 'send' } & SendDraft) | ({ kind: 'move' } & MoveDraft) | ({ kind: 'swap' } & SwapDraft) | ({ kind: 'nft' } & NftSendDraft);
 
 /** The one transaction that runs now, or the last one. */
 export type TransferState = {
@@ -452,6 +528,7 @@ export type Wallet = {
   accounts: Accounts;
   networks: Networks;
   portfolio: Portfolio;
+  nfts: Nfts;
   /** Newest first. */
   activity: Store<Activity[]>;
   transfers: Transfers;

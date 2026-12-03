@@ -10,17 +10,14 @@ import { useStore } from '@ender/react';
 import { useNav } from '../nav';
 import { assetOf, paidTo, receiversOf, sameAsset, sameReceiver, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
-import { Button, Fact, IconButton, Notice, Row, Sheet, Sigil, useFail } from '../ui';
+import { Button, Fact, Notice, Row, Sheet, Sigil, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
 import type { Review, SendDraft } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
-import { AmountInput, AssetList, AssetPick, ReviewAmount, ReviewLine, SourceList, SourcePick, arrivesOf, feeText, useAmount, useSources } from './form';
+import { AmountInput, AssetList, AssetPick, ReceiverField, ReviewAmount, ReviewLine, SourceList, SourcePick, UNFINISHED, arrivesOf, feeText, useAmount, useSources } from './form';
 import { Screen } from './parts';
 
 const SHEETS = { source: 'Pay from', asset: 'Token', review: 'Check the payment' } as const;
-
-/** A text that can still become an address or a name: the user is typing it. */
-const UNFINISHED = /^(0x[0-9a-fA-F]{0,40}|0zk[0-9a-z]*|[a-z0-9-]+(\.[a-z0-9-]*)*)$/i;
 
 /** When the wallet paid a receiver last, for the end of a sentence. */
 const onDay = (at: number): string => {
@@ -160,38 +157,13 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
         }
       >
         <h2 className="send-label">To</h2>
-        <div className="send-card">
-          {kind ? (
-            <div className="to-row" data-to="chosen">
-              <Sigil seed={receiver} size={36} />
-              <span className="row-main">
-                <span className="row-title">{own ? own.label : <span className="addr">{short(receiver)}</span>}</span>
-                <span className="row-meta">{own ? `Your address · ${short(receiver)}` : `${addressKindText[kind]} · ${paidText(paid.times)}`}</span>
-              </span>
-              <IconButton icon="close" label="Change the receiver" onClick={() => setTo('')} />
-            </div>
-          ) : (
-            <div className="to-row">
-              <input
-                className="to-input"
-                type="text"
-                aria-label="To"
-                aria-invalid={hint ? true : undefined}
-                aria-describedby="send-hint"
-                placeholder="0zk…, 0x… or a name"
-                autoComplete="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                autoFocus
-                value={to}
-                onChange={(e) => setTo(e.currentTarget.value)}
-              />
-            </div>
-          )}
-        </div>
-        <p id="send-hint" className={hint ? 'send-hint bad' : 'send-hint'} role={hint ? 'alert' : undefined}>
-          {hint ?? (receiver && !kind ? 'Type the whole address, or a name such as mira.eth.' : '')}
-        </p>
+        <ReceiverField
+          to={to}
+          onTo={setTo}
+          chosen={kind ? { title: own ? own.label : <span className="addr">{short(receiver)}</span>, meta: own ? `Your address · ${short(receiver)}` : `${addressKindText[kind]} · ${paidText(paid.times)}` } : null}
+          placeholder="0zk…, 0x… or a name"
+          hint={hint}
+        />
 
         {!receiver && (
           <>

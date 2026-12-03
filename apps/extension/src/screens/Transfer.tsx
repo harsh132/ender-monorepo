@@ -15,8 +15,12 @@ import { publicAddresses } from '../wallet/addresses';
 import { tokenAt } from '../wallet/holdings';
 import { Screen, TokenNote, labelIn, stagesOf, transferParts } from './parts';
 
-/** The form of a transaction again, with what the user asked for. */
-const againOf = (t: Asked): Route => (t.kind === 'send' ? { name: 'send', again: t } : t.kind === 'move' ? { name: 'move', to: t.to, again: t } : { name: 'swap', again: t });
+/**
+ * The form of a transaction again, with what the user asked for. An NFT's send that did not go
+ * through: its form, with the same receiver; the NFT is still at its address. One that went has no "again".
+ */
+const againOf = (t: Asked): Route =>
+  t.kind === 'send' ? { name: 'send', again: t } : t.kind === 'move' ? { name: 'move', to: t.to, again: t } : t.kind === 'nft' ? { name: 'send-nft', again: t } : { name: 'swap', again: t };
 
 export const Transfer = () => {
   const wallet = useWallet();
