@@ -42,7 +42,7 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
   const parts = transferParts(state.draft, labelOf, tokens, state.approve);
   const failed = state.phase === 'failed';
   const next = state.phase === 'done';
-  const head = failed ? 'It did not go through' : next ? 'Next step' : 'In progress';
+  const head = failed ? (state.unclear ? 'No clear answer' : 'It did not go through') : next ? 'Next step' : 'In progress';
   return (
     <section aria-label={head}>
       <div className="sec">
@@ -62,7 +62,9 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
           </span>
         </button>
         {failed ? (
-          <p className="prog-note">{state.activity ? 'It failed on the chain.' : 'Nothing left your wallet.'} Open it to try again.</p>
+          <p className="prog-note">
+            {state.unclear ? 'It can still arrive: check the private balance before you send it again.' : `${state.activity ? 'It failed on the chain.' : 'Nothing left your wallet.'} Open it to try again.`}
+          </p>
         ) : next ? (
           <p className="prog-note">The approve is done. Open it to make the funds private.</p>
         ) : (

@@ -205,15 +205,24 @@ export type SendDraft = Place & { from: Side; to: string; token: string | null; 
 export type Review = {
   id: string;
   /**
-   * `send`: a payment. `shield`: a make private. `unshield`: a make public. `approve`: the first
+   * `send`: a payment from a public address. `transfer`: a payment from the private balance to a
+   * private (0zk) address. `shield`: a make private. `unshield`: a make public, also a payment from
+   * the private balance to a public address. `approve`: the first
    * transaction of a make private of a token: it lets RAILGUN move exactly `amount` of it (0: it
    * sets an old allowance to 0 first, as some tokens require). The make private comes after it, with
    * its own review.
    */
-  kind: 'send' | 'approve' | 'shield' | 'unshield';
-  /** The address that the transaction goes to: the receiver of a payment (for a name, the address that it gave), or RAILGUN's contract. */
+  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer';
+  /**
+   * The address that the transaction goes to: the receiver of a payment (for a name, the address
+   * that it gave; a 0zk address for a `transfer`), the public address of a make public, or RAILGUN's contract.
+   */
   to: string;
-  /** The public address that pays, and pays the network fee. Null: the private balance pays. */
+  /**
+   * The public address that pays the network fee: for a public payment or a make private, it pays
+   * the amount too. For a spend of the private balance, the account that the wallet chose to pay the
+   * fee, which the chain links to the spend. Null: no address of the wallet pays it (a sponsor does).
+   */
   from: string | null;
   /** Decimal text in whole tokens: what leaves the source. For an `approve`, the allowance. */
   amount: string;
@@ -266,6 +275,11 @@ export type TransferState = {
   /** 0 to 1 while the proof is made. */
   progress: number | null;
   error: string | null;
+  /**
+   * `failed` with no clear answer: the transaction can still arrive, and the wallet has no hash to
+   * watch. The screen must not say that nothing left the wallet, or offer to send it again at once.
+   */
+  unclear: boolean;
   /** The activity of the transaction, from `pending`. A failed one has it when it failed on the chain. */
   activity: Activity | null;
   /**

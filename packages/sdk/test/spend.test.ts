@@ -9,9 +9,11 @@ import {
   BUILT_IN_NETWORKS,
   BUILT_IN_TOKENS,
   SWAPS,
+  SendError,
   createAccounts,
   createSend,
   createSpend,
+  mayStillArrive,
   openWalletDb,
   type Balance,
   type BalancesState,
@@ -569,7 +571,11 @@ it('spend: a sponsor that sends and then gives no readable answer: the spend may
     const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] } });
     const before = await chain.getTransactionCount(new Wallet(FUNDER).address);
     const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: OTHER_ZK });
-    expect(await refused(w.spend.send(p))).toBe("Ender's sponsor gave no clear answer. The spend may still arrive: the private balance shows it after the next scan.");
+    const failed = await w.spend.send(p).then(() => null, (e: Error) => e);
+    expect(failed?.message).toBe("Ender's sponsor gave no clear answer. The spend may still arrive: the private balance shows it after the next scan.");
+    // A host reads this from the error, not from its words; an error that sent nothing is not one.
+    expect(mayStillArrive(failed)).toBe(true);
+    expect(mayStillArrive(new SendError("Ender's sponsor did not send the spend (Relay busy; try later). Nothing was sent.", 'network'))).toBe(false);
     // It was sent: the answer did not say "nothing was sent".
     expect(await chain.getTransactionCount(new Wallet(FUNDER).address)).toBe(before + 1);
   } finally {

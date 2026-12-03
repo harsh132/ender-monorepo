@@ -1,7 +1,9 @@
 // Builds the extension into dist/. Load dist/ as an unpacked extension.
 //   bun scripts/build.mjs          the wallet: the SDK in the core (the offscreen document)
 //   bun scripts/build.mjs --mock   the mock wallet with sample data, into dist-mock/, for the smoke check
+//   bun scripts/build.mjs --no-sponsor   the wallet with no sponsor: an account pays each network fee
 // `DIST`: another out folder, for a build with other RPCs (the fork check's, `e2e-private.mjs`).
+// `SPONSOR_URL` and `SPONSOR_CHAINS` (chain IDs, with commas): another sponsor (`sponsor.mjs` has the default).
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join } from 'node:path';
@@ -11,6 +13,7 @@ import { build } from 'esbuild';
 import { EYE_16, EYE_32, EYE_COLORS, fonts, motion, radius, shadows, text, themes } from '@ender/design';
 import { engineBuildOptions, noxFrameScript } from '@ender/engine/build';
 import { wasmPath, workerBuildOptions } from '@ender/web-sqlite/build';
+import { SPONSOR } from './sponsor.mjs';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mock = process.argv.includes('--mock');
@@ -107,6 +110,12 @@ const core = () => {
   }
   const rpcs = Object.fromEntries(['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'SEPOLIA_RPC'].map((name) => [`process.env.${name}`, JSON.stringify(process.env[name] ?? env[name] ?? '')]));
   if (rpcs['process.env.SEPOLIA_RPC'] === '""') console.warn('SEPOLIA_RPC is not set: the engine cannot scan Sepolia.');
+  // Ender's sponsor: the default, another one, or none.
+  const none = process.argv.includes('--no-sponsor');
+  const sponsor = {
+    'process.env.SPONSOR_URL': JSON.stringify(none ? '' : (process.env.SPONSOR_URL ?? env.SPONSOR_URL ?? SPONSOR.url)),
+    'process.env.SPONSOR_CHAINS': JSON.stringify(none ? '' : (process.env.SPONSOR_CHAINS ?? env.SPONSOR_CHAINS ?? SPONSOR.chainIds.join(','))),
+  };
   // The encrypted SQLite worker's WebAssembly. The core and the engine frame give the worker its URL.
   cpSync(wasmPath(), join(dist, 'mc-wa-sqlite.wasm'));
   // Nox's sandbox page: the engine frame's policy refuses inline scripts, so the harness loads its
@@ -118,7 +127,7 @@ const core = () => {
       ...engine,
       entryPoints: { offscreen: join(app, 'src', 'core', 'offscreen.ts'), 'engine-frame': join(app, 'src', 'core', 'engine-frame.ts') },
       outdir: dist,
-      define: { ...engine.define, ...rpcs },
+      define: { ...engine.define, ...rpcs, ...sponsor },
     }),
     build({ ...workerBuildOptions(), outfile: join(dist, 'sql-worker.js') }),
   ];

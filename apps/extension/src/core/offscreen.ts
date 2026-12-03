@@ -4,12 +4,12 @@
  * link (`../link.ts`) and the registry at the end of this file.
  */
 import { fromUnits } from '@ender/design';
-import { SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type ShieldDraft, type Store } from '@ender/sdk';
+import { RAILGUN_WRAPPED, SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type ShieldDraft, type SpendDraft, type Store } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
 import { ask, expose, serve } from '../link';
-import { IDLE, clearable, maxPreview, maxShield, reviewOf, roomFor, runningOf, type Kept, type Running } from './payment';
+import { IDLE, candidatesOf, clearable, maxPreview, maxShield, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running } from './payment';
 
 /**
  * ethers' async scrypt pauses on a timer every few milliseconds to report progress, and Chrome
@@ -138,6 +138,13 @@ const keyed: Record<string, string> = {
 };
 const rpcOverrides = Object.fromEntries(Object.entries(keyed).filter(([, url]) => url).map(([key, url]) => [key, [url]]));
 
+/**
+ * Ender's sponsor, from the build (`SPONSOR_URL` and `SPONSOR_CHAINS`): it pays the network fee of a
+ * private spend on the networks that it serves. None: an account pays it. A check builds with a local
+ * stand-in, or with none.
+ */
+const SPONSOR = process.env.SPONSOR_URL ? { url: process.env.SPONSOR_URL, chainIds: (process.env.SPONSOR_CHAINS ?? '').split(',').filter(Boolean).map(Number) } : undefined;
+
 // Every service, wired by the SDK. The extension has no secure store that opens before an unlock, so
 // the session opens the app database (the network list, the wallet's name) at each unlock too.
 const wallet = createWallet({
@@ -150,9 +157,10 @@ const wallet = createWallet({
   rpcOverrides,
   // Every RAILGUN network shows, Sepolia too, while Ender is tested on it.
   showTestnets: true,
+  sponsor: SPONSOR,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
-const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, sites, send, shield } = wallet;
+const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, sites, send, shield, spend } = wallet;
 vault.load().catch(() => {});
 
 /**
@@ -274,6 +282,60 @@ const previewShield = async (draft: ShieldDraft, max: boolean) => {
   return keep(p, p.kind === 'shield' ? fromUnits(BigInt(p.amount), p.decimals) : draft.amount, decimals);
 };
 
+/** A spend of the private balance as a page asks for it: the core chooses who pays the network fee. */
+export type SpendAsk = Omit<SpendDraft, 'from'>;
+
+/** No one can pay the network fee of a spend: the form says it (the owner's rule, `payerOf`). */
+const noPayer = (symbol: string): SendError =>
+  new SendError(`Ender's sponsor does not pay the network fee on this network, and no account has enough ${symbol} to pay it. Add ${symbol} to an account.`, 'insufficient-funds');
+
+/**
+ * A spend's preview: make public, or a payment from the private balance. Who pays the network fee
+ * is `payerOf`'s rule. With an account, one estimate (with a dummy proof) gives the most fee, as its
+ * gas does not depend on who pays: the account with the most of the native currency gets the
+ * preview, and the rule's account then takes its place. "Max" is the core's own spendable balance
+ * (`maxSpend`), not the page's.
+ */
+const previewSpend = async (ask: SpendAsk, max: boolean) => {
+  const n = networkOf(ask.network);
+  const native = n.nativeCurrency;
+  const token = ask.token?.toLowerCase() ?? null;
+  const decimals = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token)?.decimals : native.decimals;
+  if (decimals === undefined) throw new SendError('That token is not in the list of this network.', 'invalid');
+  const sponsored = !!SPONSOR?.chainIds.includes(n.chainId);
+  let amount = ask.amount;
+  if (max) {
+    const spent = token ?? RAILGUN_WRAPPED[n.key];
+    const spendable = balances
+      .getState()
+      .balances.filter((b) => b.network === n.key && b.token === spent && b.bucket === 'Spendable')
+      .reduce((sum, b) => sum + BigInt(b.raw), 0n);
+    amount = fromUnits(maxSpend(spendable, sponsored && ask.kind === 'unshield' && token === null), decimals);
+  }
+  const draft = { ...ask, token, amount };
+  if (sponsored) return keep(await spend.preview({ ...draft, from: 'sponsor' }), amount, native.decimals);
+  const receiver = ask.kind === 'unshield' ? ask.to.trim().toLowerCase() : null;
+  const book = candidatesOf(accounts.getState().accounts, receiver);
+  const held = Object.fromEntries(await Promise.all(book.map(async (a) => [a.address.toLowerCase(), await balanceAt(n, a.address)] as const)));
+  const first = richest(book, held);
+  if (first === null) throw noPayer(native.symbol);
+  let p: SendPreview;
+  try {
+    p = await spend.preview({ ...draft, from: first });
+  } catch (e) {
+    // Not even the richest account can pay the most fee.
+    if (e instanceof SendError && e.kind === 'insufficient-funds' && /address that pays the network fee/.test(e.message)) throw noPayer(native.symbol);
+    throw e;
+  }
+  const payer = payerOf({ sponsored, receiver, accounts: book, native: held, fee: BigInt(p.maxFee) });
+  const address = book.find((a) => a.index === payer)?.address;
+  if (typeof payer !== 'number' || !address) throw noPayer(native.symbol);
+  return keep({ ...p, from: payer, fromAddress: address.toLowerCase() }, amount, native.decimals);
+};
+
+/** The wallet's public addresses: its accounts and the addresses of its sites. */
+const ownAddresses = (): string[] => [...accounts.getState().accounts.map((a) => a.address), ...sites.getState().sites.map((s) => s.address)];
+
 /**
  * Starts the transaction of a review, and returns: `running` shows how it goes. One is signed and
  * sent at a time: two at once would take the same nonce.
@@ -283,21 +345,30 @@ const confirm = (id: string): void => {
   const kept = previews.get(id);
   if (!kept) throw new Error('This review is not valid any more. Check it again.');
   if (sending) throw new Error('Another transaction is on its way. Wait until it is over.');
-  const mine: Running = { ...IDLE, ...runningOf(kept), phase: 'sending' };
+  // A spend of the private balance has a proof first, on this device.
+  const proves = kept.preview.kind === 'unshield' || kept.preview.kind === 'transfer';
+  const mine: Running = { ...IDLE, ...runningOf(kept, ownAddresses()), phase: proves ? 'proving' : 'sending', progress: proves ? 0 : null };
   previews.delete(id);
   sending = true;
   setRunning(mine);
-  send
-    .send(kept.preview)
+  // The spend signs, or the sponsor sends it; a sponsored spend records through the SDK's own `track`.
+  (proves ? spend.send(kept.preview) : send.send(kept.preview))
     .then(
-      (hash) => ({ hash, error: null }),
+      (hash) => ({ hash, error: null, unclear: false }),
       // No RPC answered the broadcast, and the record stays: the transaction can still arrive. It
-      // shows as one that waits. As a failure, the user would send it a second time.
-      (e: unknown) => (e instanceof SendError && e.hash ? { hash: e.hash, error: null } : { hash: null, error: hideKeys(e instanceof Error ? e.message : String(e)) }),
+      // shows as one that waits. As a failure, the user would send it a second time. A sponsor with
+      // no clear answer: it can arrive too, with no hash (`unclear`).
+      (e: unknown) => {
+        const o = outcomeOf(e);
+        return { ...o, error: hideKeys(o.error) };
+      },
     )
-    .then(({ hash, error }) => {
-      // A lock, or a newer transaction, ended this one's state: its record is in the activity.
-      if (running === mine) setRunning({ ...mine, phase: hash ? 'sent' : 'failed', hash, error });
+    .then(({ hash, error, unclear }) => {
+      // A lock, or a newer transaction, ended this one's state: its record is in the activity. The
+      // proof's progress changes the state, not its draft.
+      if (running.draft === mine.draft) setRunning({ ...running, phase: hash ? 'sent' : 'failed', progress: null, hash, error, unclear });
+      // The private balance shows a spend that may have arrived after its next read.
+      if (unclear) void balances.refresh().catch(() => {});
     })
     .finally(() => {
       sending = false;
@@ -306,19 +377,27 @@ const confirm = (id: string): void => {
     });
 };
 
+// The proof's progress, from the SDK's `spend` state; at its end, the spend is on its way.
+spend.subscribe(() => {
+  if (running.phase !== 'proving') return;
+  const proving = spend.getState().proving;
+  setRunning(proving ? { ...running, progress: proving.progress } : { ...running, phase: 'sending', progress: null });
+});
+
 /** Back to `idle` when the result has been seen: a transaction that failed, or one that a block has. */
 const clearRunning = (): void => {
   if (clearable(running, send.getState().transactions)) setRunning(IDLE);
 };
 
 // A transaction's end changes the balances: read them again, also when no page is open. A make
-// private changes the private balance too. No screen waits for these reads.
+// private and a spend change the private balance too. No screen waits for these reads.
 let waiting = new Set<string>();
 send.subscribe(() => {
   const all = send.getState().transactions;
   const ended = all.filter((t) => t.status !== 'pending' && waiting.has(t.id));
   if (ended.length) void publicBalances.refresh().catch(() => {});
-  if (ended.some((t) => t.kind === 'shield' && t.status === 'confirmed')) void balances.refresh().catch(() => {});
+  // A spend also lets the next one start: the SDK waits for the engine's next balances after it.
+  if (ended.some((t) => (t.kind === 'shield' || t.kind === 'unshield' || t.kind === 'transfer') && t.status === 'confirmed')) void balances.refresh().catch(() => {});
   waiting = new Set(all.filter((t) => t.status === 'pending').map((t) => t.id));
 });
 
@@ -375,6 +454,8 @@ const services = (page: chrome.runtime.Port) => ({
     preview: (draft: SendDraft, max: boolean) => hidden(previewPayment(draft, max)),
     /** The next transaction of a make private. */
     previewShield: (draft: ShieldDraft, max: boolean) => hidden(previewShield(draft, max)),
+    /** Make public, or a payment from the private balance: the core chooses who pays the network fee. */
+    previewSpend: (ask: SpendAsk, max: boolean) => hidden(previewSpend(ask, max)),
     confirm: (id: string) => confirm(id),
   }),
   // The transaction that runs: its errors name a keyed RPC by its host only.
