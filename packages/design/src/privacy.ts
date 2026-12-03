@@ -27,4 +27,6 @@ export const chainShowsMove = (to: Side, payer?: string): string =>
     ? 'Your address, the token and the amount. After that, the funds are private.'
     : linked('The address that receives, the token and the amount. Not the private balance that paid.', payer);
 
-export const chainShowsSwap = (side: Side): string => (side === 'private' ? 'A swap by RAILGUN. Not who swapped.' : 'A swap by your address.');
+/** A swap. `payer`: the address that pays the network fee of a private swap, when no sponsor pays it. */
+export const chainShowsSwap = (side: Side, payer?: string): string =>
+  side === 'private' ? linked('A swap by RAILGUN, the tokens and the amounts. Not who swapped.', payer) : 'Your address, the swap, the tokens and the amounts.';

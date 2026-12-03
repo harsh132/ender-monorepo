@@ -66,7 +66,7 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
             {state.unclear ? 'It can still arrive: check the private balance before you send it again.' : `${state.activity ? 'It failed on the chain.' : 'Nothing left your wallet.'} Open it to try again.`}
           </p>
         ) : next ? (
-          <p className="prog-note">The approve is done. Open it to make the funds private.</p>
+          <p className="prog-note">{state.draft.kind === 'swap' ? 'The approve is done. Open it to go on with the swap.' : 'The approve is done. Open it to make the funds private.'}</p>
         ) : (
           <Stages {...stagesOf(state, parts.proof)} />
         )}

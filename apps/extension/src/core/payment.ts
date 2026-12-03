@@ -4,9 +4,26 @@
  * here, so that tests can prove them.
  */
 import { fromUnits } from '@ender/design';
-import { SendError, mayStillArrive, type Account, type SendPreview, type TxRecord } from '@ender/sdk';
+import { SWAPS, SendError, mayStillArrive, type Account, type SendPreview, type TxRecord } from '@ender/sdk';
 
 import type { Place, Review, Transfer } from '../wallet';
+
+/** Uniswap's Permit2: one address on each network (the SDK's `uniswap.ts`). A public swap of a token approves it first. */
+export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+
+/**
+ * An approve before a public swap: it lets Permit2 move the token (`to` is Permit2), or, in Permit2,
+ * Uniswap's router (`to` is the router). An approve before a make private lets RAILGUN move it.
+ */
+export const swapApprove = (p: Pick<SendPreview, 'kind' | 'to' | 'network'>): boolean =>
+  p.kind === 'approve' && (p.to.toLowerCase() === PERMIT2 || p.to.toLowerCase() === SWAPS[p.network]?.router);
+
+/**
+ * A swap as a page asks for it: the network's native currency (`sell` null) or its USDC, sold for the
+ * other one. `from`: the HD index of the account of a public swap; none: a swap inside the private
+ * balance, whose network fee the core's rule pays (`payerOf`).
+ */
+export type SwapAsk = { network: string; sell: string | null; amount: string; from?: number };
 
 /**
  * "Max" of the native currency from a public address. The fee comes out of the same balance, so the
@@ -22,13 +39,14 @@ export const maxPreview = (first: SendPreview, balance: bigint): SendPreview => 
 };
 
 /**
- * "Max" of a make private of the native currency. Its call holds the amount, so `second` is a new
- * preview of the balance less `first`'s most fee; it gets `first`'s gas and fees, and the amount and
- * the most fee are the whole balance. The gas of a shield does not change with its amount: `second`'s
- * own estimate must fit `first`'s gas limit.
+ * "Max" of a make private or of a public swap of the native currency. Its call holds the amount, so
+ * `second` is a new preview of the balance less `first`'s most fee; it gets `first`'s gas and fees,
+ * and the amount and the most fee are the whole balance. The gas of a shield or of a swap does not
+ * change much with its amount: `second`'s own estimate must fit `first`'s gas limit.
  */
-export const maxShield = (first: SendPreview, second: SendPreview, balance: bigint): SendPreview => {
-  if (first.kind !== 'shield' || second.kind !== 'shield' || second.token !== null) throw new Error('"Max" with a fee is for the native currency only.');
+export const maxCall = (first: SendPreview, second: SendPreview, balance: bigint): SendPreview => {
+  const calls = ['shield', 'public-swap'];
+  if (!calls.includes(first.kind) || second.kind !== first.kind || second.token !== null) throw new Error('"Max" with a fee is for the native currency only.');
   // Each gas limit is the estimate and 20%.
   if (BigInt(second.gasLimit) * 100n > BigInt(first.gasLimit) * 120n) throw new SendError('The network fee changed. Check the amount again.', 'network');
   if (BigInt(second.amount) + BigInt(first.maxFee) !== balance) throw new SendError('The balance changed. Check the amount again.', 'invalid');
@@ -110,20 +128,51 @@ export const outcomeOf = (e: unknown): { hash: string | null; error: string | nu
   return { hash: null, error, unclear: mayStillArrive(e) };
 };
 
-/** The transactions of a make private that are left: a reset of the allowance to 0, an approve of the amount, the shield. */
-const leftOf = (p: SendPreview): number => (p.kind !== 'approve' ? 1 : p.amount === '0' ? 3 : 2);
+/**
+ * The transactions that are left. A make private: a reset of the allowance to 0, an approve of the
+ * amount, the shield. A public swap of a token: the approve of Permit2, Permit2's approve of the
+ * router, the swap.
+ */
+const leftOf = (p: SendPreview): number => {
+  if (p.kind !== 'approve') return 1;
+  if (swapApprove(p)) return p.to.toLowerCase() === PERMIT2 ? 3 : 2;
+  return p.amount === '0' ? 3 : 2;
+};
 
-/** What the review shows of a preview: never the preview itself, which the core keeps. `nativeDecimals`: of the network's native currency, for the fee. */
-export const reviewOf = (id: string, p: SendPreview, nativeDecimals: number): Review => ({
-  id,
-  kind: p.kind as Review['kind'],
-  to: p.to,
-  from: p.fromAddress,
-  amount: fromUnits(BigInt(p.amount), p.decimals),
-  fee: p.from === 'sponsor' ? null : fromUnits(BigInt(p.maxFee), nativeDecimals),
-  railgunFee: p.railgunFee === null ? null : fromUnits(BigInt(p.railgunFee), p.decimals),
-  left: leftOf(p),
-});
+/** A swap's quote: in the preview of a private swap's spend, or of a public swap. */
+const swapOf = (p: SendPreview) => (p.kind === 'swap' ? p.spend?.swap : p.kind === 'public-swap' ? p.swap : undefined);
+
+/** RAILGUN's fee on an amount, in parts of 10 000, as its contract takes it on a shield: rounded down. */
+const feeOn = (units: bigint, bps: number): bigint => (units * BigInt(bps)) / 10_000n;
+
+/**
+ * What the review shows of a preview: never the preview itself, which the core keeps. `nativeDecimals`:
+ * of the network's native currency, for the fee. `backFee`: RAILGUN's fee on what a private swap
+ * brings back (parts of 10 000), which the SDK's preview does not hold.
+ */
+export const reviewOf = (id: string, p: SendPreview, nativeDecimals: number, backFee: number | null = null): Review => {
+  const swap = swapOf(p);
+  const least = swap ? BigInt(swap.minOut) : 0n;
+  return {
+    id,
+    kind: (p.kind === 'public-swap' ? 'swap' : p.kind) as Review['kind'],
+    to: p.to,
+    from: p.fromAddress,
+    amount: fromUnits(BigInt(p.amount), p.decimals),
+    fee: p.from === 'sponsor' ? null : fromUnits(BigInt(p.maxFee), nativeDecimals),
+    railgunFee: p.railgunFee === null ? null : fromUnits(BigInt(p.railgunFee), p.decimals),
+    left: leftOf(p),
+    ...(swap && {
+      swap: {
+        token: swap.buy,
+        quote: fromUnits(BigInt(swap.quote), swap.buyDecimals),
+        least: fromUnits(least, swap.buyDecimals),
+        backFee: p.kind === 'swap' ? backFee : null,
+        arrives: fromUnits(least - (p.kind === 'swap' && backFee ? feeOn(least, backFee) : 0n), swap.buyDecimals),
+      },
+    }),
+  };
+};
 
 /** What the core keeps of a review: its preview, and the amount of the move that an approve is for (an approve's own amount is its allowance). */
 export type Kept = { preview: SendPreview; amount: string };
@@ -160,6 +209,10 @@ export const runningOf = ({ preview: p, amount }: Kept, own: string[] = []): Pic
   if (p.kind === 'send') return { draft: { kind: 'send', from: 'public', to: p.to, amount: count, ...place }, approve: null };
   if (ownReceiver(p, own)) return { draft: { kind: 'move', to: 'public', amount: count, token: p.token, network: p.network, address: p.to.toLowerCase() }, approve: null };
   if (p.kind === 'unshield' || p.kind === 'transfer') return { draft: { kind: 'send', from: 'private', to: p.to, amount: count, token: p.token, network: p.network, address: '' }, approve: null };
+  const swap = swapOf(p);
+  // A swap sells `token` and buys the other one. A public swap's approve is of USDC: it buys the native currency.
+  if (swap) return { draft: { kind: 'swap', side: p.kind === 'swap' ? 'private' : 'public', from: p.token, to: swap.buy, amount: count, network: p.network, address: p.kind === 'swap' ? '' : (p.fromAddress ?? '') }, approve: null };
+  if (swapApprove(p)) return { draft: { kind: 'swap', side: 'public', from: p.token, to: null, amount, network: p.network, address: place.address }, approve: count };
   if (p.kind !== 'approve' && p.kind !== 'shield') throw new Error(`The wallet does not send a transaction of the kind ${p.kind} yet.`);
   return { draft: { kind: 'move', to: 'private', amount, ...place }, approve: p.kind === 'approve' ? fromUnits(BigInt(p.amount), p.decimals) : null };
 };

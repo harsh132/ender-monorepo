@@ -1,29 +1,36 @@
 /**
  * A swap of one token for another, inside the private balance or inside one public address. The
- * form of a payment: what pays, the amount, then what comes back. The review is a sheet.
+ * form of a payment: what pays, the amount, then what comes back. The review is a sheet: it is a
+ * check, with the quote, as for a payment and a move.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { amount, chainShowsSwap, exactAmount } from '@ender/design';
+import { amount, chainShowsSwap, exactAmount, short } from '@ender/design';
 
 import { useNav } from '../nav';
 import { assetOf, sameAsset, sameToken, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
-import { Button, Fact, Notice, Row, Sheet, TokenMark, useFail } from '../ui';
-import { PRIVATE, useWallet } from '../wallet';
-import type { Quote, Side, SwapDraft } from '../wallet';
+import { Button, Fact, Notice, Row, Sheet, Stages, TokenMark, useFail } from '../ui';
+import { NotYet, PRIVATE, useWallet } from '../wallet';
+import type { Review, Side, SwapDraft } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
-import { AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, chosenMark, useAmount, useSources } from './form';
-import { Screen } from './parts';
+import { AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, chosenMark, feeText, useAmount, useSources } from './form';
+import { APPROVE_SWAP_SHOWS, Screen } from './parts';
 
 const SHEETS = { source: 'Swap in', asset: 'You pay', get: 'You get', review: 'Check the swap' } as const;
+
+/** The transactions of a public swap of a token, as the review shows them: `left` of them are left. */
+const STEPS = { 2: ['Permit2', 'Swap'], 3: ['Approve', 'Permit2', 'Swap'] } as const;
+
+/** Uniswap's Permit2: an approve to it is the first of three transactions. */
+const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 
 /** What the form has at its start: the asset to pay (`from`: an `assetKey`), or a whole swap to check again (`again`). */
 export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDraft }) => {
   const wallet = useWallet();
   const fail = useFail();
   const nav = useNav();
-  const { sources, tokens, networkName, busy } = useSources();
+  const { sources, tokens, networkName, addressOf, busy } = useSources();
 
   // The choices at the start. After that, the user's.
   const [first] = useState(() => {
@@ -40,48 +47,37 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   const [chosen, setChosen] = useState<Want | undefined>(wantOf(first.asset));
   // The asset to get (an `assetKey`). None: the first one that is not the token to pay.
   const [wanted, setWanted] = useState(first.wanted);
-  const [sheet, setSheet] = useState<keyof typeof SHEETS | null>(again ? 'review' : null);
-  // The last answer, with the question that it is for.
-  const [quoted, setQuoted] = useState<{ of: string; quote: Quote } | null>(null);
+  const [sheet, setSheet] = useState<keyof typeof SHEETS | null>(null);
   const amountInput = useRef<HTMLInputElement>(null);
+  /** The check of the swap for its review, with the draft that it is for: `review` or the error, in words for the user. */
+  const [checked, setChecked] = useState<{ key: string; review?: Review; problem?: string } | null>(null);
+  const [checking, setChecking] = useState<string | null>(null);
 
   const source: Source | undefined = sources.find((s) => s.owner === owner) ?? sources[0];
   const asset = assetOf(source?.assets ?? [], chosen);
   const secret = source?.owner === PRIVATE;
   const side: Side = secret ? 'private' : 'public';
   const value = useAmount(source?.owner, asset, again?.amount);
-  // The review is of an amount: when the amount starts again, the review is over.
-  const amountGone = sheet === 'review' && value.count === null;
-  useEffect(() => {
-    if (amountGone) setSheet(null);
-  }, [amountGone]);
   // The swap gives a built-in token, on the network of the token that it pays. One token cannot be on both sides.
   const others = asset ? tokens.filter((t) => t.builtIn && t.network === asset.token.network && !sameToken(t, asset.token)) : [];
   const get = others.find((t) => assetKey(t) === wanted) ?? others[0];
 
-  const network = asset?.token.network;
-  const pay = asset?.token.address;
-  const want = get?.address;
-  const count = value.over || value.wrong ? null : value.count;
-  const asked = `${side} ${network} ${pay} ${want} ${count}`;
+  const ready = !!asset && !!get && !!source && value.count !== null && !value.over && !value.wrong;
+  const draft: SwapDraft | null =
+    ready && asset && get && source && value.count !== null
+      ? { side, from: asset.token.address, to: get.address, amount: value.count, network: asset.token.network, ...(!secret && { address: source.owner }), ...(value.max && { max: true }) }
+      : null;
+  const key = JSON.stringify(draft);
+  // A review is of one draft: when the source, a token or the amount changes, it is over.
+  const review = checked?.key === key ? checked.review : undefined;
+  const problem = checked?.key === key ? checked.problem : undefined;
+  const reviewGone = sheet === 'review' && !review;
   useEffect(() => {
-    if (network === undefined || pay === undefined || want === undefined || count === null) return;
-    // A newer amount or pair makes this answer stale.
-    let current = true;
-    wallet.transfers.quote({ side, from: pay, to: want, amount: count, network }).then(
-      (quote) => current && setQuoted({ of: asked, quote }),
-      (e: unknown) => current && fail(e),
-    );
-    return () => {
-      current = false;
-    };
-  }, [wallet, fail, side, network, pay, want, count, asked]);
-  // Only the answer to the present question shows: the answer for another pair has the wrong number, also for one moment.
-  const quote = quoted?.of === asked ? quoted.quote : null;
+    if (reviewGone) setSheet(null);
+  }, [reviewGone]);
   // The amount is the first thing to type.
   useEffect(() => amountInput.current?.focus({ preventScroll: true }), []);
 
-  const ready = !!asset && !!get && count !== null && quote !== null;
   const takeAsset = (next: Asset | undefined, from = source?.owner): void => {
     sameAsset(next, asset) ? value.keep(from, next) : value.clear();
     // The other side takes the token that this side had.
@@ -93,30 +89,65 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
     setOwner(next.owner);
     takeAsset(assetOf(next.assets, wantOf(asset)), next.owner);
   };
-  const review = (e: FormEvent): void => {
-    e.preventDefault();
-    if (ready) setSheet('review');
+  /**
+   * The check of the swap: the balance, the quote and the fees, and the next transaction (for a
+   * token of a public address, the approves come first). A fault shows in the form; a swap that the
+   * wallet cannot make yet, in a toast.
+   */
+  const check = (): void => {
+    if (!draft || checking === key) return;
+    setChecking(key);
+    wallet.transfers
+      .review({ kind: 'swap', ...draft })
+      .then(
+        (r) => {
+          setChecked({ key, review: r });
+          setSheet('review');
+        },
+        (e: unknown) => {
+          if (e instanceof NotYet) fail(e);
+          else setChecked({ key, problem: e instanceof Error ? e.message : String(e) });
+        },
+      )
+      .finally(() => setChecking((k) => (k === key ? null : k)));
   };
+  const submit = (e: FormEvent): void => {
+    e.preventDefault();
+    check();
+  };
+  // A swap to try again, or the next step of a public swap of a token, opens at its review.
+  const checkAgain = useRef(!!again);
+  useEffect(() => {
+    if (!checkAgain.current || !draft) return;
+    checkAgain.current = false;
+    check();
+  });
   const confirm = (): void => {
-    if (!asset || !source || !get || value.count === null || busy) return;
-    wallet.transfers.swap({ side, from: asset.token.address, to: get.address, amount: value.count, network: asset.token.network, ...(!secret && { address: source.owner }) });
+    if (!review || busy) return;
     // The transaction has its own screen, and the form is over.
-    nav.home({ name: 'transfer' });
+    wallet.transfers.send(review.id).then(() => nav.home({ name: 'transfer' }), fail);
   };
 
-  const gets = quote && get ? `${amount(quote.toAmount, 6)} ${get.symbol}` : null;
-  const rate = quote && asset && get ? `1 ${asset.token.symbol} = ${amount(quote.rate, 6)} ${get.symbol}` : '…';
-  const least = quote && get ? `${amount(quote.minimum, 6)} ${get.symbol}` : '…';
+  const native = asset && tokens.find((t) => t.network === asset.token.network && t.address === null);
+  const symbol = asset?.token.symbol ?? '';
+  const got = review?.swap && asset ? tokenAt(tokens, asset.token.network, review.swap.token) : get;
+  const of = (count: string): string => `${exactAmount(count)} ${got?.symbol ?? ''}`;
+  // What the pool swaps: the amount less RAILGUN's fee on the way out. Only for show.
+  const swapped = review ? Number(review.amount) - Number(review.railgunFee ?? 0) : 0;
+  const rate = review?.swap && swapped > 0 ? `1 ${symbol} ≈ ${amount(Number(review.swap.quote) / swapped, 6)} ${got?.symbol ?? ''}` : '';
+  // The account that pays the network fee of a private swap: the chain links it to the swap.
+  const feePayer = secret && review?.from ? (addressOf(review.from)?.label ?? short(review.from)) : undefined;
+  const steps = review && review.left > 1 ? STEPS[review.left as 2 | 3] : null;
 
   return (
-    <form style={{ display: 'contents' }} onSubmit={review}>
+    <form style={{ display: 'contents' }} onSubmit={submit}>
       <Screen
         name="swap"
         title="Swap"
         footer={
           asset && get ? (
-            <Button type="submit" size="lg" block disabled={!ready}>
-              Review
+            <Button type="submit" size="lg" block disabled={!ready || checking === key}>
+              {checking === key ? 'Checking…' : 'Review'}
             </Button>
           ) : undefined
         }
@@ -138,21 +169,21 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
                 title={get.name}
                 // The swap gives it where it takes the other one: the same source, on the same network.
                 meta={networkName(asset.token.network)}
-                end={
-                  <output className="bal" aria-label="Amount to get" data-quote={quote ? 'ready' : 'none'}>
-                    {gets ? `≈ ${gets}` : count !== null ? '…' : ''}
-                  </output>
-                }
                 onClick={() => setSheet('get')}
               />
             </div>
             <div className="send-facts">
               <Fact label="The chain shows">{chainShowsSwap(side)}</Fact>
-              <ReviewLine label="Rate">{rate}</ReviewLine>
-              <ReviewLine label="At least">{least}</ReviewLine>
+              {/* The quote comes from the network: the review asks for it, not each key. */}
+              <ReviewLine label="You get">In the review</ReviewLine>
               <ReviewLine label="Network fee">{wallet.transfers.fee(side)}</ReviewLine>
             </div>
           </>
+        )}
+        {problem && (
+          <div data-problem role="alert">
+            <Notice tone="negative">{problem}</Notice>
+          </div>
         )}
       </Screen>
 
@@ -176,25 +207,54 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
             ))}
           </div>
         )}
-        {sheet === 'review' && asset && source && get && (
-          <div data-sheet="review">
-            <ReviewAmount count={value.count ?? '0'} token={asset.token} worth={value.worth} />
+        {sheet === 'review' && review && asset && source && (
+          <div data-sheet="review" data-kind={review.kind}>
+            {/* An approve's amount is the allowance. "Max" of the native currency leaves the network fee. */}
+            <ReviewAmount count={review.amount} token={asset.token} worth={review.kind === 'approve' || asset.token.price === null ? null : Number(review.amount) * asset.token.price} />
+            {steps && (
+              <div className="part" data-steps={review.left}>
+                <p className="sheet-lead">
+                  {review.left === 3
+                    ? `A swap of ${symbol} takes 3 transactions. This approve lets Permit2 move exactly ${exactAmount(review.amount)} ${symbol}. The next one lets Uniswap's router move it through Permit2 until the swap's deadline, and the last one swaps.`
+                    : `This transaction lets Uniswap's router move exactly ${exactAmount(review.amount)} ${symbol} through Permit2 until the swap's deadline. The next one swaps.`}{' '}
+                  Each one has its own network fee, and you confirm each one.
+                </p>
+                <Stages steps={steps} at={0} />
+              </div>
+            )}
             <div className="part">
-              <ReviewLine label="You get">{gets ? `≈ ${gets}` : '…'}</ReviewLine>
-              <ReviewLine label="At least">{least}</ReviewLine>
-              <ReviewLine label="Rate">{rate}</ReviewLine>
+              {review.swap && (
+                <>
+                  <ReviewLine label="You get">≈ {of(review.swap.quote)}</ReviewLine>
+                  <ReviewLine label="At least">{of(review.swap.least)}</ReviewLine>
+                  {rate && <ReviewLine label="Rate">{rate}</ReviewLine>}
+                </>
+              )}
+              {review.kind === 'approve' && (
+                <ReviewLine label={review.to.toLowerCase() === PERMIT2 ? 'Permit2 may move' : "Uniswap's router may move"}>
+                  {exactAmount(review.amount)} {symbol} · <span className="mono">{short(review.to)}</span>
+                </ReviewLine>
+              )}
+              {/* RAILGUN takes its fee on the way out and on what comes back. */}
+              {review.railgunFee !== null && (
+                <ReviewLine label="RAILGUN fee">
+                  {exactAmount(review.railgunFee)} {symbol}
+                  {review.swap?.backFee ? `, and ${review.swap.backFee / 100}% of what comes back` : ''}
+                </ReviewLine>
+              )}
+              {review.swap && review.swap.arrives !== review.swap.least && <ReviewLine label="Arrives private">At least {of(review.swap.arrives)}</ReviewLine>}
               <ReviewLine label="In">
                 {source.label} · {networkName(asset.token.network)}
               </ReviewLine>
-              <ReviewLine label="Network fee">{wallet.transfers.fee(side)}</ReviewLine>
+              <ReviewLine label="Network fee">{feeText(review.fee, native, feePayer)}</ReviewLine>
             </div>
             <div className="part">
-              <Fact label="The chain shows">{chainShowsSwap(side)}</Fact>
+              <Fact label="The chain shows">{review.kind === 'approve' ? APPROVE_SWAP_SHOWS : chainShowsSwap(side, feePayer)}</Fact>
             </div>
             <div className="sheet-pad">
               {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}
-              <Button size="lg" block disabled={busy || !ready} onClick={confirm}>
-                Swap {exactAmount(value.count ?? '0')} {asset.token.symbol}
+              <Button size="lg" block disabled={busy} onClick={confirm}>
+                {review.kind === 'approve' ? `Approve ${exactAmount(review.amount)} ${symbol}` : `Swap ${exactAmount(review.amount)} ${symbol}`}
               </Button>
             </div>
           </div>

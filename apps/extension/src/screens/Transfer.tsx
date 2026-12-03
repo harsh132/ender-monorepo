@@ -34,7 +34,7 @@ export const Transfer = () => {
   const sent = phase === 'failed' && !!activity;
   // All the digits, from the text. An approve shows its allowance.
   const count = exactAmount(approve ?? draft.amount);
-  /** After an approve, the make private goes on: its next transaction has its own review. */
+  /** After an approve, the make private or the swap goes on: its next transaction has its own review. */
   const next = phase === 'done' && approve !== null;
   /** Leaves the result. The wallet forgets it. */
   const leave = (then?: Route): void => {
@@ -57,7 +57,9 @@ export const Transfer = () => {
                 ? 'The transaction can still arrive. The private balance shows it after its next read. Check it before you send it again.'
                 : 'Nothing left your wallet.'
             : next
-              ? approve === '0'
+              ? draft.kind === 'swap'
+                ? `Exactly ${count} ${parts.token.symbol} is approved for this swap now. The next transaction has its own review.`
+                : approve === '0'
                 ? `The old allowance is 0 now. Next, an approve lets RAILGUN move exactly ${exactAmount(draft.amount)} ${parts.token.symbol}.`
                 : `RAILGUN can move exactly ${count} ${parts.token.symbol} from this address now. The next transaction makes it private.`
               : null;
@@ -83,7 +85,7 @@ export const Transfer = () => {
             <TokenNote token={parts.token} />
           </p>
         )}
-        {/* A swap says what it gave, when it has the answer. */}
+        {/* A swap says what it gave, when the wallet knows it: the real wallet's record has what it sold only. */}
         <p className="run-where">
           {phase === 'done' && activity?.toAmount !== undefined ? `to ${exactAmount(activity.toAmount)} ${tokenAt(tokens, activity.network, activity.toToken ?? null).symbol}` : parts.where}
         </p>
