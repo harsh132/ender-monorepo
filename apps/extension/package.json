@@ -8,6 +8,7 @@
     "build:mock": "bun scripts/build.mjs --mock",
     "smoke": "bun scripts/build.mjs --mock && bun scripts/smoke.mjs",
     "e2e": "bun scripts/build.mjs && bun scripts/e2e.mjs",
+    "e2e:private": "bun scripts/e2e-private.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

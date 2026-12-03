@@ -1,6 +1,7 @@
 // Builds the extension into dist/. Load dist/ as an unpacked extension.
 //   bun scripts/build.mjs          the wallet: the SDK in the core (the offscreen document)
 //   bun scripts/build.mjs --mock   the mock wallet with sample data, into dist-mock/, for the smoke check
+// `DIST`: another out folder, for a build with other RPCs (the fork check's, `e2e-private.mjs`).
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join } from 'node:path';
@@ -13,7 +14,7 @@ import { wasmPath, workerBuildOptions } from '@ender/web-sqlite/build';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mock = process.argv.includes('--mock');
-const dist = join(app, mock ? 'dist-mock' : 'dist');
+const dist = process.env.DIST ?? join(app, mock ? 'dist-mock' : 'dist');
 const require = createRequire(import.meta.url);
 
 rmSync(dist, { recursive: true, force: true });
@@ -135,4 +136,4 @@ await Promise.all([
     define: { ...web.define, 'process.env.NODE_ENV': '"production"' },
   }),
 ]);
-console.log(`built ${mock ? 'dist-mock' : 'dist'}/`);
+console.log(`built ${dist}`);
