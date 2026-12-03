@@ -156,6 +156,11 @@ try {
           });
           calls.forEach(([service, action, args = []], i) => port.postMessage({ type: 'call', id: i + 1, service, action, args }));
           finish();
+          // A call that does not end in 30 s gives no answer, and its check fails.
+          setTimeout(() => {
+            port.disconnect();
+            done({ answers, states });
+          }, 30_000);
         }),
       calls,
       wait,
@@ -373,7 +378,14 @@ try {
   const added = await fromCore([['networks', 'add', [{ chainId: 31337, name: 'Anvil', nativeCurrency: { symbol: 'ETH', name: 'Anvil Ether', decimals: 18 }, rpcUrls: [ANVIL_RPC], isTestnet: true }]]]);
   check(added.answers[1]?.value === 'custom-31337', `the local network was not added: ${JSON.stringify(added.answers[1])}`);
   await rpc('anvil_setBalance', [ANVIL_ADDRESS, '0x29a2241af62c0000']); // 3 ETH
-  await fromCore([['publicBalances', 'refresh']]);
+  // The refresh ends when every network's read ends, and the real networks go through Nox, which
+  // can be slow or down: the check does not wait for its answer. The local chain reads direct, and
+  // a slow network holds back no other.
+  await page.evaluate(() => {
+    const port = chrome.runtime.connect({ name: 'ender-core' });
+    port.postMessage({ type: 'call', id: 1, service: 'publicBalances', action: 'refresh', args: [] });
+    setTimeout(() => port.disconnect(), 200);
+  });
   // Home: the local network's native currency has its own row (it is not built in), with the exact
   // amount, and no dollar value: the network has no price.
   await view('Home', 'home');
