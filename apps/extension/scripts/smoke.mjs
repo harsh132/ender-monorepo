@@ -917,6 +917,9 @@ try {
   await list('tokens');
   const unlisted = await page.$$eval('[data-list="tokens"] .row', (rows, note) => rows.filter((row) => row.querySelector(note)).map((row) => row.textContent), note);
   if (unlisted.length !== 1 || !unlisted[0].includes('USD Coin') || !unlisted[0].includes(copy) || dollarValue.test(unlisted[0])) errors.push(`home marks these tokens as not built in: ${unlisted}`);
+  // Only a built-in token has its drawing: the other "USDC" has a letter, so that the two rows do not look the same.
+  const drawn = await page.$$eval('[data-list="tokens"] .row', (rows, note) => rows.map((row) => [!!row.querySelector(note), !!row.querySelector('.token-mark svg')]), note);
+  if (drawn.some(([marked, drawing]) => marked === drawing)) errors.push(`a token that is not built in has a built-in token's drawing, or a built-in token has none: ${JSON.stringify(drawn)}`);
   // The row is at the end of the list, behind the dock: the picture shows it in the middle.
   await page.$eval(`[data-list="tokens"] .row:has(${note})`, (row) => row.scrollIntoView({ block: 'center' }));
   await shoot('home-unlisted');

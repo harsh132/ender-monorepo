@@ -21,7 +21,7 @@ const SITES: SiteLink[] = [
 ];
 
 /** The picture of a result: an icon, a token's mark, the sigil of an address, a network's colour, or a site's mark. */
-export type Lead = { icon: IconName } | { token: string } | { sigil: string } | { dot: string } | { site: SiteLink };
+export type Lead = { icon: IconName } | { token: string; builtIn: boolean } | { sigil: string } | { dot: string } | { site: SiteLink };
 
 export type Hit = {
   title: string;
@@ -87,7 +87,7 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
     ...[...new Map(tokens.map((t) => [assetKey(t), t])).entries()]
       .map(([key, t]) => ({ key, t, has: amountOf(holdings, tokens, { asset: key }) }))
       .filter(({ has }) => has !== '0')
-      .map(({ key, t, has }): Hit => ({ title: t.name, short: t.symbol, sub: amount(has), unit: t.symbol, kind: 'Token', keys: t.builtIn ? t.symbol : `${t.symbol} ${t.address}`, lead: { token: t.symbol }, open: { token: key } })),
+      .map(({ key, t, has }): Hit => ({ title: t.name, short: t.symbol, sub: amount(has), unit: t.symbol, kind: 'Token', keys: t.builtIn ? t.symbol : `${t.symbol} ${t.address}`, lead: { token: t.symbol, builtIn: t.builtIn }, open: { token: key } })),
     ...addresses.map((a): Hit => ({ title: a.label, sub: short(a.address), mono: true, kind: 'Public address', keys: a.address, lead: { sigil: a.address }, open: { address: a.address } })),
     NETWORKS,
     CONNECTED,

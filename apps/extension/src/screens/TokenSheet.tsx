@@ -49,7 +49,7 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
       onClose={onClose}
       head={
         <SheetTop
-          leading={<TokenMark symbol={token.symbol} size={44} />}
+          leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} size={44} />}
           title={token.name}
           meta={
             <>

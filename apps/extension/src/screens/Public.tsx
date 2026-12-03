@@ -201,7 +201,7 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
         <div className="part-title">What it has</div>
         {rows.map((h) => (
           <div key={`${h.token.network} ${h.token.address}`} className="arow">
-            <TokenMark symbol={h.token.symbol} size={32} />
+            <TokenMark symbol={h.token.symbol} builtIn={h.token.builtIn} size={32} />
             <span className="row-main">
               <span className="row-title">{h.token.name}</span>
               <span className="row-meta">

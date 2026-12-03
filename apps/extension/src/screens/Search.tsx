@@ -15,7 +15,7 @@ import { useWallet } from '../wallet';
 import { listedAddresses } from '../wallet/addresses';
 
 const Picture = ({ lead, size }: { lead: Lead; size: number }) => {
-  if ('token' in lead) return <TokenMark symbol={lead.token} size={size} />;
+  if ('token' in lead) return <TokenMark symbol={lead.token} builtIn={lead.builtIn} size={size} />;
   if ('sigil' in lead) return <Sigil seed={lead.sigil} size={size} />;
   if ('site' in lead)
     return (

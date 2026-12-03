@@ -126,6 +126,11 @@ test('a token that is not built in is its own result, also with a built-in symbo
     ['USD Coin', '40', { token: 'USDC' }],
     ['USD Coin', '9', { token: `arbitrum:${copy}` }],
   ]);
+  // Only the built-in one gets the drawing of USDC.
+  expect(found.map((h) => h.lead)).toEqual([
+    { token: 'USDC', builtIn: true },
+    { token: 'USDC', builtIn: false },
+  ]);
   expect(find(searchIndex({ tokens: more, holdings: held, addresses: [], networks, activity }), copy.slice(0, 10)).map((h) => h.open)).toEqual([{ token: `arbitrum:${copy}` }]);
 });
 

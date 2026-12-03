@@ -98,7 +98,7 @@ export const AssetPick = ({ asset, onClick }: { asset: Asset; onClick: () => voi
   return (
     <Pick
       name="asset"
-      picture={<TokenMark symbol={asset.token.symbol} size={36} />}
+      picture={<TokenMark symbol={asset.token.symbol} builtIn={asset.token.builtIn} size={36} />}
       title={asset.token.name}
       meta={<TokenWhere token={asset.token} />}
       end={
@@ -179,7 +179,7 @@ export const AssetList = ({ source, chosen, onPick }: { source: Source; chosen?:
         .map((a) => (
           <Row
             key={`${a.token.network} ${a.token.address}`}
-            leading={<TokenMark symbol={a.token.symbol} />}
+            leading={<TokenMark symbol={a.token.symbol} builtIn={a.token.builtIn} />}
             title={a.token.name}
             meta={<TokenWhere token={a.token} />}
             trailing={`${amount(a.amount)} ${a.token.symbol}`}

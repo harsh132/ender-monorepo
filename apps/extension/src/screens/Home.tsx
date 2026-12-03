@@ -177,7 +177,7 @@ export const Home = ({
       held.map(({ key, token, held, worth }, i) => (
         <div key={key} style={nth(i + 4)}>
           <Row
-            leading={<TokenMark symbol={token.symbol} />}
+            leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
             title={token.name}
             meta={
               <>
