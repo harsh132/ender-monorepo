@@ -200,8 +200,8 @@ const siteQuestions = serveSites({ siteRequests, sites, vault, networks, hideKey
  */
 const approveSite = async (id: string): Promise<void> => {
   const error = await siteRequests.approve(id);
-  // ethers puts its whole request after its words (the signed transaction too): the page gets the words.
-  if (error && error.code !== 4100) throw new Error(hideKeyed(error.message.replace(/ \((?:transaction|info|error|payload|request|code)=[\s\S]*$/, '')));
+  // ethers puts its whole request after its words, as ` (key=value, …)` (the signed transaction too): the page gets the words.
+  if (error && error.code !== 4100) throw new Error(hideKeyed(error.message.replace(/ \(\w+=[\s\S]*$/, '')));
 };
 
 /** The errors of the payment's actions: an RPC's error can quote its URL. */
