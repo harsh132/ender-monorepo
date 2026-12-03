@@ -340,9 +340,10 @@ const privateRowOf = (item: PrivateActivity, network: NetworkInfo, tokens: Token
   if (unshielded) {
     const to = unshielded.address?.toLowerCase() ?? null;
     if (to && own.has(to)) return { ...base, kind: 'unshield', side: 'private', ...of(unshielded), address: to };
-    // RAILGUN pays the native currency out through its relay contract, and the history names that
-    // contract: the receiver is not known, and a form must never offer the contract as a receiver.
-    return { ...base, kind: 'send', side: 'private', ...of(unshielded), ...(to && tokenOf(unshielded) !== null && { counterparty: to }) };
+    // RAILGUN pays the native currency out through its relay contract, and a call of a contract
+    // (`other`: a swap that failed gets back what it sold) pays each token out through it. The history
+    // names that contract: the receiver is not known, and a form must never offer the contract as a receiver.
+    return { ...base, kind: 'send', side: 'private', ...of(unshielded), ...(to && tokenOf(unshielded) !== null && item.kind !== 'other' && { counterparty: to }) };
   }
   const [sent] = item.sent;
   if (sent) return { ...base, kind: 'send', side: 'private', ...of(sent), ...(sent.address && { counterparty: sent.address }) };

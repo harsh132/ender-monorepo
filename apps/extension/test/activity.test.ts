@@ -168,8 +168,11 @@ test('what the list feeds: a receive is no payment to its sender; a payment of t
       item('0x20', { received: [move(USDC, '1', { address: SENDER })] }),
       item('0x30', { kind: 'send', time: null, sent: [move(USDC, '1', { address: THEM })] }),
       item('0x40', { kind: 'other', unshielded: [move(WETH, '1000', { address: RELAY })] }),
+      // A swap of a token that failed on another device: the relay contract shields back what it sold.
+      item('0x50', { kind: 'other', unshielded: [move(USDC, '1000000', { address: RELAY })], received: [move(USDC, '995000')] }),
     ),
   );
+  expect(rows.find((r) => r.hash === '0x50')).not.toHaveProperty('counterparty');
   expect(paidTo(rows, SENDER)).toEqual({ times: 0, last: null });
   // A payment of an unknown time counts, with no "last" time.
   expect(paidTo(rows, THEM)).toEqual({ times: 1, last: null });
