@@ -12,9 +12,9 @@ import { fromUnits, toUnits } from '@ender/design';
 import type { Account, NetworkInfo, SessionState, VaultState } from '@ender/sdk';
 
 import { PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
+import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, SendDraft, SendReview, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
 
-const KEY = 'ender.mock.v8';
+const KEY = 'ender.mock.v9';
 
 /** Shown as the new wallet's phrase, and by "show the recovery phrase". Sample words: not a wallet. */
 export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sketch tunnel maple dawn';
@@ -22,6 +22,8 @@ export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sk
 export const WRONG_PASSWORD = 'wrong';
 /** A payment to this address fails, to show the error path. */
 export const FAILING_ADDRESS = '0x000000000000000000000000000000000000dead';
+/** The most network fee of a public transaction, in the native currency: a fixed value. The mock takes no fee from a balance. */
+export const MOCK_FEE = '0.000123';
 
 /** The SDK's four built-in networks, without their RPCs: the mock calls none. */
 const network = (key: string, chainId: number, name: string, shortName: string, symbol: string, color: string, isTestnet = false): NetworkInfo => ({
@@ -136,11 +138,11 @@ const sample = (): Saved => {
       { token: UNLISTED_USDC, network: 'arbitrum', owner: NFT_DROPS, amount: '500' },
     ],
     activity: [
-      { id: 'a5', kind: 'send', side: 'private', counterparty: '0zk1qz7m4t9x2kd8w5ps0jc3vy6ha8ul4nf2re7gb5qx9d0wm3kt6sy8ph2cj4vn7la5zr9ex3gu6fd8wq2mb4tk7hs9yp5jc0vn3lx6ar8ze2gd4uf7wq9mk5tt7e2', token: at('USDC', 'ethereum'), amount: '250', usd: 250, network: 'ethereum', at: now - 2 * HOUR, hash: '0x9c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f69' },
-      { id: 'a4', kind: 'receive', side: 'public', counterparty: '0x71c7656ec7ab88b098defb751b7401b5f6d89a3f', token: at('USDC', 'arbitrum'), amount: '1200', usd: 1200, network: 'arbitrum', address: NFT_DROPS, at: now - 5 * HOUR, hash: '0x3be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d2' },
-      { id: 'a3', kind: 'swap', side: 'private', token: at('ETH', 'ethereum'), amount: '0.3', toToken: at('USDC', 'ethereum'), toAmount: '1021.4', usd: 1023.75, network: 'ethereum', at: now - 26 * HOUR, hash: '0x71f0a3c6e9b2d5f8a1c4e7b0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1be4' },
-      { id: 'a2', kind: 'shield', side: 'public', token: at('ETH', 'ethereum'), amount: '0.2148', usd: 733, network: 'ethereum', address: ACCOUNT_1, at: now - 30 * HOUR, hash: '0xe5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2' },
-      { id: 'a1', kind: 'send', side: 'public', counterparty: 'mira.eth', token: at('DAI', 'ethereum'), amount: '40', usd: 40, network: 'ethereum', address: ACCOUNT_1, at: now - 74 * HOUR, hash: '0x0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b8' },
+      { id: 'a5', kind: 'send', side: 'private', counterparty: '0zk1qz7m4t9x2kd8w5ps0jc3vy6ha8ul4nf2re7gb5qx9d0wm3kt6sy8ph2cj4vn7la5zr9ex3gu6fd8wq2mb4tk7hs9yp5jc0vn3lx6ar8ze2gd4uf7wq9mk5tt7e2', token: at('USDC', 'ethereum'), amount: '250', usd: 250, network: 'ethereum', at: now - 2 * HOUR, hash: '0x9c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f69', status: 'confirmed' },
+      { id: 'a4', kind: 'receive', side: 'public', counterparty: '0x71c7656ec7ab88b098defb751b7401b5f6d89a3f', token: at('USDC', 'arbitrum'), amount: '1200', usd: 1200, network: 'arbitrum', address: NFT_DROPS, at: now - 5 * HOUR, hash: '0x3be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d2', status: 'confirmed' },
+      { id: 'a3', kind: 'swap', side: 'private', token: at('ETH', 'ethereum'), amount: '0.3', toToken: at('USDC', 'ethereum'), toAmount: '1021.4', usd: 1023.75, network: 'ethereum', at: now - 26 * HOUR, hash: '0x71f0a3c6e9b2d5f8a1c4e7b0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1be4', status: 'confirmed' },
+      { id: 'a2', kind: 'shield', side: 'public', token: at('ETH', 'ethereum'), amount: '0.2148', usd: 733, network: 'ethereum', address: ACCOUNT_1, at: now - 30 * HOUR, hash: '0xe5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2', status: 'confirmed' },
+      { id: 'a1', kind: 'send', side: 'public', counterparty: 'mira.eth', token: at('DAI', 'ethereum'), amount: '40', usd: 40, network: 'ethereum', address: ACCOUNT_1, at: now - 74 * HOUR, hash: '0x0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b8', status: 'confirmed' },
     ],
   };
 };
@@ -315,11 +317,11 @@ export const createMockWallet = (pace = 1): Wallet => {
   };
 
   /**
-   * One transaction: the proof for a private one, then the way to the chain, then `apply` changes
-   * the balances at the transaction's place and gives the activity. A real one takes longer: these
-   * times only show the steps.
+   * One transaction: the proof for a private one, then the way to the network, then `apply` changes
+   * the balances at the transaction's place and gives the activity, which waits for a block for a
+   * short time. A real one takes longer: these times only show the steps.
    */
-  const perform = async (proof: boolean, asked: Transfer, apply: (at: ReturnType<typeof placeOf>) => { holdings: Holding[]; activity: Omit<Activity, 'id' | 'at' | 'hash'> }): Promise<void> => {
+  const perform = async (proof: boolean, asked: Transfer, apply: (at: ReturnType<typeof placeOf>) => { holdings: Holding[]; activity: Omit<Activity, 'id' | 'at' | 'hash' | 'status'> }): Promise<void> => {
     const { phase } = transfers.getState();
     if (phase === 'proving' || phase === 'sending') return;
     // The place as it is at the start: the network and the address in use can change while it runs.
@@ -334,19 +336,29 @@ export const createMockWallet = (pace = 1): Wallet => {
       transfers.set({ ...transfers.getState(), phase: 'sending', progress: null });
     }
     await sleep(1100);
+    let sent: Activity;
     try {
       // As in `run`: on what the storage holds now.
       reread();
       if (saved.status !== 'unlocked') throw new Error('The wallet is locked.');
       const result = apply(placeOf(draft));
-      const done: Activity = { ...result.activity, id: `a${Date.now()}-${randomHash().slice(2, 8)}`, at: Date.now(), hash: randomHash() };
-      if (done.counterparty) typed.add(done.id);
-      save({ holdings: result.holdings, activity: [done, ...saved.activity] });
-      transfers.set({ draft, phase: 'done', progress: null, error: null, activity: done });
+      sent = { ...result.activity, id: `a${Date.now()}-${randomHash().slice(2, 8)}`, at: Date.now(), hash: randomHash(), status: 'pending' };
+      if (sent.counterparty) typed.add(sent.id);
+      save({ holdings: result.holdings, activity: [sent, ...saved.activity] });
+      transfers.set({ draft, phase: 'pending', progress: null, error: null, activity: sent });
     } catch (e) {
       transfers.set({ draft, phase: 'failed', progress: null, error: e instanceof Error ? e.message : String(e), activity: null });
+      return;
     }
+    // A block: another transaction can start while this one waits for it.
+    await sleep(900);
+    reread();
+    const done: Activity = { ...sent, status: 'confirmed' };
+    save({ activity: saved.activity.map((a) => (a.id === sent.id ? done : a)) });
+    if (transfers.getState().draft === draft) transfers.set({ draft, phase: 'done', progress: null, error: null, activity: done });
   };
+  /** The payments that the user checked, by the ID of their review: what `send` sends. */
+  const reviews = new Map<string, SendDraft>();
   /** The holder of an address that is the wallet's own: a payment to it moves the funds inside the wallet. */
   const ownerOf = (to: string): string | null =>
     to === PRIVATE_ADDRESS ? PRIVATE : ([...saved.accounts, ...saved.sites].find((a) => a.address.toLowerCase() === to.toLowerCase())?.address ?? null);
@@ -497,8 +509,31 @@ export const createMockWallet = (pace = 1): Wallet => {
     transfers: {
       getState: transfers.getState,
       subscribe: transfers.subscribe,
+      // The checks of a real review, with a fixed fee. A payment to `FAILING_ADDRESS` passes them,
+      // and fails on its way to the network.
+      review: async (draft) => {
+        await sleep(300);
+        reread();
+        const { network, address, owner } = placeOf({ network: draft.network ?? saved.network, address: draft.address ?? activeAddress() });
+        const info = tokenOf(network, draft.token);
+        const fee = draft.from === 'public' ? MOCK_FEE : null;
+        let units = unitsOf(info, draft.amount);
+        // "Max" of the native currency from a public address: its fee comes out of the same balance.
+        if (draft.max && fee !== null && draft.token === null) units -= toUnits(fee, info.decimals)!;
+        if (units <= 0n) throw new Error(`There is not enough ${info.symbol} to pay the network fee.`);
+        moved(network, [{ token: draft.token, owner: owner(draft.from), by: -units }]);
+        const amount = fromUnits(units, info.decimals);
+        const id = `r${Date.now()}-${randomHash().slice(2, 8)}`;
+        reviews.set(id, { ...draft, amount, network, address });
+        // A name stands for an address: the mock's is made from the name.
+        const review: SendReview = { id, to: /\.eth$/i.test(draft.to) ? fakeAddress(draft.to) : draft.to, amount, fee };
+        return review;
+      },
       // Each activity has the wallet's public address only when a side of the transaction is public.
-      send: (draft) =>
+      send: (id) => {
+        const draft = reviews.get(id);
+        if (!draft) return;
+        reviews.delete(id);
         void perform(draft.from === 'private', { kind: 'send', ...draft }, ({ network, address, owner }) => {
           const { from, to, token, amount } = draft;
           if (to.toLowerCase() === FAILING_ADDRESS) throw new Error('The network refused the transaction.');
@@ -509,7 +544,8 @@ export const createMockWallet = (pace = 1): Wallet => {
             holdings: moved(network, [{ token, owner: owner(from), by: -units }, ...(own ? [{ token, owner: own, by: units }] : [])]),
             activity: { kind: 'send', side: from, counterparty: to, token, amount: fromUnits(units, info.decimals), usd: usdOf(info, amount), network, ...(from === 'public' && { address }) },
           };
-        }),
+        });
+      },
       // Only the way out of the private balance needs a proof.
       move: (draft) =>
         void perform(draft.to === 'public', { kind: 'move', ...draft }, ({ network, address, owner }) => {
@@ -544,7 +580,8 @@ export const createMockWallet = (pace = 1): Wallet => {
         const { toAmount, rate, minimum } = quote(draft);
         return { toAmount, rate, minimum };
       },
-      fee: (side) => (side === 'private' ? 'Sponsored' : 'About $0.42'),
+      // As in the real wallet: the review gives a public payment's fee.
+      fee: (side) => (side === 'private' ? 'Sponsored' : 'In the review'),
       clear: () => {
         const { phase } = transfers.getState();
         if (phase === 'done' || phase === 'failed') transfers.set(IDLE);

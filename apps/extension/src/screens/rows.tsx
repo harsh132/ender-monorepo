@@ -46,6 +46,9 @@ const tokensOf = (a: Activity, tokens: TokenInfo[]): { count: string; unit: stri
   return a.usd === null ? null : { count: amount(a.amount), unit: token.symbol };
 };
 
+/** The state of an activity on the chain, in words for the user. */
+export const STATUS: Record<Activity['status'], string> = { pending: 'Waiting for a block', confirmed: 'Confirmed', failed: 'Failed' };
+
 /** The icon of an activity that has no other side to draw. */
 export const iconOf = (a: Activity) => (a.kind === 'swap' ? 'swap' : a.kind === 'send' ? 'send' : a.kind === 'receive' ? 'receive' : 'shield');
 
@@ -62,7 +65,7 @@ export const ActivityRow = ({ activity, grouped, own, onClick }: { activity: Act
       leading={activity.counterparty ? <Sigil seed={activity.counterparty} /> : <Disc icon={iconOf(activity)} />}
       // An address is in the font of addresses. A name is a word.
       title={own ?? (activity.counterparty && addressKind(activity.counterparty) !== 'name' ? <span className="addr">{d.title}</span> : d.title)}
-      meta={`${d.what} · ${grouped ? clock(activity.at) : when(activity.at)}`}
+      meta={`${d.what}${activity.status === 'confirmed' ? '' : ` · ${STATUS[activity.status]}`} · ${grouped ? clock(activity.at) : when(activity.at)}`}
       trailing={
         <span className={d.incoming ? 'accent' : undefined}>
           <Veiled>{d.value}</Veiled>

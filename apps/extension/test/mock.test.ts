@@ -6,11 +6,11 @@ import { BUILT_IN_TOKENS } from '@ender/sdk';
 
 import { countOf } from '../src/send';
 import { PRIVATE } from '../src/wallet';
-import type { Holding } from '../src/wallet';
+import type { Holding, SendDraft, Wallet } from '../src/wallet';
 import { listedAddresses } from '../src/wallet/addresses';
 import { amountOf, assetKey, holdingsOf, tokenAt, worthOf } from '../src/wallet/holdings';
 
-const KEY = 'ender.mock.v8';
+const KEY = 'ender.mock.v9';
 const stored = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
@@ -23,7 +23,10 @@ Object.assign(globalThis, {
 const hear = (): boolean => dispatchEvent(Object.assign(new Event('storage'), { key: KEY }));
 const THEIRS = { status: 'locked', quickUnlock: true, accounts: [{ index: 0, address: '0xabc', label: 'Theirs', autoShield: false, createdAt: 0, archived: false }], active: 0, network: 'sepolia', holdings: [], activity: [], sites: [], requests: [] };
 
-const { createMockWallet, FAILING_ADDRESS, UNLISTED_USDC, WRONG_PASSWORD } = await import('../src/wallet/mock');
+const { createMockWallet, FAILING_ADDRESS, MOCK_FEE, UNLISTED_USDC, WRONG_PASSWORD } = await import('../src/wallet/mock');
+
+/** A payment as a screen makes it: the review, then the send of that review. */
+const pay = async (wallet: Wallet, draft: SendDraft): Promise<void> => wallet.transfers.send((await wallet.transfers.review(draft)).id);
 
 /** The contracts of the sample wallet's built-in tokens: the SDK's. ETH is each network's native currency. */
 const CONTRACT: Record<string, Record<string, string | null>> = {
@@ -115,7 +118,7 @@ const PRIVATE_RECEIVER = '0zk1' + 'q'.repeat(123);
 test('a payment leaves the paying balance and makes one activity', async () => {
   const { wallet, settled, held } = await openWallet();
   const before = held('ETH');
-  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '0.5' });
+  await pay(wallet, { from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '0.5' });
   expect(wallet.transfers.getState().phase).toBe('proving');
   const end = await settled();
   expect(end).toMatchObject({ phase: 'done', error: null, activity: { kind: 'send', side: 'private', token: null, amount: '0.5', usd: 1706.25 } });
@@ -131,7 +134,7 @@ test('a payment leaves the paying balance and makes one activity', async () => {
 test('a typed receiver stays in the page that sent to it, and does not reach the storage', async () => {
   const { wallet, settled } = await openWallet();
   for (const to of ['alice.eth', PRIVATE_RECEIVER]) {
-    wallet.transfers.send({ from: 'public', to, token: T('DAI'), amount: '1' });
+    await pay(wallet, { from: 'public', to, token: T('DAI'), amount: '1' });
     expect(await settled()).toMatchObject({ phase: 'done', activity: { counterparty: to } });
     wallet.transfers.clear();
   }
@@ -166,7 +169,7 @@ test('"Max" of a balance of 18 decimals sends all of it, and leaves nothing', as
   const asset = { token: tokenAt(tokens, 'ethereum', null), amount: held('ETH').private, worth: 0 };
   const { count } = countOf(asset, '1.23456789', false, true);
   expect(count).toBe('1.234567890123456789');
-  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: null, amount: count! });
+  await pay(wallet, { from: 'private', to: PRIVATE_RECEIVER, token: null, amount: count! });
   expect(await settled()).toMatchObject({ phase: 'done', draft: { amount: '1.234567890123456789' }, activity: { amount: '1.234567890123456789' } });
   // The holding is gone: no dust.
   expect(held('ETH').private).toBe('0');
@@ -182,7 +185,7 @@ test('amounts add up exactly: 0.1 and 0.2 are 0.3', async () => {
     ['ETH', null, '0.9'],
   ] as const) {
     for (const amount of ['0.1', '0.2']) {
-      wallet.transfers.send({ from: 'private', to: payroll, token, amount, network: 'ethereum' });
+      await pay(wallet, { from: 'private', to: payroll, token, amount, network: 'ethereum' });
       expect((await settled()).phase).toBe('done');
       wallet.transfers.clear();
     }
@@ -194,8 +197,9 @@ test('amounts add up exactly: 0.1 and 0.2 are 0.3', async () => {
 test('the mock refuses an amount with more decimals than the token has, and changes nothing', async () => {
   const { wallet, settled } = await openWallet();
   const before = JSON.stringify(wallet.portfolio.getState().holdings);
-  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: T('USDC'), amount: '1.1234567', network: 'ethereum' });
-  expect(await settled()).toMatchObject({ phase: 'failed', error: '"1.1234567" is not an amount of USDC. It can have 6 decimals at most.' });
+  await expect(wallet.transfers.review({ from: 'private', to: PRIVATE_RECEIVER, token: T('USDC'), amount: '1.1234567', network: 'ethereum' })).rejects.toThrow(
+    '"1.1234567" is not an amount of USDC. It can have 6 decimals at most.',
+  );
   expect(JSON.stringify(wallet.portfolio.getState().holdings)).toBe(before);
 });
 
@@ -240,7 +244,7 @@ test('every balance that a transaction leaves is exact text that "Max" sends, an
     // A swap needs a price on both sides.
     const others = tokens.filter((t) => t !== token && t.price !== null);
     if (kind === 'swap' && (token.price === null || others.length === 0)) continue;
-    if (kind === 'send') wallet.transfers.send({ from: side, to: PRIVATE_RECEIVER, token: token.address, amount });
+    if (kind === 'send') await pay(wallet, { from: side, to: PRIVATE_RECEIVER, token: token.address, amount });
     else if (kind === 'move') wallet.transfers.move({ to: side === 'private' ? 'public' : 'private', token: token.address, amount });
     else wallet.transfers.swap({ side, from: token.address, to: pick(others).address, amount });
     expect(await settled()).toMatchObject({ phase: 'done', error: null });
@@ -262,7 +266,7 @@ test('every balance that a transaction leaves is exact text that "Max" sends, an
 test('an activity names the balance that paid, whoever the receiver is', async () => {
   const { wallet, settled } = await openWallet();
   for (const [from, to] of [['private', '0x1111111111111111111111111111111111111111'], ['public', PRIVATE_RECEIVER], ['private', PRIVATE_RECEIVER]] as const) {
-    wallet.transfers.send({ from, to, token: T('DAI'), amount: '1' });
+    await pay(wallet, { from, to, token: T('DAI'), amount: '1' });
     expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'send', side: from } });
     wallet.transfers.clear();
   }
@@ -379,7 +383,7 @@ test('accounts and networks: add, name, choose', async () => {
 test('the sample data comes back, and the wallet stays', async () => {
   const { wallet, settled, held } = await openWallet();
   await wallet.accounts.create({ label: 'Savings' });
-  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '1' });
+  await pay(wallet, { from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '1' });
   await settled();
   wallet.mock!.request('connect');
   wallet.sites.answer(wallet.sites.getState().requests[0]!.id, true);
@@ -396,13 +400,14 @@ test('the sample data comes back, and the wallet stays', async () => {
 test('a refused payment and a payment of too much change nothing', async () => {
   const { wallet, settled, held } = await openWallet();
   const before = JSON.stringify(wallet.portfolio.getState());
-  wallet.transfers.send({ from: 'public', to: FAILING_ADDRESS, token: null, amount: '0.01' });
+  await pay(wallet, { from: 'public', to: FAILING_ADDRESS, token: null, amount: '0.01' });
   expect(wallet.transfers.getState().phase).toBe('sending');
   expect(await settled()).toMatchObject({ phase: 'failed', error: 'The network refused the transaction.', activity: null });
   wallet.transfers.clear();
   // One base unit more than the address has.
-  wallet.transfers.send({ from: 'public', to: PRIVATE_RECEIVER, token: null, amount: sumAmounts([held('ETH').public, '0.000000000000000001']) });
-  expect(await settled()).toMatchObject({ phase: 'failed', error: 'Not enough ETH in the public balance.' });
+  await expect(wallet.transfers.review({ from: 'public', to: PRIVATE_RECEIVER, token: null, amount: sumAmounts([held('ETH').public, '0.000000000000000001']) })).rejects.toThrow(
+    'Not enough ETH in the public balance.',
+  );
   expect(JSON.stringify(wallet.portfolio.getState())).toBe(before);
   expect(wallet.activity.getState().length).toBe(5);
 });
@@ -435,12 +440,12 @@ test('a second transaction does not start while one runs, and a locked wallet se
   const { wallet, settled, held } = await openWallet();
   const before = held('ETH').private;
   expect(before).toBe('1.2');
-  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '0.1' });
-  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '0.1' });
+  await pay(wallet, { from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '0.1' });
+  await pay(wallet, { from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '0.1' });
   await settled();
   expect(held('ETH').private).toBe('1.1');
   wallet.transfers.clear();
-  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '0.1' });
+  await pay(wallet, { from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '0.1' });
   wallet.vault.lock();
   expect(await settled()).toMatchObject({ phase: 'failed', error: 'The wallet is locked.' });
   expect(held('ETH').private).toBe('1.1');
@@ -512,7 +517,7 @@ test('a transaction is on the network and at the address that its draft names', 
   const { tokens } = wallet.portfolio.getState();
   const ethereum = JSON.stringify(holdingsOf(wallet.portfolio.getState().holdings, tokens, { network: 'ethereum' }));
 
-  wallet.transfers.send({ from: 'public', to: PRIVATE_RECEIVER, token: null, amount: '0.05', network: 'arbitrum', address: drops });
+  await pay(wallet, { from: 'public', to: PRIVATE_RECEIVER, token: null, amount: '0.05', network: 'arbitrum', address: drops });
   expect(await settled()).toMatchObject({ phase: 'done', activity: { kind: 'send', side: 'public', network: 'arbitrum', address: drops } });
   expect(has(wallet, 'ETH', 'arbitrum', drops)).toBe('0.01587');
   wallet.transfers.clear();
@@ -524,7 +529,7 @@ test('a transaction is on the network and at the address that its draft names', 
   wallet.transfers.clear();
 
   // A private payment has no public address of the wallet.
-  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: T('WETH', 'arbitrum'), amount: '0.12', network: 'arbitrum' });
+  await pay(wallet, { from: 'private', to: PRIVATE_RECEIVER, token: T('WETH', 'arbitrum'), amount: '0.12', network: 'arbitrum' });
   const paid = await settled();
   expect(paid).toMatchObject({ phase: 'done', activity: { side: 'private', network: 'arbitrum' } });
   expect(paid.activity!.address).toBeUndefined();
@@ -543,9 +548,9 @@ test('a transaction is on the network and at the address that its draft names', 
     [{ network: 'no such network' }, 'The wallet does not have this network.'],
     [{ address: '0x1111111111111111111111111111111111111111' }, 'The wallet does not have this address.'],
   ] as const) {
-    wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: T('DAI'), amount: '1', ...draft });
-    expect(await settled()).toMatchObject({ phase: 'failed', error });
-    wallet.transfers.clear();
+    // The review refuses it: nothing starts.
+    await expect(wallet.transfers.review({ from: 'private', to: PRIVATE_RECEIVER, token: T('DAI'), amount: '1', ...draft })).rejects.toThrow(error);
+    expect(wallet.transfers.getState().phase).toBe('idle');
   }
   expect(JSON.stringify(wallet.portfolio.getState().holdings)).toBe(before);
 });
@@ -602,17 +607,18 @@ test('the wallet has no name until the user gives one, and the name is one short
 test('the wallet says which transaction runs, with its place, and one runs at a time', async () => {
   const { wallet, settled } = await openWallet();
   const account = wallet.accounts.getState().accounts[0]!.address;
+  const second = await wallet.transfers.review({ from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '0.5' });
   wallet.transfers.move({ to: 'private', token: null, amount: '0.01' });
   // With no place given: on the network in use, at the address in use.
   const draft = { kind: 'move', to: 'private', token: null, amount: '0.01', network: 'ethereum', address: account } as const;
   expect(wallet.transfers.getState().draft).toEqual(draft);
-  // A second one does not start, and does not take the place of the first one.
-  wallet.transfers.send({ from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '0.5' });
+  // While the first one is on its way to the network, a second one does not start, and does not take its place.
+  wallet.transfers.send(second.id);
   expect(wallet.transfers.getState().draft).toEqual(draft);
   expect(await settled()).toMatchObject({ phase: 'done', draft, activity: { kind: 'shield' } });
   expect(wallet.activity.getState().length).toBe(6);
   // A failure keeps what was asked for: the user can try it again.
-  wallet.transfers.send({ from: 'public', to: FAILING_ADDRESS, token: null, amount: '0.01' });
+  await pay(wallet, { from: 'public', to: FAILING_ADDRESS, token: null, amount: '0.01' });
   expect(await settled()).toMatchObject({ phase: 'failed', draft: { kind: 'send', to: FAILING_ADDRESS, amount: '0.01', address: account } });
   wallet.transfers.clear();
   expect(wallet.transfers.getState()).toMatchObject({ phase: 'idle', draft: null });
@@ -626,15 +632,46 @@ test('a payment to an address of the wallet moves the funds inside the wallet', 
   const before = { total: total(), secret: usdc(PRIVATE) };
   expect(before.secret).toBe('1000');
   expect(usdc(payroll)).toBe('0');
-  wallet.transfers.send({ from: 'private', to: payroll, token: T('USDC'), amount: '25', network: 'ethereum' });
+  await pay(wallet, { from: 'private', to: payroll, token: T('USDC'), amount: '25', network: 'ethereum' });
   expect((await settled()).phase).toBe('done');
   expect(usdc(payroll)).toBe('25');
   expect(usdc(PRIVATE)).toBe('975');
   expect(total()).toBe(before.total);
   // The same in the other direction: a public address pays the wallet's own private address.
-  wallet.transfers.send({ from: 'public', to: wallet.accounts.getState().privateAddress, token: T('USDC'), amount: '5', network: 'ethereum', address: payroll });
+  await pay(wallet, { from: 'public', to: wallet.accounts.getState().privateAddress, token: T('USDC'), amount: '5', network: 'ethereum', address: payroll });
   expect((await settled()).phase).toBe('done');
   expect(usdc(payroll)).toBe('20');
   expect(usdc(PRIVATE)).toBe('980');
   expect(total()).toBe(before.total);
+});
+
+test('"Max" of the native currency from a public address leaves its fee; "Max" of a token is all of it', async () => {
+  const { wallet, settled, held } = await openWallet();
+  const all = held('ETH').public;
+  const review = await wallet.transfers.review({ from: 'public', to: PRIVATE_RECEIVER, token: null, amount: all, max: true });
+  expect(review).toMatchObject({ amount: fromUnits(toUnits(all, 18)! - toUnits(MOCK_FEE, 18)!, 18), fee: MOCK_FEE });
+  wallet.transfers.send(review.id);
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { amount: review.amount, status: 'confirmed' } });
+  // A review is sent one time.
+  wallet.transfers.clear();
+  wallet.transfers.send(review.id);
+  expect(wallet.transfers.getState().phase).toBe('idle');
+  const dai = await wallet.transfers.review({ from: 'public', to: PRIVATE_RECEIVER, token: T('DAI'), amount: held('DAI').public, max: true });
+  expect(dai.amount).toBe('183.23');
+  // The private balance does not pay a fee.
+  expect((await wallet.transfers.review({ from: 'private', to: PRIVATE_RECEIVER, token: null, amount: '1.2', max: true })).fee).toBeNull();
+});
+
+test('a payment waits for a block, and another one can start while it waits', async () => {
+  const { wallet, settled } = await openWallet();
+  await pay(wallet, { from: 'public', to: PRIVATE_RECEIVER, token: T('DAI'), amount: '1' });
+  while (wallet.transfers.getState().phase !== 'pending') await new Promise((next) => setTimeout(next, 1));
+  expect(wallet.activity.getState()[0]).toMatchObject({ status: 'pending', amount: '1' });
+  await pay(wallet, { from: 'public', to: PRIVATE_RECEIVER, token: T('DAI'), amount: '2' });
+  expect(wallet.transfers.getState()).toMatchObject({ phase: 'sending', draft: { amount: '2' } });
+  expect(await settled()).toMatchObject({ phase: 'done', activity: { amount: '2' } });
+  expect(wallet.activity.getState().slice(0, 2).map((a) => [a.amount, a.status])).toEqual([
+    ['2', 'confirmed'],
+    ['1', 'confirmed'],
+  ]);
 });

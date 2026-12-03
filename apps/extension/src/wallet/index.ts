@@ -175,6 +175,8 @@ export type Activity = {
   at: number;
   /** The transaction's hash. */
   hash: string;
+  /** `pending`: the network has it, and no block has it yet. `failed`: it failed on the chain, or the network dropped it. */
+  status: 'pending' | 'confirmed' | 'failed';
 };
 
 /**
@@ -187,8 +189,32 @@ export type Place = { network?: string; address?: string };
  * an amount is decimal text in whole tokens, as the SDK's `SendDraft` has them: "Max" is the
  * holding's own text, so that all of it goes, to its last unit.
  */
-/** A payment to an address, from the private balance or from one public address. */
-export type SendDraft = Place & { from: Side; to: string; token: string | null; amount: string };
+/**
+ * A payment to an address, from the private balance or from one public address. `max`: the user
+ * chose "Max". A payment of the native currency from a public address pays its fee from the same
+ * balance, so its review gives a smaller amount.
+ */
+export type SendDraft = Place & { from: Side; to: string; token: string | null; amount: string; max?: boolean };
+
+/**
+ * What the review of a payment shows: the payment as the wallet will send it, after its checks and
+ * with the network's fee. The wallet keeps the payment itself; `transfers.send` sends it by `id`.
+ */
+export type SendReview = {
+  id: string;
+  /** The address that gets the payment: for a name, the address that the name gave. */
+  to: string;
+  /** Decimal text in whole tokens: what the receiver gets. */
+  amount: string;
+  /** The most that the network fee can be: decimal text in the network's native currency. Null: the wallet does not pay it (a sponsor does). */
+  fee: string | null;
+};
+
+/**
+ * The error of a thing that the wallet offers and cannot do yet. A screen shows it in a toast
+ * (`useFail`), not as a fault of the form.
+ */
+export class NotYet extends Error {}
 /** A move of the user's own funds between the private balance and one public address. */
 export type MoveDraft = Place & { to: Side; token: string | null; amount: string };
 /** A swap inside the private balance, or inside one public address. */
@@ -214,22 +240,31 @@ export type TransferState = {
    * one, and after `clear`.
    */
   draft: (Transfer & Required<Place>) | null;
-  /** `proving`: the private proof, on this device. `sending`: on its way to the chain. */
-  phase: 'idle' | 'proving' | 'sending' | 'done' | 'failed';
+  /**
+   * `proving`: the private proof, on this device. `sending`: signed and on its way to the network.
+   * `pending`: the network has it, and waits to put it in a block. `done`: in a block. A second
+   * transaction can start only after `sending`.
+   */
+  phase: 'idle' | 'proving' | 'sending' | 'pending' | 'done' | 'failed';
   /** 0 to 1 while the proof is made. */
   progress: number | null;
   error: string | null;
-  /** The activity that a finished transaction made. */
+  /** The activity of the transaction, from `pending`. A failed one has it when it failed on the chain. */
   activity: Activity | null;
 };
 
 export type Transfers = Store<TransferState> & {
-  /** Each starts a transaction and returns at once: the state shows how it goes. One at a time. */
-  send(draft: SendDraft): void;
+  /**
+   * Checks a payment and gets its fee. Nothing is sent. It fails with a message for the user: a
+   * `NotYet` for a payment that the wallet cannot make yet.
+   */
+  review(draft: SendDraft): Promise<SendReview>;
+  /** Each starts a transaction and returns at once: the state shows how it goes. One at a time. `send` sends the payment of a review. */
+  send(review: string): void;
   move(draft: MoveDraft): void;
   swap(draft: SwapDraft): void;
   quote(draft: SwapDraft): Promise<Quote>;
-  /** The network fee as the screens show it: a private transaction's gas is sponsored. */
+  /** The line "Network fee" of a form, before its review: the review gives the payment's own fee. */
   fee(side: Side): string;
   /** Back to `idle`, when the result has been seen. */
   clear(): void;

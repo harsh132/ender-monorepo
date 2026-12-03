@@ -113,10 +113,10 @@ export const transferParts = (
   }
 };
 
-/** The steps of a transaction that runs, for `Stages`. Only a private one has a proof. */
+/** The steps of a transaction that runs, for `Stages`. Only a private one has a proof. `pending`: the network has it, and the step is its block. */
 export const stagesOf = ({ phase, progress }: Pick<TransferState, 'phase' | 'progress'>, proof: boolean): { steps: readonly string[]; at: number; note?: string } => ({
   steps: proof ? ['Proof', 'Network', 'Confirmed'] : ['Network', 'Confirmed'],
-  at: phase === 'sending' && proof ? 1 : 0,
+  at: (proof ? 1 : 0) - (phase === 'proving' ? 1 : 0) + (phase === 'pending' ? 1 : 0),
   note: phase === 'proving' ? `${Math.round((progress ?? 0) * 100)}%` : undefined,
 });
 

@@ -48,7 +48,7 @@ export const useSources = () => {
     addressOf: (address?: string) => publicAddresses(accounts, sites).find((a) => a.address === address),
     /** The address in use: the first choice where a form needs one public address. */
     inUse: accounts.find((a) => a.index === active)?.address,
-    /** One transaction at a time: the user can leave the screen of one that runs. */
+    /** One transaction is signed and sent at a time: the user can leave the screen of one that runs. */
     busy: phase === 'proving' || phase === 'sending',
   };
 };
@@ -245,6 +245,8 @@ export const useAmount = (owner: string | undefined, asset: Asset | undefined, s
     text,
     inUsd,
     count,
+    /** "Max": the whole of what the source has. */
+    max,
     /** Only for show. Null: the token has no price. */
     worth: !asset || !priced ? null : max ? asset.worth : count === null ? 0 : Number(count) * price,
     wrong,

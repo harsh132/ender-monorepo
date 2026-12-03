@@ -3,11 +3,13 @@
  * when the side panel closes, so a scan and the state continue. The pages reach it only through the
  * link (`../link.ts`) and the registry at the end of this file.
  */
-import { appDbKeyFromPhrase, createEngineChannel, createWallet, type NetworkDraft, type PasswordGate, type SecretStore, type Store } from '@ender/sdk';
+import { fromUnits } from '@ender/design';
+import { appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type Store } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
 import { ask, expose, serve } from '../link';
+import { maxPreview, reviewOf } from './payment';
 
 /**
  * ethers' async scrypt pauses on a timer every few milliseconds to report progress, and Chrome
@@ -150,7 +152,7 @@ const wallet = createWallet({
   showTestnets: true,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
-const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, sites } = wallet;
+const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, sites, send } = wallet;
 vault.load().catch(() => {});
 
 /**
@@ -179,6 +181,70 @@ const view = <S, T>(store: Store<S>, change: (state: S) => T): Store<T> => ({ ge
  */
 const keyedUrls = Object.values(keyed).filter(Boolean);
 const hideKeys = (text: string | null): string | null => (text === null ? null : keyedUrls.reduce((t, url) => t.split(url).join(new URL(url).host), text));
+
+/** The errors of the payment's actions: an RPC's error can quote its URL. */
+const hidden = <T>(p: Promise<T>): Promise<T> => p.catch((e: unknown) => Promise.reject(new Error(hideKeys(e instanceof Error ? e.message : String(e)) ?? '')));
+
+/**
+ * The previews of public payments, by a random ID. A page gets what its review shows and the ID,
+ * and confirms by the ID: the core sends only its own previews, never an object that a page gives.
+ * One use each. A lock forgets them: a preview is for the keys of one unlock.
+ */
+const previews = new Map<string, SendPreview>();
+send.subscribe(() => {
+  if (send.getState().phase === 'locked') previews.clear();
+});
+
+/** The networks list, with its RPCs: only the core reads it. */
+const networkOf = (key: string) => {
+  const n = networks.getState().networks.find((x) => x.key === key);
+  if (!n) throw new Error('That network is not in the list.');
+  return n;
+};
+
+/** A public payment's preview. "Max" of the native currency leaves the most fee at the address (`maxPreview`). */
+const previewPayment = async (draft: SendDraft, max: boolean) => {
+  const n = networkOf(draft.network);
+  let p: SendPreview;
+  if (max && draft.token === null) {
+    // The gas and the fees, with the smallest amount; then the balance as the network has it now.
+    const first = await send.preview({ ...draft, amount: fromUnits(1n, n.nativeCurrency.decimals) });
+    const provider = providerFor(n);
+    try {
+      p = maxPreview(first, await provider.getBalance(first.fromAddress!));
+    } finally {
+      provider.destroy();
+    }
+  } else p = await send.preview(draft);
+  const id = crypto.randomUUID();
+  previews.set(id, p);
+  return reviewOf(id, p, n.nativeCurrency.decimals);
+};
+
+/** One payment is signed and sent at a time: two at once would take the same nonce. */
+let sending = false;
+const confirmPayment = async (id: string): Promise<string> => {
+  const p = previews.get(id);
+  if (!p) throw new Error('This review is not valid any more. Check the payment again.');
+  if (sending) throw new Error('Another transaction is on its way. Wait until it is over.');
+  previews.delete(id);
+  sending = true;
+  try {
+    return await send.send(p);
+  } finally {
+    sending = false;
+    // The balances change: the screen does not wait for this read.
+    void publicBalances.refresh().catch(() => {});
+  }
+};
+
+// A payment's end changes the balances: read them again, also when no page is open.
+let waiting = new Set<string>();
+send.subscribe(() => {
+  const all = send.getState().transactions;
+  if (all.some((t) => t.status !== 'pending' && waiting.has(t.id))) void publicBalances.refresh().catch(() => {});
+  waiting = new Set(all.filter((t) => t.status === 'pending').map((t) => t.id));
+});
 
 /**
  * What a page can use: each service's state, and only the actions in its list: the ones that a
@@ -225,6 +291,13 @@ const services = (page: chrome.runtime.Port) => ({
     { refresh: () => balances.refresh() },
   ),
   sites: expose(sites, { disconnect: (origin: string) => sites.disconnect(origin) }),
+  // The public payments, and their records. No `track`: only the core records what it sends.
+  send: expose(send, {
+    /** Where a payment to a name goes on a network: a public or a private (0zk) address. */
+    resolve: (name: string, network: string) => hidden(Promise.resolve().then(() => resolveName(networks.getState(), name, networkOf(network).chainId))),
+    preview: (draft: SendDraft, max: boolean) => hidden(previewPayment(draft, max)),
+    confirm: (id: string) => hidden(confirmPayment(id)),
+  }),
 });
 /** The registry's type, for the pages' side of the link. */
 export type CoreServices = ReturnType<typeof services>;
