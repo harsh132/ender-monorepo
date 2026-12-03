@@ -71,14 +71,15 @@ export const networksOf = (s: PageNetworks | null): NetworksState => ({ networks
 
 /**
  * The form of a new network as the SDK's draft. The form asks for what only the user knows; the
- * rest is the SDK's default (the short name is the name) or fixed here: the currency's name is its
- * symbol, with 18 decimals, as the native currency of almost every EVM chain has; and it is not a
- * test network, so that the testnet setting never hides it.
+ * rest is the SDK's default (the short name is the name) or fixed here: the currency's name is the
+ * network's name and its symbol ("Anvil ETH"), so that its row in the lists names its network and
+ * does not look like a built-in "Ether"; 18 decimals, as the native currency of almost every EVM
+ * chain has; and it is not a test network, so that the testnet setting never hides it.
  */
 export const networkDraftOf = (f: NetworkForm): NetworkDraft => ({
   chainId: f.chainId,
   name: f.name,
-  nativeCurrency: { symbol: f.symbol, name: '', decimals: 18 },
+  nativeCurrency: { symbol: f.symbol, name: `${f.name.trim()} ${f.symbol.trim()}`, decimals: 18 },
   rpcUrls: [f.rpcUrl],
   blockExplorer: f.explorer,
   isTestnet: false,

@@ -558,7 +558,7 @@ export const createMockWallet = (pace = 1): Wallet => {
           chainId,
           name: name.trim(),
           shortName: name.trim(),
-          nativeCurrency: { symbol: symbol.trim(), name: symbol.trim(), decimals: 18 },
+          nativeCurrency: { symbol: symbol.trim(), name: `${name.trim()} ${symbol.trim()}`, decimals: 18 },
           rpcUrls: [],
           blockExplorer: explorer.trim().replace(/\/+$/, ''),
           color: colorForChainId(chainId),

@@ -75,7 +75,7 @@ test("the real wallet's shapes: a network with its host and no URL, the form's d
   expect(networkDraftOf({ name: 'Local', chainId: 31337, rpcUrl: KEYED, symbol: 'ETH', explorer: '' })).toEqual({
     chainId: 31337,
     name: 'Local',
-    nativeCurrency: { symbol: 'ETH', name: '', decimals: 18 },
+    nativeCurrency: { symbol: 'ETH', name: 'Local ETH', decimals: 18 },
     rpcUrls: [KEYED],
     blockExplorer: '',
     isTestnet: false,

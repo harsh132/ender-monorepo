@@ -266,7 +266,6 @@ export const Home = ({
             />
           </div>
         ))}
-
         {waiting.length > 0 && (
           <section aria-label="Not spendable yet" data-pending>
             <div className="sec">

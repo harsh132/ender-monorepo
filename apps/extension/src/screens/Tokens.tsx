@@ -157,6 +157,7 @@ export const AddToken = ({ network: first }: { network?: string }) => {
         <form id="add-token" className="sheet-pad" style={{ paddingTop: 12 }} onSubmit={read}>
           <Field
             label="Contract address"
+            name="contract"
             placeholder="0x…"
             autoComplete="off"
             spellCheck={false}

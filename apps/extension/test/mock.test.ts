@@ -421,7 +421,7 @@ test("a network that the user adds: the SDK's refusals, its native currency with
   expect(await wallet.networks.add(form)).toBe('custom-31337');
   // The page has the host only: never the URL, with its key.
   const local = wallet.networks.getState().networks.find((n) => n.key === 'custom-31337')!;
-  expect(local).toMatchObject({ builtIn: false, rpcHost: '127.0.0.1:8545', rpcUrls: [], nativeCurrency: { symbol: 'ETH', name: 'ETH', decimals: 18 } });
+  expect(local).toMatchObject({ builtIn: false, rpcHost: '127.0.0.1:8545', rpcUrls: [], nativeCurrency: { symbol: 'ETH', name: 'Local ETH', decimals: 18 } });
   expect(JSON.stringify(stored.get(KEY))).not.toContain('a-key');
   expect(tokenAt(wallet.portfolio.getState().tokens, 'custom-31337', null)).toMatchObject({ builtIn: false, price: null });
   const token = await wallet.portfolio.addToken('custom-31337', '0x' + '12'.repeat(20));

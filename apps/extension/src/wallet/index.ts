@@ -47,8 +47,8 @@ export type Network = NetworkInfo & { rpcHost: string | null };
 export type NetworksState = { networks: Network[]; active: Network };
 
 /**
- * What the user gives for a new network. The wallet sets the rest: the currency's name is its
- * symbol, with 18 decimals; the short name is the name; it is not a test network.
+ * What the user gives for a new network. The wallet sets the rest: the currency's name is the
+ * network's name and the symbol, with 18 decimals; the short name is the name; it is not a test network.
  */
 export type NetworkForm = { name: string; chainId: number; rpcUrl: string; symbol: string; explorer: string };
 

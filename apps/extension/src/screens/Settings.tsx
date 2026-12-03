@@ -245,11 +245,11 @@ export const AddNetwork = () => {
   return (
     <Screen name="add-network" title="Add a network">
       <form className="sheet-pad" style={{ paddingTop: 12 }} onSubmit={add}>
-        <Field label="Name" placeholder="My network" value={form.name} onText={set('name')} maxLength={64} autoFocus />
-        <Field label="Chain ID" inputMode="numeric" placeholder="10" value={form.chainId} onText={set('chainId')} error={form.chainId.trim() && chainId === null ? 'A whole number.' : null} />
-        <Field label="RPC URL" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.rpcUrl} onText={set('rpcUrl')} hint="HTTPS, or HTTP on this computer." />
-        <Field label="Currency symbol" placeholder="ETH" value={form.symbol} onText={set('symbol')} maxLength={12} />
-        <Field label="Explorer URL (optional)" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.explorer} onText={set('explorer')} />
+        <Field label="Name" name="name" placeholder="My network" value={form.name} onText={set('name')} maxLength={64} autoFocus />
+        <Field label="Chain ID" name="chainId" inputMode="numeric" placeholder="10" value={form.chainId} onText={set('chainId')} error={form.chainId.trim() && chainId === null ? 'A whole number.' : null} />
+        <Field label="RPC URL" name="rpcUrl" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.rpcUrl} onText={set('rpcUrl')} hint="HTTPS, or HTTP on this computer." />
+        <Field label="Currency symbol" name="symbol" placeholder="ETH" value={form.symbol} onText={set('symbol')} maxLength={12} />
+        <Field label="Explorer URL (optional)" name="explorer" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.explorer} onText={set('explorer')} />
         <Notice>
           The RPC that you give sees your public addresses and the IP address of this computer. It can also show balances that are not true. Use an RPC that you trust.
         </Notice>
