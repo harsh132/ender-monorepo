@@ -68,12 +68,26 @@ export type Sites = Store<SitesState> & {
 /** One of the wallet's two balances. */
 export type { Side };
 
-/** A token that the wallet knows. */
+/**
+ * A token that the wallet knows: one contract on one network, as in the SDK. Two tokens are the
+ * same token only with the same `network` and `address`, never by their symbol.
+ */
 export type TokenInfo = {
+  /** The network's `key`. */
+  network: string;
+  /** The contract, in lower case. Null for the network's native currency. */
+  address: string | null;
   symbol: string;
   name: string;
-  /** US dollars for one token. */
-  price: number;
+  /** The places of its base unit: 6 for USDC, 18 for ETH. */
+  decimals: number;
+  /**
+   * In the SDK's own list. False for a token that the user added or that the wallet found: its
+   * contract gives its symbol and name, and they can copy another token's ("USDC").
+   */
+  builtIn: boolean;
+  /** US dollars for one token. Null: no price. A token that is not built in has none. */
+  price: number | null;
 };
 
 /** The `owner` of a holding that is in the private balance. Each other owner is a public address. */
@@ -81,14 +95,14 @@ export const PRIVATE = 'private';
 
 /** What the wallet has of one token, on one network, in one place. */
 export type Holding = {
-  /** The token's symbol. */
-  token: string;
   /** The network's `key`. */
   network: string;
+  /** The token's `address`: lower case, null for the native currency. */
+  token: string | null;
   /** `PRIVATE`, or the public address that has it: one of the accounts, or the address of a site. */
   owner: string;
-  /** In whole tokens, and more than zero. */
-  amount: number;
+  /** Decimal text in whole tokens, with at most the token's decimals, and more than zero: "1.5". */
+  amount: string;
 };
 
 export type PortfolioState = {
@@ -104,13 +118,15 @@ export type Activity = {
   side: Side;
   /** An address or a name. Not for a swap or a move between the two balances. */
   counterparty?: string;
-  token: string;
-  amount: number;
-  /** A swap's other side. */
-  toToken?: string;
-  toAmount?: number;
-  /** The value in US dollars at that time. */
-  usd: number;
+  /** The token's `address` on `network`: lower case, null for the native currency. */
+  token: string | null;
+  /** Decimal text in whole tokens. */
+  amount: string;
+  /** A swap's other side, on the same network. Only a swap has them. */
+  toToken?: string | null;
+  toAmount?: string;
+  /** The value in US dollars at that time. Null: the wallet had no price for the token then. */
+  usd: number | null;
   /** The `key` of the network that it is on. */
   network: string;
   /** The public address of the wallet that paid or received. Not for a transaction inside the private balance. */
@@ -126,20 +142,25 @@ export type Activity = {
  * public address is the one that pays or receives, when a side of the transaction is public.
  */
 export type Place = { network?: string; address?: string };
+/*
+ * In a draft, a token is its `address` on the draft's network (null for the native currency), and
+ * an amount is decimal text in whole tokens, as the SDK's `SendDraft` has them: "Max" is the
+ * holding's own text, so that all of it goes, to its last unit.
+ */
 /** A payment to an address, from the private balance or from one public address. */
-export type SendDraft = Place & { from: Side; to: string; token: string; amount: number };
+export type SendDraft = Place & { from: Side; to: string; token: string | null; amount: string };
 /** A move of the user's own funds between the private balance and one public address. */
-export type MoveDraft = Place & { to: Side; token: string; amount: number };
+export type MoveDraft = Place & { to: Side; token: string | null; amount: string };
 /** A swap inside the private balance, or inside one public address. */
-export type SwapDraft = Place & { side: Side; from: string; to: string; amount: number };
+export type SwapDraft = Place & { side: Side; from: string | null; to: string | null; amount: string };
 
 export type Quote = {
-  /** What the swap gives at the present rate. */
-  toAmount: number;
-  /** `to` tokens for one `from` token. */
+  /** What the swap gives at the present rate: decimal text in whole `to` tokens. */
+  toAmount: string;
+  /** `to` tokens for one `from` token. Only for show. */
   rate: number;
-  /** The least that the swap gives; below it, the swap does not happen. */
-  minimum: number;
+  /** The least that the swap gives, as `toAmount`; below it, the swap does not happen. */
+  minimum: string;
 };
 
 /** A transaction that the wallet runs: one of the three drafts, with its kind. */

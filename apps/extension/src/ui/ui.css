@@ -203,6 +203,9 @@ button { cursor: pointer; }
 .icon-btn.ring:hover { background: var(--surface-2); }
 .marks { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--accent); }
 .marks > span { display: grid; }
+/* A token that is not built in: a plain mark and its contract, next to its name or amount. */
+.unlisted { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; vertical-align: bottom; }
+.unlisted > [role='img'] { display: grid; }
 /* The room that the dock takes at the end of a view. */
 .tail { height: 118px; }
 

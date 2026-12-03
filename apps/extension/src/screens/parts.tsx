@@ -5,8 +5,9 @@ import { addressKind, chainShowsMove, chainShowsSend, chainShowsSwap, short } fr
 import type { IconName } from '@ender/design';
 
 import { useNav } from '../nav';
-import { Button, Disclosure, IconButton, Notice } from '../ui';
-import type { Place, Transfer, TransferState } from '../wallet';
+import { Button, Disclosure, Icon, IconButton, Notice } from '../ui';
+import type { Place, TokenInfo, Transfer, TransferState } from '../wallet';
+import { tokenAt } from '../wallet/holdings';
 
 /**
  * A button that copies `text`. It says "Copied" for a short time. The browser can refuse the
@@ -65,23 +66,39 @@ export const Screen = ({ name, title, onBack, footer, children }: { name: string
 };
 
 /**
+ * The mark of a token that is not built in, with its contract cut short, so that the user can tell
+ * it from a built-in token with the same symbol. Nothing for a built-in token.
+ */
+export const TokenNote = ({ token }: { token: TokenInfo }) =>
+  token.builtIn ? null : (
+    <span className="unlisted">
+      <span role="img" aria-label="Not a built-in token" title="Not a built-in token: you added it, or the wallet found it">
+        <Icon name="scan" size={13} />
+      </span>
+      <span className="mono">{short(token.address ?? '')}</span>
+    </span>
+  );
+
+/**
  * What a transaction says of itself, on its own screen and on home while it runs. `labelOf` gives
  * the name of an address that is the wallet's own, or the address cut short.
  */
 export const transferParts = (
   t: Transfer & Required<Place>,
   labelOf: (address: string) => string,
-): { name: string; done: string; icon: IconName; token: string; where: string; proof: boolean; shows: string } => {
+  tokens: TokenInfo[],
+): { name: string; done: string; icon: IconName; token: TokenInfo; where: string; proof: boolean; shows: string } => {
+  const token = (address: string | null): TokenInfo => tokenAt(tokens, t.network, address);
   switch (t.kind) {
     case 'send':
       // A name stands for a public address.
-      return { name: 'Send', done: 'Sent', icon: 'send', token: t.token, where: `to ${labelOf(t.to)}`, proof: t.from === 'private', shows: chainShowsSend(t.from, addressKind(t.to) ?? 'public') };
+      return { name: 'Send', done: 'Sent', icon: 'send', token: token(t.token), where: `to ${labelOf(t.to)}`, proof: t.from === 'private', shows: chainShowsSend(t.from, addressKind(t.to) ?? 'public') };
     case 'move':
       return t.to === 'private'
-        ? { name: 'Make private', done: 'Now private', icon: 'shield', token: t.token, where: `from ${labelOf(t.address)}`, proof: false, shows: chainShowsMove(t.to) }
-        : { name: 'Make public', done: 'Now public', icon: 'show', token: t.token, where: `to ${labelOf(t.address)}`, proof: true, shows: chainShowsMove(t.to) };
+        ? { name: 'Make private', done: 'Now private', icon: 'shield', token: token(t.token), where: `from ${labelOf(t.address)}`, proof: false, shows: chainShowsMove(t.to) }
+        : { name: 'Make public', done: 'Now public', icon: 'show', token: token(t.token), where: `to ${labelOf(t.address)}`, proof: true, shows: chainShowsMove(t.to) };
     case 'swap':
-      return { name: 'Swap', done: 'Swapped', icon: 'swap', token: t.from, where: `to ${t.to}`, proof: t.side === 'private', shows: chainShowsSwap(t.side) };
+      return { name: 'Swap', done: 'Swapped', icon: 'swap', token: token(t.from), where: `to ${token(t.to).symbol}`, proof: t.side === 'private', shows: chainShowsSwap(t.side) };
   }
 };
 

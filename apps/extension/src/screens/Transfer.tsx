@@ -3,7 +3,7 @@
  * shows the wallet's `transfers` state, so the user can leave it while the transaction runs, and
  * open it again from home.
  */
-import { amount } from '@ender/design';
+import { exactAmount } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
@@ -12,7 +12,8 @@ import { Button, Eye, Fact, Icon, Notice, Stages } from '../ui';
 import { useWallet } from '../wallet';
 import type { Transfer as Asked } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
-import { Screen, labelIn, stagesOf, transferParts } from './parts';
+import { tokenAt } from '../wallet/holdings';
+import { Screen, TokenNote, labelIn, stagesOf, transferParts } from './parts';
 
 /** The form of a transaction again, with what the user asked for. */
 const againOf = (t: Asked): Route => (t.kind === 'send' ? { name: 'send', again: t } : t.kind === 'move' ? { name: 'move', to: t.to, again: t } : { name: 'swap', again: t });
@@ -23,12 +24,14 @@ export const Transfer = () => {
   const { draft, phase, progress, error, activity } = useStore(wallet.transfers);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
+  const { tokens } = useStore(wallet.portfolio);
   if (!draft || phase === 'idle') return <Screen name="transfer" title="Transaction">{null}</Screen>;
 
   // Every address of the wallet has its name, also one that the list does not show.
-  const parts = transferParts(draft, labelIn(publicAddresses(accounts, sites)));
+  const parts = transferParts(draft, labelIn(publicAddresses(accounts, sites)), tokens);
   const running = phase === 'proving' || phase === 'sending';
-  const count = amount(draft.amount, 18);
+  // All the digits, from the text.
+  const count = exactAmount(draft.amount);
   /** Leaves the result. The wallet forgets it. */
   const leave = (then?: Route): void => {
     wallet.transfers.clear();
@@ -57,11 +60,18 @@ export const Transfer = () => {
           <Eye size={128} shut={phase === 'proving' ? (progress ?? 0) : phase === 'sending' && parts.proof} />
           <i className="floor" aria-hidden="true" />
         </div>
-        <p className="run-amt" data-len={count.length + parts.token.length > 9 ? 'l' : 's'}>
-          {count} <i>{parts.token}</i>
+        <p className="run-amt" data-len={count.length + parts.token.symbol.length > 9 ? 'l' : 's'}>
+          {count} <i>{parts.token.symbol}</i>
         </p>
+        {!parts.token.builtIn && (
+          <p className="run-where">
+            <TokenNote token={parts.token} />
+          </p>
+        )}
         {/* A swap says what it gave, when it has the answer. */}
-        <p className="run-where">{phase === 'done' && activity?.toToken && activity.toAmount !== undefined ? `to ${amount(activity.toAmount, 6)} ${activity.toToken}` : parts.where}</p>
+        <p className="run-where">
+          {phase === 'done' && activity?.toAmount !== undefined ? `to ${exactAmount(activity.toAmount)} ${tokenAt(tokens, activity.network, activity.toToken ?? null).symbol}` : parts.where}
+        </p>
         {/* A new element at each phase: its text comes in again. */}
         <div key={phase} className="run-text">
           <h1>

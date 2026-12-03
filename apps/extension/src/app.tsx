@@ -193,7 +193,7 @@ const Wallet = () => {
           </nav>
           <Search open={search} ready={based} onOpen={setSearch} />
         </div>
-        <TokenSheet symbol={token} onClose={() => setToken(null)} />
+        <TokenSheet asset={token} onClose={() => setToken(null)} />
         <ActivitySheet id={activity} onClose={() => setActivity(null)} />
         {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
         <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => request && wallet.sites.answer(request.id, false)}>

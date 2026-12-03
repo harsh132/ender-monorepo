@@ -63,7 +63,7 @@ export const Search = ({
 
   const index = useMemo(() => searchIndex({ tokens, holdings, addresses: listedAddresses(accounts, sites, holdings), networks, activity }), [tokens, holdings, accounts, sites, networks, activity]);
   const hits = useMemo(() => find(index, text), [index, text]);
-  const recent = useMemo(() => recentOf(index, activity), [index, activity]);
+  const recent = useMemo(() => recentOf(index, activity, tokens), [index, activity, tokens]);
   const typed = text.trim() !== '';
   // The wallet's data can change while the results show.
   const at = Math.min(chosen, hits.length - 1);

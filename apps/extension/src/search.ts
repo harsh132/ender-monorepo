@@ -9,7 +9,7 @@ import type { NetworkInfo } from '@ender/sdk';
 import type { Target } from './nav';
 import type { Activity, Holding, TokenInfo } from './wallet';
 import type { PublicAddress } from './wallet/addresses';
-import { amountOf, networksUsed } from './wallet/holdings';
+import { amountOf, assetKey, networksUsed, tokenAt } from './wallet/holdings';
 
 /** A site that the search offers. It opens in a tab of its own. */
 export type SiteLink = { name: string; host: string; color: string };
@@ -82,11 +82,12 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
     MAKE_PRIVATE,
     MAKE_PUBLIC,
     LOCK,
-    // A token that the wallet has nothing of has an empty sheet: the search does not find it.
-    ...tokens
-      .map((t) => ({ t, has: amountOf(holdings, { token: t.symbol }) }))
-      .filter(({ has }) => has > 0)
-      .map(({ t, has }): Hit => ({ title: t.name, short: t.symbol, sub: amount(has), unit: t.symbol, kind: 'Token', keys: t.symbol, lead: { token: t.symbol }, open: { token: t.symbol } })),
+    // One result for each asset, as home's list has. A token that the wallet has nothing of has an
+    // empty sheet: the search does not find it. A token that is not built in is found by its contract too.
+    ...[...new Map(tokens.map((t) => [assetKey(t), t])).entries()]
+      .map(([key, t]) => ({ key, t, has: amountOf(holdings, tokens, { asset: key }) }))
+      .filter(({ has }) => has !== '0')
+      .map(({ key, t, has }): Hit => ({ title: t.name, short: t.symbol, sub: amount(has), unit: t.symbol, kind: 'Token', keys: t.builtIn ? t.symbol : `${t.symbol} ${t.address}`, lead: { token: t.symbol }, open: { token: key } })),
     ...addresses.map((a): Hit => ({ title: a.label, sub: short(a.address), mono: true, kind: 'Public address', keys: a.address, lead: { sigil: a.address }, open: { address: a.address } })),
     NETWORKS,
     CONNECTED,
@@ -125,8 +126,8 @@ export const find = (index: Hit[], text: string): Hit[] => {
  * the tokens that it used last. The newest first, five at most. It comes from the activity, so the
  * search stores nothing.
  */
-export const recentOf = (index: Hit[], activity: Activity[]): Hit[] => {
-  const tokens = new Map(index.flatMap((h): [string, Hit][] => ('token' in h.open ? [[h.open.token, h]] : [])));
+export const recentOf = (index: Hit[], activity: Activity[], tokens: TokenInfo[]): Hit[] => {
+  const assets = new Map(index.flatMap((h): [string, Hit][] => ('token' in h.open ? [[h.open.token, h]] : [])));
   const found = new Map<string, Hit>();
   const add = (key: string, hit: Hit | undefined): void => {
     if (hit && !found.has(key)) found.set(key, hit);
@@ -134,7 +135,10 @@ export const recentOf = (index: Hit[], activity: Activity[]): Hit[] => {
   for (const a of activity) {
     // Only a receiver that the form of a payment can take: a whole address, or a name.
     if (a.kind === 'send' && a.counterparty && addressKind(a.counterparty)) add(a.counterparty, sendTo(a.counterparty));
-    for (const symbol of [a.token, a.toToken]) if (symbol) add(symbol, tokens.get(symbol));
+    for (const address of a.toAmount === undefined ? [a.token] : [a.token, a.toToken ?? null]) {
+      const key = assetKey(tokenAt(tokens, a.network, address));
+      add(key, assets.get(key));
+    }
   }
   return [...found.values()].slice(0, 5);
 };

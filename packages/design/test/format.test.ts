@@ -1,7 +1,7 @@
 // `bun test` in packages/design: how the apps write amounts, addresses and times, and what they say the chain shows.
 import { expect, test } from 'bun:test';
 
-import { addressKind, addressKindText, amount, clock, day, paidText, parseAmount, plainAmount, short, tokensFor, usd, when } from '../src/format';
+import { addressKind, addressKindText, amount, clock, day, exactAmount, fromUnits, paidText, parseAmount, short, sumAmounts, toUnits, tokensFor, usd, when } from '../src/format';
 import { chainShowsMove, chainShowsSend, chainShowsSwap } from '../src/privacy';
 
 test('money and token amounts', () => {
@@ -14,6 +14,18 @@ test('money and token amounts', () => {
   expect(amount(0.123456789, 18)).toBe('0.123456789');
   expect(amount(0.1, 18)).toBe('0.1');
   expect(amount(1540.25, 18)).toBe('1,540.25');
+  // Decimal text is formatted as text: a number cannot hold 18 decimals.
+  expect(amount('1.234567890123456789', 100)).toBe('1.234567890123456789');
+  expect(amount('1234.567890123456789')).toBe('1,234.5679');
+});
+
+test('where the user confirms an amount, it has all its digits, from the text and not through a number', () => {
+  expect(exactAmount('1.234567890123456789')).toBe('1.234567890123456789');
+  expect(exactAmount('1234567.000000000000000001')).toBe('1,234,567.000000000000000001');
+  expect(exactAmount('0.000000123')).toBe('0.000000123');
+  expect(exactAmount('100')).toBe('100');
+  // Through a number, the same text loses digits.
+  expect(String(Number('1.234567890123456789'))).not.toBe('1.234567890123456789');
 });
 
 test('an address loses its middle, and a name stays whole', () => {
@@ -45,40 +57,42 @@ test('a time is the hour today, then the day, then the date', () => {
   expect(clock(at(12, 23))).toBe('23:05');
 });
 
-test('a typed amount', () => {
-  expect(parseAmount('0.5')).toBe(0.5);
-  expect(parseAmount(' 1,540.25 ')).toBe(1540.25);
-  expect(parseAmount('.5')).toBe(0.5);
-  expect(parseAmount('3.')).toBe(3);
-  expect(parseAmount('1,234,567')).toBe(1234567);
+test('a typed amount is decimal text, the same text for the same amount', () => {
+  expect(parseAmount('0.5')).toBe('0.5');
+  expect(parseAmount(' 1,540.25 ')).toBe('1540.25');
+  expect(parseAmount('.5')).toBe('0.5');
+  expect(parseAmount('3.')).toBe('3');
+  expect(parseAmount('1,234,567')).toBe('1234567');
+  expect(parseAmount('007.2500')).toBe('7.25');
+  expect(parseAmount('0.000000000000000001')).toBe('0.000000000000000001');
   // A decimal comma is not an amount: without the comma, `0,5` is 5.
   for (const bad of ['0,5', '1,5', '0,500', '1,0000', '1,00', ',5', '1,,000', '1234,567', '1,000,5']) expect(parseAmount(bad)).toBeNull();
   for (const bad of ['', '0', '0.0', '-1', '1e5', '1.2.3', 'abc', '.', 'Infinity']) expect(parseAmount(bad)).toBeNull();
-  // 18 decimals, and no more: the smallest unit of a token.
-  expect(parseAmount('0.000000000000000001')).toBe(1e-18);
-  expect(parseAmount('0.0000000000000000001')).toBeNull();
-  expect(parseAmount('.0000000000000000001')).toBeNull();
 });
 
-test('"use all" of a balance is text that the amount field reads, and not more than the balance', () => {
-  expect(plainAmount(1540)).toBe('1540');
-  expect(plainAmount(0.215)).toBe('0.215');
-  expect(plainAmount(1.0000000161269895e-8)).toBe('0.000000010000000161');
-  expect(plainAmount(5e-10)).toBe('0.0000000005');
-  expect(plainAmount(1e-18)).toBe('0.000000000000000001');
-  // The number that JavaScript holds for 2.5e-17 is a little below it, and the cut does not round.
-  expect(plainAmount(2.5e-17)).toBe('0.000000000000000024');
-  expect(plainAmount(0.1 + 0.2)).toBe('0.30000000000000004');
-  expect(plainAmount(0)).toBe('0');
-  expect(plainAmount(10)).toBe('10');
-  // A product with 1e12 rounds this one up before a floor.
-  expect(plainAmount(1539.9999999999459)).toBe('1539.9999999999459');
-  for (const held of [1.842, 0.12, 177.27, 1.0000000161269895e-8, 123456.789012345, 5e-10, 0.30000000000000004, 1539.9999999999459, 1540 - 5.41e-11, 98765432.10000001, 1e-18, 3.3e-18, 7.123456789e-7]) {
-    const typed = parseAmount(plainAmount(held));
-    expect(typed).not.toBeNull();
-    expect(typed!).toBeLessThanOrEqual(held);
-    expect(held - typed!).toBeLessThan(1e-11);
-  }
+test('base units: exact, and no more decimals than the token has', () => {
+  expect(toUnits('1.5', 6)).toBe(1_500_000n);
+  expect(toUnits('1.234567890123456789', 18)).toBe(1_234_567_890_123_456_789n);
+  expect(toUnits('1.500', 6)).toBe(1_500_000n);
+  expect(toUnits('7', 0)).toBe(7n);
+  // An amount with more decimals than the token has is not one that the token can hold.
+  expect(toUnits('1.1234567', 6)).toBeNull();
+  expect(toUnits('0.0000000000000000001', 18)).toBeNull();
+  for (const bad of ['', '1,000', '-1', '1e5', '.5']) expect(toUnits(bad, 18)).toBeNull();
+  expect(fromUnits(1_500_000n, 6)).toBe('1.5');
+  expect(fromUnits(1n, 18)).toBe('0.000000000000000001');
+  expect(fromUnits(0n, 6)).toBe('0');
+  expect(fromUnits(1_234_567_890_123_456_789n, 18)).toBe('1.234567890123456789');
+  expect(fromUnits(42n, 0)).toBe('42');
+  for (const text of ['1.234567890123456789', '0.000000123', '1540', '0.1']) expect(fromUnits(toUnits(text, 18)!, 18)).toBe(text);
+});
+
+test('a sum of amounts is exact, also where the sum of the numbers is not', () => {
+  expect(0.1 + 0.2).not.toBe(0.3);
+  expect(sumAmounts(['0.1', '0.2'])).toBe('0.3');
+  // Two networks, two decimals: 6 and 18.
+  expect(sumAmounts(['1.5', '0.000000000000000001'])).toBe('1.500000000000000001');
+  expect(sumAmounts([])).toBe('0');
 });
 
 test('the form of a receiver', () => {
@@ -94,19 +108,35 @@ test('a payment says what its receiver is, and if the wallet paid it before', ()
   expect([0, 1, 2].map(paidText)).toEqual(['Never paid', 'Paid one time', 'Paid 2 times']);
 });
 
-test('dollars give a token amount of 8 decimals, never worth more than the dollars', () => {
-  expect(tokensFor(0.29, 1)).toBe(0.29);
-  expect(tokensFor(250, 1)).toBe(250);
-  expect(tokensFor(100, 3412.5)).toBe(0.02930402);
-  for (const [dollars, price] of [
-    [100, 3412.5],
-    [0.01, 3412.5],
-    [1234.56, 0.9997],
-    [7, 3],
+test('dollars give a token amount in integers on base units, rounded down, never worth more than the dollars', () => {
+  // 6 decimals: the token's decimals are fewer than 8.
+  expect(tokensFor('0.29', 1, 6)).toBe('0.29');
+  expect(tokensFor('250', 1, 6)).toBe('250');
+  expect(tokensFor('10', 3, 6)).toBe('3.333333');
+  expect(tokensFor('1234.56', 0.9997, 6)).toBe('1234.930479');
+  // 18 decimals: 8 at most.
+  expect(tokensFor('100', 3412.5, 18)).toBe('0.02930402');
+  expect(tokensFor('10', 3, 18)).toBe('3.33333333');
+  expect(tokensFor('0.01', 3412.5, 18)).toBe('0.00000293');
+  // A price that JavaScript writes with an exponent.
+  expect(tokensFor('1', 2e-7, 18)).toBe('5000000');
+  expect(tokensFor('1', 3e9, 18)).toBe('0');
+  for (const [dollars, price, decimals] of [
+    ['100', 3412.5, 18],
+    ['0.01', 3412.5, 18],
+    ['1234.56', 0.9997, 6],
+    ['7', 3, 6],
+    ['999999.99', 0.333, 18],
   ] as const) {
-    const count = tokensFor(dollars, price);
-    expect(count * price).toBeLessThanOrEqual(dollars + 1e-9);
-    expect(count).toBe(Number(count.toFixed(8)));
+    const count = tokensFor(dollars, price, decimals);
+    const places = Math.min(8, decimals);
+    // Worth, in exact integers: the units of the count, times the price, is at most the dollars.
+    const units = toUnits(count, places)!;
+    const [p, ps] = [BigInt(String(price).replace('.', '')), String(price).split('.')[1]?.length ?? 0];
+    const [d, ds] = [BigInt(dollars.replace('.', '')), dollars.split('.')[1]?.length ?? 0];
+    expect(units * p * 10n ** BigInt(ds)).toBeLessThanOrEqual(d * 10n ** BigInt(places + ps));
+    // And one unit more is worth more: the count is rounded down, not cut further.
+    expect((units + 1n) * p * 10n ** BigInt(ds)).toBeGreaterThan(d * 10n ** BigInt(places + ps));
   }
 });
 

@@ -5,7 +5,7 @@ import type { Account, NetworkInfo } from '@ender/sdk';
 
 import { TILES, find, recentOf, searchIndex } from '../src/search';
 import { PRIVATE } from '../src/wallet';
-import type { Activity, Holding, Site } from '../src/wallet';
+import type { Activity, Holding, Site, TokenInfo } from '../src/wallet';
 import { listedAddresses } from '../src/wallet/addresses';
 
 const A1 = `0x${'a1'.repeat(20)}`;
@@ -20,28 +20,33 @@ const sites: Site[] = [
   { origin: 'https://app.uniswap.org', address: SITE, since: 0, connected: true },
   { origin: 'https://gone.example', address: GONE, since: 0, connected: false },
 ];
+const USDC = '0xaf88d065e77c8cc2239327c5edb3a432268e5831';
+const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+const DAI = '0x6b175474e89094c44da98b954eedeac495271d0f';
+const token = (network: string, address: string | null, symbol: string, name: string, price: number): TokenInfo => ({ network, address, symbol, name, decimals: 18, builtIn: true, price });
 const tokens = [
-  { symbol: 'ETH', name: 'Ether', price: 3000 },
-  { symbol: 'USDC', name: 'USD Coin', price: 1 },
-  { symbol: 'WETH', name: 'Wrapped Ether', price: 3000 },
-  { symbol: 'DAI', name: 'Dai Stablecoin', price: 1 },
+  token('ethereum', null, 'ETH', 'Ether', 3000),
+  token('arbitrum', null, 'ETH', 'Ether', 3000),
+  token('arbitrum', USDC, 'USDC', 'USD Coin', 1),
+  token('ethereum', WETH, 'WETH', 'Wrapped Ether', 3000),
+  token('ethereum', DAI, 'DAI', 'Dai Stablecoin', 1),
 ];
 const holdings: Holding[] = [
-  { token: 'ETH', network: 'ethereum', owner: PRIVATE, amount: 1.5 },
-  { token: 'ETH', network: 'ethereum', owner: A1, amount: 0.25 },
-  { token: 'USDC', network: 'arbitrum', owner: SITE, amount: 40 },
-  { token: 'WETH', network: 'ethereum', owner: PRIVATE, amount: 2 },
+  { token: null, network: 'ethereum', owner: PRIVATE, amount: '1.5' },
+  { token: null, network: 'ethereum', owner: A1, amount: '0.25' },
+  { token: USDC, network: 'arbitrum', owner: SITE, amount: '40' },
+  { token: WETH, network: 'ethereum', owner: PRIVATE, amount: '2' },
 ];
 const network = (key: string, name: string, shortName: string): NetworkInfo => ({ key, name, shortName, chainId: 1, nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 }, rpcUrls: [], blockExplorer: '', color: '#888', isTestnet: false, builtIn: true });
 const networks = [network('ethereum', 'Ethereum', 'Ethereum'), network('arbitrum', 'Arbitrum One', 'Arbitrum'), network('polygon', 'Polygon', 'Polygon')];
-const did = (id: string, part: Partial<Activity>): Activity => ({ id, kind: 'send', side: 'private', token: 'ETH', amount: 1, usd: 1, network: 'ethereum', at: 0, hash: '0x', ...part });
+const did = (id: string, part: Partial<Activity>): Activity => ({ id, kind: 'send', side: 'private', token: null, amount: '1', usd: 1, network: 'ethereum', at: 0, hash: '0x', ...part });
 // Newest first.
 const activity = [
-  did('5', { kind: 'swap', token: 'ETH', toToken: 'USDC' }),
-  did('4', { kind: 'send', counterparty: PAID, token: 'DAI' }),
-  did('3', { kind: 'receive', counterparty: `0x${'f6'.repeat(20)}`, token: 'USDC' }),
-  did('2', { kind: 'send', counterparty: 'mira.eth', token: 'WETH' }),
-  did('1', { kind: 'send', counterparty: PAID, token: 'ETH' }),
+  did('5', { kind: 'swap', token: null, toToken: USDC, toAmount: '3000', network: 'arbitrum' }),
+  did('4', { kind: 'send', counterparty: PAID, token: DAI }),
+  did('3', { kind: 'receive', counterparty: `0x${'f6'.repeat(20)}`, token: USDC, network: 'arbitrum' }),
+  did('2', { kind: 'send', counterparty: 'mira.eth', token: WETH }),
+  did('1', { kind: 'send', counterparty: PAID, token: null }),
 ];
 
 const index = searchIndex({ tokens, holdings, addresses: listedAddresses(accounts, sites, holdings), networks, activity });
@@ -86,7 +91,7 @@ test('the search finds the addresses that the list shows, and no other', () => {
   expect(titles(A1)).toEqual([`Send to ${A1.slice(0, 6)}…${A1.slice(-4)}`, 'Account 1']);
   expect(titles('savings')).toEqual([]);
   // A site that is not connected stays in the list while its address has funds.
-  const funded = [...holdings, { token: 'DAI', network: 'ethereum', owner: GONE, amount: 0.000001 }];
+  const funded = [...holdings, { token: DAI, network: 'ethereum', owner: GONE, amount: '0.000001' }];
   expect(listedAddresses(accounts, sites, funded).map((a) => a.label)).toContain('gone.example');
 });
 
@@ -104,12 +109,24 @@ test('a whole address or a name is a receiver, and a part of an address is not',
 });
 
 test('before the user types: the last receivers that the wallet paid and the last tokens, each one time', () => {
-  const recent = recentOf(index, activity);
+  const recent = recentOf(index, activity, tokens);
   // DAI is not there: the wallet has none now. The sender of a payment to the wallet is not a receiver.
   expect(recent.map((h) => h.short)).toEqual(['ETH', 'USDC', `${PAID.slice(0, 4)}…${PAID.slice(-4)}`, 'mira.eth', 'WETH']);
   expect(recent[2]?.open).toEqual({ screen: { name: 'send', to: PAID } });
-  expect(recentOf(index, [...activity, ...activity]).length).toBe(5);
-  expect(recentOf(index, [])).toEqual([]);
+  expect(recentOf(index, [...activity, ...activity], tokens).length).toBe(5);
+  expect(recentOf(index, [], tokens)).toEqual([]);
+});
+
+test('a token that is not built in is its own result, also with a built-in symbol, and its contract finds it', () => {
+  const copy = `0x${'77'.repeat(20)}`;
+  const more = [...tokens, { ...token('arbitrum', copy, 'USDC', 'USD Coin', 1), builtIn: false, price: null }];
+  const held = [...holdings, { token: copy, network: 'arbitrum', owner: SITE, amount: '9' }];
+  const found = find(searchIndex({ tokens: more, holdings: held, addresses: [], networks, activity }), 'usdc');
+  expect(found.map((h) => [h.title, h.sub, h.open])).toEqual([
+    ['USD Coin', '40', { token: 'USDC' }],
+    ['USD Coin', '9', { token: `arbitrum:${copy}` }],
+  ]);
+  expect(find(searchIndex({ tokens: more, holdings: held, addresses: [], networks, activity }), copy.slice(0, 10)).map((h) => h.open)).toEqual([{ token: `arbitrum:${copy}` }]);
 });
 
 test('the grid is 3 wide, with nothing left over', () => {

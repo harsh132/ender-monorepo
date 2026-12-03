@@ -11,10 +11,11 @@ import { useNav } from '../nav';
 import type { Route } from '../nav';
 import { Button, Field, Icon, IconButton, Row, Sheet, SheetTop, Sigil, Switch, TokenMark, Veiled } from '../ui';
 import { useWallet } from '../wallet';
+import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
 import type { PublicAddress } from '../wallet/addresses';
-import { holdingsOf, worthOf } from '../wallet/holdings';
-import { CopyButton } from './parts';
+import { holdingsOf, tokenAt, worthOf } from '../wallet/holdings';
+import { CopyButton, TokenNote } from './parts';
 
 /** What is open over the view: one address, the form for a new one, or the archive. */
 export type PublicSheet = { kind: 'address'; address: string } | { kind: 'new' } | { kind: 'archive' } | null;
@@ -90,9 +91,9 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
             entry={entry}
             // The wallet keeps one address that is not archived.
             last={accounts.length - archived.length === 1}
-            rows={holdingsOf(holdings, { owner: entry.address }).map((h) => ({
-              ...h,
-              name: tokens.find((t) => t.symbol === h.token)?.name ?? h.token,
+            rows={holdingsOf(holdings, tokens, { owner: entry.address }).map((h) => ({
+              token: tokenAt(tokens, h.network, h.token),
+              amount: h.amount,
               network: networks.find((n) => n.key === h.network)?.shortName ?? h.network,
               worth: worthOf([h], tokens),
             }))}
@@ -144,7 +145,7 @@ const Marks = ({ entry }: { entry: PublicAddress }) => (
   </span>
 );
 
-type HoldingRow = { token: string; name: string; network: string; amount: number; worth: number };
+type HoldingRow = { token: TokenInfo; network: string; amount: string; worth: number };
 
 /** One address: the address itself, what it has, and for an account its two settings. */
 const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: boolean; rows: HoldingRow[]; onClose: () => void }) => {
@@ -199,18 +200,29 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
       <div className="part">
         <div className="part-title">What it has</div>
         {rows.map((h) => (
-          <div key={`${h.token} ${h.network}`} className="arow">
-            <TokenMark symbol={h.token} size={32} />
+          <div key={`${h.token.network} ${h.token.address}`} className="arow">
+            <TokenMark symbol={h.token.symbol} size={32} />
             <span className="row-main">
-              <span className="row-title">{h.name}</span>
-              <span className="row-meta">{h.network}</span>
+              <span className="row-title">{h.token.name}</span>
+              <span className="row-meta">
+                {h.network}
+                {!h.token.builtIn && (
+                  <>
+                    <br />
+                    <TokenNote token={h.token} />
+                  </>
+                )}
+              </span>
             </span>
             <span className="row-end">
-              <span className="q">
-                <Veiled>{usd(h.worth)}</Veiled>
-              </span>
+              {/* A token with no price has no dollar value. */}
+              {h.token.price !== null && (
+                <span className="q">
+                  <Veiled>{usd(h.worth)}</Veiled>
+                </span>
+              )}
               <span className="row-meta">
-                <Veiled unit={h.token}>{amount(h.amount)}</Veiled>
+                <Veiled unit={h.token.symbol}>{amount(h.amount)}</Veiled>
               </span>
             </span>
           </div>

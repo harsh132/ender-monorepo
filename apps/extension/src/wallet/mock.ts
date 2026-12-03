@@ -8,12 +8,13 @@
  * balances. Its data is one JSON value in this extension's local storage, so every page of the
  * extension sees the same wallet.
  */
+import { fromUnits, toUnits } from '@ender/design';
 import type { Account, NetworkInfo, SessionState, VaultState } from '@ender/sdk';
 
 import { PRIVATE } from './index';
 import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
 
-const KEY = 'ender.mock.v7';
+const KEY = 'ender.mock.v8';
 
 /** Shown as the new wallet's phrase, and by "show the recovery phrase". Sample words: not a wallet. */
 export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sketch tunnel maple dawn';
@@ -43,13 +44,25 @@ const NETWORKS: NetworkInfo[] = [
 ];
 const ETHEREUM = NETWORKS[0]!;
 
-/** The tokens that the mock knows, with a price that does not move. */
+/** A built-in token of the two networks that the sample wallet uses, with a price that does not move. */
+const builtIn = (symbol: string, name: string, decimals: number, price: number, addresses: Record<'ethereum' | 'arbitrum', string | null>): TokenInfo[] =>
+  (['ethereum', 'arbitrum'] as const).map((network) => ({ network, address: addresses[network], symbol, name, decimals, builtIn: true, price }));
+
+/**
+ * The tokens that the mock knows: the SDK's built-in contracts (`BUILT_IN_TOKENS`), and one token
+ * that is not built in. That one calls itself "USDC", as a token that anyone deploys can, and it has
+ * no price: the screens must keep it apart from the real USDC.
+ */
+export const UNLISTED_USDC = '0x7a3b5c9d1e2f4a6b8c0d2e4f6a8b0c1d3e5f7a9b';
 const TOKENS: TokenInfo[] = [
-  { symbol: 'ETH', name: 'Ether', price: 3412.5 },
-  { symbol: 'USDC', name: 'USD Coin', price: 1 },
-  { symbol: 'WETH', name: 'Wrapped Ether', price: 3412.5 },
-  { symbol: 'DAI', name: 'Dai', price: 1 },
+  ...builtIn('ETH', 'Ether', 18, 3412.5, { ethereum: null, arbitrum: null }),
+  ...builtIn('USDC', 'USD Coin', 6, 1, { ethereum: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', arbitrum: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' }),
+  ...builtIn('WETH', 'Wrapped Ether', 18, 3412.5, { ethereum: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', arbitrum: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1' }),
+  ...builtIn('DAI', 'Dai', 18, 1, { ethereum: '0x6b175474e89094c44da98b954eedeac495271d0f', arbitrum: '0xda10009cbd5d07dd0cecc66161fc93d7c9000da1' }),
+  { network: 'arbitrum', address: UNLISTED_USDC, symbol: 'USDC', name: 'USD Coin', decimals: 6, builtIn: false, price: null },
 ];
+/** The address of a built-in token on a network: the sample data names tokens by their symbol. */
+const at = (symbol: string, network: string): string | null => TOKENS.find((t) => t.builtIn && t.symbol === symbol && t.network === network)!.address;
 
 /** The site that the developer part of the settings lets ask. */
 const SAMPLE_SITE = 'https://app.example.org';
@@ -107,25 +120,27 @@ const sample = (): Saved => {
     sites: [{ origin: UNISWAP_SITE, address: UNISWAP, since: now - 400 * HOUR, connected: true }],
     requests: [],
     // Two networks, the private balance on each, and three public addresses that have funds. Payroll
-    // has none: what arrives there goes to the private balance.
+    // has none: what arrives there goes to the private balance. NFT drops also has the token that is
+    // not built in: it has no price, so no total counts it.
     holdings: [
-      { token: 'ETH', network: 'ethereum', owner: PRIVATE, amount: 1.2 },
-      { token: 'ETH', network: 'ethereum', owner: ACCOUNT_1, amount: 0.15 },
-      { token: 'ETH', network: 'arbitrum', owner: PRIVATE, amount: 0.64113 },
-      { token: 'ETH', network: 'arbitrum', owner: NFT_DROPS, amount: 0.06587 },
-      { token: 'USDC', network: 'ethereum', owner: PRIVATE, amount: 1000 },
-      { token: 'USDC', network: 'ethereum', owner: UNISWAP, amount: 316.29 },
-      { token: 'USDC', network: 'arbitrum', owner: PRIVATE, amount: 544.21 },
-      { token: 'WETH', network: 'arbitrum', owner: PRIVATE, amount: 0.12 },
-      { token: 'DAI', network: 'ethereum', owner: PRIVATE, amount: 176.04 },
-      { token: 'DAI', network: 'ethereum', owner: ACCOUNT_1, amount: 183.23 },
+      { token: at('ETH', 'ethereum'), network: 'ethereum', owner: PRIVATE, amount: '1.2' },
+      { token: at('ETH', 'ethereum'), network: 'ethereum', owner: ACCOUNT_1, amount: '0.15' },
+      { token: at('ETH', 'arbitrum'), network: 'arbitrum', owner: PRIVATE, amount: '0.64113' },
+      { token: at('ETH', 'arbitrum'), network: 'arbitrum', owner: NFT_DROPS, amount: '0.06587' },
+      { token: at('USDC', 'ethereum'), network: 'ethereum', owner: PRIVATE, amount: '1000' },
+      { token: at('USDC', 'ethereum'), network: 'ethereum', owner: UNISWAP, amount: '316.29' },
+      { token: at('USDC', 'arbitrum'), network: 'arbitrum', owner: PRIVATE, amount: '544.21' },
+      { token: at('WETH', 'arbitrum'), network: 'arbitrum', owner: PRIVATE, amount: '0.12' },
+      { token: at('DAI', 'ethereum'), network: 'ethereum', owner: PRIVATE, amount: '176.04' },
+      { token: at('DAI', 'ethereum'), network: 'ethereum', owner: ACCOUNT_1, amount: '183.23' },
+      { token: UNLISTED_USDC, network: 'arbitrum', owner: NFT_DROPS, amount: '500' },
     ],
     activity: [
-      { id: 'a5', kind: 'send', side: 'private', counterparty: '0zk1qz7m4t9x2kd8w5ps0jc3vy6ha8ul4nf2re7gb5qx9d0wm3kt6sy8ph2cj4vn7la5zr9ex3gu6fd8wq2mb4tk7hs9yp5jc0vn3lx6ar8ze2gd4uf7wq9mk5tt7e2', token: 'USDC', amount: 250, usd: 250, network: 'ethereum', at: now - 2 * HOUR, hash: '0x9c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f69' },
-      { id: 'a4', kind: 'receive', side: 'public', counterparty: '0x71c7656ec7ab88b098defb751b7401b5f6d89a3f', token: 'USDC', amount: 1200, usd: 1200, network: 'arbitrum', address: NFT_DROPS, at: now - 5 * HOUR, hash: '0x3be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d2' },
-      { id: 'a3', kind: 'swap', side: 'private', token: 'ETH', amount: 0.3, toToken: 'USDC', toAmount: 1021.4, usd: 1023.75, network: 'ethereum', at: now - 26 * HOUR, hash: '0x71f0a3c6e9b2d5f8a1c4e7b0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1be4' },
-      { id: 'a2', kind: 'shield', side: 'public', token: 'ETH', amount: 0.2148, usd: 733, network: 'ethereum', address: ACCOUNT_1, at: now - 30 * HOUR, hash: '0xe5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2' },
-      { id: 'a1', kind: 'send', side: 'public', counterparty: 'mira.eth', token: 'DAI', amount: 40, usd: 40, network: 'ethereum', address: ACCOUNT_1, at: now - 74 * HOUR, hash: '0x0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b8' },
+      { id: 'a5', kind: 'send', side: 'private', counterparty: '0zk1qz7m4t9x2kd8w5ps0jc3vy6ha8ul4nf2re7gb5qx9d0wm3kt6sy8ph2cj4vn7la5zr9ex3gu6fd8wq2mb4tk7hs9yp5jc0vn3lx6ar8ze2gd4uf7wq9mk5tt7e2', token: at('USDC', 'ethereum'), amount: '250', usd: 250, network: 'ethereum', at: now - 2 * HOUR, hash: '0x9c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f69' },
+      { id: 'a4', kind: 'receive', side: 'public', counterparty: '0x71c7656ec7ab88b098defb751b7401b5f6d89a3f', token: at('USDC', 'arbitrum'), amount: '1200', usd: 1200, network: 'arbitrum', address: NFT_DROPS, at: now - 5 * HOUR, hash: '0x3be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d2' },
+      { id: 'a3', kind: 'swap', side: 'private', token: at('ETH', 'ethereum'), amount: '0.3', toToken: at('USDC', 'ethereum'), toAmount: '1021.4', usd: 1023.75, network: 'ethereum', at: now - 26 * HOUR, hash: '0x71f0a3c6e9b2d5f8a1c4e7b0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1be4' },
+      { id: 'a2', kind: 'shield', side: 'public', token: at('ETH', 'ethereum'), amount: '0.2148', usd: 733, network: 'ethereum', address: ACCOUNT_1, at: now - 30 * HOUR, hash: '0xe5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2' },
+      { id: 'a1', kind: 'send', side: 'public', counterparty: 'mira.eth', token: at('DAI', 'ethereum'), amount: '40', usd: 40, network: 'ethereum', address: ACCOUNT_1, at: now - 74 * HOUR, hash: '0x0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b8' },
     ],
   };
 };
@@ -161,10 +176,12 @@ const cell = <S>(initial: S) => {
 
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 const randomHash = (): string => `0x${[...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
-/** Half a percent of a swap can go to a price that moves. */
-const SLIPPAGE = 0.005;
+/** Half a percent of a swap can go to a price that moves: the least is 995 parts in 1000. */
+const SLIPPAGE = 5n;
 /** The pool keeps 0.3% of a swap. */
-const POOL_FEE = 0.003;
+const POOL_FEE = 3n;
+/** A price as an integer of 18 decimals, for the swap's arithmetic. The mock's prices have few digits. */
+const priceUnits = (price: number): bigint => toUnits(String(price), 18)!;
 
 /** `pace` scales every wait: 1 for a person, 0 for a test. */
 export const createMockWallet = (pace = 1): Wallet => {
@@ -251,36 +268,49 @@ export const createMockWallet = (pace = 1): Wallet => {
     if (saved.status === 'none') throw new Error('There is no wallet.');
   };
 
-  const tokenOf = (symbol: string): TokenInfo => {
-    const token = TOKENS.find((t) => t.symbol === symbol);
-    if (!token) throw new Error(`The wallet has no ${symbol}.`);
+  const tokenOf = (network: string, address: string | null): TokenInfo => {
+    const token = TOKENS.find((t) => t.network === network && t.address === address);
+    if (!token) throw new Error('The wallet does not have this token on this network.');
     return token;
   };
+  /** An amount of a draft in base units. It refuses text that is not an amount of the token. */
+  const unitsOf = (token: TokenInfo, text: string): bigint => {
+    const units = toUnits(text, token.decimals);
+    if (units === null) throw new Error(`"${text}" is not an amount of ${token.symbol}. It can have ${token.decimals} decimals at most.`);
+    if (units <= 0n) throw new Error('The amount must be more than zero.');
+    return units;
+  };
+  const usdOf = (token: TokenInfo, amount: string): number | null => (token.price === null ? null : Number(amount) * token.price);
   /** The network of a transaction, and the holder on each of its two sides. It refuses a network or an address that is not the wallet's. */
   const placeOf = ({ network, address }: Required<Place>) => {
     if (!NETWORKS.some((n) => n.key === network)) throw new Error('The wallet does not have this network.');
     if (![...saved.accounts, ...saved.sites].some((a) => a.address === address)) throw new Error('The wallet does not have this address.');
     return { network, address, owner: (side: Side): string => (side === 'private' ? PRIVATE : address) };
   };
-  /** The holdings after `changes` to one holding each. It refuses a holding below zero. */
-  const moved = (network: string, changes: { symbol: string; owner: string; by: number }[]): Holding[] =>
-    changes.reduce((holdings, { symbol, owner, by }) => {
-      tokenOf(symbol);
-      const is = (h: Holding): boolean => h.token === symbol && h.network === network && h.owner === owner;
+  /** The holdings after `changes` (in base units) to one holding each. It refuses a holding below zero. A holding of nothing is no holding. */
+  const moved = (network: string, changes: { token: string | null; owner: string; by: bigint }[]): Holding[] =>
+    changes.reduce((holdings, { token, owner, by }) => {
+      const info = tokenOf(network, token);
+      const is = (h: Holding): boolean => h.token === token && h.network === network && h.owner === owner;
       const at = holdings.findIndex(is);
-      const next = (holdings[at]?.amount ?? 0) + by;
-      // Floats: what a payment leaves can be a hair under zero, or dust that is not a real balance.
-      // What comes in stays, down to the smallest unit of a token (18 decimals): a swap can give less
-      // than that, and no field can show or take it.
-      if (next < -1e-9) throw new Error(`Not enough ${symbol} in the ${owner === PRIVATE ? 'private' : 'public'} balance.`);
-      // A holding of nothing is no holding.
-      if (next < (by < 0 ? 1e-9 : 1e-18)) return holdings.filter((h) => !is(h));
-      const made: Holding = { token: symbol, network, owner, amount: next };
+      const next = (at < 0 ? 0n : (toUnits(holdings[at]!.amount, info.decimals) ?? 0n)) + by;
+      if (next < 0n) throw new Error(`Not enough ${info.symbol} in the ${owner === PRIVATE ? 'private' : 'public'} balance.`);
+      if (next === 0n) return holdings.filter((h) => !is(h));
+      const made: Holding = { token, network, owner, amount: fromUnits(next, info.decimals) };
       return at < 0 ? [...holdings, made] : holdings.map((h, i) => (i === at ? made : h));
     }, saved.holdings);
-  const quote = ({ from, to, amount }: SwapDraft): Quote => {
-    const rate = (tokenOf(from).price / tokenOf(to).price) * (1 - POOL_FEE);
-    return { toAmount: amount * rate, rate, minimum: amount * rate * (1 - SLIPPAGE) };
+  /** In base units: the `to` tokens that are worth the `from` tokens, less the pool's part, rounded down. */
+  const quote = (draft: SwapDraft): Quote & { units: bigint } => {
+    const network = draft.network ?? saved.network;
+    const [from, to] = [tokenOf(network, draft.from), tokenOf(network, draft.to)];
+    if (from.price === null || to.price === null) throw new Error('The wallet has no price for this swap.');
+    const units = (unitsOf(from, draft.amount) * priceUnits(from.price) * 10n ** BigInt(to.decimals) * (1000n - POOL_FEE)) / (priceUnits(to.price) * 10n ** BigInt(from.decimals) * 1000n);
+    return {
+      units,
+      toAmount: fromUnits(units, to.decimals),
+      rate: (from.price / to.price) * (1 - Number(POOL_FEE) / 1000),
+      minimum: fromUnits((units * (1000n - SLIPPAGE)) / 1000n, to.decimals),
+    };
   };
 
   /**
@@ -471,39 +501,47 @@ export const createMockWallet = (pace = 1): Wallet => {
         void perform(draft.from === 'private', { kind: 'send', ...draft }, ({ network, address, owner }) => {
           const { from, to, token, amount } = draft;
           if (to.toLowerCase() === FAILING_ADDRESS) throw new Error('The network refused the transaction.');
+          const info = tokenOf(network, token);
+          const units = unitsOf(info, amount);
           const own = ownerOf(to);
           return {
-            holdings: moved(network, [{ symbol: token, owner: owner(from), by: -amount }, ...(own ? [{ symbol: token, owner: own, by: amount }] : [])]),
-            activity: { kind: 'send', side: from, counterparty: to, token, amount, usd: amount * tokenOf(token).price, network, ...(from === 'public' && { address }) },
+            holdings: moved(network, [{ token, owner: owner(from), by: -units }, ...(own ? [{ token, owner: own, by: units }] : [])]),
+            activity: { kind: 'send', side: from, counterparty: to, token, amount: fromUnits(units, info.decimals), usd: usdOf(info, amount), network, ...(from === 'public' && { address }) },
           };
         }),
       // Only the way out of the private balance needs a proof.
       move: (draft) =>
         void perform(draft.to === 'public', { kind: 'move', ...draft }, ({ network, address, owner }) => {
           const { to, token, amount } = draft;
+          const info = tokenOf(network, token);
+          const units = unitsOf(info, amount);
           const from: Side = to === 'private' ? 'public' : 'private';
           return {
             holdings: moved(network, [
-              { symbol: token, owner: owner(from), by: -amount },
-              { symbol: token, owner: owner(to), by: amount },
+              { token, owner: owner(from), by: -units },
+              { token, owner: owner(to), by: units },
             ]),
-            activity: { kind: to === 'private' ? 'shield' : 'unshield', side: from, token, amount, usd: amount * tokenOf(token).price, network, address },
+            activity: { kind: to === 'private' ? 'shield' : 'unshield', side: from, token, amount: fromUnits(units, info.decimals), usd: usdOf(info, amount), network, address },
           };
         }),
       swap: (draft) =>
         void perform(draft.side === 'private', { kind: 'swap', ...draft }, ({ network, address, owner }) => {
-          const { toAmount } = quote(draft);
+          const placed = { ...draft, network };
+          const { units, toAmount } = quote(placed);
+          const info = tokenOf(network, draft.from);
+          const paid = unitsOf(info, draft.amount);
           return {
             holdings: moved(network, [
-              { symbol: draft.from, owner: owner(draft.side), by: -draft.amount },
-              { symbol: draft.to, owner: owner(draft.side), by: toAmount },
+              { token: draft.from, owner: owner(draft.side), by: -paid },
+              { token: draft.to, owner: owner(draft.side), by: units },
             ]),
-            activity: { kind: 'swap', side: draft.side, token: draft.from, amount: draft.amount, toToken: draft.to, toAmount, usd: draft.amount * tokenOf(draft.from).price, network, ...(draft.side === 'public' && { address }) },
+            activity: { kind: 'swap', side: draft.side, token: draft.from, amount: fromUnits(paid, info.decimals), toToken: draft.to, toAmount, usd: usdOf(info, draft.amount), network, ...(draft.side === 'public' && { address }) },
           };
         }),
       quote: async (draft) => {
         await sleep(150);
-        return quote(draft);
+        const { toAmount, rate, minimum } = quote(draft);
+        return { toAmount, rate, minimum };
       },
       fee: (side) => (side === 'private' ? 'Sponsored' : 'About $0.42'),
       clear: () => {

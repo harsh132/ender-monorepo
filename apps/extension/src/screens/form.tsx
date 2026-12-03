@@ -4,16 +4,18 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
-import { amount, parseAmount, short, tokensFor, usd } from '@ender/design';
+import { amount, exactAmount, short, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { sourcesOf } from '../send';
+import { countOf, sameToken, sourcesOf } from '../send';
 import type { Asset, Source } from '../send';
 import { Disc, Icon, Row, Sigil, TokenMark, lessMotion } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
+import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
+import { TokenNote } from './parts';
 
-/** The names of the tokens and the networks, as a form writes them. */
+/** The tokens and the names of the networks, as a form writes them. */
 const useNames = () => {
   const wallet = useWallet();
   const { tokens } = useStore(wallet.portfolio);
@@ -22,8 +24,6 @@ const useNames = () => {
     tokens,
     networks,
     networkName: (key: string): string => networks.find((n) => n.key === key)?.shortName ?? key,
-    tokenName: (symbol: string): string => tokens.find((t) => t.symbol === symbol)?.name ?? symbol,
-    priceOf: (symbol?: string): number => tokens.find((t) => t.symbol === symbol)?.price ?? 0,
   };
 };
 
@@ -94,20 +94,36 @@ export const SourcePick = ({ source, onClick }: { source: Source; onClick?: () =
 
 /** The row of the token that pays, with its network and what the source has of it. */
 export const AssetPick = ({ asset, onClick }: { asset: Asset; onClick: () => void }) => {
-  const { tokenName, networkName } = useNames();
+  const { networkName } = useNames();
   return (
     <Pick
       name="asset"
-      picture={<TokenMark symbol={asset.token} size={36} />}
-      title={tokenName(asset.token)}
-      meta={networkName(asset.network)}
+      picture={<TokenMark symbol={asset.token.symbol} size={36} />}
+      title={asset.token.name}
+      meta={<TokenWhere token={asset.token} />}
       end={
         <span className="bal">
-          {amount(asset.amount)} {asset.token}
+          {amount(asset.amount)} {asset.token.symbol}
         </span>
       }
       onClick={onClick}
     />
+  );
+};
+
+/** The network of a token, and on a line of its own, the mark of one that is not built in: a row has no room for both on one line. */
+const TokenWhere = ({ token }: { token: TokenInfo }) => {
+  const { networkName } = useNames();
+  return (
+    <>
+      {networkName(token.network)}
+      {!token.builtIn && (
+        <>
+          <br />
+          <TokenNote token={token} />
+        </>
+      )}
+    </>
   );
 };
 
@@ -141,10 +157,10 @@ export const SourceList = ({ sources, chosen, why, onPick }: { sources: Source[]
 
 /** The content of the sheet that chooses a token: what the source has, on each network, with a choice of one network. */
 export const AssetList = ({ source, chosen, onPick }: { source: Source; chosen?: Asset; onPick: (asset: Asset) => void }) => {
-  const { networks, tokenName, networkName } = useNames();
+  const { networks, networkName } = useNames();
   // The network of the list: none is all of them.
   const [only, setOnly] = useState('');
-  const present = [...new Set(source.assets.map((a) => a.network))];
+  const present = [...new Set(source.assets.map((a) => a.token.network))];
   return (
     <div data-sheet="asset">
       <p className="sheet-lead">What {source.owner === PRIVATE ? 'the private balance' : source.label} has.</p>
@@ -159,16 +175,17 @@ export const AssetList = ({ source, chosen, onPick }: { source: Source; chosen?:
         </div>
       )}
       {source.assets
-        .filter((a) => !only || a.network === only)
+        .filter((a) => !only || a.token.network === only)
         .map((a) => (
           <Row
-            key={`${a.token} ${a.network}`}
-            leading={<TokenMark symbol={a.token} />}
-            title={tokenName(a.token)}
-            meta={networkName(a.network)}
-            trailing={`${amount(a.amount)} ${a.token}`}
-            trailingMeta={usd(a.worth)}
-            end={a.token === chosen?.token && a.network === chosen.network ? chosenMark : undefined}
+            key={`${a.token.network} ${a.token.address}`}
+            leading={<TokenMark symbol={a.token.symbol} />}
+            title={a.token.name}
+            meta={<TokenWhere token={a.token} />}
+            trailing={`${amount(a.amount)} ${a.token.symbol}`}
+            // A token with no price has no dollar value.
+            trailingMeta={a.token.price === null ? undefined : usd(a.worth)}
+            end={sameToken(a.token, chosen?.token) ? chosenMark : undefined}
             onClick={() => onPick(a)}
           />
         ))}
@@ -186,23 +203,23 @@ export const AddressList = ({ addresses, chosen, onPick }: { addresses: { addres
 );
 
 /**
- * A number for the amount field: at most `places` decimals, no zeros at its end, and no exponent.
- * JavaScript's own text of a number has an exponent below one millionth, which the field cannot read.
+ * Decimal text for the amount field: 8 decimals at most, rounded, with no exponent. Below one
+ * millionth, all its digits: 8 decimals would cut most of it.
  */
-const plain = (value: number, places: number): string => value.toLocaleString('en-US', { maximumFractionDigits: places, useGrouping: false });
-/** A token amount for the field: 8 decimals. One below a millionth has all its digits: 8 decimals would cut most of it. */
-const inToken = (value: number): string => plain(value, value < 1e-6 ? 18 : 8);
+const inToken = (text: string): string => (Number(text) < 1e-6 ? text : new Intl.NumberFormat('en-US', { maximumFractionDigits: 8, useGrouping: false }).format(text as unknown as number));
 /** What an amount is for: one token on one network, of one source. */
-const forWhat = (owner?: string, asset?: Asset): string => (owner && asset ? `${owner} ${asset.token} ${asset.network}` : '');
+const forWhat = (owner?: string, asset?: Asset): string => (owner && asset ? `${owner} ${asset.token.network} ${asset.token.address}` : '');
 
 /**
  * The amount of a form: the typed text, in dollars or in the token, and what it is for `asset`
  * of the source `owner`. "Max" is the whole of what the source has, to its last unit, whatever the
  * field shows: the text of "Max" can be `0.00`, for a balance that is worth less than a cent.
+ *
+ * `count` is what the form gives to the wallet (`countOf`): decimal text in whole tokens, or null.
  */
-export const useAmount = (owner: string | undefined, asset: Asset | undefined, price: number, start?: number) => {
+export const useAmount = (owner: string | undefined, asset: Asset | undefined, start?: string) => {
   const [unit, setUnit] = useState<'usd' | 'token'>(start === undefined ? 'usd' : 'token');
-  const [text, setText] = useState(start === undefined ? '' : plain(start, 18));
+  const [text, setText] = useState(start ?? '');
   const [max, setMax] = useState(false);
   // What the amount is for can change with no choice of the user: the balance of the chosen token
   // went while the form was open, so the form shows another token, another network or another
@@ -217,21 +234,23 @@ export const useAmount = (owner: string | undefined, asset: Asset | undefined, p
       setMax(false);
     }
   }
+  const price = asset?.token.price ?? 0;
   // A token without a price has no amount in dollars.
-  const inUsd = unit === 'usd' && price > 0;
-  const typed = parseAmount(text);
-  const count = !asset ? 0 : max ? asset.amount : typed === null ? 0 : inUsd ? tokensFor(typed, price) : typed;
+  const priced = price > 0;
+  const inUsd = unit === 'usd' && priced;
+  // `wrong`: the text is not a number, or it has more decimals than the token (`fine`: the note
+  // says how many it can have). The text of "Max" is not read. `over`: more than the source has.
+  const { count, wrong, fine, over } = countOf(asset, text, inUsd, max);
   return {
     text,
     inUsd,
-    /** In whole tokens. */
     count,
-    worth: !asset ? 0 : max ? asset.worth : count * price,
-    /** The text is not a number. The text of "Max" is not read. */
-    wrong: !max && text.trim() !== '' && typed === null,
-    /** More than the source has. */
-    over: !!asset && count > asset.amount * (1 + 1e-9),
-    priced: price > 0,
+    /** Only for show. Null: the token has no price. */
+    worth: !asset || !priced ? null : max ? asset.worth : count === null ? 0 : Number(count) * price,
+    wrong,
+    fine,
+    over,
+    priced,
     type: (next: string): void => {
       // Digits and the marks of a number only. `parseAmount` says if it is one.
       setText(next.replace(/[^\d.,]/g, ''));
@@ -249,7 +268,7 @@ export const useAmount = (owner: string | undefined, asset: Asset | undefined, p
     },
     /** The same amount, in the other unit. */
     flip: (): void => {
-      if (count > 0) setText(inUsd ? inToken(count) : (count * price).toFixed(2));
+      if (count !== null) setText(inUsd ? inToken(count) : (Number(count) * price).toFixed(2));
       setUnit(inUsd ? 'token' : 'usd');
     },
     all: (): void => {
@@ -273,7 +292,8 @@ export const AmountInput = ({ value, asset, holder, inputRef }: { value: ReturnT
     if (over && !lessMotion()) line.current?.animate({ transform: ['none', 'translateX(-7px)', 'translateX(6px)', 'translateX(-4px)', 'translateX(3px)', 'none'] }, 340);
   }, [over]);
   // The amount gets smaller as it gets longer. The "$" and the unit's name use room too.
-  const letters = text.length + (inUsd ? 1 : Math.ceil(asset.token.length / 2) + 1);
+  const symbol = asset.token.symbol;
+  const letters = text.length + (inUsd ? 1 : Math.ceil(symbol.length / 2) + 1);
   return (
     <div className={over || wrong ? 'amt bad' : 'amt'}>
       <div ref={line} className="amt-line" data-len={letters > 14 ? 'x' : letters > 10 ? 'l' : letters > 7 ? 'm' : 's'}>
@@ -284,20 +304,20 @@ export const AmountInput = ({ value, asset, holder, inputRef }: { value: ReturnT
           type="text"
           inputMode="decimal"
           placeholder="0"
-          aria-label={inUsd ? 'Amount in dollars' : `Amount in ${asset.token}`}
+          aria-label={inUsd ? 'Amount in dollars' : `Amount in ${symbol}`}
           aria-invalid={over || wrong ? true : undefined}
           aria-describedby="amount-note"
           autoComplete="off"
           value={text}
           onChange={(e) => value.type(e.currentTarget.value)}
         />
-        {!inUsd && <span className="amt-unit">{asset.token}</span>}
+        {!inUsd && <span className="amt-unit">{symbol}</span>}
       </div>
       <div className="amt-tools">
         {value.priced && (
-          <button type="button" className="tool" title={inUsd ? `Type the amount in ${asset.token}` : 'Type the amount in dollars'} data-tool="flip" onClick={value.flip}>
+          <button type="button" className="tool" title={inUsd ? `Type the amount in ${symbol}` : 'Type the amount in dollars'} data-tool="flip" onClick={value.flip}>
             <Icon name="flip" size={14} />
-            {inUsd ? `${amount(value.count, 8)} ${asset.token}` : usd(value.worth)}
+            {inUsd ? `${amount(value.count ?? 0, 8)} ${symbol}` : usd(value.worth ?? 0)}
           </button>
         )}
         <button type="button" className="tool" data-tool="max" onClick={value.all}>
@@ -305,17 +325,31 @@ export const AmountInput = ({ value, asset, holder, inputRef }: { value: ReturnT
         </button>
       </div>
       <p id="amount-note" className="amt-note" role="status">
-        {wrong ? 'Type an amount, such as 0.5.' : over ? `${holder} has ${amount(asset.amount)} ${asset.token} on ${networkName(asset.network)}.` : ''}
+        {value.fine
+          ? `An amount of ${symbol} can have ${asset.token.decimals} decimals at most.`
+          : wrong
+            ? 'Type an amount, such as 0.5.'
+            : over
+              ? `${holder} has ${amount(asset.amount)} ${symbol} on ${networkName(asset.token.network)}.`
+              : ''}
       </p>
     </div>
   );
 };
 
-/** The amount at the top of a review, with all its digits, and its value in dollars. */
-export const ReviewAmount = ({ count, token, worth }: { count: number; token: string; worth?: number }) => (
-  <p className="review-amt" data-len={amount(count, 18).length + token.length > 10 ? 'l' : 's'}>
-    {amount(count, 18)} <i>{token}</i>
-    {worth !== undefined && <small>{usd(worth)}</small>}
+/**
+ * The amount at the top of a review, with all its digits from its text, and its value in dollars
+ * (none for a token with no price). A token that is not built in has its mark and its contract.
+ */
+export const ReviewAmount = ({ count, token, worth }: { count: string; token: TokenInfo; worth: number | null }) => (
+  <p className="review-amt" data-len={exactAmount(count).length + token.symbol.length > 10 ? 'l' : 's'}>
+    {exactAmount(count)} <i>{token.symbol}</i>
+    {!token.builtIn && (
+      <small>
+        <TokenNote token={token} />
+      </small>
+    )}
+    {worth !== null && <small>{usd(worth)}</small>}
   </p>
 );
 
