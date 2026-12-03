@@ -132,6 +132,8 @@ export type Scan = {
   /** 0 to 1 while it scans. */
   progress: number;
   error: string | null;
+  /** The last read of the private activity on this network failed: why, in words for the user. Its earlier rows stay. */
+  history: string | null;
 };
 
 export type PortfolioState = {
@@ -162,15 +164,25 @@ export type Activity = {
   approves?: 'shield' | 'swap';
   /** The balance that paid. For a `receive`: the balance that got it. A `shield` and an `approve` pay from the public one, an `unshield` from the private one. */
   side: Side;
-  /** An address or a name. Not for a swap or a move between the two balances. */
+  /**
+   * An address or a name. Not for a swap or a move between the two balances. A `receive` into the
+   * private balance: the sender's 0zk address as the sender wrote it, a claim that no one checked.
+   */
   counterparty?: string;
+  /** A `receive` into the private balance: the sender's text, as the sender wrote it. Plain text, never markup. */
+  memo?: string;
+  /** It moved NFTs too, which the row does not show. */
+  nfts?: true;
   /** The token's `address` on `network`: lower case, null for the native currency. */
   token: string | null;
   /** Decimal text in whole tokens. */
   amount: string;
   /** A swap's other side, on the same network. Only a swap has them. */
   toToken?: string | null;
-  /** What the swap gave. None: the wallet does not know it (the chain's record has what was sold only). */
+  /**
+   * What the swap gave. None: the wallet does not know it. The private history gives it for a private
+   * swap in a block; the record of a public swap has what was sold only.
+   */
   toAmount?: string;
   /** The value in US dollars at that time. Null: the wallet had no price for the token then. */
   usd: number | null;
@@ -178,8 +190,11 @@ export type Activity = {
   network: string;
   /** The public address of the wallet that paid or received. Not for a transaction inside the private balance. */
   address?: string;
-  /** Milliseconds since 1970. */
-  at: number;
+  /**
+   * Milliseconds since 1970. Null: the time is not known (an old private note that the engine has
+   * no time for). Such a row is not new: the lists show it last, as of an unknown time.
+   */
+  at: number | null;
   /** The transaction's hash. */
   hash: string;
   /** `pending`: the network has it, and no block has it yet. `failed`: it failed on the chain, or the network dropped it. */

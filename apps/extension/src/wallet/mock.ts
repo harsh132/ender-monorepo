@@ -14,7 +14,7 @@ import type { Account, NetworkInfo, SessionState, VaultState } from '@ender/sdk'
 import { PRIVATE } from './index';
 import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Review, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
 
-const KEY = 'ender.mock.v9';
+const KEY = 'ender.mock.v10';
 
 /** Shown as the new wallet's phrase, and by "show the recovery phrase". Sample words: not a wallet. */
 export const SAMPLE_PHRASE = 'orbit lamp cradle visa harbor empty jelly raven sketch tunnel maple dawn';
@@ -145,10 +145,13 @@ const sample = (): Saved => {
     ],
     activity: [
       { id: 'a5', kind: 'send', side: 'private', counterparty: '0zk1qz7m4t9x2kd8w5ps0jc3vy6ha8ul4nf2re7gb5qx9d0wm3kt6sy8ph2cj4vn7la5zr9ex3gu6fd8wq2mb4tk7hs9yp5jc0vn3lx6ar8ze2gd4uf7wq9mk5tt7e2', token: at('USDC', 'ethereum'), amount: '250', usd: 250, network: 'ethereum', at: now - 2 * HOUR, hash: '0x9c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f69', status: 'confirmed' },
-      { id: 'a4', kind: 'receive', side: 'public', counterparty: '0x71c7656ec7ab88b098defb751b7401b5f6d89a3f', token: at('USDC', 'arbitrum'), amount: '1200', usd: 1200, network: 'arbitrum', address: NFT_DROPS, at: now - 5 * HOUR, hash: '0x3be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d2', status: 'confirmed' },
+      // A private payment: its sender's 0zk address and text are what the sender wrote. The text has markup and a site's name, which must show as plain text.
+      { id: 'a4', kind: 'receive', side: 'private', counterparty: '0zk1qyn4x8w2ks6pj3vd9ha5ul7mf0re2gb8qt4zc6wy1sk3dh9pl5jf7xn2va8mr4ue6zq0ty3gc5kd7wh9sp1nb3lj6xa8vr2me4u7rv9', memo: 'Rent for June <b>thanks</b> example.com', token: at('USDC', 'arbitrum'), amount: '1200', usd: null, network: 'arbitrum', at: now - 5 * HOUR, hash: '0x3be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d2', status: 'confirmed' },
       { id: 'a3', kind: 'swap', side: 'private', token: at('ETH', 'ethereum'), amount: '0.3', toToken: at('USDC', 'ethereum'), toAmount: '1021.4', usd: 1023.75, network: 'ethereum', at: now - 26 * HOUR, hash: '0x71f0a3c6e9b2d5f8a1c4e7b0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1be4', status: 'confirmed' },
       { id: 'a2', kind: 'shield', side: 'public', token: at('ETH', 'ethereum'), amount: '0.2148', usd: 733, network: 'ethereum', address: ACCOUNT_1, at: now - 30 * HOUR, hash: '0xe5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2', status: 'confirmed' },
       { id: 'a1', kind: 'send', side: 'public', counterparty: 'mira.eth', token: at('DAI', 'ethereum'), amount: '40', usd: 40, network: 'ethereum', address: ACCOUNT_1, at: now - 74 * HOUR, hash: '0x0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b8', status: 'confirmed' },
+      // An old private note that the engine has no time for: of an unknown time, and last. It moved an NFT too.
+      { id: 'a0', kind: 'receive', side: 'private', token: at('DAI', 'ethereum'), amount: '25', usd: null, network: 'ethereum', at: null, hash: '0x5d2a8c1f4e7b0a3d6c9f2e5b8a1d4c7f0e3b6a9d2c5f8e1b4a7d0c3f6e9b2a58', status: 'confirmed', nfts: true },
     ],
   };
 };

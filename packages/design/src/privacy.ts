@@ -30,3 +30,15 @@ export const chainShowsMove = (to: Side, payer?: string): string =>
 /** A swap. `payer`: the address that pays the network fee of a private swap, when no sponsor pays it. */
 export const chainShowsSwap = (side: Side, payer?: string): string =>
   side === 'private' ? linked('A swap by RAILGUN, the tokens and the amounts. Not who swapped.', payer) : 'Your address, the swap, the tokens and the amounts.';
+
+/**
+ * What came to the wallet. `private`: a payment into the private balance (a RAILGUN transfer).
+ * `shield`: funds made private into the private balance by an address that the wallet has no record
+ * of (another device with the same phrase, or another person). `public`: a payment to a public address.
+ */
+export const chainShowsReceive = (how: Side | 'shield'): string =>
+  how === 'private'
+    ? 'A RAILGUN transaction. Not the sender, the receiver or the amount.'
+    : how === 'shield'
+      ? 'The address that made the funds private, the token and the amount. Not who received them.'
+      : 'The sender, your address, the token and the amount.';

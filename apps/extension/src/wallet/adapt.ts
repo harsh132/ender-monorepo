@@ -13,6 +13,9 @@ import type {
   NetworkInfo,
   NetworksState as SdkNetworks,
   PricesState,
+  PrivateActivity,
+  PrivateHistoryState,
+  PrivateMove,
   PublicBalancesState,
   SendDraft as SdkSendDraft,
   SendState,
@@ -77,6 +80,8 @@ export type SdkStates = {
   prices: PricesState | null;
   publicBalances: PublicBalancesState | null;
   balances: BalancesState | null;
+  /** For the networks whose private activity did not load. */
+  privateHistory?: PrivateHistoryState | null;
 };
 
 const EMPTY: PortfolioState = { tokens: [], holdings: [], pending: [], loading: false, scans: [] };
@@ -87,7 +92,7 @@ const EMPTY: PortfolioState = { tokens: [], holdings: [], pending: [], loading: 
  */
 const privateToken = (network: string, token: string): string | null => (RAILGUN_WRAPPED[network] === token ? null : token);
 
-export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances }: SdkStates): PortfolioState => {
+export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances, privateHistory }: SdkStates): PortfolioState => {
   if (!networks || !tokens || tokens.phase === 'locked') return EMPTY;
   const shown = shownNetworks(networks);
   const usd = (chainId: number, address: string | null): number | null => prices?.prices[priceKey(chainId, address)]?.usd ?? null;
@@ -130,15 +135,18 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
   }
 
   const railgun = shown.filter((n) => n.builtIn && RAILGUN_NETWORKS[n.key]);
+  const history = (network: string): string | null => privateHistory?.errors[network] ?? null;
   const scans: Scan[] = !open
     ? []
     : open.phase === 'error'
       ? // The wallet's own failure (the engine, the database): each network that is not read says it.
         railgun.map((n) => {
           const s = open.scans.find((x) => x.network === n.key);
-          return s?.status === 'done' ? { network: n.key, status: 'done', progress: 1, error: null } : { network: n.key, status: 'failed', progress: 0, error: open.error };
+          return s?.status === 'done'
+            ? { network: n.key, status: 'done', progress: 1, error: null, history: history(n.key) }
+            : { network: n.key, status: 'failed', progress: 0, error: open.error, history: history(n.key) };
         })
-      : open.scans.map((s) => ({ network: s.network, status: s.status === 'error' ? 'failed' : s.status, progress: s.progress, error: s.error }));
+      : open.scans.map((s) => ({ network: s.network, status: s.status === 'error' ? 'failed' : s.status, progress: s.progress, error: s.error, history: history(s.network) }));
 
   return {
     tokens: list,
@@ -224,12 +232,12 @@ const KINDS: Record<string, Activity['kind'] | undefined> = { send: 'send', shie
  * one of the wallet's public addresses (`book`, `sites`) is "made public" to that address; to another
  * address, it is a payment from the private balance, as a private send is. A spend's record has the
  * account that paid its network fee, or the wallet's 0zk address when the sponsor paid it: neither
- * is the public address of the payment. The dollar value at that time is not known. What the wallet
- * receives comes with the private history.
+ * is the public address of the payment. The dollar value at that time is not known. What a swap
+ * gave, and what the wallet receives, come from the private history (`joinActivity`).
  */
 export const activityOf = (send: SendState | null, networks: SdkNetworks | null, book: SdkAccounts | null = null, sites: SdkSites | null = null): Activity[] => {
   if (!send || send.phase === 'locked' || !networks) return [];
-  const own = new Set([...(book && book.phase !== 'locked' ? book.accounts : []), ...(sites && sites.phase !== 'locked' ? sites.sites : [])].map((a) => a.address.toLowerCase()));
+  const own = ownOf(book, sites);
   return send.transactions.flatMap((r): Activity[] => {
     const network = networks.networks.find((n) => n.chainId === r.chainId);
     const spends = r.kind === 'unshield' || r.kind === 'transfer' || r.kind === 'swap';
@@ -264,4 +272,104 @@ export const activityOf = (send: SendState | null, networks: SdkNetworks | null,
       },
     ];
   });
+};
+
+/** The wallet's public addresses, lower case: its accounts and the addresses of its sites. */
+const ownOf = (book: SdkAccounts | null, sites: SdkSites | null): Set<string> =>
+  new Set([...(book && book.phase !== 'locked' ? book.accounts : []), ...(sites && sites.phase !== 'locked' ? sites.sites : [])].map((a) => a.address.toLowerCase()));
+
+/**
+ * The private activity from the engine's history (`privateHistory`), as rows: one row for each
+ * transaction, in the SDK's order. A row has what the chain did: what arrived, not what was asked,
+ * and no RAILGUN fee. A receive has the sender's 0zk address and text when the sender gave them:
+ * both are the sender's claim. A row waits until the token list has its token (the SDK learns it),
+ * as a holding does.
+ */
+export const historyOf = (
+  history: PrivateHistoryState | null,
+  networks: SdkNetworks | null,
+  tokens: TokensState | null,
+  book: SdkAccounts | null = null,
+  sites: SdkSites | null = null,
+): Activity[] => {
+  if (!history || !networks || !tokens || tokens.phase === 'locked') return [];
+  const own = ownOf(book, sites);
+  return history.items.flatMap((item) => {
+    const network = networks.networks.find((n) => n.key === item.network);
+    const row = network ? privateRowOf(item, network, tokens, own) : null;
+    return row ? [row] : [];
+  });
+};
+
+/** One item of the history as a row. Null: a token that the list does not have yet, or NFTs only. */
+const privateRowOf = (item: PrivateActivity, network: NetworkInfo, tokens: TokensState, own: Set<string>): Activity | null => {
+  const tokenOf = (m: PrivateMove): string | null => privateToken(network.key, m.token);
+  const decimalsOf = (token: string | null): number | undefined =>
+    token === null ? network.nativeCurrency.decimals : tokens.tokens.find((t) => t.chainId === network.chainId && t.address === token)?.decimals;
+  const fee = item.broadcasterFee ? [item.broadcasterFee] : [];
+  if ([...item.received, ...item.sent, ...item.unshielded, ...fee].some((m) => decimalsOf(tokenOf(m)) === undefined)) return null;
+  const text = (token: string | null, units: bigint): string => fromUnits(units, decimalsOf(token)!);
+  const of = (m: PrivateMove): { token: string | null; amount: string } => ({ token: tokenOf(m), amount: text(tokenOf(m), BigInt(m.raw)) });
+  const sum = (moves: PrivateMove[], token: string | null): bigint => moves.filter((m) => tokenOf(m) === token).reduce((s, m) => s + BigInt(m.raw), 0n);
+  /**
+   * What the transaction changed of a token in the private balance: what came in less what left. A
+   * sponsored spend's fee note goes to the wallet itself, so it comes in and leaves.
+   */
+  const net = (token: string | null): bigint => sum(item.received, token) - sum([...item.sent, ...item.unshielded, ...fee], token);
+  const base = {
+    id: `${network.chainId}:${item.txid.toLowerCase()}`,
+    usd: null,
+    network: network.key,
+    at: item.time,
+    hash: item.txid.toLowerCase(),
+    // The engine has the note: a block has the transaction.
+    status: 'confirmed' as const,
+    ...(item.nfts && { nfts: true as const }),
+  };
+  // ponytail: a transaction of several tokens shows its first one; a row for each token if that is seen.
+  const [unshielded] = item.unshielded;
+  // A swap: a token came back into the private balance that did not leave it. RAILGUN calls it Unknown.
+  const left = new Set([...item.sent, ...item.unshielded].map(tokenOf));
+  const back = item.kind === 'other' && unshielded ? item.received.find((m) => !left.has(tokenOf(m))) : undefined;
+  if (unshielded && back) {
+    const toToken = tokenOf(back);
+    return { ...base, kind: 'swap', side: 'private', ...of(unshielded), toToken, toAmount: text(toToken, net(toToken)) };
+  }
+  // A make private: the chain shows the address that made it, which the history does not give.
+  if (item.kind === 'shield' && item.received[0]) return { ...base, kind: 'shield', side: 'public', ...of(item.received[0]) };
+  if (unshielded) {
+    const to = unshielded.address?.toLowerCase() ?? null;
+    if (to && own.has(to)) return { ...base, kind: 'unshield', side: 'private', ...of(unshielded), address: to };
+    // RAILGUN pays the native currency out through its relay contract, and the history names that
+    // contract: the receiver is not known, and a form must never offer the contract as a receiver.
+    return { ...base, kind: 'send', side: 'private', ...of(unshielded), ...(to && tokenOf(unshielded) !== null && { counterparty: to }) };
+  }
+  const [sent] = item.sent;
+  if (sent) return { ...base, kind: 'send', side: 'private', ...of(sent), ...(sent.address && { counterparty: sent.address }) };
+  const [received] = item.received;
+  if (received) return { ...base, kind: 'receive', side: 'private', ...of(received), ...(received.address && { counterparty: received.address }), ...(received.memo && { memo: received.memo }) };
+  // ponytail: NFTs only. The NFTs come with step 8, with their own rows.
+  return null;
+};
+
+/**
+ * One list of what this wallet sent (the SDK's records, `activityOf`) and of the private history
+ * (`historyOf`), newest first, with no transaction two times: a private transaction that the wallet
+ * sent is in both, with the same network and hash. Its row is the record's (its kind, its state, the
+ * time of the send, what was asked, its receiver and its public address), with the one thing that
+ * only the chain knows: what a swap gave, when it is in a block. A row of the history alone (from
+ * another device with the same phrase, or from before this install) shows as the history gives it.
+ * A row with no time is of an unknown time: it comes after each row with a time, in the history's order.
+ */
+export const joinActivity = (records: Activity[], history: Activity[]): Activity[] => {
+  const key = (a: Activity): string => `${a.network} ${a.hash.toLowerCase()}`;
+  const chain = new Map(history.map((h) => [key(h), h]));
+  const rows = records.map((r) => {
+    const h = chain.get(key(r));
+    chain.delete(key(r));
+    // A swap that failed gave nothing: its relay contract shields back what it sold.
+    return h && r.kind === 'swap' && r.status === 'confirmed' && h.kind === 'swap' && h.toToken === r.toToken ? { ...r, toAmount: h.toAmount } : r;
+  });
+  // A stable sort: rows of the same time keep their order, and so do the rows with no time.
+  return [...rows, ...chain.values()].sort((a, b) => (a.at === null ? (b.at === null ? 0 : 1) : b.at === null ? -1 : b.at - a.at));
 };

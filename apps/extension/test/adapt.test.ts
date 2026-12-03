@@ -113,7 +113,7 @@ test('private funds that wait are apart from what the user can spend, with when 
 
 test('the scans: a failed network says why, and a failed wallet fails each network that is not read', () => {
   const failed = portfolioOf({ ...states, balances: { ...balances, phase: 'ready', scans: [{ ...balances.scans[0]!, status: 'error', error: 'The scan did not finish.' }] } });
-  expect(failed.scans).toEqual([{ network: 'sepolia', status: 'failed', progress: 1, error: 'The scan did not finish.' }]);
+  expect(failed.scans).toEqual([{ network: 'sepolia', status: 'failed', progress: 1, error: 'The scan did not finish.', history: null }]);
   const broken = portfolioOf({ ...states, balances: { ...balances, phase: 'error', scans: [], error: 'The engine did not start.' } });
   expect(broken.scans.map((s) => [s.network, s.status, s.error])).toEqual(
     ['ethereum', 'arbitrum', 'polygon', 'sepolia'].map((n) => [n, 'failed', 'The engine did not start.']),

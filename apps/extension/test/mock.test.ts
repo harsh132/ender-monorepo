@@ -10,7 +10,7 @@ import type { Holding, MoveDraft, SendDraft, SwapDraft, Wallet } from '../src/wa
 import { listedAddresses } from '../src/wallet/addresses';
 import { amountOf, assetKey, holdingsOf, tokenAt, worthOf } from '../src/wallet/holdings';
 
-const KEY = 'ender.mock.v9';
+const KEY = 'ender.mock.v10';
 const stored = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: {
@@ -129,7 +129,7 @@ test('a payment leaves the paying balance and makes one activity', async () => {
   expect(held('ETH').private).toBe('0.7');
   expect(held('ETH').public).toBe(before.public);
   expect(wallet.activity.getState()[0]).toBe(end.activity!);
-  expect(wallet.activity.getState().length).toBe(6);
+  expect(wallet.activity.getState().length).toBe(7);
   wallet.transfers.clear();
   expect(wallet.transfers.getState().phase).toBe('idle');
 });
@@ -152,7 +152,7 @@ test('a typed receiver stays in the page that sent to it, and does not reach the
   expect(wallet.activity.getState()[1]!.counterparty).toBe('alice.eth');
   // The page opens again: the payments are there, without their receivers. The samples keep theirs.
   const again = createMockWallet(0).activity.getState();
-  expect(again.length).toBe(7);
+  expect(again.length).toBe(8);
   expect(again.slice(0, 2)).toMatchObject([{ kind: 'send', amount: '1' }, { kind: 'send', amount: '1' }]);
   expect(again.slice(0, 2).map((a) => a.counterparty)).toEqual([undefined, undefined]);
   expect(again[2]!.counterparty).toBeDefined();
@@ -394,7 +394,7 @@ test('the sample data comes back, and the wallet stays', async () => {
   wallet.mock!.request('sign');
   wallet.mock!.reset();
   expect(held('ETH').private).toBe('1.2');
-  expect(wallet.activity.getState().length).toBe(5);
+  expect(wallet.activity.getState().length).toBe(6);
   expect(wallet.sites.getState()).toMatchObject({ sites: [{ origin: 'https://app.uniswap.org', connected: true }], requests: [] });
   expect(wallet.sites.getState().sites.length).toBe(1);
   expect(wallet.vault.getState().status).toBe('unlocked');
@@ -413,7 +413,7 @@ test('a refused payment and a payment of too much change nothing', async () => {
     'Not enough ETH in the public balance.',
   );
   expect(JSON.stringify(wallet.portfolio.getState())).toBe(before);
-  expect(wallet.activity.getState().length).toBe(5);
+  expect(wallet.activity.getState().length).toBe(6);
 });
 
 test("a move takes from one balance and gives to the other, less RAILGUN's fee into the private balance", async () => {
@@ -641,7 +641,7 @@ test('the wallet says which transaction runs, with its place, and one runs at a 
   await expect(wallet.transfers.send(second.id)).rejects.toThrow('Another transaction is on its way.');
   expect(wallet.transfers.getState().draft).toEqual(draft);
   expect(await settled()).toMatchObject({ phase: 'done', draft, activity: { kind: 'shield' } });
-  expect(wallet.activity.getState().length).toBe(6);
+  expect(wallet.activity.getState().length).toBe(7);
   // A failure keeps what was asked for: the user can try it again.
   await pay(wallet, { from: 'public', to: FAILING_ADDRESS, token: null, amount: '0.01' });
   expect(await settled()).toMatchObject({ phase: 'failed', draft: { kind: 'send', to: FAILING_ADDRESS, amount: '0.01', address: account } });

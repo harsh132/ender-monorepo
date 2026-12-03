@@ -1,5 +1,5 @@
 /** The details of one activity, in a sheet over the view that it was opened from. Home has the list. */
-import { addressKind, amount, chainShowsMove, chainShowsSend, chainShowsSwap, day, exactAmount, short, usd } from '@ender/design';
+import { addressKind, amount, chainShowsMove, chainShowsReceive, chainShowsSend, chainShowsSwap, exactAmount, short, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { Disc, Fact, Sheet, SheetTop, Sigil, Veiled } from '../ui';
@@ -8,7 +8,7 @@ import type { Activity } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { ReviewLine } from './form';
 import { APPROVE_SHOWS, APPROVE_SWAP_SHOWS, CopyButton, TokenNote } from './parts';
-import { STATUS, describe, iconOf, tokensIn } from './rows';
+import { STATUS, claimed, dayOf, describe, iconOf, tokensIn } from './rows';
 
 const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public', approve: 'Approve' };
 
@@ -28,20 +28,17 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
   const named = (address: string) => publicAddresses(accounts, sites).find((a) => a.address.toLowerCase() === address.toLowerCase())?.label ?? <span className="mono">{short(address)}</span>;
   // What the review said before the transaction. A payment whose receiver the wallet no longer knows has no such line.
   const to = item.counterparty ? addressKind(item.counterparty) : null;
-  const shows =
-    item.kind === 'swap'
-      ? chainShowsSwap(item.side)
-      : item.kind === 'shield'
-        ? chainShowsMove('private')
-        : item.kind === 'unshield'
-          ? chainShowsMove('public')
-          : item.kind === 'approve'
-            ? item.approves === 'swap'
-              ? APPROVE_SWAP_SHOWS
-              : APPROVE_SHOWS
-            : item.kind === 'send' && to
-              ? chainShowsSend(item.side, to)
-              : null;
+  // The sender's address and text of a private payment are what the sender wrote: they show apart, as that.
+  const claim = claimed(item);
+  const shows = {
+    swap: chainShowsSwap(item.side),
+    receive: chainShowsReceive(item.side),
+    // With no public address, the history alone gave it: the wallet has no record of who made it private.
+    shield: item.address ? chainShowsMove('private') : chainShowsReceive('shield'),
+    unshield: chainShowsMove('public'),
+    approve: item.approves === 'swap' ? APPROVE_SWAP_SHOWS : APPROVE_SHOWS,
+    send: to ? chainShowsSend(item.side, to) : null,
+  }[item.kind];
 
   return (
     <Sheet
@@ -53,7 +50,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
           leading={item.counterparty ? <Sigil seed={item.counterparty} size={44} /> : <Disc icon={iconOf(item)} size={44} />}
           title={KIND[item.kind]}
           // The day only: the line is short, next to the value. The time is in the list below.
-          meta={day(item.at)}
+          meta={dayOf(item)}
           // With no dollar value at that time, the value is the token amount.
           value={<Veiled>{`${d.incoming ? '+' : item.kind === 'send' ? '−' : ''}${item.usd === null ? `${amount(item.amount)} ${token.symbol}` : usd(item.usd)}`}</Veiled>}
           onClose={onClose}
@@ -62,11 +59,11 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
     >
       <div className="part" data-sheet="activity">
         <ReviewLine label="Status">{STATUS[item.status]}</ReviewLine>
-        <ReviewLine label="Time">{new Date(item.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</ReviewLine>
+        <ReviewLine label="Time">{item.at === null ? 'Not known' : new Date(item.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</ReviewLine>
         <ReviewLine label="Balance">{item.kind === 'shield' ? 'Public to private' : item.kind === 'unshield' ? 'Private to public' : item.side === 'private' ? 'Private' : 'Public'}</ReviewLine>
         {/* The public address of the wallet that paid or received. */}
         {item.address && <ReviewLine label="Address">{named(item.address)}</ReviewLine>}
-        {item.counterparty && <ReviewLine label={item.kind === 'receive' ? 'From' : 'To'}>{named(item.counterparty)}</ReviewLine>}
+        {item.counterparty && !claim && <ReviewLine label={item.kind === 'receive' ? 'From' : 'To'}>{named(item.counterparty)}</ReviewLine>}
         {/* All the digits, from the text. */}
         <ReviewLine label={item.kind === 'swap' ? 'Paid' : item.kind === 'approve' ? (item.approves === 'swap' ? 'Allowance' : 'RAILGUN may move') : 'Amount'}>
           <Veiled unit={token.symbol}>{exactAmount(item.amount)}</Veiled>
@@ -82,11 +79,28 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
             {item.toAmount !== undefined ? <Veiled unit={got.symbol}>{exactAmount(item.toAmount)}</Veiled> : got.symbol}
           </ReviewLine>
         )}
+        {item.nfts && <ReviewLine label="NFTs">It moved NFTs too, which this list does not show</ReviewLine>}
         <ReviewLine label="Network">{networks.find((n) => n.key === item.network)?.name ?? item.network}</ReviewLine>
         <ReviewLine label="Transaction">
           <span className="mono">{short(item.hash)}</span>
         </ReviewLine>
       </div>
+      {claim && (item.counterparty || item.memo) && (
+        // React writes the text as text: no link and no markup.
+        <div className="part" data-claim>
+          {item.counterparty && (
+            <Fact label="The sender says that it is">
+              <span className="mono">{short(item.counterparty)}</span>
+            </Fact>
+          )}
+          {item.memo && (
+            <Fact label="The sender's text">
+              <span className="memo">{item.memo}</span>
+            </Fact>
+          )}
+          <p className="caption">The sender wrote this. Anyone can write any address or text: the wallet cannot check it.</p>
+        </div>
+      )}
       {shows && (
         <div className="part">
           <Fact label="The chain shows">{shows}</Fact>

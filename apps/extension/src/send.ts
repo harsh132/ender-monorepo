@@ -96,10 +96,11 @@ const paid = (a: Activity): a is Activity & { counterparty: string } => a.kind =
 /**
  * How many times the wallet paid this receiver, and when it paid last. The wallet says this before
  * a payment: an address that was never paid can be a mistake, or one that only looks like a known one.
+ * `last` is null also when no payment has a known time.
  */
 export const paidTo = (activity: Activity[], to: string): { times: number; last: number | null } => {
   const payments = activity.filter((a) => paid(a) && sameReceiver(a.counterparty, to));
-  return { times: payments.length, last: payments.reduce<number | null>((last, a) => Math.max(last ?? 0, a.at), null) };
+  return { times: payments.length, last: payments.reduce<number | null>((last, a) => (a.at === null ? last : Math.max(last ?? 0, a.at)), null) };
 };
 
 /** The receivers that the wallet paid, the last one first, each one time. Only those that a payment can go to again: a whole address, or a name. */

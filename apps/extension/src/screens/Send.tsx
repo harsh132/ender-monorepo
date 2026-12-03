@@ -257,7 +257,7 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
               <ReviewLine label="To">
                 {own ? `${own.label} · ${short(review.to)}` : kind === 'name' ? `${receiver} · ${short(review.to)}` : <span className="mono">{short(review.to)}</span>}
               </ReviewLine>
-              {!own && <ReviewLine label="Paid before">{paid.last === null ? 'Never' : paid.times === 1 ? `One time, ${onDay(paid.last)}` : `${paid.times} times, last ${onDay(paid.last)}`}</ReviewLine>}
+              {!own && <ReviewLine label="Paid before">{paid.times === 0 ? 'Never' : `${paid.times === 1 ? 'One time' : `${paid.times} times`}${paid.last === null ? '' : `, ${paid.times === 1 ? '' : 'last '}${onDay(paid.last)}`}`}</ReviewLine>}
               <ReviewLine label="From">
                 {source.label} · {networkName(asset.token.network)}
               </ReviewLine>
