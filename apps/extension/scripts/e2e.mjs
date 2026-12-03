@@ -535,7 +535,7 @@ try {
   check((await networkForm({ chainId: 31337, rpcUrl: ANVIL_RPC })) === null, 'the form did not add the local chain');
   check((await networkForm({ name: 'Keyed', chainId: 31338, rpcUrl: KEYED_RPC })) === null, 'the form did not add the network of the keyed RPC');
   const netRows = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((r) => r.textContent));
-  check(netRows.some((t) => t.startsWith('AnvilChain 31337 · You added it · 127.0.0.1:18545')) && netRows.some((t) => t.startsWith('KeyedChain 31338 · You added it · 127.0.0.1:18546')), `the networks after the add: ${netRows.join(' | ')}`);
+  check(netRows.some((t) => t.startsWith('AnvilChain 31337 · You added it127.0.0.1:18545')) && netRows.some((t) => t.startsWith('KeyedChain 31338 · You added it127.0.0.1:18546')), `the networks after the add: ${netRows.join(' | ')}`);
   await shoot('networks-added');
   // An error of a payment on the keyed network, whose RPC fails: ethers quotes the URL, and the page gets its host.
   proxyDown = true;

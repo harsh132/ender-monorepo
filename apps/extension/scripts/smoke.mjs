@@ -1169,7 +1169,7 @@ try {
   }
   if ((await addNetwork('31337', `http://127.0.0.1:8545/${KEY_IN_URL}`)) !== null) errors.push('the network was not added');
   const netRows = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((row) => row.textContent));
-  if (netRows.length !== 5 || netRows[4] !== 'LocalChain 31337 · You added it · 127.0.0.1:8545') errors.push(`the networks after the add: ${netRows.join(' | ')}`);
+  if (netRows.length !== 5 || netRows[4] !== 'LocalChain 31337 · You added it127.0.0.1:8545') errors.push(`the networks after the add: ${netRows.join(' | ')}`);
   // Only the network that the user added opens: it has nothing, and no dollar value.
   if ((await page.$$('[data-screen="networks"] button.row')).length !== 1) errors.push('a built-in network opens, or the added one does not');
   await shoot('networks-added');

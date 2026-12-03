@@ -150,8 +150,18 @@ export const Networks = () => {
               key={n.key}
               leading={<i className="net-dot" style={{ background: n.color }} />}
               title={n.name}
-              // Where a network that the user added reads from: its host only.
-              meta={n.builtIn ? (n.isTestnet ? 'Test network' : `Chain ${n.chainId}`) : `Chain ${n.chainId} · You added it · ${n.rpcHost}`}
+              // Where a network that the user added reads from: its host only, on a line of its own.
+              meta={
+                n.builtIn ? (
+                  n.isTestnet ? 'Test network' : `Chain ${n.chainId}`
+                ) : (
+                  <>
+                    Chain {n.chainId} · You added it
+                    <br />
+                    <span className="mono">{n.rpcHost}</span>
+                  </>
+                )
+              }
               end={
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   {worth !== null && (
