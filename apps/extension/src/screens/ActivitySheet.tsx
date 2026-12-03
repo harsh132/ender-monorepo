@@ -8,7 +8,7 @@ import type { Activity } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { ReviewLine } from './form';
 import { CopyButton, TokenNote } from './parts';
-import { describe, iconOf, tokensIn } from './rows';
+import { STATUS, describe, iconOf, tokensIn } from './rows';
 
 const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public' };
 
@@ -49,7 +49,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
       }
     >
       <div className="part" data-sheet="activity">
-        <ReviewLine label="Status">Confirmed</ReviewLine>
+        <ReviewLine label="Status">{STATUS[item.status]}</ReviewLine>
         <ReviewLine label="Time">{new Date(item.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</ReviewLine>
         <ReviewLine label="Balance">{item.kind === 'shield' ? 'Public to private' : item.kind === 'unshield' ? 'Private to public' : item.side === 'private' ? 'Private' : 'Public'}</ReviewLine>
         {/* The public address of the wallet that paid or received. */}

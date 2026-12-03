@@ -580,6 +580,34 @@ it('send: a transaction that the node cannot decode is refused, with no record, 
   }
 });
 
+it('send: a broadcast that the RPC does not answer gives its hash with the error, and the transaction can still arrive', async () => {
+  // The proxy passes the broadcast on to anvil, then answers with an internal error.
+  const proxy = rpcProxy(async (b) => {
+    if (b.method !== 'eth_sendRawTransaction') return null;
+    await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    return rpcError(b, -32603, 'internal error');
+  });
+  try {
+    const w = await wallet();
+    await fund(w.address, '1');
+    const send = createSend({ networks: networksStore(network([`http://127.0.0.1:${proxy.port}`])), accounts: w.accounts, tokens: tokensStore(), pollMs: 20 });
+    await send.open(w.db, w.words);
+    const to = Wallet.createRandom().address;
+    const failed = await send.send(await send.preview({ network: 'custom-31337', from: 0, to, token: null, amount: '0.1' })).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(failed).toBeInstanceOf(SendError);
+    expect((failed as SendError).kind).toBe('network');
+    // The record waits, with the hash that the error gives; then the chain has the payment.
+    expect((failed as SendError).hash).toBe(send.getState().transactions[0]!.hash);
+    await until(() => send.getState().transactions[0]?.status === 'confirmed');
+    expect(await chain.getBalance(to)).toBe(parseEther('0.1'));
+  } finally {
+    proxy.stop(true);
+  }
+});
+
 it('send: an accepted broadcast keeps its record when another call to the RPC fails', async () => {
   // A proxy to anvil that fails every eth_blockNumber with an internal error.
   const proxy = rpcProxy(async (b) => (b.method === 'eth_blockNumber' ? rpcError(b, -32603, 'internal error') : null));

@@ -59,7 +59,7 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
             <Icon name="chevronRight" size={16} />
           </span>
         </button>
-        {failed ? <p className="prog-note">Nothing left your wallet. Open it to try again.</p> : <Stages {...stagesOf(state, parts.proof)} />}
+        {failed ? <p className="prog-note">{state.activity ? 'It failed on the chain.' : 'Nothing left your wallet.'} Open it to try again.</p> : <Stages {...stagesOf(state, parts.proof)} />}
       </div>
     </section>
   );

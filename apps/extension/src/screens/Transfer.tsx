@@ -29,7 +29,9 @@ export const Transfer = () => {
 
   // Every address of the wallet has its name, also one that the list does not show.
   const parts = transferParts(draft, labelIn(publicAddresses(accounts, sites)), tokens);
-  const running = phase === 'proving' || phase === 'sending';
+  const running = phase === 'proving' || phase === 'sending' || phase === 'pending';
+  // A payment that failed on the chain was sent: its fee can be spent.
+  const sent = phase === 'failed' && !!activity;
   // All the digits, from the text.
   const count = exactAmount(draft.amount);
   /** Leaves the result. The wallet forgets it. */
@@ -37,15 +39,19 @@ export const Transfer = () => {
     wallet.transfers.clear();
     nav.home(then);
   };
-  const title = phase === 'proving' ? 'Making the proof' : phase === 'sending' ? 'Sending' : phase === 'done' ? parts.done : 'It did not go through';
+  const title = phase === 'proving' ? 'Making the proof' : phase === 'sending' ? 'Sending' : phase === 'pending' ? 'Waiting for a block' : phase === 'done' ? parts.done : 'It did not go through';
   const lead =
     phase === 'proving'
       ? 'The proof hides the details of this transaction. This computer makes it, so it takes some seconds.'
       : phase === 'sending'
         ? 'On its way to the network.'
-        : phase === 'failed'
-          ? 'Nothing left your wallet.'
-          : null;
+        : phase === 'pending'
+          ? 'The network has it. It is final when it is in a block: this can take seconds or minutes.'
+          : phase === 'failed'
+            ? sent
+              ? 'The amount did not leave your wallet. The network fee can be spent.'
+              : 'Nothing left your wallet.'
+            : null;
 
   return (
     <>

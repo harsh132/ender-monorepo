@@ -14,12 +14,14 @@ import type {
   NetworksState as SdkNetworks,
   PricesState,
   PublicBalancesState,
+  SendDraft as SdkSendDraft,
+  SendState,
   SitesState as SdkSites,
   TokensState,
 } from '@ender/sdk';
 
-import { PRIVATE } from './index';
-import type { AccountsState, Holding, NetworksState, Pending, PortfolioState, Scan, SitesState, TokenInfo } from './index';
+import { NotYet, PRIVATE } from './index';
+import type { AccountsState, Activity, Holding, SendDraft, NetworksState, Pending, PortfolioState, Scan, SitesState, TokenInfo } from './index';
 
 /** RAILGUN's buckets of notes that wait on proof of innocence: they clear by themselves. */
 // ponytail: `ShieldBlocked` (a shield that proof of innocence refused) is not shown; it does not
@@ -142,4 +144,51 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
     loading: publicBalances?.phase === 'loading' || open?.phase === 'opening',
     scans,
   };
+};
+
+/** The SDK pays from an account only: a site's address has no HD index that the book gives. */
+export const SITE_PAYMENT = 'Payments from the address of a site are not available yet.';
+/** The SDK's public send pays a 0x address only. */
+export const PRIVATE_RECEIVER = 'Payments from a public address to a private address are not available yet.';
+/** The private flows come in the next step. */
+export const PRIVATE_PAYMENT = 'Payments from the private balance are not available yet.';
+
+/**
+ * A form's payment as the SDK's draft: the address that pays becomes its HD index in the address
+ * book, and `to` is the 0x address that the receiver gave. The token and the amount stay as they are.
+ */
+export const sdkDraftOf = (draft: SendDraft & { network: string }, to: string, book: SdkAccounts | null): SdkSendDraft => {
+  if (draft.from === 'private') throw new NotYet(PRIVATE_PAYMENT);
+  const from = book?.accounts.find((a) => a.address === draft.address?.toLowerCase());
+  if (!from) throw new NotYet(SITE_PAYMENT);
+  return { network: draft.network, from: from.index, to, token: draft.token, amount: draft.amount };
+};
+
+/**
+ * The public payments that the wallet sent, from the SDK's records, newest first. The dollar value
+ * at that time is not known. The other kinds of record come with their flows.
+ */
+export const activityOf = (send: SendState | null, networks: SdkNetworks | null): Activity[] => {
+  if (!send || send.phase === 'locked' || !networks) return [];
+  return send.transactions.flatMap((r): Activity[] => {
+    const network = networks.networks.find((n) => n.chainId === r.chainId);
+    // A network that the user removed: its token and its name are not known any more.
+    if (r.kind !== 'send' || !network || !r.to) return [];
+    return [
+      {
+        id: r.id,
+        kind: 'send',
+        side: 'public',
+        counterparty: r.to,
+        token: r.token,
+        amount: fromUnits(BigInt(r.amount), r.decimals),
+        usd: null,
+        network: network.key,
+        address: r.account,
+        at: r.submittedAt,
+        hash: r.hash,
+        status: r.status,
+      },
+    ];
+  });
 };

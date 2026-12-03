@@ -90,7 +90,8 @@ export const countOf = (asset: Asset | undefined, text: string, inUsd: boolean, 
 /** Two addresses or names are the same receiver. */
 export const sameReceiver = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-const paid = (a: Activity): a is Activity & { counterparty: string } => a.kind === 'send' && !!a.counterparty;
+/** A payment that failed did not pay the receiver. */
+const paid = (a: Activity): a is Activity & { counterparty: string } => a.kind === 'send' && a.status !== 'failed' && !!a.counterparty;
 
 /**
  * How many times the wallet paid this receiver, and when it paid last. The wallet says this before
