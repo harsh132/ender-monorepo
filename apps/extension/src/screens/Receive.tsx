@@ -5,7 +5,7 @@ import { useStore } from '@ender/react';
 
 import { Qr, Row, Sheet } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
-import { listedAddresses } from '../wallet/addresses';
+import { listedAddresses, publicAddresses } from '../wallet/addresses';
 import { Pick, SourcePicture, chosenMark } from './form';
 import { CopyButton, Screen } from './parts';
 
@@ -20,7 +20,8 @@ export const Receive = ({ address: first }: { address?: string }) => {
   const [choosing, setChoosing] = useState(false);
 
   const addresses = listedAddresses(accounts, sites, holdings);
-  const entry = addresses.find((a) => a.address === chosen);
+  // The address stays the choice when the list has it no more: its last funds went while this screen was open.
+  const entry = publicAddresses(accounts, sites).find((a) => a.address === chosen);
   const address = entry?.address ?? privateAddress;
   const choose = (next: string): void => {
     setChosen(next);

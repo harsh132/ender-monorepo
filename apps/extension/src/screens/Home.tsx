@@ -8,7 +8,7 @@ import { useNav } from '../nav';
 import { Amount, Button, Disc, Eye, Icon, Menu, Row, Segmented, Stages, TokenMark, Veiled, lessMotion } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity, TransferState } from '../wallet';
-import { listedAddresses } from '../wallet/addresses';
+import { publicAddresses } from '../wallet/addresses';
 import { amountOf, networksUsed, worthOf } from '../wallet/holdings';
 import { labelIn, stagesOf, transferParts } from './parts';
 import { ActivityRow } from './rows';
@@ -150,7 +150,8 @@ export const Home = ({
   const live: Live | null = transfer.draft && transfer.phase !== 'idle' && transfer.phase !== 'done' ? { ...transfer, draft: transfer.draft } : null;
   const stopped = live?.phase === 'failed';
   const tabs = TABS.map((t) => (t.value === 'activity' && live ? { ...t, signal: { label: stopped ? 'A transaction did not go through' : 'A transaction runs', bad: stopped } } : t));
-  const addresses = listedAddresses(accounts, sites, holdings);
+  // Every address of the wallet has its name, also one that the list of the public addresses does not show.
+  const addresses = publicAddresses(accounts, sites);
   const running = live && (!network || live.draft.network === network) ? <Running state={live} labelOf={labelIn(addresses)} onOpen={() => nav.go({ name: 'transfer' })} /> : null;
   /** The name of the other side of an activity, when it is one of the wallet's addresses. */
   const ownOf = (other?: string): string | undefined => addresses.find((a) => a.address.toLowerCase() === other?.toLowerCase())?.label;

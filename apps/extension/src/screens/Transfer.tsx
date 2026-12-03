@@ -11,7 +11,7 @@ import type { Route } from '../nav';
 import { Button, Eye, Fact, Icon, Notice, Stages } from '../ui';
 import { useWallet } from '../wallet';
 import type { Transfer as Asked } from '../wallet';
-import { listedAddresses } from '../wallet/addresses';
+import { publicAddresses } from '../wallet/addresses';
 import { Screen, labelIn, stagesOf, transferParts } from './parts';
 
 /** The form of a transaction again, with what the user asked for. */
@@ -23,10 +23,10 @@ export const Transfer = () => {
   const { draft, phase, progress, error, activity } = useStore(wallet.transfers);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
-  const { holdings } = useStore(wallet.portfolio);
   if (!draft || phase === 'idle') return <Screen name="transfer" title="Transaction">{null}</Screen>;
 
-  const parts = transferParts(draft, labelIn(listedAddresses(accounts, sites, holdings)));
+  // Every address of the wallet has its name, also one that the list does not show.
+  const parts = transferParts(draft, labelIn(publicAddresses(accounts, sites)));
   const running = phase === 'proving' || phase === 'sending';
   const count = amount(draft.amount, 18);
   /** Leaves the result. The wallet forgets it. */

@@ -123,7 +123,7 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
           {to === 'private' ? (
             <Pick name="receiver" picture={<SourcePicture owner={PRIVATE} />} title="Private balance" meta="Only you see what it has" />
           ) : (
-            other && <Pick name="receiver" picture={<Sigil seed={other.address} size={36} />} title={other.label} meta={<span className="mono">{short(other.address)}</span>} onClick={addresses.length > 1 ? () => setSheet('receiver') : undefined} />
+            other && <Pick name="receiver" picture={<Sigil seed={other.address} size={36} />} title={other.label} meta={<span className="mono">{short(other.address)}</span>} onClick={addresses.some((a) => a.address !== other.address) ? () => setSheet('receiver') : undefined} />
           )}
         </div>
         {asset && source && <AmountInput value={value} asset={asset} holder={to === 'private' ? source.label : 'The private balance'} inputRef={amountInput} />}
