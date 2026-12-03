@@ -22,9 +22,6 @@ const SHEETS = { source: 'Swap in', asset: 'You pay', get: 'You get', review: 'C
 /** The transactions of a public swap of a token, as the review shows them: `left` of them are left. */
 const STEPS = { 2: ['Permit2', 'Swap'], 3: ['Approve', 'Permit2', 'Swap'] } as const;
 
-/** Uniswap's Permit2: an approve to it is the first of three transactions. */
-const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
-
 /** What the form has at its start: the asset to pay (`from`: an `assetKey`), or a whole swap to check again (`again`). */
 export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDraft }) => {
   const wallet = useWallet();
@@ -230,8 +227,9 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
                   {rate && <ReviewLine label="Rate">{rate}</ReviewLine>}
                 </>
               )}
+              {/* The first of three transactions lets Permit2 move the token; the next one, Uniswap's router. */}
               {review.kind === 'approve' && (
-                <ReviewLine label={review.to.toLowerCase() === PERMIT2 ? 'Permit2 may move' : "Uniswap's router may move"}>
+                <ReviewLine label={review.left === 3 ? 'Permit2 may move' : "Uniswap's router may move"}>
                   {exactAmount(review.amount)} {symbol} · <span className="mono">{short(review.to)}</span>
                 </ReviewLine>
               )}

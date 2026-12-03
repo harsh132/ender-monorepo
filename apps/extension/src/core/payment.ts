@@ -4,12 +4,9 @@
  * here, so that tests can prove them.
  */
 import { fromUnits } from '@ender/design';
-import { SWAPS, SendError, mayStillArrive, type Account, type SendPreview, type TxRecord } from '@ender/sdk';
+import { PERMIT2, SWAPS, SendError, mayStillArrive, type Account, type SendPreview, type TxRecord } from '@ender/sdk';
 
 import type { Place, Review, Transfer } from '../wallet';
-
-/** Uniswap's Permit2: one address on each network (the SDK's `uniswap.ts`). A public swap of a token approves it first. */
-export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 
 /**
  * An approve before a public swap: it lets Permit2 move the token (`to` is Permit2), or, in Permit2,

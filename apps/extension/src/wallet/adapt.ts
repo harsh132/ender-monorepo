@@ -6,7 +6,7 @@
  * an empty value for a locked service, so that no screen can show what an earlier unlock had.
  */
 import { fromUnits } from '@ender/design';
-import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, priceKey, shownNetworks } from '@ender/sdk';
+import { PERMIT2, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, priceKey, shownNetworks } from '@ender/sdk';
 import type {
   AccountsState as SdkAccounts,
   BalancesState,
@@ -22,7 +22,7 @@ import type {
   TokensState,
 } from '@ender/sdk';
 
-import { PERMIT2, type SwapAsk } from '../core/payment';
+import type { SwapAsk } from '../core/payment';
 import { NotYet, PRIVATE } from './index';
 import type { AccountsState, Activity, Holding, MoveDraft, SendDraft, NetworksState, Pending, PortfolioState, Scan, SitesState, SwapDraft, TokenInfo } from './index';
 

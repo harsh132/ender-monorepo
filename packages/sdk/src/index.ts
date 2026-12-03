@@ -21,7 +21,7 @@ export { ProviderError, SITE_METHODS, createSiteRequests } from './site-requests
 export type { SiteRequest, SiteRequestsService, SiteRequestsState } from './site-requests';
 export type { Site, SitesService, SitesState, Verification } from './sites';
 export { createSpend, mayStillArrive } from './spend';
-export { SWAPS } from './uniswap';
+export { PERMIT2, SWAPS } from './uniswap';
 export type { SpendDraft, SpendService, SpendState, SponsorOptions, SwapDraft } from './spend';
 export type { ShieldDraft, ShieldService } from './shield';
 export type { SendDraft, SendPreview, SendService, SendState, SwapDetails, TrackEntry, TxRecord } from './send';

@@ -1,10 +1,10 @@
 // `bun test` in apps/extension: the real wallet's public payment, make private, make public and private payment, on fixtures of the SDK's shapes.
 import { expect, test } from 'bun:test';
 
-import { BUILT_IN_NETWORKS, SWAPS, SendError } from '@ender/sdk';
+import { BUILT_IN_NETWORKS, PERMIT2, SWAPS, SendError } from '@ender/sdk';
 import type { AccountsState, NetworksState, SendPreview, SendState, SitesState, TxRecord } from '@ender/sdk';
 
-import { IDLE, PERMIT2, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf } from '../src/core/payment';
+import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf } from '../src/core/payment';
 import { NotYet } from '../src/wallet';
 import { PRIVATE_PAYMENT, SITE_PAYMENT, SITE_SHIELD, SITE_SWAP, activityOf, sdkDraftOf, shieldDraftOf, spendAskOf, swapAskOf } from '../src/wallet/adapt';
 
