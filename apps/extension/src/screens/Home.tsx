@@ -7,10 +7,10 @@ import { useStore } from '@ender/react';
 import { useNav } from '../nav';
 import { Amount, Button, Disc, Eye, Icon, Menu, Row, Segmented, Stages, TokenMark, Veiled, lessMotion } from '../ui';
 import { useWallet } from '../wallet';
-import type { Activity, TransferState } from '../wallet';
+import type { Activity, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
-import { amountOf, networksUsed, worthOf } from '../wallet/holdings';
-import { labelIn, stagesOf, transferParts } from './parts';
+import { amountOf, assetKey, networksUsed, worthOf } from '../wallet/holdings';
+import { TokenNote, labelIn, stagesOf, transferParts } from './parts';
 import { ActivityRow } from './rows';
 
 const TABS = [
@@ -37,8 +37,8 @@ const nth = (i: number): CSSProperties => ({ '--i': i }) as CSSProperties;
 type Live = TransferState & { draft: NonNullable<TransferState['draft']> };
 
 /** The transaction that runs, at the top of the activity. It opens the screen of the transaction. */
-const Running = ({ state, labelOf, onOpen }: { state: Live; labelOf: (address: string) => string; onOpen: () => void }) => {
-  const parts = transferParts(state.draft, labelOf);
+const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (address: string) => string; tokens: TokenInfo[]; onOpen: () => void }) => {
+  const parts = transferParts(state.draft, labelOf, tokens);
   const failed = state.phase === 'failed';
   return (
     <section aria-label={failed ? 'It did not go through' : 'In progress'}>
@@ -51,7 +51,7 @@ const Running = ({ state, labelOf, onOpen }: { state: Live; labelOf: (address: s
           <span className="row-main">
             <span className="row-title">{parts.name}</span>
             <span className="row-meta">
-              <Veiled unit={parts.token}>{amount(state.draft.amount)}</Veiled> {parts.where}
+              <Veiled unit={parts.token.symbol}>{amount(state.draft.amount)}</Veiled> {parts.where}
             </span>
           </span>
           <span className="chev">
@@ -139,9 +139,10 @@ export const Home = ({
   ];
 
   const empty = holdings.length === 0;
-  const held = tokens
-    .map((t) => ({ ...t, held: amountOf(holdings, { token: t.symbol, ...where }), worth: worthOf(holdings, tokens, { token: t.symbol, ...where }) }))
-    .filter((t) => t.held > 0)
+  // One row for each asset: a built-in token on several networks is one row, and a token that is not built in has its own.
+  const held = [...new Map(tokens.map((t) => [assetKey(t), t])).entries()]
+    .map(([key, t]) => ({ key, token: t, held: amountOf(holdings, tokens, { asset: key, ...where }), worth: worthOf(holdings, tokens, { asset: key, ...where }) }))
+    .filter((t) => t.held !== '0')
     .sort((a, b) => b.worth - a.worth);
   const days = new Map<string, Activity[]>();
   for (const a of activity.filter((a) => !network || a.network === network)) days.set(day(a.at), [...(days.get(day(a.at)) ?? []), a]);
@@ -152,7 +153,7 @@ export const Home = ({
   const tabs = TABS.map((t) => (t.value === 'activity' && live ? { ...t, signal: { label: stopped ? 'A transaction did not go through' : 'A transaction runs', bad: stopped } } : t));
   // Every address of the wallet has its name, also one that the list of the public addresses does not show.
   const addresses = publicAddresses(accounts, sites);
-  const running = live && (!network || live.draft.network === network) ? <Running state={live} labelOf={labelIn(addresses)} onOpen={() => nav.go({ name: 'transfer' })} /> : null;
+  const running = live && (!network || live.draft.network === network) ? <Running state={live} labelOf={labelIn(addresses)} tokens={tokens} onOpen={() => nav.go({ name: 'transfer' })} /> : null;
   /** The name of the other side of an activity, when it is one of the wallet's addresses. */
   const ownOf = (other?: string): string | undefined => addresses.find((a) => a.address.toLowerCase() === other?.toLowerCase())?.label;
 
@@ -173,14 +174,25 @@ export const Home = ({
     ) : held.length === 0 ? (
       <p className="list-note">No token on this network.</p>
     ) : (
-      held.map((t, i) => (
-        <div key={t.symbol} style={nth(i + 4)}>
+      held.map(({ key, token, held, worth }, i) => (
+        <div key={key} style={nth(i + 4)}>
           <Row
-            leading={<TokenMark symbol={t.symbol} />}
-            title={t.name}
-            meta={<Veiled unit={t.symbol}>{amount(t.held)}</Veiled>}
-            trailing={<Veiled>{usd(t.worth)}</Veiled>}
-            onClick={() => nav.open({ token: t.symbol })}
+            leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
+            title={token.name}
+            meta={
+              <>
+                <Veiled unit={token.symbol}>{amount(held)}</Veiled>
+                {!token.builtIn && (
+                  <>
+                    <br />
+                    <TokenNote token={token} />
+                  </>
+                )}
+              </>
+            }
+            // A token with no price has no dollar value.
+            trailing={token.price === null ? undefined : <Veiled>{usd(worth)}</Veiled>}
+            onClick={() => nav.open({ token: key })}
           />
         </div>
       ))

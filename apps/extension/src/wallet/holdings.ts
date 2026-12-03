@@ -1,17 +1,43 @@
 /**
  * Sums over the holdings.
  *
- * Money is counted in cents, one holding at a time. Thus each total is the exact sum of the parts
- * that a screen shows below it: a product of a sum of amounts can be one cent more.
+ * An amount is exact decimal text, and a sum of amounts is exact too. Money is a number for show
+ * only, and it is counted in cents, one holding at a time. Thus each total is the exact sum of the
+ * parts that a screen shows below it: a product of a sum of amounts can be one cent more.
  */
+import { short, sumAmounts } from '@ender/design';
 import type { Side } from '@ender/design';
 
 import { PRIVATE } from './index';
 import type { Holding, TokenInfo } from './index';
 
+/**
+ * The token at a network and an address. A token that the list does not have, which an old activity
+ * can name, gets its address as its name, and no price.
+ */
+export const tokenAt = (tokens: TokenInfo[], network: string, address: string | null): TokenInfo =>
+  tokens.find((t) => t.network === network && t.address === address) ?? {
+    network,
+    address,
+    symbol: address ? short(address) : '?',
+    name: address ? short(address) : '?',
+    decimals: 18,
+    builtIn: false,
+    price: null,
+  };
+
+/**
+ * What makes tokens on several networks one asset in the lists: the symbol of a built-in token (ETH
+ * on two networks is one row). A token that is not built in is an asset of its own, also with a
+ * built-in token's symbol: it can call itself "USDC", and it must never be in the real USDC's row.
+ * The routes, the search and the token sheet name an asset with this key.
+ */
+export const assetKey = (token: TokenInfo): string => (token.builtIn ? token.symbol : `${token.network}:${token.address}`);
+
 /** The holdings to sum. Each part that is not given takes all: `{}` is the whole wallet. */
 export type Where = {
-  token?: string;
+  /** An `assetKey`. */
+  asset?: string;
   network?: string;
   /** The private balance, or all the public addresses together. */
   side?: Side;
@@ -19,23 +45,23 @@ export type Where = {
   owner?: string;
 };
 
-const matches = (h: Holding, { token, network, side, owner }: Where): boolean =>
-  (token === undefined || h.token === token) &&
-  (network === undefined || h.network === network) &&
-  (side === undefined || (h.owner === PRIVATE) === (side === 'private')) &&
-  (owner === undefined || h.owner === owner);
+export const holdingsOf = (holdings: Holding[], tokens: TokenInfo[], { asset, network, side, owner }: Where): Holding[] =>
+  holdings.filter(
+    (h) =>
+      (asset === undefined || assetKey(tokenAt(tokens, h.network, h.token)) === asset) &&
+      (network === undefined || h.network === network) &&
+      (side === undefined || (h.owner === PRIVATE) === (side === 'private')) &&
+      (owner === undefined || h.owner === owner),
+  );
 
-export const holdingsOf = (holdings: Holding[], where: Where): Holding[] => holdings.filter((h) => matches(h, where));
-
-/** The amount of one token, in whole tokens. */
-export const amountOf = (holdings: Holding[], where: Where & { token: string }): number => holdingsOf(holdings, where).reduce((sum, h) => sum + h.amount, 0);
+/** The amount of one asset, as exact decimal text in whole tokens. "0" for none. */
+export const amountOf = (holdings: Holding[], tokens: TokenInfo[], where: Where & { asset: string }): string =>
+  sumAmounts(holdingsOf(holdings, tokens, where).map((h) => h.amount));
 
 /** The keys of the networks that the wallet has something on: a holding, or an activity. */
 export const networksUsed = (holdings: Holding[], activity: { network: string }[]): Set<string> => new Set([...holdings, ...activity].map((x) => x.network));
 
 /** The value in US dollars, to the cent. A token without a price counts as nothing. */
-export const worthOf = (holdings: Holding[], tokens: TokenInfo[], where: Where = {}): number => {
-  const price = new Map(tokens.map((t) => [t.symbol, t.price]));
+export const worthOf = (holdings: Holding[], tokens: TokenInfo[], where: Where = {}): number =>
   // The small addition: a product such as 0.15 × 3412.5 is a hair below its half cent.
-  return holdingsOf(holdings, where).reduce((cents, h) => cents + Math.round((h.amount * (price.get(h.token) ?? 0) + 1e-9) * 100), 0) / 100;
-};
+  holdingsOf(holdings, tokens, where).reduce((cents, h) => cents + Math.round((Number(h.amount) * (tokenAt(tokens, h.network, h.token).price ?? 0) + 1e-9) * 100), 0) / 100;

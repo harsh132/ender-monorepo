@@ -144,10 +144,14 @@ const TOKEN_MARKS: Record<string, ReactNode> = {
   ),
 };
 
-/** A token's mark: its drawing, or its first letter for a token that has none. */
-export const TokenMark = ({ symbol, size = 40 }: { symbol: string; size?: number }) => (
+/**
+ * A token's mark: its drawing, or its first letter for a token that has none. Only a built-in token
+ * gets a drawing. Another token can call itself "USDC": with the drawing of the real one, the user
+ * could not tell the two apart.
+ */
+export const TokenMark = ({ symbol, size = 40, builtIn = true }: { symbol: string; size?: number; builtIn?: boolean }) => (
   <span className="disc token-mark" style={{ width: size, height: size, fontSize: Math.round(size * 0.43) }} aria-hidden="true">
-    {TOKEN_MARKS[symbol] ? <svg viewBox="0 0 40 40">{TOKEN_MARKS[symbol]}</svg> : symbol.slice(0, 1)}
+    {builtIn && TOKEN_MARKS[symbol] ? <svg viewBox="0 0 40 40">{TOKEN_MARKS[symbol]}</svg> : symbol.slice(0, 1)}
   </span>
 );
 

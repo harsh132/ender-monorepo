@@ -8,11 +8,12 @@ import type { FormEvent } from 'react';
 import { chainShowsMove, short } from '@ender/design';
 
 import { useNav } from '../nav';
-import { assetOf, sourceFor } from '../send';
-import type { Asset, Source } from '../send';
+import { assetOf, sameAsset, sourceFor, wantOf } from '../send';
+import type { Asset, Source, Want } from '../send';
 import { Button, Fact, Notice, Segmented, Sheet, Sigil } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
 import type { MoveDraft, Side } from '../wallet';
+import { assetKey, tokenAt } from '../wallet/holdings';
 import { AddressList, AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, SourcePicture, useAmount, useSources } from './form';
 import { Screen } from './parts';
 
@@ -23,30 +24,31 @@ const DIRECTIONS = [
 const SHEETS = { source: 'From', asset: 'Token', receiver: 'To', review: 'Check the move' } as const;
 
 /**
- * What the form has at its start: the direction, a token, the public address of the move (the one
+ * What the form has at its start: the direction, an asset (`token`: an `assetKey`), the public address of the move (the one
  * that pays into the private balance, or the one that receives from it), or a whole move to check
  * again (`again`).
  */
 export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, again }: { to: Side; token?: string; address?: string; again?: MoveDraft }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { sources, addresses, addressOf, priceOf, networkName, inUse, busy } = useSources();
+  const { sources, addresses, addressOf, tokens, networkName, inUse, busy } = useSources();
   const secret = sources.find((s) => s.owner === PRIVATE);
   const publics = sources.filter((s) => s.owner !== PRIVATE);
 
   const [to, setTo] = useState<Side>(again?.to ?? firstTo);
+  const [want] = useState(() => (again ? assetKey(tokenAt(tokens, again.network ?? '', again.token)) : wantToken));
   // The public address of each direction: the one that pays, and the one that receives.
-  const [payer, setPayer] = useState(() => sourceFor(publics, { owner: again?.address ?? wantAddress, token: again?.token ?? wantToken })?.owner);
+  const [payer, setPayer] = useState(() => sourceFor(publics, { owner: again?.address ?? wantAddress, asset: want })?.owner);
   const [receiver, setReceiver] = useState(() => again?.address ?? wantAddress ?? inUse);
-  const [chosen, setChosen] = useState<{ token?: string; network?: string }>({ token: again?.token ?? wantToken, network: again?.network });
+  const [chosen, setChosen] = useState<Partial<Want> | undefined>({ asset: want, network: again?.network });
   const [sheet, setSheet] = useState<keyof typeof SHEETS | null>(again ? 'review' : null);
   const amountInput = useRef<HTMLInputElement>(null);
 
   const source: Source | undefined = to === 'private' ? (publics.find((s) => s.owner === payer) ?? publics.find((s) => s.assets.length > 0) ?? publics[0]) : secret;
   const asset = assetOf(source?.assets ?? [], chosen);
-  const value = useAmount(source?.owner, asset, priceOf(asset?.token), again?.amount);
+  const value = useAmount(source?.owner, asset, again?.amount);
   // The review is of an amount: when the amount starts again, the review is over.
-  const amountGone = sheet === 'review' && value.count === 0;
+  const amountGone = sheet === 'review' && value.count === null;
   useEffect(() => {
     if (amountGone) setSheet(null);
   }, [amountGone]);
@@ -55,7 +57,7 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
   // The side that pays the network fee.
   const from: Side = to === 'private' ? 'public' : 'private';
   const title = to === 'private' ? 'Make private' : 'Make public';
-  const ready = !!asset && !!other && value.count > 0 && !value.over && !value.wrong;
+  const ready = !!asset && !!other && value.count !== null && !value.over && !value.wrong;
 
   // The amount is the one thing to type.
   useEffect(() => amountInput.current?.focus({ preventScroll: true }), []);
@@ -68,15 +70,15 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
   const pickSource = (next: Source): void => {
     // The new address keeps the token if it has it. If not, the amount was for another token. The
     // token of the form is the choice from now on: the next address must not go back to an older one.
-    const has = assetOf(next.assets, asset);
-    has?.token === asset?.token ? value.keep(next.owner, has) : value.clear();
+    const has = assetOf(next.assets, wantOf(asset));
+    sameAsset(has, asset) ? value.keep(next.owner, has) : value.clear();
     setPayer(next.owner);
-    setChosen(has ?? {});
+    setChosen(wantOf(has));
     setSheet(null);
   };
   const pickAsset = (next: Asset): void => {
-    next.token === asset?.token ? value.keep(source?.owner, next) : value.clear();
-    setChosen(next);
+    sameAsset(next, asset) ? value.keep(source?.owner, next) : value.clear();
+    setChosen(wantOf(next));
     setSheet(null);
   };
   const review = (e: FormEvent): void => {
@@ -84,8 +86,8 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
     if (ready) setSheet('review');
   };
   const confirm = (): void => {
-    if (!asset || !other || busy) return;
-    wallet.transfers.move({ to, token: asset.token, amount: value.count, network: asset.network, address: other.address });
+    if (!asset || !other || value.count === null || busy) return;
+    wallet.transfers.move({ to, token: asset.token.address, amount: value.count, network: asset.token.network, address: other.address });
     // The transaction has its own screen, and the form is over.
     nav.home({ name: 'transfer' });
   };
@@ -148,11 +150,11 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
         )}
         {sheet === 'review' && asset && other && (
           <div data-sheet="review">
-            <ReviewAmount count={value.count} token={asset.token} worth={value.priced ? value.worth : undefined} />
+            <ReviewAmount count={value.count ?? '0'} token={asset.token} worth={value.worth} />
             <div className="part">
               <ReviewLine label="From">{to === 'private' ? named : 'Private balance'}</ReviewLine>
               <ReviewLine label="To">{to === 'private' ? 'Private balance' : named}</ReviewLine>
-              <ReviewLine label="Network">{networkName(asset.network)}</ReviewLine>
+              <ReviewLine label="Network">{networkName(asset.token.network)}</ReviewLine>
               <ReviewLine label="Network fee">{wallet.transfers.fee(from)}</ReviewLine>
             </div>
             <div className="part">

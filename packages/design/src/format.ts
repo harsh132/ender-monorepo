@@ -3,10 +3,18 @@
 export const usd = (value: number): string => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 /**
- * A token amount: grouped, with at most `places` decimals and no trailing zeros. Lists round to
- * four places. Where the user confirms an amount, `places` is 18: the amount with all its digits.
+ * A token amount for a list: grouped, rounded to at most `places` decimals, with no trailing zeros.
+ * Decimal text is formatted as text, not through a number.
  */
-export const amount = (value: number, places = 4): string => value.toLocaleString('en-US', { maximumFractionDigits: places });
+export const amount = (value: number | string, places = 4): string =>
+  // `format` takes decimal text and keeps all its digits (Intl.NumberFormat v3). TypeScript's types know only numbers.
+  new Intl.NumberFormat('en-US', { maximumFractionDigits: places }).format(value as number);
+
+/** An amount where the user confirms it: the decimal text with all its digits, and groups in its whole part. */
+export const exactAmount = (text: string): string => {
+  const [whole = '0', digits] = text.split('.');
+  return `${whole.replace(/\B(?=(\d{3})+$)/g, ',')}${digits ? `.${digits}` : ''}`;
+};
 
 /**
  * An address with its middle cut out. A name such as `mira.eth` stays whole. `tight`: four
@@ -36,33 +44,51 @@ export const day = (at: number, now = Date.now()): string => {
 export const when = (at: number, now = Date.now()): string => (midnight(at) >= midnight(now) ? clock(at) : day(at, now));
 
 /**
- * A typed amount as a number: digits with at most one point and at most 18 decimals (no token has
- * a smaller unit), and more than zero. Null for anything else.
+ * A typed amount as decimal text: digits with at most one point, more than zero. The text has no
+ * group commas, no zeros at the start of its whole part and none at the end of its decimals, so
+ * that it is the same text for the same amount. Null for anything else. A token's limit on the
+ * decimals is `toUnits`'s.
  *
  * A comma is correct only between groups of three digits, as in `1,540.25`. Much of the world
  * writes a half as `0,5`: to drop that comma would make the amount ten times larger.
  */
-export const parseAmount = (text: string): number | null => {
+export const parseAmount = (text: string): string | null => {
   const typed = text.trim();
-  if (!/^((\d+|[1-9]\d{0,2}(,\d{3})+)(\.\d{0,18})?|\.\d{1,18})$/.test(typed)) return null;
-  const value = Number(typed.replace(/,/g, ''));
-  return value > 0 && Number.isFinite(value) ? value : null;
+  if (!/^((\d+|[1-9]\d{0,2}(,\d{3})+)(\.\d*)?|\.\d+)$/.test(typed)) return null;
+  const [whole = '', digits = ''] = typed.replace(/,/g, '').split('.');
+  const w = whole.replace(/^0+/, '') || '0';
+  const d = digits.replace(/0+$/, '');
+  if (w === '0' && d === '') return null;
+  return d ? `${w}.${d}` : w;
 };
 
 /**
- * A number as text that `parseAmount` reads back, and never above the number, so that "use all" of
- * a balance is not more than the balance.
- *
- * JavaScript's own text of a number reads back as the same number. It has an exponent below one
- * millionth: then `toFixed` writes the number's own digits, and cutting them, with no arithmetic
- * and no rounding, cannot go above the number.
+ * Decimal text in whole tokens as base units: "1.5" of a token with 6 decimals is 1500000. Null for
+ * text that is not plain decimal text, and for more decimals than the token has: such an amount is
+ * not one that the token can hold.
  */
-export const plainAmount = (value: number): string => {
-  const text = String(value);
-  if (/^\d+(\.\d{1,18})?$/.test(text)) return text;
-  // 18 decimals: what `parseAmount` reads, and the smallest unit that a balance can hold.
-  const [whole, digits = ''] = value.toFixed(40).split('.');
-  return `${whole}.${digits.slice(0, 18)}`.replace(/\.?0+$/, '');
+export const toUnits = (text: string, decimals: number): bigint | null => {
+  const m = /^(\d+)(?:\.(\d*?)0*)?$/.exec(text);
+  if (!m) return null;
+  const digits = m[2] ?? '';
+  return digits.length > decimals ? null : BigInt(`${m[1]}${digits.padEnd(decimals, '0')}`);
+};
+
+/** Base units as decimal text in whole tokens, with no zeros at the end of the decimals: the reverse of `toUnits`. */
+export const fromUnits = (units: bigint, decimals: number): string => {
+  const text = units.toString().padStart(decimals + 1, '0');
+  const cut = text.length - decimals;
+  const digits = text.slice(cut).replace(/0+$/, '');
+  return digits ? `${text.slice(0, cut)}.${digits}` : text.slice(0, cut);
+};
+
+/** The exact sum of amounts of decimal text, also of tokens with different decimals (one asset on two networks). */
+export const sumAmounts = (texts: string[]): string => {
+  const decimals = Math.max(0, ...texts.map((t) => t.split('.')[1]?.length ?? 0));
+  return fromUnits(
+    texts.reduce((sum, t) => sum + (toUnits(t, decimals) ?? 0n), 0n),
+    decimals,
+  );
 };
 
 export type AddressKind = 'private' | 'public' | 'name';
@@ -88,8 +114,25 @@ export const addressKindText: Record<AddressKind, string> = { private: 'A privat
  */
 export const paidText = (times: number): string => (times === 0 ? 'Never paid' : times === 1 ? 'Paid one time' : `Paid ${times} times`);
 
+/** A number or decimal text as an integer and a scale: "3412.5" is 34125 and 1. JavaScript writes a small number with an exponent. */
+const decimalOf = (text: string): { units: bigint; scale: number } => {
+  const m = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(text);
+  if (!m) return { units: 0n, scale: 0 };
+  const scale = (m[2]?.length ?? 0) - Number(m[3] ?? 0);
+  const units = BigInt(`${m[1]}${m[2] ?? ''}`);
+  return scale < 0 ? { units: units * 10n ** BigInt(-scale), scale: 0 } : { units, scale };
+};
+
 /**
- * The tokens for an amount of dollars: to 8 decimals, and never worth more than the dollars. The
- * user confirms the amount with all its digits, so it must be a number that a person can read.
+ * The tokens for an amount of dollars (decimal text), as decimal text: in integers on base units,
+ * rounded down, so never worth more than the dollars. At most 8 decimals, or the token's decimals if
+ * it has fewer: the user confirms the amount with all its digits, so it must be one that a person
+ * can read. The price is the number's shortest text: "3412.5" for 3412.5.
  */
-export const tokensFor = (dollars: number, price: number): number => Math.floor((dollars / price) * 1e8 + 1e-6) / 1e8;
+export const tokensFor = (dollars: string, price: number, decimals: number): string => {
+  const places = Math.min(8, decimals);
+  const d = decimalOf(dollars);
+  const p = decimalOf(String(price));
+  if (p.units === 0n) return '0';
+  return fromUnits((d.units * 10n ** BigInt(places + p.scale)) / (p.units * 10n ** BigInt(d.scale)), places);
+};

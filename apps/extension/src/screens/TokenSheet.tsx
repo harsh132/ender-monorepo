@@ -7,30 +7,35 @@ import type { Route } from '../nav';
 import { Button, Icon, Sheet, SheetTop, Sigil, TokenMark, Veiled } from '../ui';
 import { useWallet } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
-import { amountOf, worthOf } from '../wallet/holdings';
+import { amountOf, assetKey, worthOf } from '../wallet/holdings';
 import type { Where } from '../wallet/holdings';
+import { TokenNote } from './parts';
 
 /** No amount in a cell of the table. */
 const none = <span className="zero">–</span>;
 
-/** `symbol`: the token to show. Null closes the sheet. */
-export const TokenSheet = ({ symbol, onClose }: { symbol: string | null; onClose: () => void }) => {
+/**
+ * `asset`: the `assetKey` of the token to show, on every network. Null closes the sheet. A token with
+ * no price shows its amounts only.
+ */
+export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: () => void }) => {
   const wallet = useWallet();
   const nav = useNav();
   const { tokens, holdings } = useStore(wallet.portfolio);
   const { networks } = useStore(wallet.networks);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
-  const token = tokens.find((t) => t.symbol === symbol);
-  if (!token) return <Sheet title="" open={false} onClose={onClose} children={null} />;
+  const token = tokens.find((t) => assetKey(t) === asset);
+  if (!token || !asset) return <Sheet title="" open={false} onClose={onClose} children={null} />;
 
-  const count = (where: Where = {}): number => amountOf(holdings, { ...where, token: token.symbol });
-  const worth = (where: Where = {}): number => worthOf(holdings, tokens, { ...where, token: token.symbol });
+  const count = (where: Where = {}): string => amountOf(holdings, tokens, { ...where, asset });
+  const worth = (where: Where = {}): number => worthOf(holdings, tokens, { ...where, asset });
+  const priced = token.price !== null;
   const privately = count({ side: 'private' });
   const publicly = count({ side: 'public' });
   const holders = publicAddresses(accounts, sites)
     .map((a) => ({ ...a, has: count({ owner: a.address }) }))
-    .filter((a) => a.has > 0);
+    .filter((a) => a.has !== '0');
   /** The sheet goes away before the screen comes. */
   const go = (route: Route): void => {
     onClose();
@@ -42,7 +47,25 @@ export const TokenSheet = ({ symbol, onClose }: { symbol: string | null; onClose
       title={token.name}
       open
       onClose={onClose}
-      head={<SheetTop leading={<TokenMark symbol={token.symbol} size={44} />} title={token.name} meta={<Veiled unit={token.symbol}>{amount(count())}</Veiled>} value={<Veiled>{usd(worth())}</Veiled>} onClose={onClose} />}
+      head={
+        <SheetTop
+          leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} size={44} />}
+          title={token.name}
+          meta={
+            <>
+              <Veiled unit={token.symbol}>{amount(count())}</Veiled>
+              {!token.builtIn && (
+                <>
+                  {' · '}
+                  <TokenNote token={token} />
+                </>
+              )}
+            </>
+          }
+          value={priced ? <Veiled>{usd(worth())}</Veiled> : undefined}
+          onClose={onClose}
+        />
+      }
     >
       <div className="part" data-sheet="token">
         <div className="kvrow">
@@ -50,14 +73,16 @@ export const TokenSheet = ({ symbol, onClose }: { symbol: string | null; onClose
             <Icon name="shield" size={15} />
             Private
           </span>
-          {privately ? (
+          {privately !== '0' ? (
             <>
               <span className="q">
                 <Veiled unit={token.symbol}>{amount(privately)}</Veiled>
               </span>
-              <span className="usd">
-                <Veiled>{usd(worth({ side: 'private' }))}</Veiled>
-              </span>
+              {priced && (
+                <span className="usd">
+                  <Veiled>{usd(worth({ side: 'private' }))}</Veiled>
+                </span>
+              )}
             </>
           ) : (
             <span className="zero">None</span>
@@ -68,14 +93,16 @@ export const TokenSheet = ({ symbol, onClose }: { symbol: string | null; onClose
             <Icon name="globe" size={15} />
             Public
           </span>
-          {publicly ? (
+          {publicly !== '0' ? (
             <>
               <span className="q">
                 <Veiled unit={token.symbol}>{amount(publicly)}</Veiled>
               </span>
-              <span className="usd">
-                <Veiled>{usd(worth({ side: 'public' }))}</Veiled>
-              </span>
+              {priced && (
+                <span className="usd">
+                  <Veiled>{usd(worth({ side: 'public' }))}</Veiled>
+                </span>
+              )}
             </>
           ) : (
             <span className="zero">None</span>
@@ -93,7 +120,7 @@ export const TokenSheet = ({ symbol, onClose }: { symbol: string | null; onClose
           </thead>
           <tbody>
             {networks
-              .filter((n) => count({ network: n.key }) > 0)
+              .filter((n) => count({ network: n.key }) !== '0')
               .map((n) => {
                 const [here, there] = [count({ network: n.key, side: 'private' }), count({ network: n.key, side: 'public' })];
                 return (
@@ -104,8 +131,8 @@ export const TokenSheet = ({ symbol, onClose }: { symbol: string | null; onClose
                         {n.shortName}
                       </span>
                     </th>
-                    <td>{here ? <Veiled>{amount(here)}</Veiled> : none}</td>
-                    <td>{there ? <Veiled>{amount(there)}</Veiled> : none}</td>
+                    <td>{here !== '0' ? <Veiled>{amount(here)}</Veiled> : none}</td>
+                    <td>{there !== '0' ? <Veiled>{amount(there)}</Veiled> : none}</td>
                   </tr>
                 );
               })}
@@ -130,14 +157,14 @@ export const TokenSheet = ({ symbol, onClose }: { symbol: string | null; onClose
         </div>
       )}
       <div className="sheet-acts">
-        <Button variant="secondary" icon="send" onClick={() => go({ name: 'send', token: token.symbol })}>
+        <Button variant="secondary" icon="send" onClick={() => go({ name: 'send', token: asset })}>
           Send
         </Button>
-        <Button variant="secondary" icon="swap" onClick={() => go({ name: 'swap', from: token.symbol })}>
+        <Button variant="secondary" icon="swap" onClick={() => go({ name: 'swap', from: asset })}>
           Swap
         </Button>
-        {publicly > 0 && (
-          <Button icon="shield" onClick={() => go({ name: 'move', to: 'private', token: token.symbol })}>
+        {publicly !== '0' && (
+          <Button icon="shield" onClick={() => go({ name: 'move', to: 'private', token: asset })}>
             Make private
           </Button>
         )}

@@ -13,13 +13,16 @@ export type View = 'home' | 'public' | 'settings';
 export type Route =
   /** `address`: the address that the screen shows first, the private one or a public one. */
   | { name: 'receive'; address?: string }
-  /** `from`: the owner that pays, the private balance or a public address. `again`: a whole payment, to check and send again. */
+  /**
+   * `token`: an asset, by its `assetKey`. `from`: the owner that pays, the private balance or a public
+   * address. `again`: a whole payment, to check and send again.
+   */
   | { name: 'send'; token?: string; to?: string; from?: string; again?: SendDraft }
   /** The transaction that runs, or its result. */
   | { name: 'transfer' }
-  /** `address`: the public address of the move, the one that pays or the one that receives. */
+  /** `token`: an `assetKey`. `address`: the public address of the move, the one that pays or the one that receives. */
   | { name: 'move'; to: Side; token?: string; address?: string; again?: MoveDraft }
-  /** `from`: the token to pay. */
+  /** `from`: the asset to pay, by its `assetKey`. */
   | { name: 'swap'; from?: string; again?: SwapDraft }
   | { name: 'networks' }
   | { name: 'sites' }
@@ -29,7 +32,7 @@ export type Route =
 export type Target =
   | { screen: Route }
   | { view: View }
-  /** The sheet of a token. */
+  /** The sheet of a token, by its `assetKey`: the token on every network. */
   | { token: string }
   /** The sheet of an activity: its details. */
   | { activity: string }

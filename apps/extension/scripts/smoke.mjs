@@ -172,7 +172,7 @@ try {
   // Another page deletes the wallet during the offer: the setup starts again from its first page.
   const other = await browser.newPage();
   await other.goto(`${origin}/gallery.html`);
-  await other.evaluate(() => localStorage.removeItem('ender.mock.v7'));
+  await other.evaluate(() => localStorage.removeItem('ender.mock.v8'));
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
@@ -181,7 +181,8 @@ try {
   await page.waitForSelector('.home.settled');
   const balance = await page.$eval('.total', (el) => el.textContent);
   if (!/^\$[\d,]+\.\d\d$/.test(balance)) errors.push(`the total reads "${balance}"`);
-  if ((await page.$$('[data-screen="home"] .row')).length !== 4) errors.push('home does not show the four tokens of the sample wallet');
+  // Four built-in tokens, and the "USDC" that is not built in: a row of its own.
+  if ((await page.$$('[data-screen="home"] .row')).length !== 5) errors.push('home does not show the five tokens of the sample wallet');
   await shoot('home');
 
   // Lock, a refused password, then the right one.
@@ -542,7 +543,8 @@ try {
   await page.locator('.stage-eye').click();
   await page.waitForFunction(() => !/\d/.test(document.querySelector('.total').textContent));
   const dots = (await page.$$('[data-screen="home"] [aria-label="Hidden"]')).length;
-  if (dots !== 9) errors.push(`the shut eye hides ${dots} amounts of home, not the total and the two amounts of each of the four tokens`);
+  // The token that is not built in has no price: one amount, and no dollar value.
+  if (dots !== 10) errors.push(`the shut eye hides ${dots} amounts of home, not the total, the two amounts of each of the four built-in tokens and the amount of the other one`);
   await shoot('home-hidden');
   // The choice stays when the page opens again.
   await page.reload();
@@ -857,6 +859,110 @@ try {
   await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
   await click('Done');
   await screen('home');
+
+  // "Max" sends a balance to its last unit. An address gets an amount of 18 decimals, which a
+  // JavaScript number cannot hold, and "Max" makes all of it private. Each review and each result
+  // shows all its digits, and the address has nothing left: no dust.
+  const long = '0.123456789012345678';
+  const note = '[aria-label="Not a built-in token"]';
+  await click('Send', 'button', '.acts');
+  await screen('send');
+  await click('Payroll', 'button', '[aria-label="Your addresses"]');
+  await page.waitForSelector('.send-rest');
+  await page.locator('[data-pick="asset"]').click();
+  await sheetIs('asset');
+  await click('Ethereum', 'button', 'dialog[open] .chips');
+  await page.waitForFunction(() => [...document.querySelectorAll('dialog[open] .row .row-main .row-meta')].every((el) => el.textContent === 'Ethereum'));
+  // The row whose title is "Ether": "Ethereum", the network of each row, has the same letters.
+  await (await page.evaluateHandle((sheet) => [...document.querySelectorAll(`${sheet} button.row`)].find((row) => row.querySelector('.row-title').textContent === 'Ether'), sheet)).asElement().click();
+  await sheetGone();
+  if (!(await text('[data-pick="asset"]')).includes('EtherEthereum')) errors.push(`the payment of 18 decimals pays with ${await text('[data-pick="asset"]')}`);
+  await typeTokens(long);
+  await click('Review');
+  await sheetIs('review');
+  if (!(await text(`${sheet} [data-sheet="review"]`)).includes(`${long} ETH`)) errors.push('the review of an amount of 18 decimals does not show all its digits');
+  if (await page.$(`${sheet} [data-sheet="review"] ${note}`)) errors.push('the review of a built-in token has the mark of a token that is not built in');
+  await click('Send ', 'button', sheet);
+  await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
+  await click('Done');
+  await screen('home');
+  await view('Public addresses', 'public');
+  await click('Make private');
+  await screen('move');
+  await payFrom('Payroll');
+  await page.locator('[data-tool="max"]').click();
+  await click('Review');
+  await sheetIs('review');
+  if (!(await text(`${sheet} [data-sheet="review"]`)).includes(`${long} ETH`)) errors.push(`"Max" of ${long} ETH shows ${await text(`${sheet} .review-amt`)} in its review`);
+  await click('Make private', 'button', sheet);
+  await page.waitForSelector('[data-screen="move-done"]', { timeout: 20_000 });
+  if ((await text('.run-amt')) !== `${long} ETH`) errors.push(`the result of "Max" of ${long} ETH shows ${await text('.run-amt')}`);
+  await click('Done');
+  await screen('home');
+  await view('Public addresses', 'public');
+  await click('Payroll');
+  await sheetIs('address');
+  if (!(await text(`${sheet} [data-sheet="address"]`)).includes('Nothing.')) errors.push('"Max" left something at the address that paid');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await view('Home', 'home');
+
+  // A token that is not built in: NFT drops has a "USDC" that is not the real one. Where the user
+  // chooses or confirms it, it has a mark and its contract cut short. A built-in token has neither.
+  // It has no price, so it has no dollar value.
+  const copy = '0x7a3b…7a9b';
+  // A dollar value. The mark of USDC is a "$" with no digits.
+  const dollarValue = /\$\d/;
+  await click('Tokens', 'label');
+  await list('tokens');
+  const unlisted = await page.$$eval('[data-list="tokens"] .row', (rows, note) => rows.filter((row) => row.querySelector(note)).map((row) => row.textContent), note);
+  if (unlisted.length !== 1 || !unlisted[0].includes('USD Coin') || !unlisted[0].includes(copy) || dollarValue.test(unlisted[0])) errors.push(`home marks these tokens as not built in: ${unlisted}`);
+  // Only a built-in token has its drawing: the other "USDC" has a letter, so that the two rows do not look the same.
+  const drawn = await page.$$eval('[data-list="tokens"] .row', (rows, note) => rows.map((row) => [!!row.querySelector(note), !!row.querySelector('.token-mark svg')]), note);
+  if (drawn.some(([marked, drawing]) => marked === drawing)) errors.push(`a token that is not built in has a built-in token's drawing, or a built-in token has none: ${JSON.stringify(drawn)}`);
+  // The row is at the end of the list, behind the dock: the picture shows it in the middle.
+  await page.$eval(`[data-list="tokens"] .row:has(${note})`, (row) => row.scrollIntoView({ block: 'center' }));
+  await shoot('home-unlisted');
+  await click(copy, 'button.row', '[data-list="tokens"]');
+  await sheetIs('token');
+  const copySheet = await text(`${sheet} .sheet-top`);
+  if (!copySheet.includes(copy) || !(await page.$(`${sheet} .sheet-top ${note}`)) || dollarValue.test(await text(sheet))) errors.push(`the sheet of the token that is not built in shows ${copySheet}`);
+  await shoot('token-sheet-unlisted');
+  await click('Send', 'button', sheet);
+  await screen('send');
+  await click('Payroll', 'button', '[aria-label="Your addresses"]');
+  await page.waitForSelector('.send-rest');
+  if (!(await text('[data-pick="source"]')).includes('NFT drops') || !(await text('[data-pick="asset"]')).includes(copy) || !(await page.$(`[data-pick="asset"] ${note}`))) errors.push(`Send from the sheet of the token that is not built in has ${await text('[data-pick="asset"]')}`);
+  // The form's token list: the mark on that token only.
+  await page.locator('[data-pick="asset"]').click();
+  await sheetIs('asset');
+  const assetRows = await page.$$eval(`${sheet} .row`, (rows, note) => rows.map((row) => [row.textContent, !!row.querySelector(note)]), note);
+  if (assetRows.length !== 2 || assetRows.filter(([, marked]) => marked).length !== 1 || !assetRows.find(([, marked]) => marked)[0].includes(copy) || assetRows.find(([, marked]) => !marked)[0].includes('0x')) errors.push(`the token list of NFT drops is ${JSON.stringify(assetRows)}`);
+  await shoot('send-asset-unlisted');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  // No price: the amount is in the token only. A seventh decimal is not an amount of a token of six.
+  if (!(await page.$('.amt-unit')) || (await page.$('[data-tool="flip"]'))) errors.push('the form of a token without a price offers an amount in dollars');
+  await page.locator(amountField).fill('1.1234567');
+  await page.waitForSelector('.amt.bad');
+  if (!(await text('#amount-note')).includes('6 decimals at most')) errors.push(`an amount with too many decimals says "${await text('#amount-note')}"`);
+  if (!(await page.$eval('.actions .btn', (el) => el.disabled))) errors.push('the form lets an amount with too many decimals go to the review');
+  await page.locator(amountField).fill('1');
+  await click('Review');
+  await sheetIs('review');
+  const copyReview = await text(`${sheet} [data-sheet="review"]`);
+  if (!copyReview.includes('1 USDC') || !copyReview.includes(copy) || !(await page.$(`${sheet} .review-amt ${note}`)) || dollarValue.test(await text(`${sheet} .review-amt`))) errors.push(`the review of the token that is not built in shows ${copyReview}`);
+  await shoot('send-review-unlisted');
+  await click('Send 1 USDC', 'button', sheet);
+  await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
+  if (!(await text('.run')).includes(copy) || !(await page.$(`.run ${note}`))) errors.push('the screen of a payment of the token that is not built in does not show its mark and its contract');
+  await shoot('send-done-unlisted');
+  await click('See the details');
+  await sheetIs('activity');
+  const copyDetails = await text(sheet);
+  if (!copyDetails.includes(copy) || !(await page.$(`${sheet} ${note}`)) || !(await text(`${sheet} .sheet-top`)).includes('1 USDC') || dollarValue.test(copyDetails)) errors.push(`the details of a payment of the token that is not built in show ${copyDetails}`);
+  await page.keyboard.press('Escape');
+  await sheetGone();
 
   // The token of a form goes while the form is open: a payment that runs takes all of it. The form
   // then shows another token, and the amount that the user typed was not for that one.
