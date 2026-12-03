@@ -9,13 +9,13 @@ import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
-import { Button, Field, Icon, IconButton, Row, Sheet, SheetTop, Sigil, Switch, TokenMark, Veiled } from '../ui';
+import { Button, Field, Icon, IconButton, Row, Sheet, SheetTop, Sigil, Switch, TokenMark, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
 import type { PublicAddress } from '../wallet/addresses';
 import { holdingsOf, tokenAt, worthOf } from '../wallet/holdings';
-import { CopyButton, TokenNote } from './parts';
+import { CopyButton, OldMark, TokenNote } from './parts';
 
 /** What is open over the view: one address, the form for a new one, or the archive. */
 export type PublicSheet = { kind: 'address'; address: string } | { kind: 'new' } | { kind: 'archive' } | null;
@@ -30,6 +30,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
   const { sites } = useStore(wallet.sites);
   const { tokens, holdings } = useStore(wallet.portfolio);
   const { networks } = useStore(wallet.networks);
+  const fail = useFail();
   const close = (): void => setOpen(null);
 
   const all = publicAddresses(accounts, sites);
@@ -66,7 +67,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
           meta={<span className="mono">{short(a.address)}</span>}
           end={
             <>
-              <Marks entry={a} />
+              <Marks entry={a} old={holdings.find((h) => h.owner === a.address && h.old)?.old} />
               <span className="row-title">
                 <Veiled>{usd(worth(a.address))}</Veiled>
               </span>
@@ -94,6 +95,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
             rows={holdingsOf(holdings, tokens, { owner: entry.address }).map((h) => ({
               token: tokenAt(tokens, h.network, h.token),
               amount: h.amount,
+              old: h.old,
               network: networks.find((n) => n.key === h.network)?.shortName ?? h.network,
               worth: worthOf([h], tokens),
             }))}
@@ -110,7 +112,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
                 title={a.label}
                 meta={<span className="mono">{short(a.address)}</span>}
                 end={
-                  <button type="button" className="link" onClick={() => void wallet.accounts.setArchived(a.index, false)}>
+                  <button type="button" className="link" onClick={() => void wallet.accounts.setArchived(a.index, false).catch(fail)}>
                     Restore
                   </button>
                 }
@@ -124,9 +126,10 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
   );
 };
 
-/** The marks of an address in the list: it is in the archive, its site is connected, and it makes what comes in private. */
-const Marks = ({ entry }: { entry: PublicAddress }) => (
+/** The marks of an address in the list: an old amount, it is in the archive, its site is connected, and it makes what comes in private. */
+const Marks = ({ entry, old }: { entry: PublicAddress; old?: string }) => (
   <span className="marks">
+    {old && <OldMark reason={old} />}
     {entry.account?.archived && (
       <span role="img" aria-label="In the archive" title="In the archive. It is in the list while it has funds.">
         <Icon name="archive" size={15} />
@@ -145,12 +148,13 @@ const Marks = ({ entry }: { entry: PublicAddress }) => (
   </span>
 );
 
-type HoldingRow = { token: TokenInfo; network: string; amount: string; worth: number };
+type HoldingRow = { token: TokenInfo; network: string; amount: string; old?: string; worth: number };
 
 /** One address: the address itself, what it has, and for an account its two settings. */
 const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: boolean; rows: HoldingRow[]; onClose: () => void }) => {
   const wallet = useWallet();
   const nav = useNav();
+  const fail = useFail();
   const { account, site } = entry;
   // Only an empty address goes to the archive: what it has must not go out of view with it. Funds
   // that arrive after that bring the address back into the list, until they leave.
@@ -193,7 +197,7 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
               <span className="row-title">Make incoming private</span>
               <span className="row-meta">What arrives here goes into the private balance</span>
             </span>
-            <Switch label="Make incoming private" checked={account.autoShield} onChange={(on) => void wallet.accounts.setAutoShield(account.index, on)} />
+            <Switch label="Make incoming private" checked={account.autoShield} onChange={(on) => void wallet.accounts.setAutoShield(account.index, on).catch(fail)} />
           </div>
         </div>
       )}
@@ -206,6 +210,12 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
               <span className="row-title">{h.token.name}</span>
               <span className="row-meta">
                 {h.network}
+                {h.old && (
+                  <>
+                    <br />
+                    <span className="old-note">{h.old}</span>
+                  </>
+                )}
                 {!h.token.builtIn && (
                   <>
                     <br />
@@ -223,6 +233,7 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
               )}
               <span className="row-meta">
                 <Veiled unit={h.token.symbol}>{amount(h.amount)}</Veiled>
+                {h.old && <OldMark reason={h.old} />}
               </span>
             </span>
           </div>
@@ -240,12 +251,12 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
           Top up from the private balance
         </Button>
         {account?.archived && (
-          <Button variant="secondary" icon="archive" block onClick={() => void wallet.accounts.setArchived(account.index, false)}>
+          <Button variant="secondary" icon="archive" block onClick={() => void wallet.accounts.setArchived(account.index, false).catch(fail)}>
             Restore from the archive
           </Button>
         )}
         {account && !account.archived && (
-          <Button variant="secondary" icon="archive" block disabled={!!keeps} onClick={() => void wallet.accounts.setArchived(account.index, true).then(onClose)}>
+          <Button variant="secondary" icon="archive" block disabled={!!keeps} onClick={() => void wallet.accounts.setArchived(account.index, true).then(onClose, fail)}>
             Archive this address
           </Button>
         )}
@@ -258,10 +269,11 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
 /** The name of an address of the address book. It is for the user only. */
 const Rename = ({ index, label }: { index: number; label: string }) => {
   const wallet = useWallet();
+  const fail = useFail();
   const [text, setText] = useState(label);
   const save = (e: FormEvent): void => {
     e.preventDefault();
-    if (text.trim()) void wallet.accounts.rename(index, text);
+    if (text.trim()) void wallet.accounts.rename(index, text).catch(fail);
   };
   return (
     <form className="part" data-part="name" onSubmit={save}>
@@ -283,6 +295,7 @@ const Rename = ({ index, label }: { index: number; label: string }) => {
 /** The next address of the address book, with a name and the choice to make what comes in private. */
 const NewAddress = ({ next, onClose }: { next: string; onClose: () => void }) => {
   const wallet = useWallet();
+  const fail = useFail();
   const [label, setLabel] = useState('');
   const [autoShield, setAutoShield] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -291,7 +304,7 @@ const NewAddress = ({ next, onClose }: { next: string; onClose: () => void }) =>
     setBusy(true);
     void wallet.accounts
       .create({ label, autoShield })
-      .then(onClose)
+      .then(onClose, fail)
       .finally(() => setBusy(false));
   };
   return (

@@ -3,14 +3,15 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { amount, day, motion, usd } from '@ender/design';
 import { useStore } from '@ender/react';
+import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
-import { Amount, Button, Disc, Eye, Icon, Menu, Row, Segmented, Stages, TokenMark, Veiled, lessMotion } from '../ui';
+import { Amount, Button, Disc, Eye, Icon, Menu, Meter, Notice, Row, Segmented, Stages, TokenMark, Veiled, lessMotion, useFail } from '../ui';
 import { useWallet } from '../wallet';
-import type { Activity, TokenInfo, TransferState } from '../wallet';
+import type { Activity, Holding, NetworksState, Scan, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
-import { amountOf, assetKey, networksUsed, worthOf } from '../wallet/holdings';
-import { TokenNote, labelIn, stagesOf, transferParts } from './parts';
+import { amountOf, assetKey, holdingsOf, networksUsed, tokenAt, worthOf } from '../wallet/holdings';
+import { OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
 import { ActivityRow } from './rows';
 
 const TABS = [
@@ -65,6 +66,42 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
 };
 
 /**
+ * The reads of the private balance that are not over: a network that failed, with a way to try again,
+ * or the network that the wallet reads now. Nothing when each network is read.
+ */
+const Scans = ({ scans, networks }: { scans: Scan[]; networks: NetworksState['networks'] }) => {
+  const wallet = useWallet();
+  const fail = useFail();
+  const name = (key: string): string => networks.find((n) => n.key === key)?.shortName ?? key;
+  const failed = scans.filter((s) => s.status === 'failed');
+  const reading = scans.find((s) => s.status === 'scanning') ?? scans.find((s) => s.status === 'waiting');
+  if (!failed.length && !reading) return null;
+  return (
+    <div className="scans" data-scans={failed.length ? 'failed' : 'reading'}>
+      {failed.map((s) => (
+        <Notice key={s.network} tone="negative">
+          The private balance on {name(s.network)} did not load. {s.error}{' '}
+          <button type="button" className="link" onClick={() => void wallet.portfolio.refresh().catch(fail)}>
+            Try again
+          </button>
+        </Notice>
+      ))}
+      {reading && (
+        <div className="scan">
+          <p className="caption">
+            {reading.status === 'scanning' ? `Reading the private balance on ${name(reading.network)}` : `The private balance on ${name(reading.network)} waits for its read`}
+          </p>
+          <Meter value={reading.status === 'scanning' ? reading.progress : 0} label={`The read of the private balance on ${name(reading.network)}`} />
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** The first reason of an old amount among some holdings. */
+const oldOf = (holdings: Holding[]): string | undefined => holdings.find((h) => h.old)?.old;
+
+/**
  * The frame keeps the list that shows and the chosen network: the search changes
  * them too. `network`: the key of a network, or an empty text for every network.
  */
@@ -85,7 +122,7 @@ export const Home = ({
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { tokens, holdings } = useStore(wallet.portfolio);
+  const { tokens, holdings, pending, loading, scans } = useStore(wallet.portfolio);
   const activity = useStore(wallet.activity);
   const { networks } = useStore(wallet.networks);
   const { accounts } = useStore(wallet.accounts);
@@ -138,10 +175,27 @@ export const Home = ({
     ...networks.filter((n) => used.has(n.key)).map((n) => ({ value: n.key, label: n.shortName, leading: <i className="net-dot" style={{ background: n.color }} /> })),
   ];
 
-  const empty = holdings.length === 0;
+  // A time to spend changes with the clock: home shows it again each half minute.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!pending.length) return;
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [pending.length]);
+
+  const empty = holdings.length === 0 && pending.length === 0;
+  // Before the first read ends, an empty wallet is not yet known to be empty.
+  const reading = empty && loading;
+  const waiting = pending.filter((p) => !network || p.network === network);
   // One row for each asset: a built-in token on several networks is one row, and a token that is not built in has its own.
   const held = [...new Map(tokens.map((t) => [assetKey(t), t])).entries()]
-    .map(([key, t]) => ({ key, token: t, held: amountOf(holdings, tokens, { asset: key, ...where }), worth: worthOf(holdings, tokens, { asset: key, ...where }) }))
+    .map(([key, t]) => ({
+      key,
+      token: t,
+      held: amountOf(holdings, tokens, { asset: key, ...where }),
+      worth: worthOf(holdings, tokens, { asset: key, ...where }),
+      old: oldOf(holdingsOf(holdings, tokens, { asset: key, ...where })),
+    }))
     .filter((t) => t.held !== '0')
     .sort((a, b) => b.worth - a.worth);
   const days = new Map<string, Activity[]>();
@@ -162,7 +216,7 @@ export const Home = ({
       <>
         <div className="ghost">
           <i />
-          Your tokens show here.
+          {reading ? 'Reading your balances…' : 'Your tokens show here.'}
         </div>
         <div className="ghost">
           <i />
@@ -171,31 +225,53 @@ export const Home = ({
           <i />
         </div>
       </>
-    ) : held.length === 0 ? (
+    ) : held.length === 0 && waiting.length === 0 ? (
       <p className="list-note">No token on this network.</p>
     ) : (
-      held.map(({ key, token, held, worth }, i) => (
-        <div key={key} style={nth(i + 4)}>
-          <Row
-            leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
-            title={token.name}
-            meta={
-              <>
-                <Veiled unit={token.symbol}>{amount(held)}</Veiled>
-                {!token.builtIn && (
-                  <>
-                    <br />
-                    <TokenNote token={token} />
-                  </>
-                )}
-              </>
-            }
-            // A token with no price has no dollar value.
-            trailing={token.price === null ? undefined : <Veiled>{usd(worth)}</Veiled>}
-            onClick={() => nav.open({ token: key })}
-          />
-        </div>
-      ))
+      <>
+        {held.map(({ key, token, held, worth, old }, i) => (
+          <div key={key} style={nth(i + 4)}>
+            <Row
+              leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
+              title={token.name}
+              meta={
+                <>
+                  <Veiled unit={token.symbol}>{amount(held)}</Veiled>
+                  {old && <OldMark reason={old} />}
+                  {!token.builtIn && (
+                    <>
+                      <br />
+                      <TokenNote token={token} />
+                    </>
+                  )}
+                </>
+              }
+              // A token with no price has no dollar value.
+              trailing={token.price === null ? undefined : <Veiled>{usd(worth)}</Veiled>}
+              onClick={() => nav.open({ token: key })}
+            />
+          </div>
+        ))}
+        {waiting.length > 0 && (
+          <section aria-label="Not spendable yet" data-pending>
+            <div className="sec">
+              <h2>Not spendable yet</h2>
+            </div>
+            {waiting.map((p) => {
+              const token = tokenAt(tokens, p.network, p.token);
+              return (
+                <Row
+                  key={`${p.network} ${p.token}`}
+                  leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
+                  title={token.name}
+                  meta={etaText(p.readyAt, now) ?? 'Waits for proof of innocence'}
+                  trailing={<Veiled unit={token.symbol}>{amount(p.amount)}</Veiled>}
+                />
+              );
+            })}
+          </section>
+        )}
+      </>
     ),
     nfts: (
       <div className="void">
@@ -236,7 +312,7 @@ export const Home = ({
       <p>
         <Amount className="total">{usd(step < 2 ? 0 : step === 2 ? counted : total)}</Amount>
       </p>
-      {empty && (
+      {empty && !reading && (
         <div className="total-none">
           <h2>Nothing here yet</h2>
           <p>Receive a token to start.</p>
@@ -254,6 +330,7 @@ export const Home = ({
           Swap
         </Button>
       </div>
+      <Scans scans={scans} networks={networks} />
       <div className="tabrow stag" style={nth(3)}>
         <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />
         <Menu label="Network" options={networkOptions} value={network} onChange={onNetwork} />

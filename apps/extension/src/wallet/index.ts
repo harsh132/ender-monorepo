@@ -16,7 +16,7 @@ export type AccountsState = {
   accounts: Account[];
   /** The `index` of the address in use: the first choice where a form needs one public address. No screen changes it. */
   active: number;
-  /** The wallet's one private address (`0zk…`). */
+  /** The wallet's one private address (`0zk…`). Empty until the private balance's engine has the wallet. */
   privateAddress: string;
 };
 
@@ -62,7 +62,7 @@ export type SitesState = {
 export type Sites = Store<SitesState> & {
   /** The user's answer. A `connect` that is approved adds the site, or connects it again. */
   answer(id: string, approve: boolean): void;
-  disconnect(origin: string): void;
+  disconnect(origin: string): Promise<void>;
 };
 
 /** One of the wallet's two balances. */
@@ -103,12 +103,52 @@ export type Holding = {
   owner: string;
   /** Decimal text in whole tokens, with at most the token's decimals, and more than zero: "1.5". */
   amount: string;
+  /**
+   * A public amount whose last read failed, in words for the user: `amount` is the last one that
+   * was read. A read that never worked gives no holding at all: it is not zero.
+   */
+  old?: string;
+};
+
+/**
+ * Private funds that RAILGUN holds for a time, until proof of innocence clears them. The user cannot
+ * spend them yet: they are not a holding, and a form never offers them.
+ */
+export type Pending = {
+  network: string;
+  /** As in a holding. */
+  token: string | null;
+  /** Decimal text in whole tokens. */
+  amount: string;
+  /** When they can clear, in ms (the SDK's `etaText` writes it). 0: only proof of innocence is left. Null: no time is known. */
+  readyAt: number | null;
+};
+
+/** The read of the private balance on one network. */
+export type Scan = {
+  network: string;
+  /** `failed`: `error` says why, in words for the user. */
+  status: 'waiting' | 'scanning' | 'done' | 'failed';
+  /** 0 to 1 while it scans. */
+  progress: number;
+  error: string | null;
 };
 
 export type PortfolioState = {
   /** Every token that the wallet knows, also one that it has nothing of. */
   tokens: TokenInfo[];
+  /** What the user can spend. */
   holdings: Holding[];
+  pending: Pending[];
+  /** A read runs before the wallet has any amount: an empty list is not yet "nothing". */
+  loading: boolean;
+  /** One for each network that has a private balance, in the order of the network list. */
+  scans: Scan[];
+};
+
+export type Portfolio = Store<PortfolioState> & {
+  /** Reads both balances again: also the retry after a network failed. */
+  refresh(): Promise<void>;
 };
 
 export type Activity = {
@@ -204,7 +244,7 @@ export type Wallet = {
   walletName: WalletName;
   accounts: Accounts;
   networks: Networks;
-  portfolio: Store<PortfolioState>;
+  portfolio: Portfolio;
   /** Newest first. */
   activity: Store<Activity[]>;
   transfers: Transfers;

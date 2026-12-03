@@ -2,7 +2,8 @@
  * The extension's components: React DOM and CSS (`ui.css`). The mobile app has its own set in React
  * Native, with the same names and props. What both draw comes from `@ender/design`.
  */
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import qrcode from 'qrcode-generator';
 import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, ReactNode } from 'react';
 import { BLINK, EYE_16, EYE_32, blinkClosure, eyeRuns, icons, sigilSvg } from '@ender/design';
@@ -437,6 +438,44 @@ export const Notice = ({ tone = 'warning', children }: { tone?: 'warning' | 'neg
     {children}
   </p>
 );
+
+/** How long a toast stays, in milliseconds. */
+const TOAST_MS = 6000;
+const ToastContext = createContext<(error: unknown) => void>(() => {});
+let toasts = 0;
+
+/**
+ * The failure of an action that the user started, where no field or screen can show it: a toast at
+ * the top. One at a time: a new one takes the place of the last. It goes away by itself, and on a click.
+ */
+export const ToastProvider = ({ children }: { children: ReactNode }) => {
+  const [toast, setToast] = useState<{ id: number; text: string; at: Element } | null>(null);
+  const fail = useCallback((error: unknown) => {
+    // In the open sheet, when there is one: a modal dialog makes the rest of the page inert.
+    const sheets = document.querySelectorAll('dialog[open]');
+    setToast({ id: ++toasts, text: error instanceof Error ? error.message : String(error), at: sheets[sheets.length - 1] ?? document.body });
+  }, []);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  return (
+    <ToastContext.Provider value={fail}>
+      {children}
+      {toast &&
+        createPortal(
+          <div key={toast.id} className="toast" role="alert" onClick={() => setToast(null)}>
+            {toast.text}
+          </div>,
+          toast.at,
+        )}
+    </ToastContext.Provider>
+  );
+};
+
+/** Shows an action's failure in the toast: `.catch(useFail())`. */
+export const useFail = (): ((error: unknown) => void) => useContext(ToastContext);
 
 export const Checkbox = ({ checked, onChange, children }: { checked: boolean; onChange: (checked: boolean) => void; children: ReactNode }) => (
   <label className="check">

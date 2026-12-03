@@ -2,15 +2,17 @@
  * The real wallet: the shapes of `index.ts` on top of the SDK's services in the core, through the
  * link. Until the core's first state arrives, and after the port closes, the vault is `loading`.
  *
- * The vault, the session and the wallet's name are connected. The other parts come in later steps.
- * Until then each one is an empty state with no sample data, so that each screen opens and shows its
- * empty state, and each of their actions fails with an error that says so.
+ * Connected: the vault, the session, the wallet's name, the addresses, the networks, the sites, and
+ * both balances with their prices (the mapping is in `adapt.ts`). The transactions, the activity and
+ * the sites' requests come in later steps. Until then each one is empty, and each of their actions
+ * fails with an error that says so.
  */
 import { generateMnemonic, type SessionState, type Store, type VaultState } from '@ender/sdk';
 
 import type { CoreServices, PasskeyAsk } from '../core/offscreen';
 import { connect } from '../link';
-import type { Accounts, Networks, PortfolioState, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
+import { accountsOf, networksOf, portfolioOf, siteOrigin, sitesOf } from './adapt';
+import type { Accounts, Networks, Portfolio, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
 import { answerPasskey } from './passkey';
 
 const LOADING: VaultState = { status: 'loading', address: null, quickUnlock: false, busy: null, progress: null, error: null };
@@ -29,25 +31,44 @@ const refuse =
   };
 const reject = (part: string) => (): Promise<never> => Promise.reject(notYet(part));
 
-/** No network yet. The screens read `active` only to fill a place that a draft leaves out, and no draft can start. */
-const NO_NETWORK = {
-  key: '',
-  chainId: 0,
-  name: '',
-  shortName: '',
-  nativeCurrency: { symbol: '', name: '', decimals: 18 },
-  rpcUrls: [],
-  blockExplorer: '',
-  color: '',
-  isTestnet: false,
-  builtIn: true,
+/**
+ * A store made from the core's states: `make` runs again only when one of them changed, so that a
+ * screen gets the same state until then.
+ */
+const derive = <T>(sources: Store<unknown>[], make: () => T): Store<T> => {
+  let seen: unknown[] = [];
+  let value!: T;
+  return {
+    getState: () => {
+      const now = sources.map((s) => s.getState());
+      if (now.length !== seen.length || now.some((x, i) => x !== seen[i])) {
+        seen = now;
+        value = make();
+      }
+      return value;
+    },
+    subscribe: (listener) => {
+      const offs = sources.map((s) => s.subscribe(listener));
+      return () => offs.forEach((off) => off());
+    },
+  };
 };
+
+/** The SDK cannot make incoming funds private yet: the screens offer it, and the user sees this. */
+const NO_AUTO_SHIELD = 'Making incoming funds private is not available yet.';
 
 export const createRemoteWallet = (): Wallet => {
   const core = connect<CoreServices>((question) => answerPasskey(question as PasskeyAsk));
   const vault = core.service('vault');
   const session = core.service('session');
   const walletName = core.service('walletName');
+  const book = core.service('accounts');
+  const nets = core.service('networks');
+  const tokens = core.service('tokens');
+  const prices = core.service('prices');
+  const publicBalances = core.service('publicBalances');
+  const balances = core.service('balances');
+  const siteList = core.service('sites');
 
   const idle: TransferState = { draft: null, phase: 'idle', progress: null, error: null, activity: null };
   const transfers = (() => {
@@ -76,15 +97,26 @@ export const createRemoteWallet = (): Wallet => {
   })();
 
   const accounts: Accounts = {
-    ...fixed({ accounts: [], active: 0, privateAddress: '' }),
+    ...derive([book, balances], () => accountsOf(book.getState(), balances.getState())),
+    // No screen changes the address in use: it is the first one that is not archived.
     select: refuse('Addresses'),
-    create: reject('Addresses'),
-    rename: reject('Addresses'),
-    setArchived: reject('Addresses'),
-    setAutoShield: reject('Addresses'),
+    create: ({ label, autoShield }) => (autoShield ? Promise.reject(new Error(NO_AUTO_SHIELD)) : book.call('create', label)),
+    rename: (index, label) => book.call('rename', index, label),
+    setArchived: (index, archived) => book.call('setArchived', index, archived),
+    setAutoShield: (_index, on) => (on ? Promise.reject(new Error(NO_AUTO_SHIELD)) : Promise.resolve()),
   };
-  const networks: Networks = { ...fixed({ networks: [], active: NO_NETWORK }), select: refuse('Networks') };
-  const sites: Sites = { ...fixed({ sites: [], requests: [] }), answer: refuse('Sites'), disconnect: refuse('Sites') };
+  const networks: Networks = { ...derive([nets], () => networksOf(nets.getState())), select: refuse('Networks') };
+  const sites: Sites = {
+    ...derive([siteList], () => sitesOf(siteList.getState())),
+    answer: refuse('Sites'),
+    disconnect: (origin) => siteList.call('disconnect', siteOrigin(origin)),
+  };
+  const portfolio: Portfolio = {
+    ...derive([nets, tokens, prices, publicBalances, balances], () =>
+      portfolioOf({ networks: nets.getState(), tokens: tokens.getState(), prices: prices.getState(), publicBalances: publicBalances.getState(), balances: balances.getState() }),
+    ),
+    refresh: () => Promise.all([publicBalances.call('refresh'), balances.call('refresh'), prices.call('refresh')]).then(() => {}),
+  };
   const name: WalletName = {
     getState: () => walletName.getState() ?? NO_NAME,
     subscribe: walletName.subscribe,
@@ -111,7 +143,7 @@ export const createRemoteWallet = (): Wallet => {
     walletName: name,
     accounts,
     networks,
-    portfolio: fixed<PortfolioState>({ tokens: [], holdings: [] }),
+    portfolio,
     activity: fixed([]),
     transfers,
     sites,

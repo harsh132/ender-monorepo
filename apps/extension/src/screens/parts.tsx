@@ -13,7 +13,7 @@ import { tokenAt } from '../wallet/holdings';
  * A button that copies `text`. It says "Copied" for a short time. The browser can refuse the
  * clipboard, for example to a page that does not have the focus: the button then says so.
  */
-export const CopyButton = ({ text, children, ...button }: { text: string; children: string } & Pick<ComponentProps<typeof Button>, 'variant' | 'size' | 'block'>) => {
+export const CopyButton = ({ text, children, ...button }: { text: string; children: string } & Pick<ComponentProps<typeof Button>, 'variant' | 'size' | 'block' | 'disabled'>) => {
   const [state, setState] = useState<'idle' | 'copied' | 'refused'>('idle');
   useEffect(() => {
     if (state !== 'copied') return;
@@ -78,6 +78,16 @@ export const TokenNote = ({ token }: { token: TokenInfo }) =>
       <span className="mono">{short(token.address ?? '')}</span>
     </span>
   );
+
+/**
+ * The mark of a public amount whose last read failed: the amount is the last one read. `reason` says
+ * why, in words for the user; the sheet of the address shows it as text too.
+ */
+export const OldMark = ({ reason }: { reason: string }) => (
+  <span className="old" role="img" aria-label={`An old amount. ${reason}`} title={reason}>
+    <Icon name="sync" size={13} />
+  </span>
+);
 
 /**
  * What a transaction says of itself, on its own screen and on home while it runs. `labelOf` gives

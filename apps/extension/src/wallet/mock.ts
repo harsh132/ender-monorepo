@@ -197,7 +197,8 @@ export const createMockWallet = (pace = 1): Wallet => {
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
   const networkOf = (): NetworkInfo => NETWORKS.find((n) => n.key === saved.network) ?? ETHEREUM;
   const activeAddress = (): string => (saved.accounts.find((a) => a.index === saved.active) ?? saved.accounts[0])?.address ?? '';
-  const portfolioOf = (): PortfolioState => ({ tokens: TOKENS, holdings: saved.holdings });
+  // The mock reads no network: all is read, and nothing waits.
+  const portfolioOf = (): PortfolioState => ({ tokens: TOKENS, holdings: saved.holdings, pending: [], loading: false, scans: [] });
   const networks = cell<NetworksState>({ networks: NETWORKS, active: networkOf() });
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests });
   const portfolio = cell<PortfolioState>(portfolioOf());
@@ -471,7 +472,7 @@ export const createMockWallet = (pace = 1): Wallet => {
               : [...saved.sites, { origin: request.origin, address: request.address, since: Date.now(), connected: true }],
         });
       },
-      disconnect: (origin) => {
+      disconnect: async (origin) => {
         reread();
         // The site keeps its address: it can have funds, and the site gets it again at its next connect.
         save({ sites: saved.sites.map((s) => (s.origin === origin ? { ...s, connected: false } : s)) });
@@ -491,7 +492,7 @@ export const createMockWallet = (pace = 1): Wallet => {
         save({ holdings, activity: samples, sites: first, requests });
       },
     },
-    portfolio,
+    portfolio: { ...portfolio, refresh: async () => {} },
     activity,
     transfers: {
       getState: transfers.getState,
