@@ -1,4 +1,4 @@
-// A check of the built extension in Chromium: it walks the screens as a user does, and fails on a
+// A check of the mock build (dist-mock/) in Chromium: it walks the screens as a user does, and fails on a
 // page error or a missing screen. It also saves a picture of each screen, in both themes.
 //   CHROME=<a Chromium or Chrome for Testing binary> bun scripts/smoke.mjs
 // Branded Chrome does not load an unpacked extension from the command line.
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
-const dist = join(app, 'dist');
+const dist = join(app, 'dist-mock');
 const shots = join(app, '.cache', 'shots');
 if (!process.env.CHROME) throw new Error('Set CHROME to a Chromium binary.');
 rmSync(join(app, '.cache'), { recursive: true, force: true });

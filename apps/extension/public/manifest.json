@@ -7,6 +7,12 @@
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "96": "icons/96.png", "128": "icons/128.png" },
   "action": { "default_title": "Ender Wallet", "default_icon": { "16": "logo/16.png", "20": "logo/20.png", "24": "logo/24.png", "32": "logo/32.png" } },
   "background": { "service_worker": "background.js", "type": "module" },
-  "permissions": ["sidePanel"],
-  "side_panel": { "default_path": "sidepanel.html" }
+  "permissions": ["sidePanel", "offscreen"],
+  "host_permissions": ["https://rpc.ankr.com/*", "https://rail-squid.squids.live/*", "https://sync.ender.money/*", "https://ppoi.fdi.network/*"],
+  "side_panel": { "default_path": "sidepanel.html" },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+    "sandbox": "sandbox allow-scripts; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; child-src 'self' blob:; worker-src 'self' blob:; connect-src *;"
+  },
+  "sandbox": { "pages": ["nox-frame.html"] }
 }

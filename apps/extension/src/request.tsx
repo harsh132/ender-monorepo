@@ -12,11 +12,14 @@ import { Unlock } from './screens/Unlock';
 import { Eye } from './ui';
 import { WalletProvider, useWallet } from './wallet';
 import { createMockWallet } from './wallet/mock';
+import { createRemoteWallet } from './wallet/remote';
 
-const wallet = createMockWallet();
-// ponytail: the mock's stand-in for the core, which will hold the request before this window opens.
-const kind = new URLSearchParams(location.search).get('kind');
-if ((kind === 'connect' || kind === 'sign') && wallet.vault.getState().status !== 'none') wallet.mock?.request(kind);
+const wallet = __MOCK__ ? createMockWallet() : createRemoteWallet();
+if (__MOCK__) {
+  // ponytail: the mock's stand-in for the core, which will hold the request before this window opens.
+  const kind = new URLSearchParams(location.search).get('kind');
+  if ((kind === 'connect' || kind === 'sign') && wallet.vault.getState().status !== 'none') wallet.mock?.request(kind);
+}
 
 const RequestWindow = () => {
   const { status } = useStore(useWallet().vault);

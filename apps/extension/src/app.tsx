@@ -22,7 +22,7 @@ import { Swap } from './screens/Swap';
 import { TokenSheet } from './screens/TokenSheet';
 import { Transfer } from './screens/Transfer';
 import { Unlock } from './screens/Unlock';
-import { Eye, HiddenProvider, Icon, IconButton, Sheet, Sigil } from './ui';
+import { Button, Eye, HiddenProvider, Icon, IconButton, Notice, Sheet, Sigil } from './ui';
 import { useWallet } from './wallet';
 
 const screenOf = (route: Route) => {
@@ -204,10 +204,11 @@ const Wallet = () => {
   );
 };
 
-/** The vault decides the screen: no wallet, a locked wallet, or the wallet. */
+/** The vault decides the screen: no wallet, a locked wallet, the wallet while its data opens, or the wallet. */
 export const App = () => {
   const wallet = useWallet();
   const { status } = useStore(wallet.vault);
+  const data = useStore(wallet.session);
   // The setup flow goes on after this page made the vault: it still offers the passkey.
   const [offer, setOffer] = useState(false);
   const [session, setSession] = useState(0);
@@ -221,14 +222,25 @@ export const App = () => {
   }
   const setup = status === 'none' || (offer && status === 'unlocked');
 
+  // The core is not there yet, or the wallet's data opens after an unlock: home shows after that.
+  const opening = status === 'loading' || (status === 'unlocked' && data.status !== 'open');
+
   return (
     <div className="app">
-      {status === 'loading' ? (
-        <main className="page" style={{ justifyContent: 'center', alignItems: 'center' }}>
-          <Eye size={64} still label="Ender" />
-        </main>
-      ) : setup ? (
+      {setup ? (
         <Onboarding key={session} onOffer={setOffer} />
+      ) : opening ? (
+        <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }} data-screen="opening">
+          <Eye size={64} still label="Ender" />
+          {data.status === 'error' && (
+            <div className="page-actions">
+              <Notice tone="negative">{data.error ?? 'The wallet could not open.'}</Notice>
+              <Button size="lg" variant="secondary" block onClick={() => wallet.vault.lock()}>
+                Lock the wallet
+              </Button>
+            </div>
+          )}
+        </main>
       ) : status === 'locked' ? (
         <Unlock />
       ) : (

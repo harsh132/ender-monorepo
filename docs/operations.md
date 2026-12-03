@@ -2,7 +2,7 @@
 
 ## Setup
 
-Needs Node 22+, Bun 1.4+, and for Android a JDK 17+ and the Android SDK. The public balance and send tests, and the extension's e2e, also need `anvil` (Foundry) on the PATH: they send on a local chain, with no real funds.
+Needs Node 22+, Bun 1.4+, and for Android a JDK 17+ and the Android SDK. The public balance and send tests, and the e2e of `poc/extension`, also need `anvil` (Foundry) on the PATH: they send on a local chain, with no real funds.
 
 ```bash
 bun install
@@ -21,10 +21,20 @@ bun install
 
 ## Extension (`apps/extension`)
 
-The real extension's UI, on a mock wallet for now: it shows sample data, makes no keys and sends nothing.
+The real extension. It has two builds:
 
-1. In `apps/extension`, run `bun run build`.
-2. Load `apps/extension/dist` as an unpacked extension (`chrome://extensions`, with Developer mode on). Click the toolbar icon to open the side panel.
+| Build | Command | Out folder | Wallet |
+|---|---|---|---|
+| The wallet | `bun run build` | `dist/` | The SDK in the core (the offscreen document). It has the vault, the session and the wallet's name; the other parts of the wallet are empty until later steps connect them. |
+| The mock | `bun run build:mock` | `dist-mock/` | Sample data, no keys, no SDK. For the smoke check and to try the UI. |
+
+1. Copy `apps/extension/.env.example` to `apps/extension/.env`. Set `SEPOLIA_RPC` to an RPC that serves archive `eth_getLogs` (Ankr with a key works). For the private balances on the mainnets, also set `ETHEREUM_RPC`, `ARBITRUM_RPC` and `POLYGON_RPC`: a network with none scans with its free RPCs, and its scan can fail. The build reads `.env` (or the same names in the environment); the mock build needs none.
+2. In `apps/extension`, run `bun run build`.
+3. Load `apps/extension/dist` as an unpacked extension (`chrome://extensions`, with Developer mode on). Click the toolbar icon to open the side panel.
+
+The service worker keeps the core open. A page asks it for the core before it connects, and connects again when the port closes. To start again, delete the wallet in the settings (Security).
+
+`bun run e2e` builds the wallet and checks it in headless Chromium, with no funds: it creates a wallet with a new phrase, sees every view open, checks that a page cannot call an action that the core does not list (`vault.phrase`, `accounts.signer`, `session.open` and others), locks, refuses a wrong password, unlocks, changes the password (the old one is then refused), shows the phrase (it must be the phrase of the creation), names the wallet, turns on quick unlock with a virtual passkey that has PRF and unlocks with it, restarts the browser with the same profile (the wallet is there, locked, with its name), looks for the passwords and the phrase on the disk (they must not be there), and deletes the wallet (the setup starts again). It needs `CHROME` (a Chromium binary). It uses a new profile in `.cache/e2e-profile`, and saves pictures to `.cache/e2e-shots`. The passkey prompts go to the virtual authenticator only: the check never opens the computer's own passkey prompt.
 
 The mock wallet (`src/wallet/mock.ts`):
 
@@ -35,7 +45,7 @@ The mock wallet (`src/wallet/mock.ts`):
 
 `gallery.html` (open `chrome-extension://<id>/gallery.html`) shows every component in both themes.
 
-`bun run smoke` walks the screens and the flows in headless Chromium, as a user does: the setup, a payment from its form to its result, a move, a swap, the search, the public addresses and the settings. It fails on a page error, a missing screen or a wrong result, and saves a picture of each screen in both themes to `.cache/shots`. `VIEW=420x1500` takes the pictures in a panel of that size. It needs `CHROME`: a Chromium or Chrome for Testing binary, because branded Chrome does not load an unpacked extension from the command line. Run `bun run build` first.
+`bun run smoke` builds the mock and walks its screens and flows in headless Chromium, as a user does: the setup, a payment from its form to its result, a move, a swap, the search, the public addresses and the settings. It fails on a page error, a missing screen or a wrong result, and saves a picture of each screen in both themes to `.cache/shots`. `VIEW=420x1500` takes the pictures in a panel of that size. It needs `CHROME`: a Chromium or Chrome for Testing binary, because branded Chrome does not load an unpacked extension from the command line.
 
 ## Mobile proof of concept (`poc/mobile`)
 

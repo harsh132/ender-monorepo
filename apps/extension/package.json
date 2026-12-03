@@ -5,13 +5,18 @@
   "type": "module",
   "scripts": {
     "build": "bun scripts/build.mjs",
-    "smoke": "bun scripts/smoke.mjs",
+    "build:mock": "bun scripts/build.mjs --mock",
+    "smoke": "bun scripts/build.mjs --mock && bun scripts/smoke.mjs",
+    "e2e": "bun scripts/build.mjs && bun scripts/e2e.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@ender/design": "workspace:*",
+    "@ender/engine": "workspace:*",
     "@ender/react": "workspace:*",
     "@ender/sdk": "workspace:*",
+    "@ender/web-sqlite": "workspace:*",
+    "ethers": "6.14.3",
     "qrcode-generator": "^2.0.4",
     "react": "19.2.3",
     "react-dom": "19.2.3"

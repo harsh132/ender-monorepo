@@ -1,13 +1,13 @@
 /**
  * What the screens need from the wallet: stores with state, and actions. The screens know only
- * these shapes. Today a mock gives them (`mock.ts`); later the SDK's services in the offscreen
- * document do, through proxies over a port.
+ * these shapes. Two wallets give them: the SDK's services in the offscreen document, through the
+ * link (`remote.ts`), and a mock with sample data (`mock.ts`).
  */
 import { createContext, useContext } from 'react';
 import type { Side } from '@ender/design';
-import type { Account, NetworkInfo, Store, VaultService, VaultState } from '@ender/sdk';
+import type { Account, NetworkInfo, SessionState, Store, VaultService, VaultState } from '@ender/sdk';
 
-/** The SDK's vault, without the parts that only the core calls. */
+/** The SDK's vault, without the parts that only the core calls. `destroy` deletes the whole wallet from this browser (the SDK's `session.reset`). */
 export type Vault = Store<VaultState> &
   Pick<VaultService, 'create' | 'unlock' | 'quickUnlock' | 'enableQuickUnlock' | 'disableQuickUnlock' | 'lock' | 'changePassword' | 'revealPhrase' | 'destroy'>;
 
@@ -176,6 +176,8 @@ export type Transfers = Store<TransferState> & {
 
 export type Wallet = {
   vault: Vault;
+  /** The wallet's data after an unlock: `opening` while the session opens its databases, `error` when that failed. */
+  session: Store<SessionState>;
   /** A new recovery phrase for the create flow. The vault keeps it only at `vault.create`. */
   newPhrase(): Promise<string>;
   walletName: WalletName;
