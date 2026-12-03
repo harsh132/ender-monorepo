@@ -1058,7 +1058,7 @@ try {
   check(rows.length === 1 && rows[0].includes('ETH payment') && rows[0].includes('Private · Received') && rows[0].includes('+0.002 ETH'), `the second wallet's activity shows: ${rows.join(' | ')}`);
   // The engine gives a note that its scan found on the fork no time: the row is then of an unknown time, last and not new.
   const unknown = got?.[0]?.time === null;
-  const heads = await page.$eval('[data-list="activity"] .sec h2', (h) => h.map((x) => x.textContent));
+  const heads = await page.$$eval('[data-list="activity"] .sec h2', (h) => h.map((x) => x.textContent));
   check(unknown ? heads.join() === 'Time unknown' : !heads.includes('Time unknown'), `the receive's time is ${unknown ? 'not known' : 'known'}, and its group is "${heads.join()}"`);
   log(`the receive's time is ${unknown ? 'not known' : 'known'}`);
   await shoot('receiver-activity', '[data-list="activity"]');
