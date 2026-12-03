@@ -8,7 +8,7 @@
  * balances. Its data is one JSON value in this extension's local storage, so every page of the
  * extension sees the same wallet.
  */
-import type { Account, NetworkInfo, VaultState } from '@ender/sdk';
+import type { Account, NetworkInfo, SessionState, VaultState } from '@ender/sdk';
 
 import { PRIVATE } from './index';
 import type { AccountsState, Activity, Holding, NetworksState, Place, PortfolioState, Quote, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, Wallet } from './index';
@@ -173,6 +173,9 @@ export const createMockWallet = (pace = 1): Wallet => {
 
   const address = (): string | null => (saved.status === 'none' ? null : (saved.accounts[0]?.address ?? null));
   const vault = cell<VaultState>({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock, busy: null, progress: null, error: null });
+  // The mock's data opens with the vault, at once.
+  const sessionOf = (): SessionState => ({ status: saved.status === 'unlocked' ? 'open' : 'locked', error: null });
+  const session = cell<SessionState>(sessionOf());
   const walletName = cell<{ name: string | null }>({ name: saved.name ?? null });
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
   const networkOf = (): NetworkInfo => NETWORKS.find((n) => n.key === saved.network) ?? ETHEREUM;
@@ -189,6 +192,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   /** Shows `saved` in every store. */
   const publish = (): void => {
     setVault({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock });
+    if (session.getState().status !== sessionOf().status) session.set(sessionOf());
     walletName.set({ name: saved.name ?? null });
     accounts.set({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
     networks.set({ networks: NETWORKS, active: networkOf() });
@@ -366,6 +370,7 @@ export const createMockWallet = (pace = 1): Wallet => {
         }),
       destroy: () => run('destroy', 300, () => save(sample())),
     },
+    session: { getState: session.getState, subscribe: session.subscribe },
     newPhrase: async () => SAMPLE_PHRASE,
     walletName: {
       getState: walletName.getState,

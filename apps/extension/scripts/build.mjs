@@ -1,14 +1,19 @@
 // Builds the extension into dist/. Load dist/ as an unpacked extension.
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+//   bun scripts/build.mjs          the wallet: the SDK in the core (the offscreen document)
+//   bun scripts/build.mjs --mock   the mock wallet with sample data, into dist-mock/, for the smoke check
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { build } from 'esbuild';
 import { EYE_16, EYE_32, EYE_COLORS, fonts, motion, radius, shadows, text, themes } from '@ender/design';
+import { engineBuildOptions, noxFrameScript } from '@ender/engine/build';
+import { wasmPath, workerBuildOptions } from '@ender/web-sqlite/build';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
-const dist = join(app, 'dist');
+const mock = process.argv.includes('--mock');
+const dist = join(app, mock ? 'dist-mock' : 'dist');
 const require = createRequire(import.meta.url);
 
 rmSync(dist, { recursive: true, force: true });
@@ -84,14 +89,50 @@ for (const [eye, scale] of [[EYE_16, 1], [EYE_32, 1], [EYE_32, 3], [EYE_32, 4]])
   writeFileSync(join(dist, 'icons', `${eye.size * scale}.png`), png(eye, scale));
 }
 
-const web = { bundle: true, platform: 'browser', target: 'es2022', format: 'esm', outdir: dist, minify: true, logLevel: 'warning' };
+/**
+ * The core: the SDK in the offscreen document, the engine host in a frame of it, and their encrypted
+ * SQLite workers. Not in the mock build: its pages never connect to a core.
+ */
+const core = () => {
+  // The build's variables: `.env`, or the environment. Keyed RPCs, one for each RAILGUN network. A
+  // network with none uses its free RPCs.
+  const env = {};
+  const envFile = join(app, '.env');
+  if (existsSync(envFile)) {
+    for (const line of readFileSync(envFile, 'utf8').split('\n')) {
+      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+      if (m) env[m[1]] = m[2];
+    }
+  }
+  const rpcs = Object.fromEntries(['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'SEPOLIA_RPC'].map((name) => [`process.env.${name}`, JSON.stringify(process.env[name] ?? env[name] ?? '')]));
+  if (rpcs['process.env.SEPOLIA_RPC'] === '""') console.warn('SEPOLIA_RPC is not set: the engine cannot scan Sepolia.');
+  // The encrypted SQLite worker's WebAssembly. The core and the engine frame give the worker its URL.
+  cpSync(wasmPath(), join(dist, 'mc-wa-sqlite.wasm'));
+  // Nox's sandbox page: the engine frame's policy refuses inline scripts, so the harness loads its
+  // iframe from this page (a manifest sandbox page, with its own policy).
+  cpSync(noxFrameScript(), join(dist, 'nox-frame.js'));
+  const engine = engineBuildOptions();
+  return [
+    build({
+      ...engine,
+      entryPoints: { offscreen: join(app, 'src', 'core', 'offscreen.ts'), 'engine-frame': join(app, 'src', 'core', 'engine-frame.ts') },
+      outdir: dist,
+      define: { ...engine.define, ...rpcs },
+    }),
+    build({ ...workerBuildOptions(), outfile: join(dist, 'sql-worker.js') }),
+  ];
+};
+
+// `__MOCK__` is a constant, so each build drops the other wallet's code.
+const web = { bundle: true, platform: 'browser', target: 'es2022', format: 'esm', outdir: dist, minify: true, logLevel: 'warning', define: { __MOCK__: String(mock) } };
 await Promise.all([
+  ...(mock ? [] : core()),
   build({ ...web, entryPoints: { background: join(app, 'src', 'background.ts') } }),
   build({
     ...web,
     entryPoints: { sidepanel: join(app, 'src', 'sidepanel.tsx'), request: join(app, 'src', 'request.tsx'), gallery: join(app, 'src', 'gallery.tsx') },
     jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { ...web.define, 'process.env.NODE_ENV': '"production"' },
   }),
 ]);
-console.log('built dist/');
+console.log(`built ${mock ? 'dist-mock' : 'dist'}/`);
