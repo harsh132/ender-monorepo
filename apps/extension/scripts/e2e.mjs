@@ -167,7 +167,7 @@ try {
   ({ browser, core, page, passkeys, origin } = await launch());
 
   const screen = (name, timeout = 30_000) => page.waitForSelector(`[data-screen="${name}"]`, { visible: true, timeout });
-  /** A click on the control that shows `text`, inside `within`, when it can be used and has stopped moving. */
+  /** A click on the control that shows `text`, inside `within`, when it can be used and has stopped moving, in the middle of the screen when the dock can cover it. */
   const click = async (text, tag = 'button', within = 'body') => {
     const found = await page.waitForFunction(
       (text, tag, within) => {
@@ -181,6 +181,12 @@ try {
       tag,
       within,
     );
+    // A row at the end of a long list can be behind the dock: it comes to the middle of the screen first, as a user scrolls to it.
+    await found.asElement().evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      if (!top || !el.contains(top) || box.bottom > innerHeight - 80) el.scrollIntoView({ block: 'center' });
+    });
     await found.asElement().click();
   };
   const shoot = async (name, on = page) => {

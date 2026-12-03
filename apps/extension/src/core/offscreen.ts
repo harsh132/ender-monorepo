@@ -425,7 +425,7 @@ const nftForPage = (x: Nft) => ({ ...x, image: x.image !== null });
 const nftsForPage = (s: NftsState): PageNfts => ({ ...s, nfts: s.nfts.map(nftForPage), error: hideKeys(s.error) });
 
 /** How long a page waits for an image that the core reads through Nox. After it, the page shows the placeholder. */
-const IMAGE_WAIT_MS = 30_000;
+const IMAGE_WAIT_MS = 20_000;
 
 /**
  * The image of an NFT of the list, as a `data:image/…` URL that `nftImages` made: it reads the URL
