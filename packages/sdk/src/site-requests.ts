@@ -94,8 +94,12 @@ export type SiteRequestsService = Store<SiteRequestsState> &
       call: { method: string; params?: unknown[] },
       meta?: { name?: string | null; iconUri?: string | null; verification?: Verification; chainId?: number; fresh?: boolean; signal?: AbortSignal },
     ): Promise<unknown>;
-    /** The user's yes: the connect binds, the signature or the transaction is made. */
-    approve(id: string): Promise<void>;
+    /**
+     * The user's yes: the connect binds, the signature or the transaction is made. It ends when the
+     * site has its answer, and gives the error that the site got (a network that refused the
+     * transaction, a lock), or null: the host can tell the user.
+     */
+    approve(id: string): Promise<ProviderError | null>;
     /** The user's no: the site gets 4001. */
     reject(id: string): void;
     /** The site's network (chain ID). */
@@ -612,7 +616,7 @@ export const createSiteRequests = ({
           const site = await sites.connect(p.url, { name: request.name, iconUri: request.iconUri, verification: request.verification });
           live();
           p.resolve([site.address]);
-          return;
+          return null;
         }
         live();
         const signer = sites.signer(request.origin);
@@ -627,7 +631,7 @@ export const createSiteRequests = ({
           }
           live();
           p.resolve(signature);
-          return;
+          return null;
         }
         const n = network(request.chainId);
         if (!n) throw new ProviderError(4902, 'Ender does not have the site’s network.');
@@ -708,11 +712,14 @@ export const createSiteRequests = ({
               )
               .catch(() => {});
           p.resolve(batch ? { id: batch.id } : sent.hash);
+          return null;
         } finally {
           provider.destroy();
         }
       } catch (e) {
-        p.reject(e instanceof ProviderError ? e : new ProviderError(-32603, (e instanceof Error ? e.message : String(e)).slice(0, 200)));
+        const error = e instanceof ProviderError ? e : new ProviderError(-32603, (e instanceof Error ? e.message : String(e)).slice(0, 200));
+        p.reject(error);
+        return error;
       }
     },
 
