@@ -2,12 +2,12 @@
  * The real wallet: the shapes of `index.ts` on top of the SDK's services in the core, through the
  * link. Until the core's first state arrives, and after the port closes, the vault is `loading`.
  *
- * Connected: the vault, the session, the wallet's name, the addresses, the networks, the sites, both
- * balances with their prices, a payment and a make private from a public address, make public and a
- * payment from the private balance, a swap in the private balance or in an account, the activity
- * (their records, joined with the private history), and the transaction that runs, which the core
- * keeps (the mapping is in `adapt.ts`). The other transactions and the sites' requests come in
- * later steps. Until then each one is empty, and each of their actions fails with an
+ * Connected: the vault, the session, the wallet's name, the addresses, the networks, the sites with
+ * their questions (a connect and a signature), both balances with their prices, a payment and a make
+ * private from a public address, make public and a payment from the private balance, a swap in the
+ * private balance or in an account, the activity (their records, joined with the private history),
+ * and the transaction that runs, which the core keeps (the mapping is in `adapt.ts`). The other
+ * parts come in later steps. Until then each one is empty, and each of their actions fails with an
  * error that says so.
  */
 import { addressKind } from '@ender/design';
@@ -74,6 +74,7 @@ export const createRemoteWallet = (): Wallet => {
   const publicBalances = core.service('publicBalances');
   const balances = core.service('balances');
   const siteList = core.service('sites');
+  const siteAsks = core.service('siteRequests');
   const payments = core.service('send');
   const running = core.service('transfer');
   const privateHistory = core.service('privateHistory');
@@ -157,8 +158,9 @@ export const createRemoteWallet = (): Wallet => {
   };
   const networks: Networks = { ...derive([nets], () => networksOf(nets.getState())), select: refuse('Networks') };
   const sites: Sites = {
-    ...derive([siteList], () => sitesOf(siteList.getState())),
-    answer: refuse('Sites'),
+    ...derive([siteList, siteAsks], () => sitesOf(siteList.getState(), siteAsks.getState())),
+    // A question that is not there any more (answered in another page) has nothing to answer.
+    answer: (id, approve) => void siteAsks.call(approve ? 'approve' : 'reject', id).catch(() => {}),
     disconnect: (origin) => siteList.call('disconnect', siteOrigin(origin)),
   };
   const portfolio: Portfolio = {

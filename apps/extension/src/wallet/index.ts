@@ -50,17 +50,39 @@ export type Networks = Store<NetworksState> & { select(key: string): void };
 export type Site = { origin: string; address: string; since: number; connected: boolean };
 
 /** What a site asks the user for. */
-export type SiteRequest = { id: string; origin: string } & ({ kind: 'connect'; address: string } | { kind: 'sign'; address: string; message: string });
+export type SiteRequest = {
+  id: string;
+  /** The site as the browser gave it, with no path: `https://app.uniswap.org`. Never what the page says of itself. */
+  origin: string;
+  /** The site's own address: the one that a connect gives it, or the one that signs. */
+  address: string;
+  /** The site's host can be misread as another one (a lookalike): why, in words for the user. Null: no such risk was found. */
+  risk: string | null;
+} & (
+  /**
+   * `name`: what the site calls itself (its page's title), never checked. `known`: the site
+   * connected before, and gets the same address again.
+   */
+  | { kind: 'connect'; name: string | null; known: boolean }
+  /**
+   * `message`: what is signed, whole. The text of a message (its hex when it is no text), or the
+   * message of typed data (EIP-712) as JSON. `typed`: the other parts of typed data, which can let
+   * the site move funds (a permit). Null: a message.
+   */
+  | { kind: 'sign'; message: string; typed: { domain: string; primaryType: string } | null }
+);
 
 export type SitesState = {
   /** The sites that are not connected now, too. */
   sites: Site[];
   /** The oldest first: the wallet shows one at a time. */
   requests: SiteRequest[];
+  /** The sites whose connect waits for an unlock: each one's question comes after it. */
+  held: string[];
 };
 
 export type Sites = Store<SitesState> & {
-  /** The user's answer. A `connect` that is approved adds the site, or connects it again. */
+  /** The user's answer. A `connect` that is approved adds the site, or connects it again. A `sign` that is approved signs with the site's address. */
   answer(id: string, approve: boolean): void;
   disconnect(origin: string): Promise<void>;
 };

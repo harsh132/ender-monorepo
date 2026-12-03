@@ -6,7 +6,7 @@
  * an empty value for a locked service, so that no screen can show what an earlier unlock had.
  */
 import { fromUnits } from '@ender/design';
-import { PERMIT2, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, priceKey, shownNetworks } from '@ender/sdk';
+import { PERMIT2, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, hostRisk, priceKey, shownNetworks } from '@ender/sdk';
 import type {
   AccountsState as SdkAccounts,
   BalancesState,
@@ -21,13 +21,15 @@ import type {
   SendState,
   ShieldDraft,
   SpendDraft,
+  SiteRequest as SdkSiteRequest,
   SitesState as SdkSites,
   TokensState,
 } from '@ender/sdk';
 
 import type { SwapAsk } from '../core/payment';
+import type { SiteQuestions } from '../core/site';
 import { NotYet, PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, MoveDraft, SendDraft, NetworksState, Pending, PortfolioState, Scan, SitesState, SwapDraft, TokenInfo } from './index';
+import type { AccountsState, Activity, Holding, MoveDraft, SendDraft, NetworksState, Pending, PortfolioState, Scan, SiteRequest, SitesState, SwapDraft, TokenInfo } from './index';
 
 /** RAILGUN's buckets of notes that wait on proof of innocence: they clear by themselves. */
 // ponytail: `ShieldBlocked` (a shield that proof of innocence refused) is not shown; it does not
@@ -68,11 +70,38 @@ export const networksOf = (s: SdkNetworks | null): NetworksState => ({ networks:
 const asUrl = (key: string): string => (key.includes('://') ? key : `https://${key}`);
 export const siteOrigin = (url: string): string => url.replace(/^https:\/\//, '');
 
-/** Each site with its address, connected or not. Its requests come in a later step. */
-export const sitesOf = (s: SdkSites | null): SitesState => ({
+/** Each site with its address, connected or not, and the questions that wait (`requestOf`). */
+export const sitesOf = (s: SdkSites | null, q: SiteQuestions | null = null): SitesState => ({
   sites: s && s.phase !== 'locked' ? s.sites.map((x) => ({ origin: asUrl(x.origin), address: x.address, since: x.firstSeenAt, connected: x.connected })) : [],
-  requests: [],
+  requests: q?.phase === 'ready' ? q.requests.map(requestOf).filter((r) => r !== null) : [],
+  held: (q?.held ?? []).map(asUrl),
 });
+
+const pretty = (value: unknown): string => JSON.stringify(value ?? {}, null, 2);
+
+/** The type that typed data signs: its `primaryType`, else the one type that no other type names (as EIP-712 and ethers take it). */
+const primaryOf = (d: { types?: Record<string, Array<{ type?: string }>>; primaryType?: unknown }): string => {
+  if (typeof d.primaryType === 'string') return d.primaryType;
+  const names = Object.keys(d.types ?? {}).filter((t) => t !== 'EIP712Domain');
+  const named = new Set(names.flatMap((t) => (d.types?.[t] ?? []).map((f) => String(f?.type ?? '').replace(/(\[\d*\])+$/, ''))));
+  return names.find((t) => !named.has(t)) ?? names[0] ?? '';
+};
+
+/**
+ * A question of the SDK as the screens show it. The SDK gives typed data as one JSON text; the
+ * screen shows its domain, its type and its message apart. A site's transaction is not shown before
+ * the next step: the core refuses it before it can wait.
+ */
+export const requestOf = (r: SdkSiteRequest): SiteRequest | null => {
+  const origin = asUrl(r.origin);
+  const risk = hostRisk(origin);
+  const base = { id: r.id, origin, address: r.address, risk: risk.level === 'confusable' ? `${risk.reason} The host is ${risk.host}.` : null };
+  if (r.kind === 'connect') return { ...base, kind: 'connect', name: r.name, known: r.known };
+  if (r.kind !== 'sign') return null;
+  if (r.method === 'personal_sign') return { ...base, kind: 'sign', message: r.message, typed: null };
+  const d = JSON.parse(r.message) as { domain?: unknown; types?: Record<string, Array<{ type?: string }>>; message?: unknown; primaryType?: unknown };
+  return { ...base, kind: 'sign', message: pretty(d.message), typed: { domain: pretty(d.domain), primaryType: primaryOf(d) } };
+};
 
 export type SdkStates = {
   networks: SdkNetworks | null;

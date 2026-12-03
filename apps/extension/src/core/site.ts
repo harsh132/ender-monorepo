@@ -1,0 +1,310 @@
+/**
+ * The sites' way into the core: the provider requests of the pages of the web, and the questions
+ * that wait for the user.
+ *
+ *   the page's provider (inpage.js, the page's world)
+ *     ⇅ the page's own window (postMessage)
+ *   the content script (content.ts, main frame only)
+ *     ⇅ the port `ender-site`: Chrome names its sender
+ *   this file, in the core: one request at a time to the SDK's `siteRequests`, for the sender's site
+ *
+ * A site never reaches the registry of the wallet's own pages (`../link.ts`): its port can only make
+ * provider requests. The questions wait in the SDK; a wallet page answers them by their IDs.
+ */
+import { ProviderError, parsePageMessage, siteKey, type PageRequest, type SiteRequestsService, type SiteRequestsState, type SitesService, type Store, type VaultState } from '@ender/sdk';
+
+import { MAX_MESSAGE, PAGE_TOKEN, SITE_PORT, type ToSite } from '../link';
+
+/** The most questions that wait for one site, its connect that waits for an unlock too. A page can ask with no click. */
+export const MAX_WAITING = 3;
+/** The most requests of one page that run at once: a read goes to the wallet's own RPCs. */
+export const MAX_RUNNING = 32;
+/**
+ * A question that came this short a time before its surface closed was not seen: it is not refused,
+ * and the request window opens for it.
+ */
+const UNSEEN_MS = 500;
+/** A request window that the core asked for and that has not connected yet: no second one in this time. */
+const OPENING_MS = 10_000;
+
+/** The methods that the next slice (7b) gives a screen. Until then they are refused at once, with no question. */
+const NOT_YET = new Set(['eth_sendTransaction', 'wallet_sendCalls', 'wallet_getCapabilities']);
+const CONNECTS = new Set(['eth_requestAccounts', 'wallet_requestPermissions']);
+const SIGNS = new Set(['personal_sign', 'eth_signTypedData_v4']);
+
+/**
+ * The URL of the site that a port is from, or null: the main frame of a tab, in an https page (http
+ * only on this computer: a page that the user runs). Chrome gives the sender: the page cannot change
+ * it. The manifest gives the content script to the same pages only.
+ */
+export const siteOf = (sender: chrome.runtime.MessageSender | undefined, extensionId: string): string | null => {
+  if (!sender || sender.id !== extensionId || sender.frameId !== 0 || !sender.tab || !sender.url) return null;
+  let url: URL;
+  try {
+    url = new URL(sender.url);
+  } catch {
+    return null;
+  }
+  const local = url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+  if (url.protocol !== 'https:' && !local) return null;
+  return siteKey(sender.url) ? sender.url : null;
+};
+
+/** A page's message, narrowed: the provider's request (`parsePageMessage`) and the page's title. Null: not one. */
+export const narrow = (message: unknown): { request: PageRequest; name: string | null } | null => {
+  if (!message || typeof message !== 'object') return null;
+  const { raw, name } = message as Record<string, unknown>;
+  if (typeof raw !== 'string' || raw.length > MAX_MESSAGE) return null;
+  const request = parsePageMessage(raw, PAGE_TOKEN);
+  if (!request || request.method.length > 100) return null;
+  return { request, name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 100) : null };
+};
+
+/** Whether a site can ask one more question: the ones that wait for it now, and its connect that waits for an unlock. */
+export const mayAsk = (requests: readonly { origin: string }[], held: boolean, key: string): boolean =>
+  requests.filter((r) => r.origin === key).length + (held ? 1 : 0) < MAX_WAITING;
+
+/** The wallet's pages that show a site's questions. */
+export type Surface = 'panel' | 'window';
+/** The surface of a wallet page, by its URL. */
+export const surfaceOf = (url: string | undefined): Surface | null => {
+  const path = url ? new URL(url).pathname : '';
+  return path === '/sidepanel.html' ? 'panel' : path === '/request.html' ? 'window' : null;
+};
+/**
+ * Where a question shows: in an open side panel, else in the request window, which opens when none
+ * is open. Chrome opens the side panel only after a click of the user, so a site cannot open it.
+ */
+export const showIn = (open: Iterable<Surface>): Surface | 'open-window' => {
+  const all = [...open];
+  return all.includes('panel') ? 'panel' : all.includes('window') ? 'window' : 'open-window';
+};
+
+/** The core asks the service worker for the request window (the core has no `chrome.windows`). */
+export type OpenRequestWindow = { type: 'open-request-window' };
+
+/** The questions as a wallet page gets them: the SDK's, and the sites whose connect waits for an unlock. */
+export type SiteQuestions = SiteRequestsState & { held: string[] };
+
+type Page = { port: chrome.runtime.Port; url: string; key: string; ends: AbortController; running: number; accounts: string; chain: number | null };
+type Held = { at: number; go: () => void; fail: (e: ProviderError) => void };
+
+/**
+ * Serves the sites' ports, and gives the store of the questions for the registry. `surface` tells it
+ * of each wallet page's port: the side panel or the request window that shows the questions.
+ */
+export const serveSites = ({
+  siteRequests,
+  sites,
+  vault,
+  networks,
+  hideKeys,
+}: {
+  siteRequests: SiteRequestsService;
+  sites: SitesService;
+  vault: Store<VaultState>;
+  networks: Store<unknown>;
+  hideKeys: (text: string) => string;
+}) => {
+  const pages = new Set<Page>();
+  const surfaces = new Map<chrome.runtime.Port, Surface>();
+  /** By site key: a connect that waits for an unlock. Its question comes after the unlock. */
+  const held = new Map<string, Held>();
+  /** By site key: the connect that runs. A second one of the same site waits for its answer. */
+  const connecting = new Map<string, Promise<unknown>>();
+  /** When each question came, by its ID. */
+  const arrived = new Map<string, number>();
+  let asked = 0;
+
+  const heldListeners = new Set<() => void>();
+  const changed = (): void => {
+    for (const l of heldListeners) l();
+  };
+  const questions: Store<SiteQuestions> = {
+    getState: () => ({ ...siteRequests.getState(), held: [...held.keys()] }),
+    subscribe: (l) => {
+      const off = siteRequests.subscribe(l);
+      heldListeners.add(l);
+      return () => {
+        off();
+        heldListeners.delete(l);
+      };
+    },
+  };
+
+  const open = (): boolean => siteRequests.getState().phase === 'ready' && sites.getState().phase === 'ready';
+  /** A site gets its own address only, and none while the wallet is locked: the same as `eth_accounts`. */
+  const accountsOf = (key: string): string[] => {
+    const site = open() ? sites.getState().sites.find((s) => s.origin === key && s.connected) : undefined;
+    return site ? [site.address] : [];
+  };
+  const post = (page: Page, message: ToSite): void => {
+    try {
+      page.port.postMessage(message);
+    } catch {
+      // The page left.
+    }
+  };
+  /** Tells a page what changed: its accounts (a connect, a disconnect, a lock), its network. */
+  const sync = (page: Page): void => {
+    const accounts = accountsOf(page.key);
+    if (JSON.stringify(accounts) !== page.accounts) {
+      page.accounts = JSON.stringify(accounts);
+      post(page, { event: 'accountsChanged', payload: accounts });
+    }
+    const chain = siteRequests.chainOf(page.url);
+    if (chain !== page.chain) {
+      page.chain = chain;
+      if (chain !== null) post(page, { event: 'chainChanged', payload: `0x${chain.toString(16)}` });
+    }
+  };
+  const syncAll = (): void => pages.forEach(sync);
+
+  /** Shows the questions: an open side panel shows them; else the request window opens, or comes to the front. */
+  const show = (): void => {
+    const where = showIn(surfaces.values());
+    if (where === 'panel') return;
+    if (where === 'open-window') {
+      if (Date.now() - asked < OPENING_MS) return;
+      asked = Date.now();
+    }
+    void chrome.runtime.sendMessage({ type: 'open-request-window' } satisfies OpenRequestWindow).catch(() => {});
+  };
+
+  let count = 0;
+  siteRequests.subscribe(() => {
+    const now = siteRequests.getState().requests;
+    for (const r of now) if (!arrived.has(r.id)) arrived.set(r.id, Date.now());
+    for (const id of arrived.keys()) if (!now.some((r) => r.id === id)) arrived.delete(id);
+    if (now.length > count) show();
+    count = now.length;
+  });
+
+  /** After an unlock, each held connect asks the SDK: its question is in the list before the site leaves `held`. */
+  const release = (): void => {
+    if (!held.size || !open()) return;
+    for (const [key, h] of held) {
+      held.delete(key);
+      h.go();
+    }
+    changed();
+  };
+  for (const store of [siteRequests, sites, networks] as Store<unknown>[]) store.subscribe(() => (release(), syncAll()));
+
+  /**
+   * The last surface closed: the questions that it showed are refused (4001), as the user's no. A
+   * site would else wait with no screen, as the window does not open again for an old question.
+   */
+  const closed = (): void => {
+    if (surfaces.size) return;
+    const now = Date.now();
+    let unseen = false;
+    for (const r of siteRequests.getState().requests) {
+      if (now - (arrived.get(r.id) ?? 0) < UNSEEN_MS) unseen = true;
+      else siteRequests.reject(r.id);
+    }
+    for (const [key, h] of held) {
+      if (now - h.at < UNSEEN_MS) unseen = true;
+      else {
+        held.delete(key);
+        h.fail(new ProviderError(4001, 'The user closed Ender.'));
+      }
+    }
+    changed();
+    if (unseen) show();
+  };
+
+  const request = async (page: Page, call: PageRequest, name: string | null): Promise<unknown> => {
+    const { method } = call;
+    // Not before 7b: they must not wait with no screen.
+    if (NOT_YET.has(method)) throw new ProviderError(4200, `Ender does not support ${method} yet.`);
+    const meta = { name, iconUri: null, verification: 'BROWSER' as const, signal: page.ends.signal };
+    const run = () => siteRequests.request(page.url, { method, params: call.params }, meta);
+    if (!CONNECTS.has(method) && !SIGNS.has(method)) return run();
+    const connect = CONNECTS.has(method);
+    if (connect) {
+      if (vault.getState().status === 'none') throw new ProviderError(4100, 'Ender has no wallet yet. Open Ender from the toolbar to set it up.');
+      // A second connect of the site gets the first one's answer.
+      const first = connecting.get(page.key);
+      if (first) {
+        await first.catch((e: unknown) => {
+          if ((e as { code?: unknown })?.code === 4001) throw e;
+        });
+        return request(page, call, name);
+      }
+      if (accountsOf(page.key).length) return run();
+    }
+    if (!mayAsk(siteRequests.getState().requests, held.has(page.key), page.key)) throw new ProviderError(-32002, 'Ender has questions of this site that wait. Answer them first.');
+    if (!connect) return run();
+    // Locked: the connect waits for the unlock, and the request window shows the lock screen.
+    const asking: Promise<unknown> = open()
+      ? run()
+      : new Promise((resolve, reject) => {
+          held.set(page.key, { at: Date.now(), go: () => void run().then(resolve, reject), fail: reject });
+          page.ends.signal.addEventListener('abort', () => {
+            if (held.get(page.key)?.fail !== reject) return;
+            held.delete(page.key);
+            changed();
+            reject(new ProviderError(-32603, 'The request expired.'));
+          });
+          changed();
+          show();
+        });
+    connecting.set(page.key, asking);
+    void asking.catch(() => {}).finally(() => connecting.get(page.key) === asking && connecting.delete(page.key));
+    return asking;
+  };
+
+  chrome.runtime.onConnect.addListener((port) => {
+    if (port.name !== SITE_PORT) return;
+    const url = siteOf(port.sender, chrome.runtime.id);
+    const key = siteKey(url);
+    if (!url || !key) return port.disconnect();
+    const page: Page = { port, url, key, ends: new AbortController(), running: 0, accounts: '[]', chain: siteRequests.chainOf(url) };
+    pages.add(page);
+    // A closed tab, or a page that went to another site: its questions go, and nothing more goes to it.
+    port.onDisconnect.addListener(() => {
+      pages.delete(page);
+      page.ends.abort();
+    });
+    if (page.chain !== null) post(page, { init: `0x${page.chain.toString(16)}` });
+    sync(page);
+    port.onMessage.addListener((message: unknown) => {
+      const m = narrow(message);
+      if (!m) return;
+      const { id } = m.request;
+      if (page.running >= MAX_RUNNING) return post(page, { id, error: { code: -32005, message: 'Too many requests at once.' } });
+      page.running++;
+      request(page, m.request, m.name)
+        .then(
+          (result) => post(page, { id, result }),
+          (e: unknown) => {
+            const err = e as { code?: unknown; message?: unknown; data?: unknown };
+            // An RPC's error can quote its URL, with its key.
+            const data = err.data === undefined ? undefined : (JSON.parse(hideKeys(JSON.stringify(err.data))) as unknown);
+            post(page, { id, error: { code: typeof err.code === 'number' ? err.code : -32603, message: hideKeys(String(err.message ?? e)).slice(0, 300), data } });
+          },
+        )
+        .finally(() => {
+          page.running--;
+          // A switch of the network changes no store.
+          syncAll();
+        });
+    });
+  });
+
+  return {
+    questions,
+    /** A wallet page's port: a side panel or a request window shows the questions while it is open. */
+    surface: (port: chrome.runtime.Port): void => {
+      const kind = surfaceOf(port.sender?.url);
+      if (!kind) return;
+      surfaces.set(port, kind);
+      if (kind === 'window') asked = 0;
+      port.onDisconnect.addListener(() => {
+        surfaces.delete(port);
+        closed();
+      });
+    },
+  };
+};

@@ -103,7 +103,29 @@ export const serve = (servicesFor: (page: chrome.runtime.Port) => Registry): voi
   });
 };
 
-type StateOf<E> = E extends Exposed<infer S, Record<string, Action>> ? S : never;
+/**
+ * A site's own way in: the port of the content script in a site's page (`content.ts`) to the core
+ * (`core/site.ts`). It is not the registry: a site can only make provider requests, each for the
+ * site that Chrome names as the port's sender.
+ */
+export const SITE_PORT = 'ender-site';
+/**
+ * The token of the page's provider (`providerScript`). It proves nothing here: Chrome names the
+ * frame of each message. It is in the page, as `parsePageMessage` needs one.
+ */
+export const PAGE_TOKEN = 'extension';
+/** The most characters of one request of a page: typed data is a few kilobytes. */
+export const MAX_MESSAGE = 128 * 1024;
+/** A page's request: the provider's message, and the page's title (the site's own words). */
+export type FromSite = { raw: string; name: string };
+/** To a page: an answer, an EIP-1193 event, or the site's network when the port opens (`init`, with no event). */
+export type ToSite =
+  | { id: string; result: unknown }
+  | { id: string; error: { code: number; message: string; data?: unknown } }
+  | { event: 'accountsChanged' | 'chainChanged'; payload: unknown }
+  | { init: string };
+
+type StateOf<E> =E extends Exposed<infer S, Record<string, Action>> ? S : never;
 type ActionsOf<E> = E extends Exposed<unknown, infer A> ? A : never;
 /** A service of the core, in a page. Its state is null until the core sends it, and after the port closes. */
 export type Remote<E> = Store<StateOf<E> | null> & {

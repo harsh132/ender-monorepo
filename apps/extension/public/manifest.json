@@ -10,6 +10,10 @@
   "permissions": ["sidePanel", "offscreen"],
   "host_permissions": ["https://rpc.ankr.com/*", "https://rail-squid.squids.live/*", "https://sync.ender.money/*", "https://ppoi.fdi.network/*"],
   "side_panel": { "default_path": "sidepanel.html" },
+  "content_scripts": [
+    { "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"], "js": ["inpage.js"], "run_at": "document_start", "world": "MAIN" },
+    { "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"], "js": ["content.js"], "run_at": "document_start" }
+  ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
     "sandbox": "sandbox allow-scripts; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; child-src 'self' blob:; worker-src 'self' blob:; connect-src *;"

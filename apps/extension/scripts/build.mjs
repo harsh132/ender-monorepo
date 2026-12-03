@@ -13,6 +13,8 @@ import { build } from 'esbuild';
 import { EYE_16, EYE_32, EYE_COLORS, fonts, motion, radius, shadows, text, themes } from '@ender/design';
 import { engineBuildOptions, noxFrameScript } from '@ender/engine/build';
 import { wasmPath, workerBuildOptions } from '@ender/web-sqlite/build';
+import { providerScript } from '@ender/sdk';
+import { PAGE_TOKEN } from '../src/link.ts';
 import { SPONSOR } from './sponsor.mjs';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -133,11 +135,23 @@ const core = () => {
   ];
 };
 
+// The provider of a site's page, in the page's own world (`content.ts` is its bridge to the core).
+// A file, not a script that a content script adds: a page's policy can refuse inline scripts. Its old
+// `chainId` is Ethereum's until the core gives the site's network (`init`). The mock has no core to
+// answer a site: it gives the pages no provider.
+if (mock) {
+  const manifest = JSON.parse(readFileSync(join(dist, 'manifest.json'), 'utf8'));
+  delete manifest.content_scripts;
+  writeFileSync(join(dist, 'manifest.json'), JSON.stringify(manifest, null, 2));
+} else writeFileSync(join(dist, 'inpage.js'), providerScript({ chainId: '0x1', token: PAGE_TOKEN, post: 'window' }));
+
 // `__MOCK__` is a constant, so each build drops the other wallet's code.
 const web = { bundle: true, platform: 'browser', target: 'es2022', format: 'esm', outdir: dist, minify: true, logLevel: 'warning', define: { __MOCK__: String(mock) } };
 await Promise.all([
   ...(mock ? [] : core()),
   build({ ...web, entryPoints: { background: join(app, 'src', 'background.ts') } }),
+  // A content script is a classic script, not a module.
+  ...(mock ? [] : [build({ ...web, format: 'iife', entryPoints: { content: join(app, 'src', 'content.ts') } })]),
   build({
     ...web,
     entryPoints: { sidepanel: join(app, 'src', 'sidepanel.tsx'), request: join(app, 'src', 'request.tsx'), gallery: join(app, 'src', 'gallery.tsx') },

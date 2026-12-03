@@ -1,13 +1,14 @@
 /**
  * The request's own window: it opens when a site asks and the side panel is closed. It shows the
- * lock screen first if the wallet is locked, and closes when no request is left.
+ * lock screen first if the wallet is locked, and closes when no request is left. To close it is to
+ * say no to the questions that it showed (the core refuses them).
  */
 import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useStore } from '@ender/react';
 
 import './theme';
-import { SiteRequestBody, requestTitle } from './screens/SiteRequest';
+import { SiteRequestBody, requestTitle, siteName } from './screens/SiteRequest';
 import { Unlock } from './screens/Unlock';
 import { Eye } from './ui';
 import { WalletProvider, useWallet } from './wallet';
@@ -23,18 +24,33 @@ if (__MOCK__) {
 
 const RequestWindow = () => {
   const { status } = useStore(useWallet().vault);
-  const request = useStore(useWallet().sites).requests[0];
-  // Answered here or in the side panel: this window has nothing more to show.
+  const { requests, held } = useStore(useWallet().sites);
+  const request = requests[0];
+  // Answered here or in the side panel: this window has nothing more to show. A connect that waited
+  // for the unlock is a question soon after it.
   useEffect(() => {
-    if (!request && status === 'unlocked') window.close();
-  }, [request, status]);
+    if (!request && !held.length && status === 'unlocked') window.close();
+  }, [request, held.length, status]);
 
-  if (status === 'locked') return <Unlock />;
+  if (status === 'locked') {
+    return (
+      <>
+        {held[0] && (
+          <header className="bar">
+            <h1 style={{ paddingLeft: 4 }} data-held>
+              {siteName(held[0])} asks to connect
+            </h1>
+          </header>
+        )}
+        <Unlock />
+      </>
+    );
+  }
   if (status !== 'unlocked' || !request) {
     return (
       <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }} data-screen="request-none">
         <Eye size={64} still label="Ender" />
-        <p className="lead">{status === 'none' ? 'Open Ender from the toolbar to set up your wallet.' : 'No request is waiting.'}</p>
+        <p className="lead">{status === 'none' ? 'Open Ender from the toolbar to set up your wallet.' : held.length ? '' : 'No request is waiting.'}</p>
       </main>
     );
   }

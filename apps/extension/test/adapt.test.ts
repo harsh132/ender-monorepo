@@ -139,7 +139,7 @@ test('a locked wallet gives nothing', () => {
   expect(portfolioOf({ networks: null, tokens: null, prices: null, publicBalances: null, balances: null }).holdings).toEqual([]);
   const book: AccountsState = { phase: 'locked', accounts: [], next: null, error: null };
   expect(accountsOf(book, { ...balances, phase: 'locked' })).toEqual({ accounts: [], active: 0, privateAddress: '' });
-  expect(sitesOf({ phase: 'locked', sites: [], error: null })).toEqual({ sites: [], requests: [] });
+  expect(sitesOf({ phase: 'locked', sites: [], error: null })).toEqual({ sites: [], requests: [], held: [] });
 });
 
 test('the address book: oldest first, the first one that is not archived is in use, and the private address comes from the engine', () => {

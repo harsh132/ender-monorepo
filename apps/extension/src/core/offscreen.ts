@@ -9,6 +9,7 @@ import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
 import { ask, expose, serve } from '../link';
+import { serveSites } from './site';
 import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
 
 /**
@@ -160,7 +161,7 @@ const wallet = createWallet({
   sponsor: SPONSOR,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
-const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, send, shield, spend, publicSwap } = wallet;
+const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, shield, spend, publicSwap } = wallet;
 vault.load().catch(() => {});
 
 /**
@@ -189,6 +190,9 @@ const view = <S, T>(store: Store<S>, change: (state: S) => T): Store<T> => ({ ge
  */
 const keyedUrls = Object.values(keyed).filter(Boolean);
 const hideKeys = (text: string | null): string | null => (text === null ? null : keyedUrls.reduce((t, url) => t.split(url).join(new URL(url).host), text));
+
+/** The provider requests of the pages of the web, and the questions that wait for the user (`./site.ts`). */
+const siteQuestions = serveSites({ siteRequests, sites, vault, networks, hideKeys: (text) => hideKeys(text) ?? '' });
 
 /** The errors of the payment's actions: an RPC's error can quote its URL. */
 const hidden = <T>(p: Promise<T>): Promise<T> => p.catch((e: unknown) => Promise.reject(new Error(hideKeys(e instanceof Error ? e.message : String(e)) ?? '')));
@@ -466,9 +470,20 @@ send.subscribe(() => {
  * `vault.phrase` and `accounts.signer` give keys, and the services' `open` and `close` take the
  * wallet database and the phrase. `vault.destroy` is not here either: `session.reset` deletes the
  * databases first, then calls it. `revealPhrase` is here, because a screen shows the phrase: it
- * checks the password first.
+ * checks the password first. A site's request is not here: a page of the web has its own way in
+ * (`./site.ts`), and a wallet page only answers a question by its ID: no `request`, and no `signer`,
+ * `preview` or `connect` of `sites`.
  */
-const services = (page: chrome.runtime.Port) => ({
+const services = (page: chrome.runtime.Port) => {
+  // The side panel and the request window show the sites' questions while they are open.
+  siteQuestions.surface(page);
+  return registry(page);
+};
+const registry = (page: chrome.runtime.Port) => ({
+  // The questions of the sites, and the sites whose connect waits for an unlock. The answer is by the
+  // question's ID: the SDK signs only what it kept when the site asked. First: a page gets the states
+  // in this order, and the request window closes when the wallet is open and no question waits.
+  siteRequests: expose(siteQuestions.questions, { approve: (id: string) => siteRequests.approve(id), reject: (id: string) => siteRequests.reject(id) }),
   vault: expose(vault, {
     create: (phrase: string, password: string) => vault.create(phrase, password),
     unlock: (password: string) => vault.unlock(password),
@@ -526,6 +541,6 @@ const services = (page: chrome.runtime.Port) => ({
   transfer: expose(runningStore, { clear: () => clearRunning() }),
 });
 /** The registry's type, for the pages' side of the link. */
-export type CoreServices = ReturnType<typeof services>;
+export type CoreServices = ReturnType<typeof registry>;
 
 serve(services);
