@@ -20,7 +20,7 @@ export { createSites, siteKey } from './sites';
 export { ProviderError, SITE_METHODS, createSiteRequests } from './site-requests';
 export type { SiteRequest, SiteRequestsService, SiteRequestsState } from './site-requests';
 export type { Site, SitesService, SitesState, Verification } from './sites';
-export { createSpend } from './spend';
+export { createSpend, mayStillArrive } from './spend';
 export { SWAPS } from './uniswap';
 export type { SpendDraft, SpendService, SpendState, SponsorOptions, SwapDraft } from './spend';
 export type { ShieldDraft, ShieldService } from './shield';

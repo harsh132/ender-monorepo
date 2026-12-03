@@ -88,6 +88,16 @@ let unlocks = 0;
  */
 export type SponsorOptions = { url: string; chainIds: readonly number[] };
 
+/** The end of each error after which the sponsor may have sent the spend. */
+const MAY_ARRIVE = 'The spend may still arrive: the private balance shows it after the next scan.';
+
+/**
+ * Whether an error of `spend.send` leaves the spend able to arrive, with no hash to watch: the
+ * sponsor got the request and gave no clear answer. A host must not show it as "nothing was sent",
+ * or offer a second try at once: a second spend can use other notes, and pay two times.
+ */
+export const mayStillArrive = (e: unknown): boolean => e instanceof SendError && e.message.endsWith(MAY_ARRIVE);
+
 /** At the send, how long a broadcaster's fee quote must still hold (a proof on a phone takes up to a minute). */
 const QUOTE_MARGIN_MS = 60_000;
 
@@ -190,7 +200,7 @@ export const createSpend = ({
       });
     } catch {
       // The request may have reached the sponsor: the spend can still arrive.
-      throw new SendError("Ender's sponsor did not answer. The spend may still arrive: the private balance shows it after the next scan.", 'network');
+      throw new SendError(`Ender's sponsor did not answer. ${MAY_ARRIVE}`, 'network');
     }
     let body: { hash?: unknown; error?: unknown } = {};
     try {
@@ -209,7 +219,7 @@ export const createSpend = ({
       throw new SendError(`Ender's sponsor did not send the spend (${body.error.slice(0, 120)}). Nothing was sent.`, res.status === 429 ? 'network' : 'invalid');
     }
     // Any other answer (a 5xx, an answer that cannot be read): the sponsor may have sent it.
-    throw new SendError("Ender's sponsor gave no clear answer. The spend may still arrive: the private balance shows it after the next scan.", 'network');
+    throw new SendError(`Ender's sponsor gave no clear answer. ${MAY_ARRIVE}`, 'network');
   };
 
   /**

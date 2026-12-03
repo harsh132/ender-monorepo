@@ -4,7 +4,7 @@
  * here, so that tests can prove them.
  */
 import { fromUnits } from '@ender/design';
-import { SendError, type Account, type SendPreview, type TxRecord } from '@ender/sdk';
+import { SendError, mayStillArrive, type Account, type SendPreview, type TxRecord } from '@ender/sdk';
 
 import type { Place, Review, Transfer } from '../wallet';
 
@@ -107,8 +107,7 @@ export const maxSpend = (spendable: bigint, sponsoredUnwrap: boolean): bigint =>
 export const outcomeOf = (e: unknown): { hash: string | null; error: string | null; unclear: boolean } => {
   if (e instanceof SendError && e.hash) return { hash: e.hash, error: null, unclear: false };
   const error = e instanceof Error ? e.message : String(e);
-  // The SDK's words for each answer of the sponsor after which the spend can still arrive (`relay` in its `spend.ts`).
-  return { hash: null, error, unclear: e instanceof SendError && /may still arrive/i.test(error) };
+  return { hash: null, error, unclear: mayStillArrive(e) };
 };
 
 /** The transactions of a make private that are left: a reset of the allowance to 0, an approve of the amount, the shield. */
