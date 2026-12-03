@@ -75,7 +75,8 @@ export const TokenNote = ({ token }: { token: TokenInfo }) =>
       <span role="img" aria-label="Not a built-in token" title="Not a built-in token: you added it, or the wallet found it">
         <Icon name="scan" size={13} />
       </span>
-      <span className="mono">{short(token.address ?? '')}</span>
+      {/* The native currency of a network that the user added has no contract. */}
+      {token.address && <span className="mono">{short(token.address)}</span>}
     </span>
   );
 

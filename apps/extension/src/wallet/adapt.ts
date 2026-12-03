@@ -86,9 +86,10 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
   if (!networks || !tokens || tokens.phase === 'locked') return EMPTY;
   const shown = shownNetworks(networks);
   const usd = (chainId: number, address: string | null): number | null => prices?.prices[priceKey(chainId, address)]?.usd ?? null;
-  // The native currency of each network, then the token list. A token that is not built in never has a price.
+  // The native currency of each network, then the token list. A token that is not built in never has
+  // a price. The native currency of a network that the user added has the name that the user gave.
   const list: TokenInfo[] = shown.flatMap((n) => [
-    { network: n.key, address: null, ...n.nativeCurrency, builtIn: true, price: usd(n.chainId, null) },
+    { network: n.key, address: null, ...n.nativeCurrency, builtIn: n.builtIn, price: n.builtIn ? usd(n.chainId, null) : null },
     ...tokens.tokens
       .filter((t) => t.chainId === n.chainId)
       .map((t) => ({ network: n.key, address: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals, builtIn: t.builtIn, price: t.builtIn ? usd(t.chainId, t.address) : null })),

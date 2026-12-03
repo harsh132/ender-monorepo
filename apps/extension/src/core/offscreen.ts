@@ -153,6 +153,22 @@ const wallet = createWallet({
 const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, sites } = wallet;
 vault.load().catch(() => {});
 
+/**
+ * The address book starts empty, and the vault's own address (index 0) is the one that the public
+ * flows use. The first unlock writes it as "Account 1", so that the lists show it and the user can
+ * rename it.
+ */
+let adding = false;
+accounts.subscribe(() => {
+  const s = accounts.getState();
+  if (s.phase !== 'ready' || s.accounts.length || adding) return;
+  adding = true;
+  accounts
+    .create({ label: '' })
+    .catch((e: unknown) => console.error('The first address was not written:', e))
+    .finally(() => (adding = false));
+});
+
 /** A store with each state changed for the pages. */
 const view = <S, T>(store: Store<S>, change: (state: S) => T): Store<T> => ({ getState: () => change(store.getState()), subscribe: store.subscribe });
 

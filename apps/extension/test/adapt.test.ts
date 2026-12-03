@@ -81,6 +81,12 @@ test('a token that is not built in has no price, and its own row', () => {
   expect(p.holdings).toContainEqual({ network: 'sepolia', token: FAKE_USDC, owner: ME, amount: '7' });
 });
 
+test("the native currency of a network that the user added is not built in, and has no price", () => {
+  const local = { ...networks.networks[0]!, key: 'custom-31337', chainId: 31337, name: 'Anvil', builtIn: false };
+  const p = portfolioOf({ ...states, networks: { ...networks, networks: [...networks.networks, local] }, prices: { ...prices, prices: { ...prices.prices, [priceKey(31337, null)]: { usd: 3000, at: 1 } } } });
+  expect(p.tokens.find((t) => t.network === 'custom-31337')).toMatchObject({ address: null, symbol: 'ETH', builtIn: false, price: null });
+});
+
 test('a row that was never read is not a holding, and a zero is not one either', () => {
   const p = portfolioOf(states);
   expect(p.holdings.some((h) => h.owner === ME && h.token === WETH)).toBe(false);
