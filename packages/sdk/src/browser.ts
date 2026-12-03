@@ -171,17 +171,28 @@ const ICON =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iOCIgZmlsbD0iIzBBMEEwQiIvPjxwYXRoIGQ9Ik0xMCAxMWgxMk0xMCAxNmg4TTEwIDIxaDEyIiBzdHJva2U9IiM3M0YwQzQiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+';
 
 /**
- * The EIP-1193 provider for the page (React Native's WebView: it posts with
- * `window.ReactNativeWebView.postMessage`). It runs in the site's own context, so it is a transport
- * and holds no secret: every decision is `siteRequests`'s, on the URL that the WebView reports. It is
- * not MetaMask (`isMetaMask: false`); dapps find it through EIP-6963 or `window.ethereum`.
- * `chainId` (hex) seeds the old synchronous `chainId`. No account is seeded: the WebView keeps one
- * script for each page that it loads, so a seed for one site would show its address to the next
- * one; a page gets its accounts from `eth_accounts` or a connect. `token`: in the provider's closure,
- * and in each message (`parsePageMessage`).
+ * The EIP-1193 provider for the page. It runs in the site's own context, so it is a transport and
+ * holds no secret: every decision is `siteRequests`'s, on the URL that the host reports. It is not
+ * MetaMask (`isMetaMask: false`); dapps find it through EIP-6963, or through `window.ethereum` when
+ * no other wallet took it first (EIP-6963 lets the user choose between wallets: a provider that
+ * replaces another wallet's breaks that wallet on old dapps). `chainId` (hex) seeds the old
+ * synchronous `chainId`. No account is seeded: a host can keep one script for each page that it
+ * loads, so a seed for one site would show its address to the next one; a page gets its accounts
+ * from `eth_accounts` or a connect. `token`: in the provider's closure, and in each message
+ * (`parsePageMessage`).
+ *
+ * `post`: how a message leaves the page. `webview` (the default): React Native's WebView
+ * (`window.ReactNativeWebView.postMessage`), and the host answers with the scripts of
+ * `resolveScript`, `rejectScript` and `emitScript`. `window`: a browser extension, whose content
+ * script shares the page's window but not its scripts. The page posts `{ ender: 'request', raw }` to
+ * its own window, and the content script answers with `{ ender: 'answer', fn, args }` to the same
+ * window: `fn` is `resolve`, `reject` or `emit` (the same arguments as the scripts), or `init`, which
+ * sets the old `chainId` with no event. Only a message of the page's own window counts: a frame of
+ * another origin can post to the page, but not as the page.
  */
-export const providerScript = (init: { chainId: string; token: string }): string =>
-  PROVIDER.replace('__CHAIN_ID__', () => js(init.chainId))
+export const providerScript = (init: { chainId: string; token: string; post?: 'webview' | 'window' }): string =>
+  PROVIDER.replace('__POST__', () => js(init.post ?? 'webview'))
+    .replace('__CHAIN_ID__', () => js(init.chainId))
     .replace('__TOKEN__', () => js(init.token))
     .replace('__ACCOUNTS__', () => '[]')
     .replace('__ICON__', () => js(ICON));
@@ -201,12 +212,14 @@ const PROVIDER = `(function () {
   var pending = {};
   var listeners = {};
   var token = __TOKEN__;
+  var post = __POST__;
   var state = { chainId: __CHAIN_ID__, accounts: __ACCOUNTS__ };
   function nextId() { return 'r' + Math.random().toString(36).slice(2) + Date.now().toString(36); }
   function fire(event, payload) {
     (listeners[event] || []).slice().forEach(function (h) { try { h(payload); } catch (e) {} });
   }
-  window.__enderBridge = {
+  function setChain(chainId) { state.chainId = chainId; provider.chainId = chainId; provider.networkVersion = String(parseInt(chainId, 16)); }
+  var bridge = window.__enderBridge = {
     resolve: function (id, result) { var p = pending[id]; if (!p) return; delete pending[id]; p.resolve(result); },
     reject: function (id, code, message, data) {
       var p = pending[id]; if (!p) return; delete pending[id];
@@ -214,7 +227,7 @@ const PROVIDER = `(function () {
       p.reject(error);
     },
     emit: function (event, payload) {
-      if (event === 'chainChanged') { state.chainId = payload; provider.chainId = payload; provider.networkVersion = String(parseInt(payload, 16)); }
+      if (event === 'chainChanged') setChain(payload);
       if (event === 'accountsChanged') { state.accounts = payload || []; provider.selectedAddress = state.accounts[0] || null; }
       fire(event, payload);
     }
@@ -224,7 +237,9 @@ const PROVIDER = `(function () {
       var id = nextId();
       pending[id] = { resolve: resolve, reject: reject };
       try {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ tag: 'ender:eip1193', token: token, id: id, method: method, params: params || [] }));
+        var raw = JSON.stringify({ tag: 'ender:eip1193', token: token, id: id, method: method, params: params || [] });
+        if (post === 'window') window.postMessage({ ender: 'request', raw: raw }, window.location.origin);
+        else window.ReactNativeWebView.postMessage(raw);
       } catch (e) { delete pending[id]; reject(e); }
     });
   }
@@ -272,7 +287,17 @@ const PROVIDER = `(function () {
   };
   provider.addListener = provider.on;
   provider.off = provider.removeListener;
-  try { Object.defineProperty(window, 'ethereum', { value: provider, writable: true, configurable: true }); } catch (e) { window.ethereum = provider; }
+  if (post === 'window') {
+    window.addEventListener('message', function (e) {
+      var d = e.data;
+      if (e.source !== window || !d || d.ender !== 'answer' || !Array.isArray(d.args)) return;
+      if (d.fn === 'init') setChain(d.args[0]);
+      else if (d.fn === 'resolve' || d.fn === 'reject' || d.fn === 'emit') bridge[d.fn].apply(null, d.args);
+    });
+  }
+  if (!window.ethereum) {
+    try { Object.defineProperty(window, 'ethereum', { value: provider, writable: true, configurable: true }); } catch (e) { window.ethereum = provider; }
+  }
   var info = {
     uuid: (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : 'ender-' + nextId(),
     name: 'Ender',

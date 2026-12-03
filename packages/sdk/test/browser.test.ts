@@ -140,6 +140,52 @@ test('browser: the injected provider and its answers', async () => {
   expect(p.win.ethereum).toBe(eth);
 });
 
+test("browser: the provider of an extension posts to the page's own window", async () => {
+  const p = page();
+  // A message event as the browser makes it: `source` is the window that posted.
+  const deliver = (data: unknown, source: unknown) => p.win.dispatchEvent(Object.assign(new Event('message'), { data, source }));
+  const out: { raw: string }[] = [];
+  p.win.postMessage = (data: { ender: string; raw: string }) => {
+    if (data.ender === 'request') out.push(data);
+    deliver(data, p.win);
+  };
+  // Another wallet came first: it keeps `window.ethereum`, and Ender is still announced.
+  const other = { isMetaMask: true };
+  p.win.ethereum = other;
+  const announced: { rdns: string; provider: unknown }[] = [];
+  p.win.addEventListener('eip6963:announceProvider', (e) => announced.push({ rdns: (e as CustomEvent).detail.info.rdns, provider: (e as CustomEvent).detail.provider }));
+  p.run(providerScript({ chainId: '0x1', token: 'ext', post: 'window' }));
+  expect(p.win.ethereum).toBe(other);
+  expect(announced.map((a) => a.rdns)).toEqual(['money.ender.wallet']);
+  const eth = announced[0]!.provider as { request(a: { method: string; params?: unknown[] }): Promise<unknown>; on(e: string, h: (x: unknown) => void): void; chainId: string; networkVersion: string; selectedAddress: string | null };
+  expect(p.posted).toEqual([]);
+
+  const asked = eth.request({ method: 'eth_accounts' });
+  expect(parsePageMessage(out[0]!.raw, 'ext')).toMatchObject({ method: 'eth_accounts', params: [] });
+  const { id } = JSON.parse(out[0]!.raw) as { id: string };
+  // A frame of another origin posts an answer to the page: it is not the page's own window.
+  deliver({ ender: 'answer', fn: 'resolve', args: [id, ['0xframe']] }, { other: true });
+  expect(await Promise.race([asked, Bun.sleep(20).then(() => 'waits')])).toBe('waits');
+  deliver({ ender: 'answer', fn: 'resolve', args: [id, []] }, p.win);
+  expect(await asked).toEqual([]);
+
+  // `init` sets the old field with no event; `emit` tells the event.
+  const events: unknown[] = [];
+  eth.on('chainChanged', (c) => events.push(c));
+  eth.on('accountsChanged', (a) => events.push(a));
+  deliver({ ender: 'answer', fn: 'init', args: ['0xaa36a7'] }, p.win);
+  expect([eth.chainId, eth.networkVersion, events]).toEqual(['0xaa36a7', '11155111', []]);
+  deliver({ ender: 'answer', fn: 'emit', args: ['accountsChanged', ['0xabc']] }, p.win);
+  expect([eth.selectedAddress, events]).toEqual(['0xabc', [['0xabc']]]);
+  // Only the provider's own answers: no other name of the bridge.
+  deliver({ ender: 'answer', fn: 'constructor', args: [] }, p.win);
+
+  const refused = eth.request({ method: 'personal_sign', params: ['hi', '0xabc'] }).catch((e: { code: number }) => e.code);
+  const second = (JSON.parse(out[1]!.raw) as { id: string }).id;
+  deliver({ ender: 'answer', fn: 'reject', args: [second, 4001, 'no'] }, p.win);
+  expect(await refused).toBe(4001);
+});
+
 const memorySql = (): OpenSql => {
   const files = new Map<string, Database>();
   return async (name, key) => {
