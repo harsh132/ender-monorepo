@@ -200,9 +200,13 @@ test('a number on a screen: four significant digits, rounded the way that is nev
 
 test('the amount that the user signs: all the digits, with those after the rounded ones dim', () => {
   expect(exactParts('20.000045921729')).toEqual({ bright: '20', dim: '.000045921729' });
-  expect(exactParts('1.2463')).toEqual({ bright: '1.246', dim: '3' });
-  expect(exactParts('36206.427')).toEqual({ bright: '36,206.42', dim: '7' });
-  expect(exactParts('0.000024932')).toEqual({ bright: '0.00002493', dim: '2' });
+  expect(exactParts('1.2463456')).toEqual({ bright: '1.246', dim: '3456' });
+  expect(exactParts('0.02930402')).toEqual({ bright: '0.0293', dim: '0402' });
+  // A rest of one or two digits is not dim: it would look like a fault of the screen.
+  expect(exactParts('1.2463')).toEqual({ bright: '1.2463', dim: '' });
+  expect(exactParts('0.149877')).toEqual({ bright: '0.149877', dim: '' });
+  expect(exactParts('36206.427')).toEqual({ bright: '36,206.427', dim: '' });
+  expect(exactParts('0.000024932')).toEqual({ bright: '0.000024932', dim: '' });
   expect(exactParts('0.1')).toEqual({ bright: '0.1', dim: '' });
   expect(exactParts('100')).toEqual({ bright: '100', dim: '' });
   expect(exactParts('100.001')).toEqual({ bright: '100', dim: '.001' });

@@ -202,7 +202,8 @@ export const rounded = (value: string, round: Round = 'nearest'): { text: string
 
 /**
  * The amount that the user signs, with all its digits, in two parts: the digits that `rounded`
- * would show (`bright`), and the rest (`dim`). `20.000045921729` is "20" and ".000045921729".
+ * would show (`bright`), and the rest (`dim`). `20.000045921729` is "20" and ".000045921729". A rest
+ * of one or two digits is not dim: `0.149877` is all bright.
  */
 export const exactParts = (value: string): { bright: string; dim: string } => {
   const { units, scale } = decimalOf(value);
@@ -212,7 +213,9 @@ export const exactParts = (value: string): { bright: string; dim: string } => {
   const whole = all.slice(0, point).replace(/,/g, '');
   const keep = whole !== '0' ? Math.max(2, 4 - whole.length) : (/^0*/.exec(all.slice(point + 1))?.[0].length ?? 0) + 4;
   const bright = all.slice(0, point + 1 + keep).replace(/\.?0+$/, '');
-  return { bright, dim: all.slice(bright.length) };
+  const dim = all.slice(bright.length);
+  // One or two dim digits at the end look like a fault of the screen: only a longer rest is dim.
+  return dim.replace('.', '').length < 3 ? { bright: all, dim: '' } : { bright, dim };
 };
 
 /** A network fee in dollars: the fee (decimal text in the native currency) at `price`, rounded up to the cent. */

@@ -168,9 +168,9 @@ const fundsHint = (request: SiteRequest): string =>
   `This site's address pays for what the site sends. To add funds to it, open Send, pay from one of your accounts, and paste this address as the receiver: ${request.address}`;
 
 /**
- * A site's transaction or batch. The result first: what the site's address would lose and get, and
- * the most fee. A danger stays on top. Who pays, the receiver, the network, the calls and the data
- * are one click away, in "Details".
+ * A site's transaction or batch. The result first: what each call would do, what the site's address
+ * would lose and get, and the most fee. A danger stays on top. Who pays, the receiver, the network,
+ * each call's parts and the data are one click away, in "Details".
  */
 const TransactionPart = ({ request }: { request: Transaction }) => {
   const wallet = useWallet();
@@ -242,7 +242,6 @@ const TransactionPart = ({ request }: { request: Transaction }) => {
             </>
           )}
           <KeyValue label="Network">{network?.name ?? request.network}</KeyValue>
-          {preview.status === 'done' && preview.simulated && <CallLines lines={preview.calls} />}
         </Card>
         {request.kind === 'calls' && request.calls.map((c, i) => <CallPart key={i} index={i} call={c} money={money} />)}
         {request.kind === 'transaction' && <DataPart data={request.data} />}
@@ -290,8 +289,12 @@ const DataPart = ({ data }: { data: string }) =>
   );
 
 /**
- * What the transaction would do, at the top of its card: what the address would lose and get, from
- * a simulation. With no simulation, the lines that come from the data alone. Advice, never a promise.
+ * What the transaction would do, at the top of its card: a line for each call, from its data, and
+ * what the address would lose and get, from a simulation. Advice, never a promise.
+ *
+ * The lines of the calls are never behind a click. A call can give a right and change no balance (an
+ * allowance that is not unlimited, a right inside Permit2): the preview has a warning for an
+ * unlimited allowance only, so the call's line is then the one sign of it.
  */
 const PreviewPart = ({ preview }: { preview: TxPreview }) => {
   if (preview.status === 'pending') {
@@ -301,20 +304,22 @@ const PreviewPart = ({ preview }: { preview: TxPreview }) => {
       </Fact>
     );
   }
-  if (!preview.simulated) return <CallLines lines={preview.calls} />;
   return (
-    <Fact label="This address would">
-      <span data-preview="done">
-        {preview.changes.length ? (
-          preview.changes.map((c, i) => (
-            <span key={i} className={c.in ? 'preview-line accent' : 'preview-line'} data-change={c.in ? 'in' : 'out'}>
-              {c.in ? 'Get' : 'Lose'} {c.text.replace(/^[+−]/, '')}
-            </span>
-          ))
-        ) : (
-          <span className="preview-line">Show no change of the balances that Ender checked</span>
-        )}
-      </span>
-    </Fact>
+    <>
+      <CallLines lines={preview.calls} />
+      {preview.simulated && (
+        <Fact label="This address would">
+          {preview.changes.length ? (
+            preview.changes.map((c, i) => (
+              <span key={i} className={c.in ? 'preview-line accent' : 'preview-line'} data-change={c.in ? 'in' : 'out'}>
+                {c.in ? 'Get' : 'Lose'} {c.text.replace(/^[+−]/, '')}
+              </span>
+            ))
+          ) : (
+            <span className="preview-line">Show no change of the balances that Ender checked</span>
+          )}
+        </Fact>
+      )}
+    </>
   );
 };

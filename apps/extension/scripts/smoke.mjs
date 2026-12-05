@@ -258,12 +258,8 @@ try {
   if (review.includes('Paid before')) errors.push('the review of a payment has a row "Paid before"');
   if ((await text('dialog[open] [data-sheet="review"] .sheet-pad .btn')) !== 'Send') errors.push('the button of the review is not the verb alone');
   await shoot('send-review');
-  // The "?" of what the chain shows opens its explanation over the sheet, and closes again.
-  await page.locator(`${sheet} .help-btn`).click();
-  await page.waitForSelector('.help-pop:popover-open');
-  await shoot('send-review-help');
-  await page.locator(`${sheet} .help-btn`).click();
-  await page.waitForFunction(() => !document.querySelector('.help-pop:popover-open'));
+  // What the chain shows and hides has its two words: it needs no click to be understood.
+  for (const part of ['Public', 'Hidden']) if (!review.includes(part)) errors.push(`the review of a payment does not have the word "${part}" for what the chain shows`);
   await click('Send', 'button', sheet);
   await screen('send-running');
   await shoot('send-running');
@@ -894,6 +890,8 @@ try {
     if (!(await on.$(`${within} .request .check`))) errors.push(`the ${kind} question while its check runs has no box to send it before the check ends`);
     await shoot(`site-${kind}-pending${on === page ? '' : '-window'}`, on);
     await on.waitForSelector(`${within} [data-preview="done"]`, { visible: true, timeout: 10_000 });
+    // The lines of the calls show with no click: a call can give a right and change no balance, and its line is then the one sign of it.
+    if (await on.$(`${within} details [data-preview="done"]`)) errors.push(`the ${kind} question has the lines of its calls behind a click`);
     const done = await on.$eval(within, (el) => el.textContent);
     // A preview is advice: no screen says that a transaction is safe.
     if (/\bsafe\b/i.test(done)) errors.push(`the ${kind} question says that it is safe`);
@@ -907,6 +905,7 @@ try {
   if (await page.$(`${sheet} [data-warning="danger"]`)) errors.push('the transaction question with no danger shows a danger warning');
   if (await page.$(`${sheet} .request .btn-primary[disabled]`)) errors.push('the transaction question with no warning does not take a yes in one click');
   if (await page.$(`${sheet} .request .check`)) errors.push('the transaction question with no warning still has the box');
+  await shoot('site-transaction-top');
   // The data, whole, behind one click: the rest stays.
   await click('Details', 'summary', sheet);
   await click('Data (68 bytes)', 'summary', sheet);

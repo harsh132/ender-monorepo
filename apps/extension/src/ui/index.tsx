@@ -275,20 +275,27 @@ export const Caution = ({ children, help }: { children: ReactNode; help?: ReactN
 );
 
 /**
- * What the public chain shows of a transaction (the eye open) and what it hides (the eye shut), in
- * short words. A reader hears the words before each list.
+ * What the public chain shows of a transaction ("Public", the eye open) and what it hides
+ * ("Hidden", the eye shut), in short words. The two words carry the meaning: at 16 pixels the eye
+ * alone does not, and a line that needs a click to be understood is not said. A reader hears the
+ * longer words before each list.
  */
 export const OnChain = ({ facts }: { facts: ChainFacts }) => (
   <div className="chain" data-chain>
-    <p className="chain-line">
+    <p className="chain-line" title="Anyone can read this on the chain">
       <Eye size={16} still />
+      <span className="chain-key" aria-hidden="true">
+        Public
+      </span>
       <span className="sr">The chain shows: </span>
       <span>{facts.shows.join(' · ')}</span>
-      <Help>The public chain: anyone can read it. The open eye: what it shows of this transaction. The shut eye: what it hides.</Help>
     </p>
     {facts.hides.length > 0 && (
-      <p className="chain-line chain-hides">
+      <p className="chain-line chain-hides" title="The chain does not show this">
         <Eye size={16} still shut />
+        <span className="chain-key" aria-hidden="true">
+          Hidden
+        </span>
         <span className="sr">The chain hides: </span>
         <span>{facts.hides.join(' · ')}</span>
       </p>

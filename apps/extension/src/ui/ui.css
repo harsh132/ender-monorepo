@@ -565,6 +565,7 @@ button.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .chain-line { display: flex; align-items: center; gap: 8px; font: 500 13.5px/18px var(--font-ui); }
 .chain-line > .eye, .chain-line > .icon { flex: none; }
 .chain-line > span:not(.sr) { min-width: 0; }
+.chain-key { flex: none; width: 50px; color: var(--fg-3); }
 .chain-hides { color: var(--fg-2); }
 .chain-link .icon { color: var(--warning); }
 /* A receiver that the wallet never paid. */
