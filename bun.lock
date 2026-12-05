@@ -43,6 +43,19 @@
         "wrangler": "4.152.0",
       },
     },
+    "apps/site": {
+      "name": "@ender/site",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ender/design": "workspace:*",
+      },
+      "devDependencies": {
+        "@fontsource-variable/geist": "^5.2.8",
+        "@fontsource-variable/geist-mono": "^5.2.7",
+        "puppeteer-core": "^25.16.0",
+        "wrangler": "4.152.0",
+      },
+    },
     "packages/design": {
       "name": "@ender/design",
       "version": "0.0.0",
@@ -366,6 +379,8 @@
     "@ender/react": ["@ender/react@workspace:packages/react"],
 
     "@ender/sdk": ["@ender/sdk@workspace:packages/sdk"],
+
+    "@ender/site": ["@ender/site@workspace:apps/site"],
 
     "@ender/web-sqlite": ["@ender/web-sqlite@workspace:packages/web-sqlite"],
 
