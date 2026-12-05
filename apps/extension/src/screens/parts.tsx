@@ -1,8 +1,8 @@
 /** The parts that the screens of the open wallet share: the frame, a copy button, and what a transaction says of itself. */
 import { useEffect, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
-import { addressKind, chainShowsMove, chainShowsSend, chainShowsSwap, short } from '@ender/design';
-import type { IconName } from '@ender/design';
+import { short } from '@ender/design';
+import type { ChainFacts, IconName } from '@ender/design';
 
 import { useNav } from '../nav';
 import { Button, Disclosure, Icon, IconButton, Notice } from '../ui';
@@ -92,11 +92,11 @@ export const OldMark = ({ reason }: { reason: string }) => (
 );
 
 /** What the chain shows of an approve before a make private. */
-export const APPROVE_SHOWS = 'Your address, the token, and how much of it RAILGUN may move.';
+export const APPROVE_SHOWS: ChainFacts = { shows: ['Your address', 'Token', 'How much RAILGUN may move'], hides: [] };
 /** What the chain shows of an NFT's send. */
-export const NFT_SHOWS = 'Your address, the receiver, the NFT, and its contract.';
+export const NFT_SHOWS: ChainFacts = { shows: ['Your address', 'Receiver', 'NFT', 'Contract'], hides: [] };
 /** What the chain shows of an approve before a public swap. */
-export const APPROVE_SWAP_SHOWS = 'Your address, the token, and how much of it Permit2 or Uniswap may move.';
+export const APPROVE_SWAP_SHOWS: ChainFacts = { shows: ['Your address', 'Token', 'How much Permit2 or Uniswap may move'], hides: [] };
 
 /**
  * What a transaction says of itself, on its own screen and on home while it runs. `labelOf` gives
@@ -108,20 +108,20 @@ export const transferParts = (
   labelOf: (address: string) => string,
   tokens: TokenInfo[],
   approve: string | null = null,
-): { name: string; done: string; icon: IconName; token: TokenInfo; where: string; proof: boolean; shows: string } => {
+): { name: string; done: string; icon: IconName; token: TokenInfo; where: string; proof: boolean } => {
   const token = (address: string | null): TokenInfo => tokenAt(tokens, t.network, address);
-  if (approve !== null && t.kind === 'move') return { name: 'Approve', done: 'Approved', icon: 'shield', token: token(t.token), where: `for a make private from ${labelOf(t.address)}`, proof: false, shows: APPROVE_SHOWS };
-  if (approve !== null && t.kind === 'swap') return { name: 'Approve', done: 'Approved', icon: 'swap', token: token(t.from), where: `for a swap in ${labelOf(t.address)}`, proof: false, shows: APPROVE_SWAP_SHOWS };
+  if (approve !== null && t.kind === 'move') return { name: 'Approve', done: 'Approved', icon: 'shield', token: token(t.token), where: `for a make private from ${labelOf(t.address)}`, proof: false };
+  if (approve !== null && t.kind === 'swap') return { name: 'Approve', done: 'Approved', icon: 'swap', token: token(t.from), where: `for a swap in ${labelOf(t.address)}`, proof: false };
   switch (t.kind) {
     case 'send':
       // A name stands for a public address.
-      return { name: 'Send', done: 'Sent', icon: 'send', token: token(t.token), where: `to ${labelOf(t.to)}`, proof: t.from === 'private', shows: chainShowsSend(t.from, addressKind(t.to) ?? 'public') };
+      return { name: 'Send', done: 'Sent', icon: 'send', token: token(t.token), where: `to ${labelOf(t.to)}`, proof: t.from === 'private' };
     case 'move':
       return t.to === 'private'
-        ? { name: 'Make private', done: 'Now private', icon: 'shield', token: token(t.token), where: `from ${labelOf(t.address)}`, proof: false, shows: chainShowsMove(t.to) }
-        : { name: 'Make public', done: 'Now public', icon: 'show', token: token(t.token), where: `to ${labelOf(t.address)}`, proof: true, shows: chainShowsMove(t.to) };
+        ? { name: 'Make private', done: 'Now private', icon: 'shield', token: token(t.token), where: `from ${labelOf(t.address)}`, proof: false }
+        : { name: 'Make public', done: 'Now public', icon: 'show', token: token(t.token), where: `to ${labelOf(t.address)}`, proof: true };
     case 'swap':
-      return { name: 'Swap', done: 'Swapped', icon: 'swap', token: token(t.from), where: `to ${token(t.to).symbol}`, proof: t.side === 'private', shows: chainShowsSwap(t.side) };
+      return { name: 'Swap', done: 'Swapped', icon: 'swap', token: token(t.from), where: `to ${token(t.to).symbol}`, proof: t.side === 'private' };
     // An NFT has no token: its unit is "NFT", with no mark of a token that is not built in.
     case 'nft':
       return {
@@ -131,7 +131,6 @@ export const transferParts = (
         token: { network: t.network, address: t.contract, symbol: t.amount === '1' ? 'NFT' : 'NFTs', name: t.name, decimals: 0, builtIn: true, price: null },
         where: `${sentTitle(t)} to ${labelOf(t.to)}`,
         proof: false,
-        shows: NFT_SHOWS,
       };
   }
 };

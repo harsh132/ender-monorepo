@@ -241,10 +241,10 @@ try {
   if (await page.$('#send-hint.bad')) errors.push('the form complains about an address that the user still types');
   await page.type(receiverField, '111111111111');
   await page.waitForSelector('.send-rest');
-  if (!(await text('[data-to="chosen"]')).includes('Never paid')) errors.push('the form does not say that the receiver was never paid');
+  if ((await text('[data-to="chosen"] .tag').catch(() => '')) !== 'New') errors.push('the form does not mark the receiver that the wallet never paid as new');
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Amount in dollars');
   await page.keyboard.type('100');
-  if ((await text('[data-tool="flip"]')) !== '0.02930402 ETH') errors.push(`100 dollars are ${await text('[data-tool="flip"]')}`);
+  if ((await text('[data-tool="flip"]')) !== '~0.0293 ETH') errors.push(`100 dollars are ${await text('[data-tool="flip"]')}`);
   await shoot('send');
   await typeTokens('25');
   await page.waitForSelector('.amt.bad');
@@ -254,9 +254,17 @@ try {
   await click('Review');
   await sheetIs('review');
   const review = await text('dialog[open] [data-sheet="review"]');
-  for (const part of ['0.1 ETH', '0x1111…1111', 'Paid beforeNever', 'Private balance · Ethereum', 'Sponsored', 'Not who sent it']) if (!review.includes(part)) errors.push(`the review of a payment does not show "${part}"`);
+  for (const part of ['0.1 ETH', '0x1111…1111New', 'Private balance · Ethereum', 'Sponsored', 'Receiver · Token · Amount', 'Sender']) if (!review.includes(part)) errors.push(`the review of a payment does not show "${part}"`);
+  if (review.includes('Paid before')) errors.push('the review of a payment has a row "Paid before"');
+  if ((await text('dialog[open] [data-sheet="review"] .sheet-pad .btn')) !== 'Send') errors.push('the button of the review is not the verb alone');
   await shoot('send-review');
-  await click('Send 0.1 ETH');
+  // The "?" of what the chain shows opens its explanation over the sheet, and closes again.
+  await page.locator(`${sheet} .help-btn`).click();
+  await page.waitForSelector('.help-pop:popover-open');
+  await shoot('send-review-help');
+  await page.locator(`${sheet} .help-btn`).click();
+  await page.waitForFunction(() => !document.querySelector('.help-pop:popover-open'));
+  await click('Send', 'button', sheet);
   await screen('send-running');
   await shoot('send-running');
   await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
@@ -266,7 +274,7 @@ try {
   await sheetIs('activity');
   const details = await text('dialog[open]');
   if (!details.includes('BalancePrivate')) errors.push('the details of a payment from the private balance do not name that balance');
-  if (!details.includes('Not who sent it')) errors.push('the details of a payment do not say what the chain shows');
+  if (!details.includes('Receiver · Token · Amount')) errors.push('the details of a payment do not say what the chain shows');
   await page.keyboard.press('Escape');
   await sheetGone();
 
@@ -276,11 +284,11 @@ try {
   await screen('send');
   await click('mira.eth', 'button', '[aria-label="Recent"]');
   await page.waitForSelector('.send-rest');
-  if (!(await text('[data-to="chosen"]')).includes('Paid one time')) errors.push('the form does not say that the wallet paid the receiver before');
+  if (await page.$('[data-to="chosen"] .tag')) errors.push('the form marks a receiver that the wallet paid before as new');
   await page.keyboard.type('1');
   await click('Review');
   await sheetIs('review');
-  await click('Send ', 'button', 'dialog[open]');
+  await click('Send', 'button', 'dialog[open]');
   await screen('send-running');
   await click('Back to the wallet');
   await screen('home');
@@ -296,7 +304,7 @@ try {
   await page.keyboard.type('1');
   await click('Review');
   await sheetIs('review');
-  if (!(await page.$('dialog[open] .sheet-pad .btn:disabled')) || !(await page.$('dialog[open] .notice'))) errors.push('a second payment can start while one runs');
+  if (!(await page.$('dialog[open] .sheet-pad .btn:disabled')) || !(await page.$('dialog[open] .caution'))) errors.push('a second payment can start while one runs');
   await page.keyboard.press('Escape');
   await sheetGone();
   await back();
@@ -311,7 +319,7 @@ try {
   await page.keyboard.type('1');
   await click('Review');
   await sheetIs('review');
-  await click('Send ', 'button', 'dialog[open]');
+  await click('Send', 'button', 'dialog[open]');
   await screen('send-running');
   await click('Back to the wallet');
   await screen('home');
@@ -337,8 +345,8 @@ try {
   await typeTokens('0.01');
   await click('Review');
   await sheetIs('review');
-  if (!(await text('dialog[open] [data-sheet="review"]')).includes('Your address, the receiver and the amount.')) errors.push('the review of a public payment does not say what the chain shows');
-  await click('Send 0.01 ETH');
+  if (!(await text('dialog[open] [data-sheet="review"]')).includes('Your address · Receiver · Amount')) errors.push('the review of a public payment does not say what the chain shows');
+  await click('Send', 'button', sheet);
   // A public payment has no proof: it has two steps, not three.
   await screen('send-running');
   if (await page.$('.run .stages li:nth-child(3)')) errors.push('a public payment has the step of a proof');
@@ -437,7 +445,7 @@ try {
   await sheetIs('review');
   const moved = await text('dialog[open] [data-sheet="review"]');
   // "Max" of the native currency leaves the mock's most fee (0.000123 ETH), as a payment's does; RAILGUN keeps 0.25%.
-  for (const part of ['0.149877 ETH', 'FromAccount 1', 'ToPrivate balance', 'RAILGUN fee0.0003746925 ETH', 'Arrives private0.1495023075 ETH', 'Network feeAt most 0.000123 ETH', 'NetworkEthereum', 'After that, the funds are private'])
+  for (const part of ['0.149877 ETH', 'FromAccount 1', 'ToPrivate balance', 'RAILGUN fee0.0003746925 ETH', 'Arrives private0.1495023075 ETH', 'Network fee≤ $0.42', 'NetworkEthereum', 'Then private'])
     if (!moved.includes(part)) errors.push('the review of "make private" does not show "' + part + '"');
   await shoot('move-review');
   await click('Make private', 'button', 'dialog[open]');
@@ -499,14 +507,14 @@ try {
   await click('Review');
   await sheetIs('review');
   const swapped = await text('dialog[open] [data-sheet="review"]');
-  for (const part of ['0.5 ETH', 'You get≈ 1,701.13125 USDC', 'At least1,692.625593 USDC', 'InPrivate balance · Ethereum', 'A swap by RAILGUN']) if (!swapped.includes(part)) errors.push('the review of a swap does not show "' + part + '"');
+  for (const part of ['0.5 ETH', 'You get≈ 1,701.13125 USDC', 'At least1,692.625593 USDC', 'InPrivate balance · Ethereum', 'RAILGUN swap']) if (!swapped.includes(part)) errors.push('the review of a swap does not show "' + part + '"');
   await shoot('swap-review');
   await click('Swap 0.5 ETH');
   await page.waitForSelector('[data-screen="swap-done"]', { timeout: 20_000 });
-  if (!/^to [\d,.]+ USDC$/.test(await text('.run-where'))) errors.push('the result of a swap says "' + (await text('.run-where')) + '", not what it gave');
+  if (!/^to ~?[\d,.]+ USDC$/.test(await text('.run-where'))) errors.push('the result of a swap says "' + (await text('.run-where')) + '", not what it gave');
   await click('See the details');
   await sheetIs('activity');
-  if (!(await text('dialog[open]')).includes('Got') || !(await text('dialog[open]')).includes('A swap by RAILGUN')) errors.push('the details of a swap do not show what it gave, and what the chain shows');
+  if (!(await text('dialog[open]')).includes('Got') || !(await text('dialog[open]')).includes('RAILGUN swap')) errors.push('the details of a swap do not show what it gave, and what the chain shows');
   await shoot('activity-sheet');
   await page.keyboard.press('Escape');
   await sheetGone();
@@ -591,7 +599,7 @@ try {
   await sheetIs('activity');
   const claim = await page.$eval('dialog[open] [data-claim]', (el) => ({ text: el.textContent, markup: el.querySelectorAll('b, a').length })).catch(() => null);
   if (!claim || !claim.text.includes('The sender says that it is0zk1') || !claim.text.includes('Rent for June <b>thanks</b> example.com') || !claim.text.includes('the wallet cannot check it') || claim.markup !== 0) errors.push(`the details of a private receive do not show the sender's claim as plain text: ${JSON.stringify(claim)}`);
-  if (!(await text('dialog[open]')).includes('A RAILGUN transaction. Not the sender, the receiver or the amount.')) errors.push('the details of a private receive do not say what the chain shows');
+  if (!(await text('dialog[open]')).includes('Sender · Receiver · Amount')) errors.push('the details of a private receive do not say what the chain shows');
   await shoot('activity-receive');
   await page.keyboard.press('Escape');
   await sheetGone();
@@ -880,7 +888,7 @@ try {
   const checkSend = async (on, within, kind) => {
     await on.waitForSelector(`${within} [data-request="${kind}"] [data-preview="pending"]`, { visible: true, timeout: 10_000 });
     const shown = await on.$eval(within, (el) => el.textContent);
-    for (const part of ['app.example.org', 'Your accounts and your private balance do not pay', 'Ender is checking it on the network now', 'Most network fee0.000123 ETH', 'NetworkEthereum Mainnet'])
+    for (const part of ['app.example.org', 'Your accounts and your private balance do not pay', 'Checking on the network', 'Network fee≤ $0.42', 'NetworkEthereum Mainnet'])
       if (!shown.includes(part)) errors.push(`the ${kind} question does not show "${part}"`);
     if (!(await on.$(`${within} .request .btn-primary[disabled]`))) errors.push(`the ${kind} question takes a yes in one click while its check runs`);
     if (!(await on.$(`${within} .request .check`))) errors.push(`the ${kind} question while its check runs has no box to send it before the check ends`);
@@ -889,7 +897,7 @@ try {
     const done = await on.$eval(within, (el) => el.textContent);
     // A preview is advice: no screen says that a transaction is safe.
     if (/\bsafe\b/i.test(done)) errors.push(`the ${kind} question says that it is safe`);
-    if (!done.includes('This is advice, not a promise')) errors.push(`the ${kind} question does not say that its preview is advice`);
+    if (!done.includes('An estimate, not a promise')) errors.push(`the ${kind} question does not say that its preview is advice`);
     return done;
   };
   await arrive('transaction');
@@ -900,6 +908,7 @@ try {
   if (await page.$(`${sheet} .request .btn-primary[disabled]`)) errors.push('the transaction question with no warning does not take a yes in one click');
   if (await page.$(`${sheet} .request .check`)) errors.push('the transaction question with no warning still has the box');
   // The data, whole, behind one click: the rest stays.
+  await click('Details', 'summary', sheet);
   await click('Data (68 bytes)', 'summary', sheet);
   if ((await page.$eval(`${sheet} [data-part="data"]`, (el) => el.textContent)).length !== 2 + 68 * 2) errors.push('the data of the transaction does not show whole');
   await shoot('site-transaction');
@@ -909,7 +918,7 @@ try {
   // A batch in the sheet: each call, the account's code, and a warning with danger that needs the box.
   await arrive('calls');
   const calls = await checkSend(page, sheet, 'calls');
-  for (const part of ['wants to send 2 calls in one transaction', 'Call 1', 'Call 2', 'Allow 0x', 'to spend unlimited USDC', 'Simple7702Account', 'The address keeps this code'])
+  for (const part of ['2 calls in one transaction', 'Call 1', 'Call 2', 'Allow 0x', 'to spend unlimited USDC', 'Simple7702Account', 'The address keeps this code'])
     if (!calls.includes(part)) errors.push(`the batch question does not show "${part}"`);
   if (!(await page.$eval(`${sheet} [data-warning="danger"]`, (el) => el.closest('.notice-negative') !== null).catch(() => false))) errors.push('the danger warning of the batch is not in red');
   if (!(await page.$(`${sheet} .request .btn-primary[disabled]`))) errors.push('the batch with a danger warning takes a yes in one click');
@@ -950,7 +959,7 @@ try {
   await typeTokens(dust);
   await click('Review');
   await sheetIs('review');
-  await click('Send ', 'button', sheet);
+  await click('Send', 'button', sheet);
   await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
   await click('Done');
   await screen('home');
@@ -994,7 +1003,7 @@ try {
   await sheetIs('review');
   if (!(await text(`${sheet} [data-sheet="review"]`)).includes(`${long} ETH`)) errors.push('the review of an amount of 18 decimals does not show all its digits');
   if (await page.$(`${sheet} [data-sheet="review"] ${note}`)) errors.push('the review of a built-in token has the mark of a token that is not built in');
-  await click('Send ', 'button', sheet);
+  await click('Send', 'button', sheet);
   await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
   await click('Done');
   await screen('home');
@@ -1071,7 +1080,7 @@ try {
   const copyReview = await text(`${sheet} [data-sheet="review"]`);
   if (!copyReview.includes('1 USDC') || !copyReview.includes(copy) || !(await page.$(`${sheet} .review-amt ${note}`)) || dollarValue.test(await text(`${sheet} .review-amt`))) errors.push(`the review of the token that is not built in shows ${copyReview}`);
   await shoot('send-review-unlisted');
-  await click('Send 1 USDC', 'button', sheet);
+  await click('Send', 'button', sheet);
   await page.waitForSelector('[data-screen="send-done"]', { timeout: 20_000 });
   if (!(await text('.run')).includes(copy) || !(await page.$(`.run ${note}`))) errors.push('the screen of a payment of the token that is not built in does not show its mark and its contract');
   await shoot('send-done-unlisted');
@@ -1100,7 +1109,7 @@ try {
   await click('Review');
   await sheetIs('review');
   await hold();
-  await click('Send ', 'button', sheet);
+  await click('Send', 'button', sheet);
   await screen('send-running');
   await click('Back to the wallet');
   await screen('home');
@@ -1128,7 +1137,7 @@ try {
   };
   await allOfSite();
   await hold();
-  await click('Send ', 'button', sheet);
+  await click('Send', 'button', sheet);
   await screen('send-running');
   await click('Back to the wallet');
   await screen('home');
@@ -1202,7 +1211,13 @@ try {
   };
   await readToken();
   const read = await text('[data-added]');
-  for (const part of ['SymbolUSDC', 'NameUSD Coin', 'Decimals6', 'NetworkLocal', ADDED, 'A built-in token has the symbol USDC too', 'The wallet does not know this token']) if (!read.includes(part)) errors.push(`what the wallet read does not have "${part}": ${read}`);
+  // "Why?" opens the full reason, and closes again.
+  await page.locator('[data-added] .help-link').click();
+  await page.waitForSelector('.help-pop:popover-open');
+  await shoot('add-token-why');
+  await page.locator('[data-added] .help-link').click();
+  await page.waitForFunction(() => !document.querySelector('.help-pop:popover-open'));
+  for (const part of ['SymbolUSDC', 'Not the built-in USDC', 'Decimals6', 'NetworkLocal', ADDED, 'A built-in token has the symbol USDC too', 'The wallet does not know this token']) if (!read.includes(part)) errors.push(`what the wallet read does not have "${part}": ${read}`);
   if (!(await page.$(`[data-added] ${note}`))) errors.push('what the wallet read has no mark of a token that is not built in');
   await shoot('add-token-read');
   // The way back: the token leaves the list, and the form is there again.
@@ -1341,7 +1356,7 @@ try {
   await click('Review');
   await sheetIs('review-nft');
   const nftReview = await text(sheet);
-  for (const part of ['Harbor Day Ticket', '2 of 5', `To${NFT_TO}`, 'FromNFT drops · Arbitrum', 'How many2', 'Network feeAt most 0.000123 ETH', 'paid by NFT drops', 'Send 2'])
+  for (const part of ['Harbor Day Ticket', '2 of 5', `To${NFT_TO}`, 'FromNFT drops · Arbitrum', 'How many2', 'Network fee≤ $0.42', 'paid by NFT drops', 'Send 2'])
     if (!nftReview.includes(part)) errors.push(`the review of an NFT's send does not show "${part}": ${nftReview}`);
   await shoot('send-nft-review');
   await click('Send 2', 'button', sheet);

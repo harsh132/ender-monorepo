@@ -8,7 +8,7 @@ import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
-import { Button, Eye, Fact, Icon, Notice, Stages } from '../ui';
+import { Button, Eye, Icon, Notice, Num, Signed, Stages } from '../ui';
 import { useWallet } from '../wallet';
 import type { Transfer as Asked } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
@@ -49,16 +49,16 @@ export const Transfer = () => {
     phase === 'proving' ? 'Making the proof' : phase === 'sending' ? 'Sending' : phase === 'pending' ? 'Waiting for a block' : phase === 'done' ? parts.done : unclear ? 'No clear answer' : 'It did not go through';
   const lead =
     phase === 'proving'
-      ? 'The proof hides the details of this transaction. This computer makes it, so it takes some seconds.'
+      ? 'The proof hides the details. It takes some seconds.'
       : phase === 'sending'
-        ? 'On its way to the network.'
+        ? null
         : phase === 'pending'
-          ? 'The network has it. It is final when it is in a block: this can take seconds or minutes.'
+          ? 'Final in a block: seconds or minutes.'
           : phase === 'failed'
             ? sent
               ? 'The amount did not leave your wallet. The network fee can be spent.'
               : unclear
-                ? 'The transaction can still arrive. The private balance shows it after its next read. Check it before you send it again.'
+                ? 'It can still arrive. Check the private balance before you send it again.'
                 : 'Nothing left your wallet.'
             : next
               ? draft.kind === 'swap'
@@ -82,7 +82,7 @@ export const Transfer = () => {
           <i className="floor" aria-hidden="true" />
         </div>
         <p className="run-amt" data-len={count.length + parts.token.symbol.length > 9 ? 'l' : 's'}>
-          {count} <i>{parts.token.symbol}</i>
+          <Signed value={approve ?? draft.amount} /> <i>{parts.token.symbol}</i>
         </p>
         {!parts.token.builtIn && (
           <p className="run-where">
@@ -91,7 +91,13 @@ export const Transfer = () => {
         )}
         {/* A swap says what it gave, when the wallet knows it: the real wallet's record has what it sold only. */}
         <p className="run-where">
-          {phase === 'done' && activity?.toAmount !== undefined ? `to ${exactAmount(activity.toAmount)} ${tokenAt(tokens, activity.network, activity.toToken ?? null).symbol}` : parts.where}
+          {phase === 'done' && activity?.toAmount !== undefined ? (
+            <>
+              to <Num value={activity.toAmount} round="down" /> {tokenAt(tokens, activity.network, activity.toToken ?? null).symbol}
+            </>
+          ) : (
+            parts.where
+          )}
         </p>
         {/* A new element at each phase: its text comes in again. */}
         <div key={phase} className="run-text">
@@ -102,17 +108,12 @@ export const Transfer = () => {
           {lead && <p>{lead}</p>}
         </div>
         {running && <Stages {...stagesOf({ phase, progress }, parts.proof)} />}
-        {phase === 'done' && (
-          <div className="card">
-            <Fact label="The chain shows">{parts.shows}</Fact>
-          </div>
-        )}
         {phase === 'failed' && error && <Notice tone="negative">{error}</Notice>}
       </main>
       <div className="actions">
         {running && (
           <>
-            <p className="caption center">You can leave this screen. The transaction goes on.</p>
+            <p className="caption center">You can leave: it goes on.</p>
             <Button size="lg" variant="secondary" block onClick={() => nav.home()}>
               Back to the wallet
             </Button>

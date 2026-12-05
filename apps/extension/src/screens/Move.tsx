@@ -10,7 +10,7 @@ import { chainShowsMove, exactAmount, short } from '@ender/design';
 import { useNav } from '../nav';
 import { assetOf, onPrivateNetworks, sameAsset, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
-import { Button, Fact, Notice, Segmented, Sheet, Sigil, Stages, useFail } from '../ui';
+import { Button, Notice, OnChain, Segmented, Sheet, Sigil, Stages, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
 import type { MoveDraft, Review, Side } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
@@ -176,7 +176,7 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
         </div>
         {asset && source && <AmountInput value={value} asset={asset} holder={to === 'private' ? source.label : 'The private balance'} inputRef={amountInput} />}
         <div className="send-facts">
-          <Fact label="The chain shows">{chainShowsMove(to)}</Fact>
+          <OnChain facts={chainShowsMove(to)} />
           <ReviewLine label="Network fee">{wallet.transfers.fee(from)}</ReviewLine>
         </div>
         {problem && (
@@ -237,7 +237,7 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
               <ReviewLine label="Network fee">{feeText(review.fee, native, feePayer)}</ReviewLine>
             </div>
             <div className="part">
-              <Fact label="The chain shows">{review.kind === 'approve' ? APPROVE_SHOWS : chainShowsMove(to, feePayer)}</Fact>
+              <OnChain facts={review.kind === 'approve' ? APPROVE_SHOWS : chainShowsMove(to, feePayer)} />
             </div>
             <div className="sheet-pad">
               {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}

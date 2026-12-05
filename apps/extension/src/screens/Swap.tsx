@@ -10,7 +10,7 @@ import { amount, chainShowsSwap, exactAmount, short } from '@ender/design';
 import { useNav } from '../nav';
 import { assetOf, onPrivateNetworks, sameAsset, sameToken, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
-import { Button, Fact, Notice, Row, Sheet, Stages, TokenMark, useFail } from '../ui';
+import { Button, Notice, OnChain, Row, Sheet, Stages, TokenMark, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
 import type { Review, Side, SwapDraft } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
@@ -172,7 +172,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
               />
             </div>
             <div className="send-facts">
-              <Fact label="The chain shows">{chainShowsSwap(side)}</Fact>
+              <OnChain facts={chainShowsSwap(side)} />
               {/* The quote comes from the network: the review asks for it, not each key. */}
               <ReviewLine label="You get">In the review</ReviewLine>
               <ReviewLine label="Network fee">{wallet.transfers.fee(side)}</ReviewLine>
@@ -249,7 +249,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
               <ReviewLine label="Network fee">{feeText(review.fee, native, feePayer)}</ReviewLine>
             </div>
             <div className="part">
-              <Fact label="The chain shows">{review.kind === 'approve' ? APPROVE_SWAP_SHOWS : chainShowsSwap(side, feePayer)}</Fact>
+              <OnChain facts={review.kind === 'approve' ? APPROVE_SWAP_SHOWS : chainShowsSwap(side, feePayer)} />
             </div>
             <div className="sheet-pad">
               {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}

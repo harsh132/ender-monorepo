@@ -136,3 +136,89 @@ export const tokensFor = (dollars: string, price: number, decimals: number): str
   if (p.units === 0n) return '0';
   return fromUnits((d.units * 10n ** BigInt(places + p.scale)) / (p.units * 10n ** BigInt(d.scale)), places);
 };
+
+/**
+ * Which way a number is rounded. A rounded number is never better for the user than the truth:
+ * `down` for what the user has or gets, and for "at least"; `up` for what the user pays, "at most"
+ * and a fee; `nearest` for a rate or a price.
+ */
+export type Round = 'down' | 'nearest' | 'up';
+
+/** Units at `scale` decimals, rounded to `places` decimals (it can be below 0: tens, thousands). */
+const roundTo = (units: bigint, scale: number, places: number, round: Round): bigint => {
+  if (places >= scale) return units * 10n ** BigInt(places - scale);
+  const step = 10n ** BigInt(scale - places);
+  const [q, r] = [units / step, units % step];
+  return r === 0n || round === 'down' || (round === 'nearest' && 2n * r < step) ? q : q + 1n;
+};
+
+const groups = (whole: string): string => whole.replace(/\B(?=(\d{3})+$)/g, ',');
+const SUBSCRIPT = '₀₁₂₃₄₅₆₇₈₉';
+
+/**
+ * A number as a screen shows it, from decimal text. `text`: what the eye sees; `plain`: the same
+ * number without subscript zeros, for a screen reader and a copy; `exact`: all the digits, for the
+ * hover. `approx`: the display lost digits, and `text` and `plain` start with `~`.
+ *
+ * Four significant digits, but below 1,000,000 never fewer than two decimals where the value has
+ * them. No zeros at the end. From 1,000,000: two decimals with M, B or T. Where the whole part is 0
+ * and four or more zeros follow the point, they are a subscript count: `0.0₄2493`.
+ */
+export const rounded = (value: string, round: Round = 'nearest'): { text: string; plain: string; exact: string; approx: boolean } => {
+  const { units, scale } = decimalOf(value);
+  const exact = fromUnits(units, scale);
+  const whole = units / 10n ** BigInt(scale);
+  /** In millions, billions or trillions: the first unit that leaves less than 1,000 of it. */
+  const big = (u: bigint, s: number, lost: boolean) => {
+    for (const [power, unit] of [
+      [6, 'M'],
+      [9, 'B'],
+      [12, 'T'],
+    ] as const) {
+      const q = roundTo(u, s, 2 - power, round);
+      if (q >= 100_000n && unit !== 'T') continue;
+      const approx = lost || q * 10n ** BigInt(power - 2 + s) !== u;
+      const [w, d] = fromUnits(q, 2).split('.');
+      const text = `${approx ? '~' : ''}${groups(w ?? '0')}${d ? `.${d}` : ''}${unit}`;
+      return { text, plain: text, exact: exactAmount(exact), approx };
+    }
+    throw new Error('unreachable');
+  };
+  if (whole >= 1_000_000n) return big(units, scale, false);
+  const zeros = whole > 0n ? 0 : (/^0\.(0*)/.exec(exact)?.[1]?.length ?? 0);
+  const places = whole > 0n ? Math.max(2, 4 - whole.toString().length) : zeros + 4;
+  const q = roundTo(units, scale, places, round);
+  const shown = fromUnits(q, places);
+  const approx = shown !== exact;
+  // Rounded up to 1,000,000: it is in millions now.
+  if (q / 10n ** BigInt(places) >= 1_000_000n) return big(q, places, approx);
+  const mark = approx ? '~' : '';
+  const [w = '0', d] = shown.split('.');
+  const plain = `${mark}${groups(w)}${d ? `.${d}` : ''}`;
+  const z = w === '0' && d ? (/^0*/.exec(d)?.[0].length ?? 0) : 0;
+  const text = z >= 4 ? `${mark}0.0${[...String(z)].map((c) => SUBSCRIPT[Number(c)]).join('')}${d!.slice(z)}` : plain;
+  return { text, plain, exact: exactAmount(exact), approx };
+};
+
+/**
+ * The amount that the user signs, with all its digits, in two parts: the digits that `rounded`
+ * would show (`bright`), and the rest (`dim`). `20.000045921729` is "20" and ".000045921729".
+ */
+export const exactParts = (value: string): { bright: string; dim: string } => {
+  const { units, scale } = decimalOf(value);
+  const all = exactAmount(fromUnits(units, scale));
+  const point = all.indexOf('.');
+  if (point < 0) return { bright: all, dim: '' };
+  const whole = all.slice(0, point).replace(/,/g, '');
+  const keep = whole !== '0' ? Math.max(2, 4 - whole.length) : (/^0*/.exec(all.slice(point + 1))?.[0].length ?? 0) + 4;
+  const bright = all.slice(0, point + 1 + keep).replace(/\.?0+$/, '');
+  return { bright, dim: all.slice(bright.length) };
+};
+
+/** A network fee in dollars: the fee (decimal text in the native currency) at `price`, rounded up to the cent. */
+export const feeUsd = (fee: string, price: number): string => {
+  const f = decimalOf(fee);
+  const p = decimalOf(String(price));
+  const cents = roundTo(f.units * p.units, f.scale + p.scale, 2, 'up').toString().padStart(3, '0');
+  return `$${groups(cents.slice(0, -2))}.${cents.slice(-2)}`;
+};

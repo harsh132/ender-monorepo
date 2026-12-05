@@ -5,7 +5,7 @@ import { amount } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
-import { Button, Field, KeyValue, Notice, Row, Sheet, TokenMark, Veiled, useFail } from '../ui';
+import { Button, Caution, Field, KeyValue, Notice, Row, Sheet, TokenMark, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { amountOf, assetKey } from '../wallet/holdings';
@@ -118,9 +118,9 @@ export const AddToken = ({ network: first }: { network?: string }) => {
             <Pick name="token" picture={<TokenMark symbol={added.symbol} builtIn={false} size={36} />} title={added.name} meta={<TokenNote token={added} />} />
           </div>
           <div className="sheet-pad">
+            {/* The name is the title above. */}
             <div>
               <KeyValue label="Symbol">{added.symbol}</KeyValue>
-              <KeyValue label="Name">{added.name}</KeyValue>
               <KeyValue label="Decimals">{added.decimals}</KeyValue>
               <KeyValue label="Network">{networks.find((n) => n.key === added.network)?.name ?? added.network}</KeyValue>
             </div>
@@ -128,11 +128,17 @@ export const AddToken = ({ network: first }: { network?: string }) => {
               <span>Contract</span>
               <code className="address">{added.address}</code>
             </div>
-            <Notice>
-              {copies && `A built-in token has the symbol ${added.symbol} too: this is another token. `}
-              The wallet does not know this token. The symbol and the name are the contract's own words, and anyone can make a contract that calls itself USDC. Check the contract's address with a source that you trust.
-            </Notice>
-            <p className="caption">It is in your list now, with its balance on each public address.</p>
+            <Caution
+              help={
+                <>
+                  {copies && `A built-in token has the symbol ${added.symbol} too: this is another token. `}
+                  The wallet does not know this token. The symbol and the name are the contract's own words, and anyone can make a contract that calls itself USDC. Check the contract's address with a source
+                  that you trust.
+                </>
+              }
+            >
+              {copies ? `Not the built-in ${added.symbol}. Check the contract.` : 'Not a built-in token. Check the contract.'}
+            </Caution>
           </div>
         </div>
       </Screen>

@@ -546,3 +546,28 @@ button.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .nft-review .row-main { display: grid; min-width: 0; }
 .wrap { overflow-wrap: anywhere; white-space: normal; }
 .kvrow .q.mono { font-size: 12.5px; text-align: right; }
+
+/* ---------- the display rule of numbers, the "?", a caution, and what the chain shows ---------- */
+/* The zeros that a subscript count stands for: read and copied, not drawn. The count: drawn, not copied. */
+.zhide { font-size: 0; }
+.zsub { user-select: none; }
+.signed-dim { color: var(--fg-3); }
+.help-btn { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; margin-left: 2px; padding: 0; border-radius: 50%; border: 1px solid var(--line-2); background: none; color: var(--fg-2); font: 600 11px/1 var(--font-ui); vertical-align: 1px; cursor: pointer; }
+.help-btn:hover { color: var(--fg); border-color: var(--fg-3); }
+.help-link { flex: none; padding: 0; border: 0; background: none; color: var(--fg-2); font: 500 12.5px/18px var(--font-ui); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.help-link:hover { color: var(--fg); }
+/* Below its button, across the wallet's screen. */
+.help-pop { position: fixed; inset: auto; top: calc(anchor(bottom) + 6px); left: anchor(--screen left); right: anchor(--screen right); margin: 0 16px; padding: 12px 14px; border-radius: 16px; background: var(--raised); border: 1px solid var(--line-2); box-shadow: var(--shadow-pop); color: var(--fg); font: 400 13px/19px var(--font-ui); text-align: left; }
+.caution { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font: 500 13px/18px var(--font-ui); color: var(--fg); }
+.caution::before { content: ''; align-self: flex-start; width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--warning); flex: none; }
+.caution > span:first-of-type { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.chain { display: grid; gap: 6px; }
+.chain-line { display: flex; align-items: center; gap: 8px; font: 500 13.5px/18px var(--font-ui); }
+.chain-line > .eye, .chain-line > .icon { flex: none; }
+.chain-line > span:not(.sr) { min-width: 0; }
+.chain-hides { color: var(--fg-2); }
+.chain-link .icon { color: var(--warning); }
+/* A receiver that the wallet never paid. */
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--fg); font: 600 11px/17px var(--font-ui); vertical-align: 1px; }
+/* The kind of an address: private, public or a name. */
+.kind { display: inline-grid; margin-left: 5px; vertical-align: -2px; color: var(--fg-3); }

@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { icons, text, themes } from '@ender/design';
 import type { IconName, ThemeName } from '@ender/design';
 
-import { Amount, Button, Card, Checkbox, Disc, Disclosure, Eye, Fact, Field, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Stages, Switch, TokenMark, ToastProvider, Veiled, useFail } from './ui';
+import { Amount, Button, Caution, Card, Checkbox, Disc, Disclosure, Eye, Fact, Field, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Num, OnChain, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Signed, Stages, Switch, TokenMark, ToastProvider, Veiled, useFail } from './ui';
 
 const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
 
@@ -152,12 +152,20 @@ const Components = ({ theme }: { theme: ThemeName }) => {
         </div>
       </Section>
       <Section title="Card and lines">
-        <Card>
-          <KeyValue label="Rate">1 ETH = 3,412.50 USDC</KeyValue>
-          <KeyValue label="Seen on-chain as">A swap by RAILGUN</KeyValue>
-          <KeyValue label="Gas">Sponsored</KeyValue>
-          <Fact label="The chain shows">A swap by RAILGUN. Not who swapped.</Fact>
-        </Card>
+        <div className="stack">
+          <Card>
+            <KeyValue label="Rate">1 ETH = 3,412.50 USDC</KeyValue>
+            <KeyValue label="Seen on-chain as">A swap by RAILGUN</KeyValue>
+            <KeyValue label="Gas">Sponsored</KeyValue>
+            <Fact label="A fact">A sentence below its label.</Fact>
+            <KeyValue label="Numbers">
+              <Num value="32487924" /> · <Num value="0.000024932" round="up" /> · <Signed value="20.000045921729" />
+            </KeyValue>
+          </Card>
+          <Card>
+            <OnChain facts={{ shows: ['Receiver', 'Token', 'Amount'], hides: ['Sender'], payer: 'Account 2' }} />
+          </Card>
+        </div>
       </Section>
       <Section title="Rows">
         <div style={{ margin: '0 -16px' }}>
@@ -177,6 +185,7 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Stages steps={['Proof', 'Network', 'Confirmed']} at={0} note="40%" />
           <Notice>This build uses sample data.</Notice>
           <Notice tone="negative">The two passwords are different.</Notice>
+          <Caution help="The full reason, one click away.">A caution in one line.</Caution>
           <Fails />
           <Disclosure title="A row that opens">
             <Notice>What is behind the row shows when it is open.</Notice>

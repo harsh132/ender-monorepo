@@ -1,12 +1,13 @@
 /** What a site asks for, and the user's answer: in a sheet over the side panel, or in the request's own window. */
 import { useState, type ReactNode } from 'react';
-import { exactAmount, short, usd } from '@ender/design';
+import { short, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { Button, Card, Checkbox, Disc, Disclosure, Fact, KeyValue, Notice } from '../ui';
+import { Button, Caution, Card, Checkbox, Disc, Disclosure, Fact, KeyValue, Notice, Num } from '../ui';
 import { useWallet } from '../wallet';
 import type { SiteRequest, TxPreview } from '../wallet';
 import { tokenAt } from '../wallet/holdings';
+import { feeText } from './form';
 
 const TITLES: Record<SiteRequest['kind'], string> = {
   connect: 'A site asks to connect',
@@ -78,8 +79,8 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
           ? 'wants your signature on typed data'
           : 'wants your signature on a message'
         : request.kind === 'transaction'
-          ? 'wants to send a transaction from its address'
-          : `wants to send ${request.calls.length === 1 ? 'a call' : `${request.calls.length} calls`} in one transaction`;
+          ? 'From its own address'
+          : `${request.calls.length === 1 ? 'A call' : `${request.calls.length} calls`} in one transaction, from its own address`;
   return (
     <div className="request" data-request={request.kind}>
       <div className="request-site">
@@ -166,7 +167,11 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
 const fundsHint = (request: SiteRequest): string =>
   `This site's address pays for what the site sends. To add funds to it, open Send, pay from one of your accounts, and paste this address as the receiver: ${request.address}`;
 
-/** A site's transaction or batch: who pays, what it sends, what it would do, the most fee, and the data. */
+/**
+ * A site's transaction or batch. The result first: what the site's address would lose and get, and
+ * the most fee. A danger stays on top. Who pays, the receiver, the network, the calls and the data
+ * are one click away, in "Details".
+ */
 const TransactionPart = ({ request }: { request: Transaction }) => {
   const wallet = useWallet();
   const { networks } = useStore(wallet.networks);
@@ -174,50 +179,91 @@ const TransactionPart = ({ request }: { request: Transaction }) => {
   const native = tokenAt(tokens, request.network, null);
   const network = networks.find((n) => n.key === request.network);
   const symbol = network?.nativeCurrency.symbol ?? native.symbol;
+  // What the site's address pays: rounded up.
   const money = (text: string) => (
     <>
-      {exactAmount(text)} {symbol}
+      <Num value={text} round="up" /> {symbol}
       {native.price !== null && Number(text) > 0 && <span className="caption"> · {usd(Number(text) * native.price)}</span>}
     </>
   );
+  const { preview } = request;
   return (
     <>
-      <Card>
-        <KeyValue label="Pays">
-          <span className="mono" data-part="from">
-            {short(request.address)}
-          </span>
-        </KeyValue>
-        <Fact label="Who pays">The address of this site pays the amount and the network fee. Your accounts and your private balance do not pay.</Fact>
-        {request.kind === 'transaction' && (
-          <>
-            <KeyValue label="To">{request.to ? <span className="mono" data-part="to">{short(request.to)}</span> : <span data-part="to">A new contract</span>}</KeyValue>
-            <KeyValue label="Amount">
-              <span data-part="value">{money(request.value)}</span>
-            </KeyValue>
-          </>
-        )}
-        <KeyValue label="Network">{network?.name ?? request.network}</KeyValue>
-      </Card>
+      {preview.status === 'done' &&
+        preview.warnings
+          .filter((w) => w.danger)
+          .map((w, i) => (
+            <Notice key={i} tone="negative">
+              <span data-warning="danger">{w.text}</span>
+            </Notice>
+          ))}
       {request.kind === 'calls' && request.delegates && (
-        <Notice>
-          <span data-part="delegates">
-            This transaction also changes the site's address for good: it gets the code of a smart account (Simple7702Account), which lets it send several calls in one transaction. The address keeps
-            this code after this transaction. Your other addresses do not change.
-          </span>
-        </Notice>
+        <Caution
+          help={
+            <span data-part="delegates">
+              This transaction changes the site's address for good: it gets the code of a smart account (Simple7702Account), which lets it send several calls in one transaction. The address keeps this
+              code after this transaction. Your other addresses do not change.
+            </span>
+          }
+        >
+          Makes this address a smart account, for good.
+        </Caution>
       )}
-      <PreviewPart preview={request.preview} />
-      {request.kind === 'calls' && request.calls.map((c, i) => <CallPart key={i} index={i} call={c} money={money} />)}
       <Card>
-        <KeyValue label="Most network fee">
-          <span data-part="fee">{money(request.fee)}</span>
+        <PreviewPart preview={preview} />
+        <KeyValue label="Network fee">
+          <span data-part="fee">{feeText(request.fee, { ...native, symbol })}</span>
         </KeyValue>
       </Card>
-      {request.kind === 'transaction' && <DataPart data={request.data} />}
+      {preview.status === 'done' && !preview.simulated && <Caution>Not simulated: these lines come from its data only.</Caution>}
+      {preview.status === 'done' &&
+        preview.warnings
+          .filter((w) => !w.danger)
+          .map((w, i) => (
+            <Caution key={i}>
+              <span data-warning="note">{w.text}</span>
+            </Caution>
+          ))}
+      {preview.status === 'done' && <p className="caption">An estimate, not a promise.</p>}
+      <Disclosure title="Details">
+        <Card>
+          <KeyValue label="Pays">
+            <span className="mono" data-part="from">
+              {short(request.address)}
+            </span>
+          </KeyValue>
+          <Fact label="Who pays">The address of this site pays the amount and the network fee. Your accounts and your private balance do not pay.</Fact>
+          {request.kind === 'transaction' && (
+            <>
+              <KeyValue label="To">{request.to ? <span className="mono" data-part="to">{short(request.to)}</span> : <span data-part="to">A new contract</span>}</KeyValue>
+              <KeyValue label="Amount">
+                <span data-part="value">{money(request.value)}</span>
+              </KeyValue>
+            </>
+          )}
+          <KeyValue label="Network">{network?.name ?? request.network}</KeyValue>
+          {preview.status === 'done' && preview.simulated && <CallLines lines={preview.calls} />}
+        </Card>
+        {request.kind === 'calls' && request.calls.map((c, i) => <CallPart key={i} index={i} call={c} money={money} />)}
+        {request.kind === 'transaction' && <DataPart data={request.data} />}
+        <p className="caption">The preview comes from a simulation. The contracts that it calls decide what happens. Send it only to a site that you trust.</p>
+      </Disclosure>
     </>
   );
 };
+
+/** What each call would do, from its data. */
+const CallLines = ({ lines }: { lines: string[] }) => (
+  <Fact label="What it would do">
+    <span data-preview="done">
+      {lines.map((line, i) => (
+        <span key={i} className="preview-line">
+          {line}
+        </span>
+      ))}
+    </span>
+  </Fact>
+);
 
 /** One call of a batch: its receiver or contract, its amount, and its data. */
 const CallPart = ({ index, call, money }: { index: number; call: { to: string; value: string; data: string }; money: (text: string) => ReactNode }) => (
@@ -244,59 +290,31 @@ const DataPart = ({ data }: { data: string }) =>
   );
 
 /**
- * What the transaction would do: advice from a simulation, never a promise. A warning with danger
- * comes first, in red. With no simulation, the lines come from the data alone.
+ * What the transaction would do, at the top of its card: what the address would lose and get, from
+ * a simulation. With no simulation, the lines that come from the data alone. Advice, never a promise.
  */
 const PreviewPart = ({ preview }: { preview: TxPreview }) => {
   if (preview.status === 'pending') {
     return (
-      <Card>
-        <Fact label="What it would do">
-          <span data-preview="pending">Ender is checking it on the network now.</span>
-        </Fact>
-      </Card>
+      <Fact label="This address would">
+        <span data-preview="pending">Checking on the network…</span>
+      </Fact>
     );
   }
-  const dangers = preview.warnings.filter((w) => w.danger);
-  const others = preview.warnings.filter((w) => !w.danger);
+  if (!preview.simulated) return <CallLines lines={preview.calls} />;
   return (
-    <>
-      {dangers.map((w, i) => (
-        <Notice key={i} tone="negative">
-          <span data-warning="danger">{w.text}</span>
-        </Notice>
-      ))}
-      <Card>
-        <Fact label="What it would do">
-          <span data-preview="done">
-            {preview.calls.map((line, i) => (
-              <span key={i} className="preview-line">
-                {line}
-              </span>
-            ))}
-          </span>
-        </Fact>
-        {preview.simulated && (
-          <Fact label="This address would">
-            {preview.changes.length ? (
-              preview.changes.map((c, i) => (
-                <span key={i} className={c.in ? 'preview-line accent' : 'preview-line'} data-change={c.in ? 'in' : 'out'}>
-                  {c.in ? 'Get' : 'Lose'} {c.text.replace(/^[+−]/, '')}
-                </span>
-              ))
-            ) : (
-              <span className="preview-line">Show no change of the balances that Ender checked</span>
-            )}
-          </Fact>
+    <Fact label="This address would">
+      <span data-preview="done">
+        {preview.changes.length ? (
+          preview.changes.map((c, i) => (
+            <span key={i} className={c.in ? 'preview-line accent' : 'preview-line'} data-change={c.in ? 'in' : 'out'}>
+              {c.in ? 'Get' : 'Lose'} {c.text.replace(/^[+−]/, '')}
+            </span>
+          ))
+        ) : (
+          <span className="preview-line">Show no change of the balances that Ender checked</span>
         )}
-      </Card>
-      {!preview.simulated && <Notice>Ender could not simulate it. The lines above come from its data alone: they do not show what it would change.</Notice>}
-      {others.map((w, i) => (
-        <Notice key={i}>
-          <span data-warning="note">{w.text}</span>
-        </Notice>
-      ))}
-      <p className="caption">This is advice, not a promise: the contracts that it calls decide what happens. Send it only to a site that you trust.</p>
-    </>
+      </span>
+    </Fact>
   );
 };

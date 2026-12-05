@@ -13,7 +13,7 @@ import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import { receiversOf, sameReceiver } from '../send';
-import { Button, Fact, Field, Icon, KeyValue, Notice, Row, Sheet, SheetTop, Sigil, Veiled, useFail, useHidden } from '../ui';
+import { Button, Fact, Field, Icon, KeyValue, Notice, OnChain, Row, Sheet, SheetTop, Sigil, Veiled, useFail, useHidden } from '../ui';
 import { NotYet, useWallet } from '../wallet';
 import type { Nft, NftSendDraft, Review } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
@@ -479,7 +479,7 @@ export const SendNft = ({ nft: wanted, again }: { nft?: string; again?: NftSendD
               </div>
             )}
             <div className="send-facts">
-              <Fact label="The chain shows">{NFT_SHOWS}</Fact>
+              <OnChain facts={NFT_SHOWS} />
               <ReviewLine label="Network fee">{`In the review · paid by ${holder?.label ?? short(nft.owner)}`}</ReviewLine>
             </div>
             {problem && (
@@ -513,7 +513,7 @@ export const SendNft = ({ nft: wanted, again }: { nft?: string; again?: NftSendD
               <ReviewLine label="Network fee">{feeText(review.fee, native, holder?.label ?? short(nft.owner))}</ReviewLine>
             </div>
             <div className="part">
-              <Fact label="The chain shows">{NFT_SHOWS}</Fact>
+              <OnChain facts={NFT_SHOWS} />
             </div>
             <div className="sheet-pad">
               {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}

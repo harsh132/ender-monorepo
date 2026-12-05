@@ -2,7 +2,7 @@
 import { addressKind, amount, chainShowsMove, chainShowsReceive, chainShowsSend, chainShowsSwap, exactAmount, short, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { Disc, Fact, Sheet, SheetTop, Sigil, Veiled } from '../ui';
+import { Disc, Fact, OnChain, Sheet, SheetTop, Sigil, Veiled } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
@@ -143,7 +143,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
       )}
       {shows && (
         <div className="part">
-          <Fact label="The chain shows">{shows}</Fact>
+          <OnChain facts={shows} />
         </div>
       )}
       <div className="sheet-pad">
