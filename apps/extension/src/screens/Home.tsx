@@ -6,9 +6,9 @@ import { useStore } from '@ender/react';
 import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
-import { Amount, Button, Disc, Eye, Help, Icon, Menu, Meter, Notice, Num, Row, Segmented, Stages, TokenMark, Usd, Veiled, lessMotion, useFail } from '../ui';
+import { Amount, Button, Disc, Eye, Help, Icon, Menu, Notice, Num, Row, Segmented, Stages, TokenMark, Usd, Veiled, lessMotion, useFail } from '../ui';
 import { useWallet } from '../wallet';
-import type { Activity, Holding, NetworksState, Scan, TokenInfo, TransferState } from '../wallet';
+import type { Activity, Holding, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, holdingsOf, networksUsed, notCounted, tokenAt, unpriced, worthOf } from '../wallet/holdings';
 import { entryKey } from '../wallet/nfts';
@@ -80,39 +80,6 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
         )}
       </div>
     </section>
-  );
-};
-
-/**
- * The reads of the private balance that are not over: a network that failed, with a way to try again,
- * or the network that the wallet reads now. Nothing when each network is read.
- */
-const Scans = ({ scans, networks }: { scans: Scan[]; networks: NetworksState['networks'] }) => {
-  const wallet = useWallet();
-  const fail = useFail();
-  const name = (key: string): string => networks.find((n) => n.key === key)?.shortName ?? key;
-  const failed = scans.filter((s) => s.status === 'failed');
-  const reading = scans.find((s) => s.status === 'scanning') ?? scans.find((s) => s.status === 'waiting');
-  if (!failed.length && !reading) return null;
-  return (
-    <div className="scans" data-scans={failed.length ? 'failed' : 'reading'}>
-      {failed.map((s) => (
-        <Notice key={s.network} tone="negative">
-          The private balance on {name(s.network)} did not load. {s.error}{' '}
-          <button type="button" className="link" onClick={() => void wallet.portfolio.refresh().catch(fail)}>
-            Try again
-          </button>
-        </Notice>
-      ))}
-      {reading && (
-        <div className="scan">
-          <p className="caption">
-            {reading.status === 'scanning' ? `Reading the private balance on ${name(reading.network)}` : `The private balance on ${name(reading.network)} waits for its read`}
-          </p>
-          <Meter value={reading.status === 'scanning' ? reading.progress : 0} label={`The read of the private balance on ${name(reading.network)}`} />
-        </div>
-      )}
-    </div>
   );
 };
 
@@ -419,7 +386,7 @@ export const Home = ({
           Swap
         </Button>
       </div>
-      <Scans scans={scans} networks={networks} />
+      {/* The reads of the private balance, and the ones that failed, are in the notifications (the top bar). */}
       <div className="tabrow stag" style={nth(3)}>
         <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />
         <Menu label="Network" options={networkOptions} value={network} onChange={onNetwork} />

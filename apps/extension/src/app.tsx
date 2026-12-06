@@ -16,6 +16,7 @@ import { Security } from './screens/Security';
 import { AddNetwork, NO_NAME, Networks, Settings, Sites } from './screens/Settings';
 import { AddToken, Tokens } from './screens/Tokens';
 import { AddNft, NftSheet, SendNft } from './screens/Nfts';
+import { NotificationsButton, NotificationsSheet } from './screens/Notifications';
 import { SiteRequestBody, requestTitle, useQuestion } from './screens/SiteRequest';
 import { Receive } from './screens/Receive';
 import { Search } from './screens/Search';
@@ -102,6 +103,8 @@ const Wallet = () => {
   // The activity whose details are open, and the NFT whose sheet is open.
   const [activity, setActivity] = useState<string | null>(null);
   const [nft, setNft] = useState<string | null>(null);
+  // The sheet of the notifications.
+  const [notes, setNotes] = useState(false);
   // `nav` does not change, and `open` reads the present view: the newest `open` is here.
   const opener = useRef<(to: Target) => void>(() => {});
 
@@ -181,6 +184,7 @@ const Wallet = () => {
                 <span>{name ?? NO_NAME}</span>
               </span>
               <span className="grow" />
+              <NotificationsButton onOpen={() => setNotes(true)} />
               <IconButton icon="lock" label="Lock the wallet" onClick={() => wallet.vault.lock()} />
             </header>
             {VIEWS.map((v) => (
@@ -211,6 +215,7 @@ const Wallet = () => {
         <TokenSheet asset={token} onClose={() => setToken(null)} />
         <ActivitySheet id={activity} onClose={() => setActivity(null)} />
         <NftSheet entry={nft} onClose={() => setNft(null)} />
+        <NotificationsSheet open={notes} onClose={() => setNotes(false)} />
         {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
         {/* A transaction that the user approved stays until the network's answer. */}
         <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => (question.error !== null ? question.dismiss() : question.sending ? undefined : question.answer(false))}>

@@ -107,6 +107,8 @@ type Saved = {
   nfts: Nft[];
   /** The NFTs that the user hid (`nftKey`): an add brings one back. */
   hiddenNfts: string[];
+  /** The reads of the private balance, for the walk: the mock reads no network, and the sample has none. */
+  scans?: PortfolioState['scans'];
 };
 
 /** Forty hex digits from a text: a made-up address that is the same each time. */
@@ -328,9 +330,9 @@ export const createMockWallet = (pace = 1): Wallet => {
   ];
   const networkOf = (): Network => allNetworks().find((n) => n.key === saved.network) ?? ETHEREUM;
   const activeAddress = (): string => (saved.accounts.find((a) => a.index === saved.active) ?? saved.accounts[0])?.address ?? '';
-  // The mock reads no network: all is read, and nothing waits. What is on a network that is not in the list does not show.
+  // The mock reads no network: all is read, and nothing waits, but for the reads that the walk stores. What is on a network that is not in the list does not show.
   const shown = <T extends { network: string }>(list: T[]): T[] => list.filter((x) => allNetworks().some((n) => n.key === x.network));
-  const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), holdings: shown(saved.holdings), pending: [], loading: false, scans: [] });
+  const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), holdings: shown(saved.holdings), pending: [], loading: false, scans: saved.scans ?? [] });
   const networks = cell<NetworksState>({ networks: allNetworks(), active: networkOf() });
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [] });
   const portfolio = cell<PortfolioState>(portfolioOf());

@@ -184,6 +184,120 @@ test('balances: an incomplete scan is an error of the network, and a refresh ret
   expect(svc.getState().balances).toMatchObject([{ network: 'sepolia', chainId: 11155111, symbol: 'WETH', builtIn: true, raw: '7' }]);
 });
 
+/** Under fake timers, where `Bun.sleep` does not move: the promises and the database run to their end. */
+const drain = async () => {
+  for (let i = 0; i < 2000; i++) await Promise.resolve();
+};
+
+/** A wallet on Sepolia whose scan fails while `fail` is true, and the count of its scans. `emit` is there after the first scan. */
+const failingScans = async (networks = networksOf()) => {
+  const t = { fail: true, count: 0, emit: (_: EngineEvent): void => {} };
+  const openSql = memorySql([]);
+  const words = phrase();
+  const db = await openWalletDb(openSql, words);
+  const svc = balancesOn(openSql, {
+    networks,
+    engine: fakeEngine((emit, id) => {
+      t.emit = emit;
+      t.count += 1;
+      if (t.fail) emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Incomplete', progress: 0.5 });
+      emit(balancesEvent(id, 7n));
+    }),
+  });
+  /** The clock moves, and what it started runs to its end. */
+  const pass = async (ms: number) => {
+    jest.advanceTimersByTime(ms);
+    await drain();
+  };
+  return Object.assign(t, { svc, pass, start: () => svc.open(db, words) });
+};
+
+test('balances: a failed scan runs again by itself, after a wait that doubles to 5 minutes', async () => {
+  const t = await failingScans();
+  jest.useFakeTimers();
+  try {
+    await t.start();
+    expect(t.svc.getState()).toMatchObject({ phase: 'ready', scans: [{ status: 'error', error: 'The scan did not finish.', failures: 1 }] });
+    for (const [i, seconds] of [5, 10, 20, 40, 80, 160, 300, 300].entries()) {
+      await t.pass(seconds * 1000 - 1);
+      expect(t.count).toBe(i + 1);
+      await t.pass(1);
+      expect(t.count).toBe(i + 2);
+      expect(t.svc.getState()).toMatchObject({ phase: 'ready', scans: [{ status: 'error', failures: i + 2 }] });
+    }
+    // A scan that ends: the count starts again, and no retry waits.
+    t.fail = false;
+    await t.pass(300_000);
+    expect(t.svc.getState()).toMatchObject({ phase: 'ready', scans: [{ status: 'done', error: null, failures: 0 }] });
+    await t.pass(3_600_000);
+    expect(t.count).toBe(10);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('balances: a refresh scans now and starts the waits again, and a lock ends the retries', async () => {
+  const t = await failingScans();
+  jest.useFakeTimers();
+  try {
+    await t.start();
+    await t.pass(5000);
+    await t.pass(10_000);
+    expect(t.svc.getState().scans).toMatchObject([{ status: 'error', failures: 3 }]);
+    // The user's try: at once. Its failure is one more in the row, and the waits start again: 5 s, then 10 s.
+    // The retry that waited (20 s) is gone.
+    await t.svc.refresh();
+    expect(t.count).toBe(4);
+    expect(t.svc.getState().scans).toMatchObject([{ status: 'error', failures: 4 }]);
+    await t.pass(4999);
+    expect(t.count).toBe(4);
+    await t.pass(1);
+    expect(t.count).toBe(5);
+    await t.pass(9999);
+    expect(t.count).toBe(5);
+    await t.pass(1);
+    expect(t.count).toBe(6);
+    await t.svc.close();
+    await t.pass(3_600_000);
+    expect(t.count).toBe(6);
+    expect(t.svc.getState()).toMatchObject({ phase: 'locked', scans: [] });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('balances: the retry scans only the network that failed, and none after a failure of the wallet', async () => {
+  // Ethereum's scan ends: the engine reports `Incomplete` for Sepolia alone.
+  const nets = networksOf([network('ethereum'), network('sepolia')]);
+  const t = await failingScans(nets);
+  jest.useFakeTimers();
+  try {
+    await t.start();
+    expect(statuses(t.svc)).toEqual(['ethereum:done', 'sepolia:error']);
+    expect(t.count).toBe(2);
+    await t.pass(5000);
+    expect(t.count).toBe(3);
+    expect(t.svc.getState().scans).toMatchObject([{ status: 'done', failures: 0 }, { status: 'error', failures: 2 }]);
+
+    // A network that no longer shows gets no scan. It waits, and scans when it shows again.
+    nets.patch({ showTestnets: false });
+    await t.pass(10_000);
+    expect(t.count).toBe(3);
+    nets.patch({ showTestnets: true });
+    await drain();
+    expect(t.count).toBe(4);
+    expect(statuses(t.svc)).toEqual(['ethereum:done', 'sepolia:error']);
+
+    // The engine fails: the wallet's own error, which a lock repairs. The retry that waits does nothing.
+    t.emit({ event: 'fatal', message: 'The engine store failed.' });
+    expect(t.svc.getState().phase).toBe('error');
+    await t.pass(3_600_000);
+    expect(t.count).toBe(4);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test('balances: a retry with another phrase shows nothing of the first', async () => {
   let fail = true;
   const base = fakeEngine((emit, id) => emit(balancesEvent(id, 7n)));
@@ -1109,7 +1223,7 @@ test('balances: a scan longer than the wait for Complete is done at Complete, an
     await answerScan();
     jest.advanceTimersByTime(61_000);
     await again;
-    expect(svc.getState().scans).toMatchObject([{ status: 'error', error: 'The scan ended, but its balances did not come. Refresh to try again.' }]);
+    expect(svc.getState().scans).toMatchObject([{ status: 'error', error: 'The scan ended, but its balances did not come.' }]);
     expect(svc.getState().phase).toBe('ready');
   } finally {
     jest.useRealTimers();

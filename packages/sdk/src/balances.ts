@@ -34,6 +34,11 @@ export type NetworkScan = {
   updatedAt: number | null;
   error: string | null;
   /**
+   * How many scans of this network failed in a row, in this unlock. After a failure the service scans
+   * the network again by itself, after a wait that doubles each time (`retryMs`). A scan that ends sets it to 0.
+   */
+  failures: number;
+  /**
    * When the newest note that waits on proof of innocence could become spendable, in ms (`etaText`).
    * 0: only proof of innocence is left, with no time to give. Null: no note waits, or no time is
    * known (a shield on a network whose hold was not measured, or a failed read).
@@ -69,7 +74,7 @@ export type BalancesService = Store<BalancesState> &
   WalletService & {
     /** Shows the balances in the wallet database, then starts the engine and scans. Again after an error: a retry. */
     open(db: SharedSql, phrase: string): Promise<void>;
-    /** Scans each network again, one at a time. Also the retry after the error of one network. */
+    /** Scans each network again, one at a time. Also the user's retry after the error of one network: the waits of the retries start again at the first one. */
     refresh(): Promise<void>;
     /**
      * Loads the network's provider in the engine, as its first scan does, for an engine command that
@@ -91,6 +96,8 @@ export type BalancesOptions = {
   log?: (level: 'log' | 'error', message: string) => void;
   /** After RAILGUN stops its TXID queue, the trees are compared with the node's at most this often (default 60 s): each check asks the node. */
   sweepMs?: number;
+  /** The wait before the first retry of a network's failed scan (default 5 s). It doubles at each failure in a row, to 5 minutes. */
+  retryMs?: number;
 };
 
 /**
@@ -139,6 +146,9 @@ const POLL_MS = 30_000;
  */
 const COMPLETE_MS = 60_000;
 
+/** The longest wait between two tries of a network whose scan fails. */
+const RETRY_MAX_MS = 5 * 60_000;
+
 
 /**
  * RAILGUN's fallback provider config. The ethers quorum is half the total weight: with one or two
@@ -174,7 +184,7 @@ type Run = { mine: number; id: string; queued: string[]; pumping: Promise<void> 
  * past RAILGUN's page timeouts and gave wrong balances (wallet2's `sync-queue.ts`). A network that
  * shows later (the testnet setting) joins the queue.
  */
-export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000 }: BalancesOptions): BalancesService => {
+export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000, retryMs = 5000 }: BalancesOptions): BalancesService => {
   let state: BalancesState = {
     phase: 'locked',
     railgunAddress: null,
@@ -267,6 +277,16 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
   /** When the last sweep of the trees ran, and the sweep that waits. */
   let sweepAt = 0;
   let sweepTimer: ReturnType<typeof setTimeout> | null = null;
+  /** By network key: the retry of a failed scan that waits for its time. */
+  const retries = new Map<string, ReturnType<typeof setTimeout>>();
+  /** By network key: the failures since the waits last started again (an open, a refresh, a scan that ended). The wait doubles with each. */
+  const waits = new Map<string, number>();
+  /** At an open, a lock and a refresh: no retry waits, and the waits start again at the first one. */
+  const dropRetries = (): void => {
+    for (const t of retries.values()) clearTimeout(t);
+    retries.clear();
+    waits.clear();
+  };
   /** The tokens that this unlock tried to learn, as `chainId:address`. */
   let tried = new Set<string>();
   let run: Run | null = null;
@@ -313,7 +333,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
       }
     }
     const shown = list.map((n) => ({
-      ...(scans.get(n.key) ?? { network: n.key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null }),
+      ...(scans.get(n.key) ?? { network: n.key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null, failures: 0 }),
       updatedAt: updated.get(n.chainId) ?? null,
       readyAt: etas.get(n.chainId) ?? null,
       txidPaused: paused.has(n.chainId),
@@ -326,7 +346,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
   };
 
   const setScan = (key: string, patch: Partial<ScanEntry>): void => {
-    const now = scans.get(key) ?? { network: key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null };
+    const now = scans.get(key) ?? { network: key, status: 'waiting' as const, progress: 0, checkedAt: null, error: null, failures: 0 };
     scans.set(key, { ...now, ...patch });
     show();
   };
@@ -532,7 +552,32 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     return p;
   };
 
-  /** One network: its provider at its first scan, then the scan. Its own error stays in its entry. */
+  /**
+   * After a network's own failure: its scan again, after 5 s, 10 s, 20 s and so on to 5 minutes, for
+   * as long as the wallet is open. It joins the queue, so no scan runs beside another. Not after the
+   * wallet's own failure (the engine, the database): that one needs a lock.
+   */
+  const retryLater = (r: Run, key: string): void => {
+    clearTimeout(retries.get(key));
+    const tries = waits.get(key) ?? 0;
+    waits.set(key, tries + 1);
+    retries.set(
+      key,
+      setTimeout(() => {
+        retries.delete(key);
+        const now = scans.get(key);
+        // A lock or a newer open, the wallet's own failure, or a refresh that took the network.
+        if (run !== r || r.mine !== attempt || state.phase === 'error' || now?.status !== 'error') return;
+        const n = wanted()?.find((m) => m.key === key);
+        // A network that no longer shows waits, as one whose turn came while it did not show: `onLists` scans it when it shows again.
+        if (!n) return void scans.set(key, { ...now, status: 'waiting', error: null });
+        enqueue(r, [n]);
+        void pump(r);
+      }, Math.min(RETRY_MAX_MS, retryMs * 2 ** tries)),
+    );
+  };
+
+  /** One network: its provider at its first scan, then the scan. Its own error stays in its entry, and the scan runs again later (`retryLater`). */
   const scan = async (r: Run, n: NetworkInfo): Promise<void> => {
     // True once this scan ends: its late `Complete` must not mark a later scan of the network.
     let ended = false;
@@ -554,7 +599,8 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
         if (!ok) return;
         await writes;
         if (!ended && r.mine === attempt && !writeFailure && scans.get(n.key)?.status === 'scanning') {
-          setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now() });
+          waits.delete(n.key);
+          setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now(), failures: 0 });
         }
       });
       await command;
@@ -564,15 +610,17 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
       // and then skipped the scanning network), or a pause: check its tree against the node's. The
       // event names no network: another network's poller can stop too, and the check tells them apart.
       if ((checkedAt.get(n.chainId) ?? 0) < stalls || paused.has(n.chainId)) void checkTxid(n, r.mine);
-      if (incomplete.has(n.chainId)) throw new Error('The scan did not finish. Refresh to try again.');
-      if (!(await complete.arm())) throw new Error('The scan ended, but its balances did not come. Refresh to try again.');
+      if (incomplete.has(n.chainId)) throw new Error('The scan did not finish.');
+      if (!(await complete.arm())) throw new Error('The scan ended, but its balances did not come.');
       await writes;
       alive(r.mine);
-      setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now() });
+      waits.delete(n.key);
+      setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now(), failures: 0 });
     } catch (e) {
       // A lock, a fatal error and a failed write end the queue: they are the wallet's.
       if (e === STALE || r.mine !== attempt || fatal || writeFailure) throw e;
-      setScan(n.key, { status: 'error', error: message(e) });
+      setScan(n.key, { status: 'error', error: message(e), failures: (scans.get(n.key)?.failures ?? 0) + 1 });
+      retryLater(r, n.key);
     } finally {
       ended = true;
       // A scan that failed stops its wait.
@@ -590,7 +638,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     for (const n of [0, 1, 2].flatMap((k) => list.filter((m) => rank(m) === k))) {
       if (r.queued.includes(n.key) || scans.get(n.key)?.status === 'scanning') continue;
       r.queued.push(n.key);
-      scans.set(n.key, { ...(scans.get(n.key) ?? { network: n.key, progress: 0, checkedAt: null }), status: 'waiting', error: null });
+      scans.set(n.key, { ...(scans.get(n.key) ?? { network: n.key, progress: 0, checkedAt: null, failures: 0 }), status: 'waiting', error: null });
     }
     show(r.queued.length && state.phase === 'ready' ? { phase: 'syncing' } : {});
   };
@@ -678,6 +726,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     if (sweepTimer) clearTimeout(sweepTimer);
     sweepTimer = null;
     sweepAt = 0;
+    dropRetries();
     tried = new Set();
     set({ phase: 'opening', error: null, railgunAddress: null, balances: [], scans: [] });
     await writes;
@@ -754,6 +803,9 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     const r = run;
     const list = wanted();
     if (!r || !list || state.phase === 'error') return Promise.resolve();
+    // Each network is scanned now. A network that fails again waits as after its first failure, and
+    // its count of failures goes on: who shows the error after some failures shows it at once.
+    dropRetries();
     enqueue(r, list);
     return pump(r);
   };
@@ -780,6 +832,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     if (sweepTimer) clearTimeout(sweepTimer);
     sweepTimer = null;
     sweepAt = 0;
+    dropRetries();
     for (const finish of [...completes.values()]) finish(false);
     set({ phase: 'locked', railgunAddress: null, balances: [], scans: [], error: null });
     restartEngine();

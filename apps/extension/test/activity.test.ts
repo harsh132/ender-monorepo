@@ -187,10 +187,10 @@ test('a network whose history did not load says why, next to its scan', () => {
     tokens,
     prices: null,
     publicBalances: null,
-    balances: { phase: 'ready', railgunAddress: '0zk1', balances: [], scans: [{ network: 'sepolia', status: 'done', progress: 1, checkedAt: 1, error: null, updatedAt: 1, readyAt: null, txidPaused: false }], error: null },
+    balances: { phase: 'ready', railgunAddress: '0zk1', balances: [], scans: [{ network: 'sepolia', status: 'done', progress: 1, checkedAt: 1, error: null, failures: 0, updatedAt: 1, readyAt: null, txidPaused: false }], error: null },
     privateHistory: { items: [], errors: { sepolia: 'Could not load RAILGUN wallet transaction history.' } },
   }).scans;
-  expect(scans).toEqual([{ network: 'sepolia', status: 'done', progress: 1, error: null, history: 'Could not load RAILGUN wallet transaction history.' }]);
+  expect(scans).toEqual([{ network: 'sepolia', status: 'done', progress: 1, error: null, retry: true, history: 'Could not load RAILGUN wallet transaction history.' }]);
 });
 
 test("a site's transaction: a row of its own, with the site of its address, and its receiver never offered as one", () => {
