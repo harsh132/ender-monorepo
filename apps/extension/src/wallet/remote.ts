@@ -141,9 +141,6 @@ export const createRemoteWallet = (): Wallet => {
       return payments.call('preview', sdkDraftOf(placed, to, book.getState()), !!placed.max);
     },
     send: (id) => payments.call('confirm', id),
-    // The fee comes from the network at the review: a form does not ask the network at each key. For
-    // a private transaction, the review also says who pays it: the sponsor or an account.
-    fee: () => 'In the review',
     clear: () => void running.call('clear').catch(() => {}),
   };
 

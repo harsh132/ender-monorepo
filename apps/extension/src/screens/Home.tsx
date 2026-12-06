@@ -1,12 +1,12 @@
 /** Home: the eye on its stage, the total, the three actions, and the lists with the network selector. */
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { amount, motion, usd } from '@ender/design';
+import { motion, usd } from '@ender/design';
 import { useStore } from '@ender/react';
 import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
-import { Amount, Button, Disc, Eye, Icon, Menu, Meter, Notice, Row, Segmented, Stages, TokenMark, Veiled, lessMotion, useFail } from '../ui';
+import { Amount, Button, Disc, Eye, Help, Icon, Menu, Meter, Notice, Num, Row, Segmented, Stages, TokenMark, Usd, Veiled, lessMotion, useFail } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity, Holding, NetworksState, Scan, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
@@ -56,7 +56,10 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
           <span className="row-main">
             <span className="row-title">{parts.name}</span>
             <span className="row-meta">
-              <Veiled unit={parts.token.symbol}>{amount(state.approve ?? state.draft.amount)}</Veiled> {parts.where}
+              <Veiled unit={parts.token.symbol}>
+                <Num value={state.approve ?? state.draft.amount} mark={false} />
+              </Veiled>{' '}
+              {parts.where}
             </span>
           </span>
           <span className="chev">
@@ -68,7 +71,10 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
             {state.unclear ? 'It can still arrive: check the private balance before you send it again.' : `${state.activity ? 'It failed on the chain.' : 'Nothing left your wallet.'} Open it to try again.`}
           </p>
         ) : next ? (
-          <p className="prog-note">{state.draft.kind === 'swap' ? 'The approve is done. Open it to go on with the swap.' : 'The approve is done. Open it to make the funds private.'}</p>
+          // `data-next`: the flow that the next step continues (the title of the row names it too), for the checks.
+          <p className="prog-note" data-next={state.draft.kind}>
+            Approved. Open it for the next step.
+          </p>
         ) : (
           <Stages {...stagesOf(state, parts.proof)} />
         )}
@@ -258,7 +264,10 @@ export const Home = ({
               title={token.name}
               meta={
                 <>
-                  <Veiled unit={token.symbol}>{amount(held)}</Veiled>
+                  {/* A list: rounded down with no mark. The sheet has the exact amount. */}
+                  <Veiled unit={token.symbol}>
+                    <Num value={held} round="down" mark={false} />
+                  </Veiled>
                   {old && <OldMark reason={old} />}
                   {!token.builtIn && (
                     <>
@@ -269,7 +278,13 @@ export const Home = ({
                 </>
               }
               // A token with no price has no dollar value.
-              trailing={token.price === null ? undefined : <Veiled>{usd(worth)}</Veiled>}
+              trailing={
+                token.price === null ? undefined : (
+                  <Veiled>
+                    <Usd value={worth} round="down" />
+                  </Veiled>
+                )
+              }
               onClick={() => nav.open({ token: key })}
             />
           </div>
@@ -287,7 +302,11 @@ export const Home = ({
                   leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
                   title={token.name}
                   meta={etaText(p.readyAt, now) ?? 'Waits for proof of innocence'}
-                  trailing={<Veiled unit={token.symbol}>{amount(p.amount)}</Veiled>}
+                  trailing={
+                    <Veiled unit={token.symbol}>
+                      <Num value={p.amount} round="down" mark={false} />
+                    </Veiled>
+                  }
                 />
               );
             })}
@@ -316,7 +335,7 @@ export const Home = ({
           <div className="void">
             <Eye size={48} still shut={0.375} />
             <h2>No NFTs yet</h2>
-            <p>An NFT that comes to one of your accounts shows here. Add an older one by its contract and its token ID.</p>
+            <p>An NFT that comes to your accounts shows here.</p>
           </div>
         ) : nfts.length === 0 ? (
           <p className="list-note">No NFT on this network.</p>
@@ -370,10 +389,18 @@ export const Home = ({
         </button>
         <i className="floor" aria-hidden="true" />
       </div>
-      <p>
-        <Amount className="total">{usd(step < 2 ? 0 : step === 2 ? counted : total)}</Amount>
+      {/* What the user has: rounded down. A total of a million or more has all its digits on hover. */}
+      <p className="total-line">
+        <span className="total-wrap" title={total >= 1_000_000 ? usd(total, 'down', true) : undefined}>
+          <Amount className="total">{usd(step < 2 ? 0 : step === 2 ? counted : total, 'down')}</Amount>
+          {/* What the total does not count: information, behind the "?" at its end. */}
+          {notCounted(unpriced(holdings, tokens)) && (
+            <span className="total-note">
+              <Help name="Not in the total">{notCounted(unpriced(holdings, tokens))}</Help>
+            </span>
+          )}
+        </span>
       </p>
-      {notCounted(unpriced(holdings, tokens)) && <p className="caption total-note">{notCounted(unpriced(holdings, tokens))}</p>}
       {empty && !reading && (
         <div className="total-none">
           <h2>Nothing here yet</h2>
@@ -401,7 +428,7 @@ export const Home = ({
         {lists[tab]}
       </div>
       {tab === 'tokens' && !reading && <Row leading={<Disc icon="plus" />} title="Add a token" meta="By its contract" onClick={() => nav.go({ name: 'add-token', ...(network && { network }) })} />}
-      {tab === 'nfts' && !nftsReading && <Row leading={<Disc icon="plus" />} title="Add an NFT" meta="By its contract and its token ID" onClick={() => nav.go({ name: 'add-nft', ...(network && { network }) })} />}
+      {tab === 'nfts' && !nftsReading && <Row leading={<Disc icon="plus" />} title="Add an NFT" meta="By its contract and token ID" onClick={() => nav.go({ name: 'add-nft', ...(network && { network }) })} />}
       <div className="tail" />
     </div>
   );

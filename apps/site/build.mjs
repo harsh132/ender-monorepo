@@ -11,7 +11,7 @@
 //                          a place that has its own page around it.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BLINK, EYE_16, EYE_32, EYE_COLORS, blinkClosure, chainShowsMove, chainShowsSend, chainShowsSwap, eyeRows, eyeRuns, icons, motion, shadows, sigilSvg, themes } from '@ender/design';
+import { BLINK, EYE_16, EYE_32, EYE_COLORS, blinkClosure, chainShowsSend, eyeRows, eyeRuns, icons, motion, shadows, sigilSvg, themes } from '@ender/design';
 
 const here = import.meta.dir;
 const root = join(here, '..', '..');
@@ -56,13 +56,13 @@ const sigil = (key) => {
   return sigilSvg(seeds[key], { size: 24, foreground: 'currentColor', background: 'transparent' });
 };
 
-// The wallet's own words for what the chain shows, for each case that the page offers.
-const chain = {
-  send: Object.fromEntries(['private', 'public'].flatMap((from) => ['private', 'public'].map((to) => [`${from}>${to}`, chainShowsSend(from, to)]))),
-  move: { private: chainShowsMove('private'), public: chainShowsMove('public') },
-  swap: { private: chainShowsSwap('private'), public: chainShowsSwap('public') },
-  payer: chainShowsSend('private', 'private', 'Account 1').slice(chainShowsSend('private', 'private').length + 1),
+// The wallet's own facts of what the chain shows of a private payment, as the page's sentence:
+// "A RAILGUN transaction. Not the sender, the receiver or the amount."
+const sentence = ({ shows, hides }) => {
+  const hidden = hides.map((part) => `the ${part.toLowerCase()}`);
+  return `A ${shows.join(', ')}. Not ${hidden.slice(0, -1).join(', ')} or ${hidden.at(-1)}.`;
 };
+const chain = { send: { 'private>private': sentence(chainShowsSend('private', 'private')) } };
 
 // The icon of the browser's tab: the eye, from the same data as the wallet's icon.
 const favicon = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" shape-rendering="crispEdges">${eyeRuns(EYE_32).map((run) => `<rect x="${run.x}" y="${run.y}" width="${run.width}" height="1" fill="${run.color}"/>`).join('')}</svg>`)}`;

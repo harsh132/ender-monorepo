@@ -4,26 +4,20 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { addressKind, addressKindText, chainShowsSend, day, exactAmount, paidText, short } from '@ender/design';
+import { addressKind, chainShowsSend, short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import { assetOf, paidTo, receiversOf, sameAsset, sameReceiver, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
-import { Button, Fact, Notice, Row, Sheet, Sigil, useFail } from '../ui';
+import { Button, Caution, Notice, Num, OnChain, Row, Sheet, Sigil, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
 import type { Review, SendDraft } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
-import { AmountInput, AssetList, AssetPick, ReceiverField, ReviewAmount, ReviewLine, SourceList, SourcePick, UNFINISHED, arrivesOf, feeText, useAmount, useSources } from './form';
+import { AmountInput, AssetList, AssetPick, KindMark, NewTag, ReceiverField, ReviewAmount, ReviewLine, SourceList, SourcePick, UNFINISHED, arrivesOf, feeText, useAmount, useSources } from './form';
 import { Screen } from './parts';
 
 const SHEETS = { source: 'Pay from', asset: 'Token', review: 'Check the payment' } as const;
-
-/** When the wallet paid a receiver last, for the end of a sentence. */
-const onDay = (at: number): string => {
-  const name = day(at);
-  return name === 'Today' || name === 'Yesterday' ? name.toLowerCase() : `on ${name}`;
-};
 
 /**
  * What the form has at its start: a receiver, an asset (`token`: an `assetKey`), the owner that pays
@@ -160,7 +154,21 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
         <ReceiverField
           to={to}
           onTo={setTo}
-          chosen={kind ? { title: own ? own.label : <span className="addr">{short(receiver)}</span>, meta: own ? `Your address · ${short(receiver)}` : `${addressKindText[kind]} · ${paidText(paid.times)}` } : null}
+          chosen={
+            kind
+              ? {
+                  // Only the exception shows: a receiver that the wallet never paid.
+                  title: (
+                    <>
+                      {own ? own.label : <span className="addr">{short(receiver)}</span>}
+                      <KindMark kind={kind} />
+                      {!own && paid.times === 0 && <NewTag />}
+                    </>
+                  ),
+                  meta: own ? <span className="mono">{short(receiver)}</span> : undefined,
+                }
+              : null
+          }
           placeholder="0zk…, 0x… or a name"
           hint={hint}
         />
@@ -174,9 +182,12 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
                   <Row
                     key={r}
                     leading={<Sigil seed={r} />}
-                    title={<span className="addr">{short(r)}</span>}
-                    meta={addressKindText[addressKind(r) ?? 'public']}
-                    end={<span className="row-value dim">{paidText(paidTo(activity, r).times)}</span>}
+                    title={
+                      <>
+                        <span className="addr">{short(r)}</span>
+                        <KindMark kind={addressKind(r) ?? 'public'} />
+                      </>
+                    }
                     onClick={() => setTo(r)}
                   />
                 ))}
@@ -202,10 +213,6 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
               <AssetPick asset={asset} onClick={() => setSheet('asset')} />
             </div>
             <AmountInput value={value} asset={asset} holder={secret ? 'The private balance' : source.label} inputRef={amountInput} />
-            <div className="send-facts">
-              <Fact label="The chain shows">{chainShowsSend(side, kind)}</Fact>
-              <ReviewLine label="Network fee">{wallet.transfers.fee(side)}</ReviewLine>
-            </div>
             {problem && (
               <div data-problem role="alert">
                 <Notice tone="negative">{problem}</Notice>
@@ -228,8 +235,8 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
               {/* The address that the wallet pays: for a name, the address that it gave. */}
               <ReviewLine label="To">
                 {own ? `${own.label} · ${short(review.to)}` : kind === 'name' ? `${receiver} · ${short(review.to)}` : <span className="mono">{short(review.to)}</span>}
+                {!own && paid.times === 0 && <NewTag />}
               </ReviewLine>
-              {!own && <ReviewLine label="Paid before">{paid.times === 0 ? 'Never' : `${paid.times === 1 ? 'One time' : `${paid.times} times`}${paid.last === null ? '' : `, ${paid.times === 1 ? '' : 'last '}${onDay(paid.last)}`}`}</ReviewLine>}
               <ReviewLine label="From">
                 {source.label} · {networkName(asset.token.network)}
               </ReviewLine>
@@ -237,22 +244,24 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
               {review.railgunFee !== null && (
                 <>
                   <ReviewLine label="RAILGUN fee">
-                    {exactAmount(review.railgunFee)} {asset.token.symbol}
+                    <Num value={review.railgunFee} round="up" /> {asset.token.symbol}
                   </ReviewLine>
                   <ReviewLine label="Arrives">
-                    {exactAmount(arrivesOf(review.amount, review.railgunFee, asset.token.decimals))} {asset.token.symbol}
+                    <Num value={arrivesOf(review.amount, review.railgunFee, asset.token.decimals)} round="down" /> {asset.token.symbol}
                   </ReviewLine>
                 </>
               )}
-              <ReviewLine label="Network fee">{feeText(review.fee, native, payer)}</ReviewLine>
+              {/* The account that pays: the line of what the chain shows names it, with the link. */}
+              <ReviewLine label="Network fee">{feeText(review.fee, native)}</ReviewLine>
             </div>
             <div className="part">
-              <Fact label="The chain shows">{chainShowsSend(side, paysTo ?? 'public', payer)}</Fact>
+              <OnChain facts={chainShowsSend(side, paysTo ?? 'public', payer)} />
             </div>
             <div className="sheet-pad">
-              {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}
+              {busy && <Caution>Another transaction runs. Wait until it ends.</Caution>}
+              {/* The verb only: the amount is just above. */}
               <Button size="lg" block disabled={busy} onClick={confirm}>
-                Send {exactAmount(review.amount)} {asset.token.symbol}
+                Send
               </Button>
             </div>
           </div>

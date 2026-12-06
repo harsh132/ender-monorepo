@@ -4,12 +4,13 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
-import { amount, exactAmount, fromUnits, short, toUnits, usd } from '@ender/design';
+import { addressKindText, feeUsd, fromUnits, rounded, short, toUnits } from '@ender/design';
+import type { AddressKind } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { countOf, sameToken, sourcesOf } from '../send';
 import type { Asset, Source } from '../send';
-import { Disc, Icon, IconButton, Row, Sigil, TokenMark, lessMotion } from '../ui';
+import { Disc, Icon, IconButton, Num, Row, Signed, Sigil, TokenMark, Usd, lessMotion } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
@@ -60,7 +61,7 @@ export const UNFINISHED = /^(0x[0-9a-fA-F]{0,40}|0zk[0-9a-z]*|[a-z0-9-]+(\.[a-z0
  * The receiver of a form: a field, or the receiver that the user chose (`chosen`, once the text is a
  * whole address or a name), with a way to change it. `hint`: a fault, in words for the user.
  */
-export const ReceiverField = ({ to, onTo, chosen, placeholder, hint }: { to: string; onTo: (to: string) => void; chosen: { title: ReactNode; meta: string } | null; placeholder: string; hint: string | null }) => (
+export const ReceiverField = ({ to, onTo, chosen, placeholder, hint }: { to: string; onTo: (to: string) => void; chosen: { title: ReactNode; meta?: ReactNode } | null; placeholder: string; hint: string | null }) => (
   <>
     <div className="send-card">
       {chosen ? (
@@ -68,7 +69,7 @@ export const ReceiverField = ({ to, onTo, chosen, placeholder, hint }: { to: str
           <Sigil seed={to.trim()} size={36} />
           <span className="row-main">
             <span className="row-title">{chosen.title}</span>
-            <span className="row-meta">{chosen.meta}</span>
+            {chosen.meta && <span className="row-meta">{chosen.meta}</span>}
           </span>
           <IconButton icon="close" label="Change the receiver" onClick={() => onTo('')} />
         </div>
@@ -95,6 +96,20 @@ export const ReceiverField = ({ to, onTo, chosen, placeholder, hint }: { to: str
       {hint ?? (to.trim() && !chosen ? 'Type the whole address, or a name such as mira.eth.' : '')}
     </p>
   </>
+);
+
+/** The kind of an address, as an icon: a private address, a public address, or a name. */
+export const KindMark = ({ kind }: { kind: AddressKind }) => (
+  <span className="kind" role="img" aria-label={addressKindText[kind]} title={addressKindText[kind]}>
+    <Icon name={kind === 'private' ? 'shield' : kind === 'name' ? 'at' : 'globe'} size={13} />
+  </span>
+);
+
+/** The mark of a receiver that the wallet never paid: it can be a mistake, or an address that only looks like a known one. */
+export const NewTag = () => (
+  <span className="tag" title="The wallet never paid this address">
+    New
+  </span>
 );
 
 /** The picture of a source: a shield for the private balance, the sigil of a public address. */
@@ -145,9 +160,10 @@ export const AssetPick = ({ asset, onClick }: { asset: Asset; onClick: () => voi
       picture={<TokenMark symbol={asset.token.symbol} builtIn={asset.token.builtIn} size={36} />}
       title={asset.token.name}
       meta={<TokenWhere token={asset.token} />}
+      // A picker is a list's row: rounded down, with no mark, and the exact amount on hover.
       end={
         <span className="bal">
-          {amount(asset.amount)} {asset.token.symbol}
+          <Num value={asset.amount} round="down" mark={false} /> {asset.token.symbol}
         </span>
       }
       onClick={onClick}
@@ -184,7 +200,7 @@ export const SourceList = ({ sources, chosen, why, onPick }: { sources: Source[]
           key={s.owner}
           leading={<SourcePicture owner={s.owner} size={40} />}
           title={s.label}
-          meta={s.owner === PRIVATE ? 'Hides who pays' : <span className="mono">{short(s.owner)}</span>}
+          meta={s.owner === PRIVATE ? undefined : <span className="mono">{short(s.owner)}</span>}
           end={
             <>
               <span className="row-value dim">{reason ?? s.worth}</span>
@@ -226,9 +242,14 @@ export const AssetList = ({ source, chosen, onPick }: { source: Source; chosen?:
             leading={<TokenMark symbol={a.token.symbol} builtIn={a.token.builtIn} />}
             title={a.token.name}
             meta={<TokenWhere token={a.token} />}
-            trailing={`${amount(a.amount)} ${a.token.symbol}`}
+            // A list: what the source has, rounded down, with no mark. The exact amount on hover.
+            trailing={
+              <>
+                <Num value={a.amount} round="down" mark={false} /> {a.token.symbol}
+              </>
+            }
             // A token with no price has no dollar value.
-            trailingMeta={a.token.price === null ? undefined : usd(a.worth)}
+            trailingMeta={a.token.price === null ? undefined : <Usd value={a.worth} round="down" />}
             end={sameToken(a.token, chosen?.token) ? chosenMark : undefined}
             onClick={() => onPick(a)}
           />
@@ -363,7 +384,13 @@ export const AmountInput = ({ value, asset, holder, inputRef }: { value: ReturnT
         {value.priced && (
           <button type="button" className="tool" title={inUsd ? `Type the amount in ${symbol}` : 'Type the amount in dollars'} data-tool="flip" onClick={value.flip}>
             <Icon name="flip" size={14} />
-            {inUsd ? `${amount(value.count ?? 0, 8)} ${symbol}` : usd(value.worth ?? 0)}
+            {inUsd ? (
+              <>
+                <Num value={value.count ?? '0'} /> {symbol}
+              </>
+            ) : (
+              <Usd value={value.worth ?? 0} />
+            )}
           </button>
         )}
         <button type="button" className="tool" data-tool="max" onClick={value.all}>
@@ -371,41 +398,68 @@ export const AmountInput = ({ value, asset, holder, inputRef }: { value: ReturnT
         </button>
       </div>
       <p id="amount-note" className="amt-note" role="status">
-        {value.fine
-          ? `An amount of ${symbol} can have ${asset.token.decimals} decimals at most.`
-          : wrong
-            ? 'Type an amount, such as 0.5.'
-            : over
-              ? `${holder} has ${amount(asset.amount)} ${symbol} on ${networkName(asset.token.network)}.`
-              : ''}
+        {value.fine ? (
+          `An amount of ${symbol} can have ${asset.token.decimals} decimals at most.`
+        ) : wrong ? (
+          'Type an amount, such as 0.5.'
+        ) : over ? (
+          <>
+            {holder} has <Num value={asset.amount} round="down" /> {symbol} on {networkName(asset.token.network)}.
+          </>
+        ) : (
+          ''
+        )}
       </p>
     </div>
   );
 };
 
+/** The count of characters of an amount with all its digits: a long one takes a smaller font. */
+export const lengthOf = (count: string): number => rounded(count).exact.length;
+
 /**
- * The amount at the top of a review, with all its digits from its text, and its value in dollars
- * (none for a token with no price). A token that is not built in has its mark and its contract.
+ * The amount at the top of a review, with all its digits from its text (those after the rounded
+ * ones dim), and its value in dollars (none for a token with no price). A token that is not built
+ * in has its mark and its contract.
  */
 export const ReviewAmount = ({ count, token, worth }: { count: string; token: TokenInfo; worth: number | null }) => (
-  <p className="review-amt" data-len={exactAmount(count).length + token.symbol.length > 10 ? 'l' : 's'}>
-    {exactAmount(count)} <i>{token.symbol}</i>
+  <p className="review-amt" data-len={lengthOf(count) + token.symbol.length > 10 ? 'l' : 's'}>
+    <Signed value={count} /> <i>{token.symbol}</i>
     {!token.builtIn && (
       <small>
         <TokenNote token={token} />
       </small>
     )}
-    {worth !== null && <small>{usd(worth)}</small>}
+    {worth !== null && (
+      <small>
+        <Usd value={worth} />
+      </small>
+    )}
   </p>
 );
 
 /**
- * The network fee of a review: the most that it can be, in the native currency (`native`), and in
- * dollars when it has a price. Null: a sponsor pays. `payer`: the account that pays the fee of a
- * private transaction, which the chain links to it.
+ * The network fee of a review: the most that it can be, in dollars rounded up to the cent, or with
+ * no price, in the native currency (`native`) rounded up. The exact fee on hover. Null: a sponsor
+ * pays. It never names the payer: the "From" line names an account that pays, and the lines of what
+ * the chain shows name an account whose fee payment the chain links.
  */
-export const feeText = (fee: string | null, native: TokenInfo | undefined, payer?: string): string =>
-  fee === null ? 'Sponsored' : `At most ${exactAmount(fee)} ${native?.symbol ?? ''}${native?.price ? ` · ${usd(Number(fee) * native.price)}` : ''}${payer ? ` · paid by ${payer}` : ''}`;
+export const feeText = (fee: string | null, native: TokenInfo | undefined): ReactNode =>
+  fee === null ? (
+    'Sponsored'
+  ) : (
+    // `data-fee`: the exact most fee, for the checks; the text rounds it up.
+    <span data-fee={fee}>
+      {'≤ '}
+      {native?.price ? (
+        <span title={`${rounded(fee).exact} ${native.symbol}`}>{feeUsd(fee, native.price)}</span>
+      ) : (
+        <>
+          <Num value={fee} round="up" mark={false} /> {native?.symbol ?? ''}
+        </>
+      )}
+    </span>
+  );
 
 /** What arrives of an amount, after RAILGUN's fee: exact, from the texts. */
 export const arrivesOf = (count: string, railgunFee: string, decimals: number): string => fromUnits(toUnits(count, decimals)! - toUnits(railgunFee, decimals)!, decimals);

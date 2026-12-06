@@ -1,29 +1,48 @@
 // `bun test` in packages/design: how the apps write amounts, addresses and times, and what they say the chain shows.
 import { expect, test } from 'bun:test';
 
-import { addressKind, addressKindText, amount, clock, day, exactAmount, fromUnits, paidText, parseAmount, short, sumAmounts, toUnits, tokensFor, usd, when } from '../src/format';
+import { addressKind, addressKindText, clock, day, divide, exactParts, feeUsd, fromUnits, parseAmount, rounded, short, sumAmounts, toUnits, tokensFor, usd, when } from '../src/format';
 import { chainShowsMove, chainShowsReceive, chainShowsSend, chainShowsSwap } from '../src/privacy';
 
-test('money and token amounts', () => {
+test('dollars: two decimals, M, B or T from a million, and the way of the rounding', () => {
   expect(usd(9648.79)).toBe('$9,648.79');
   expect(usd(40)).toBe('$40.00');
-  expect(amount(1860.5)).toBe('1,860.5');
-  expect(amount(0.21480001)).toBe('0.2148');
-  expect(amount(0.3, 2)).toBe('0.3');
-  // All the digits, for the amount that the user confirms.
-  expect(amount(0.123456789, 18)).toBe('0.123456789');
-  expect(amount(0.1, 18)).toBe('0.1');
-  expect(amount(1540.25, 18)).toBe('1,540.25');
-  // Decimal text is formatted as text: a number cannot hold 18 decimals.
-  expect(amount('1.234567890123456789', 100)).toBe('1.234567890123456789');
-  expect(amount('1234.567890123456789')).toBe('1,234.5679');
+  expect(usd(0)).toBe('$0.00');
+  // What the user has rounds down, a fee up, the rest to the nearest.
+  expect([usd(0.149, 'down'), usd(0.149), usd(0.141, 'up')]).toEqual(['$0.14', '$0.15', '$0.15']);
+  // A float's error does not move a whole cent: 0.29 × 100 is 28.999….
+  expect([usd(0.29, 'down'), usd(0.29, 'up')]).toEqual(['$0.29', '$0.29']);
+  // A half cent rounds up: through a number, 0.15 × 3412.5 is 511.87499999999994.
+  expect(usd(0.15 * 3412.5)).toBe('$511.88');
+  // Above 0 and below one cent.
+  expect([usd(0.004), usd(0.009, 'down'), usd(0.001, 'up')]).toEqual(['<$0.01', '<$0.01', '<$0.01']);
+  expect(usd(999_999.99)).toBe('$999,999.99');
+  expect([usd(32_487_924.13, 'down'), usd(32_487_924.13), usd(32_481_000, 'up')]).toEqual(['$32.48M', '$32.49M', '$32.49M']);
+  expect(usd(1_000_000)).toBe('$1.00M');
+  expect(usd(1_234_567_890)).toBe('$1.23B');
+  expect(usd(4_560_000_000_000)).toBe('$4.56T');
+  // Up across a border: the next unit.
+  expect(usd(999_999_999, 'up')).toBe('$1.00B');
+  expect(usd(999_999_999, 'down')).toBe('$999.99M');
+  // The hover of a large value: all the digits to the cent.
+  expect(usd(32_487_924.13, 'down', true)).toBe('$32,487,924.13');
+  expect(usd(-5)).toBe('-$5.00');
+});
+
+test('a rate from decimal text, with no floating-point number', () => {
+  expect(divide('1701.13125', '0.5')).toBe('3402.2625');
+  expect(divide('1', '3', 6)).toBe('0.333333');
+  expect(divide('0.000000000000000001', '0.000000000000000003', 4)).toBe('0.3333');
+  // Through a number, 0.3 / 0.1 is 2.9999999999999996.
+  expect(divide('0.3', '0.1')).toBe('3');
+  expect(divide('5', '0')).toBe('0');
 });
 
 test('where the user confirms an amount, it has all its digits, from the text and not through a number', () => {
-  expect(exactAmount('1.234567890123456789')).toBe('1.234567890123456789');
-  expect(exactAmount('1234567.000000000000000001')).toBe('1,234,567.000000000000000001');
-  expect(exactAmount('0.000000123')).toBe('0.000000123');
-  expect(exactAmount('100')).toBe('100');
+  expect(rounded('1.234567890123456789').exact).toBe('1.234567890123456789');
+  expect(rounded('1234567.000000000000000001').exact).toBe('1,234,567.000000000000000001');
+  expect(rounded('0.000000123').exact).toBe('0.000000123');
+  expect(rounded('100').exact).toBe('100');
   // Through a number, the same text loses digits.
   expect(String(Number('1.234567890123456789'))).not.toBe('1.234567890123456789');
 });
@@ -103,9 +122,8 @@ test('the form of a receiver', () => {
   for (const bad of ['', '0x4f2a', '0zk1short', 'mira', 'mira.com', '0x' + 'g'.repeat(40)]) expect(addressKind(bad)).toBeNull();
 });
 
-test('a payment says what its receiver is, and if the wallet paid it before', () => {
+test('a payment says what its receiver is', () => {
   expect(addressKindText[addressKind('mira.eth')!]).toBe('A name for a public address');
-  expect([0, 1, 2].map(paidText)).toEqual(['Never paid', 'Paid one time', 'Paid 2 times']);
 });
 
 test('dollars give a token amount in integers on base units, rounded down, never worth more than the dollars', () => {
@@ -140,28 +158,81 @@ test('dollars give a token amount in integers on base units, rounded down, never
   }
 });
 
-test('each transaction says what the chain shows', () => {
+test('each transaction says what the chain shows, and what it hides', () => {
   // A private payment to a private address is the only one that shows no party and no amount.
-  expect(chainShowsSend('private', 'private')).toContain('Not the sender, the receiver or the amount');
-  expect(chainShowsSend('private', 'public')).toContain('Not who sent it');
-  expect(chainShowsSend('private', 'name')).toBe(chainShowsSend('private', 'public'));
-  expect(chainShowsSend('public', 'private')).toContain('Your address');
-  expect(chainShowsSend('public', 'public')).toBe('Your address, the receiver and the amount.');
-  expect(chainShowsMove('private')).toContain('Your address');
-  expect(chainShowsMove('public')).toContain('Not the private balance');
+  expect(chainShowsSend('private', 'private')).toEqual({ shows: ['RAILGUN transaction'], hides: ['Sender', 'Receiver', 'Amount'] });
+  expect(chainShowsSend('private', 'public')).toEqual({ shows: ['Receiver', 'Token', 'Amount'], hides: ['Sender'] });
+  expect(chainShowsSend('private', 'name')).toEqual(chainShowsSend('private', 'public'));
+  expect(chainShowsSend('public', 'private')).toEqual({ shows: ['Your address', 'Token', 'Amount'], hides: ['Receiver'] });
+  expect(chainShowsSend('public', 'public')).toEqual({ shows: ['Your address', 'Receiver', 'Amount'], hides: [] });
+  expect(chainShowsMove('private')).toEqual({ shows: ['Your address', 'Token', 'Amount'], hides: [], then: 'Private' });
+  expect(chainShowsMove('public').hides).toEqual(['Private balance that paid']);
   // A private transaction whose network fee an address of the user's pays: the chain links that address.
-  expect(chainShowsSend('private', 'private', 'Account 2')).toContain('Account 2 paid the network fee: the chain links that address to this transaction.');
-  expect(chainShowsSend('private', 'public', 'Account 2')).toContain('Not who sent it. It also shows that Account 2 paid');
-  expect(chainShowsMove('public', 'Account 1')).toContain('the chain links that address');
-  expect(chainShowsMove('private', 'Account 1')).toBe(chainShowsMove('private'));
-  expect(chainShowsSend('public', 'public', 'Account 1')).toBe(chainShowsSend('public', 'public'));
-  expect(chainShowsSwap('private')).toContain('A swap by RAILGUN');
-  expect(chainShowsSwap('private', 'Account 1')).toContain('Not who swapped. It also shows that Account 1 paid the network fee');
-  expect(chainShowsSwap('public')).toBe('Your address, the swap, the tokens and the amounts.');
-  expect(chainShowsSwap('public', 'Account 1')).toBe(chainShowsSwap('public'));
+  expect(chainShowsSend('private', 'private', 'Account 2').payer).toBe('Account 2');
+  expect(chainShowsSend('private', 'public', 'Account 2').payer).toBe('Account 2');
+  expect(chainShowsMove('public', 'Account 1').payer).toBe('Account 1');
+  expect(chainShowsSwap('private', 'Account 1').payer).toBe('Account 1');
+  // A public transaction is sent by the user's address: it has no other address to link.
+  expect(chainShowsMove('private', 'Account 1')).toEqual(chainShowsMove('private'));
+  expect(chainShowsSend('public', 'public', 'Account 1')).toEqual(chainShowsSend('public', 'public'));
+  expect(chainShowsSwap('public', 'Account 1')).toEqual(chainShowsSwap('public'));
+  expect(chainShowsSwap('private').hides).toEqual(['Who swapped']);
+  expect(chainShowsSwap('public').hides).toEqual([]);
   // What came to the wallet. A make private that the wallet has no record of shows an address that is not known to be the user's.
-  expect(chainShowsReceive('private')).toBe('A RAILGUN transaction. Not the sender, the receiver or the amount.');
-  expect(chainShowsReceive('shield')).toContain('The address that made the funds private');
-  expect(chainShowsReceive('shield')).not.toContain('Your address');
-  expect(chainShowsReceive('public')).toContain('your address');
+  expect(chainShowsReceive('private')).toEqual(chainShowsSend('private', 'private'));
+  expect(chainShowsReceive('shield').shows[0]).toBe('Address that made it private');
+  expect(chainShowsReceive('shield').shows).not.toContain('Your address');
+  expect(chainShowsReceive('public').shows).toContain('Your address');
+});
+
+test('a number on a screen: four significant digits, rounded the way that is never better than the truth', () => {
+  const table: Array<[string, string, string, string]> = [
+    ['32487924', '~32.48M', '~32.49M', '~32.49M'],
+    ['36206', '36,206', '36,206', '36,206'],
+    ['36206.427', '~36,206.42', '~36,206.43', '~36,206.43'],
+    ['1860.5', '1,860.5', '1,860.5', '1,860.5'],
+    ['10.5', '10.5', '10.5', '10.5'],
+    ['20.000045921729', '~20', '~20', '~20.01'],
+    ['341.256', '~341.25', '~341.26', '~341.26'],
+    ['1.2463', '~1.246', '~1.246', '~1.247'],
+    ['0.236912', '~0.2369', '~0.2369', '~0.237'],
+    ['0.00012', '0.00012', '0.00012', '0.00012'],
+    ['0.000024932', '~0.0₄2493', '~0.0₄2493', '~0.0₄2494'],
+    ['0', '0', '0', '0'],
+  ];
+  for (const [value, down, nearest, up] of table) expect([rounded(value, 'down').text, rounded(value, 'nearest').text, rounded(value, 'up').text]).toEqual([down, nearest, up]);
+  // A reader and a copy get the plain number; the hover gets all the digits.
+  expect(rounded('0.000024932', 'down')).toEqual({ text: '~0.0₄2493', plain: '~0.00002493', exact: '0.000024932', approx: true });
+  expect(rounded('32487924').exact).toBe('32,487,924');
+  // No mark where the display is exact, also in millions.
+  expect(rounded('32000000').text).toBe('32M');
+  expect(rounded('1234567890').text).toBe('~1.23B');
+  // Up across a border: the next unit, and fewer zeros.
+  expect(rounded('999999.999', 'up').text).toBe('~1M');
+  expect(rounded('999999999', 'up').text).toBe('~1B');
+  expect(rounded('0.000099999', 'up').text).toBe('~0.0001');
+  expect(rounded('9.99999', 'up').text).toBe('~10');
+  // The same number with zeros at the end.
+  expect(rounded('10.50').text).toBe('10.5');
+});
+
+test('the amount that the user signs: all the digits, with those after the rounded ones dim', () => {
+  expect(exactParts('20.000045921729')).toEqual({ bright: '20', dim: '.000045921729' });
+  expect(exactParts('1.2463456')).toEqual({ bright: '1.246', dim: '3456' });
+  expect(exactParts('0.02930402')).toEqual({ bright: '0.0293', dim: '0402' });
+  // A rest of one or two digits is not dim: it would look like a fault of the screen.
+  expect(exactParts('1.2463')).toEqual({ bright: '1.2463', dim: '' });
+  expect(exactParts('0.149877')).toEqual({ bright: '0.149877', dim: '' });
+  expect(exactParts('36206.427')).toEqual({ bright: '36,206.427', dim: '' });
+  expect(exactParts('0.000024932')).toEqual({ bright: '0.000024932', dim: '' });
+  expect(exactParts('0.1')).toEqual({ bright: '0.1', dim: '' });
+  expect(exactParts('100')).toEqual({ bright: '100', dim: '' });
+  expect(exactParts('100.001')).toEqual({ bright: '100', dim: '.001' });
+});
+
+test('a network fee in dollars is rounded up to the cent', () => {
+  expect(feeUsd('0.000123', 3412.5)).toBe('$0.42');
+  expect(feeUsd('0.000001', 3412.5)).toBe('$0.01');
+  expect(feeUsd('1', 3412.5)).toBe('$3,412.50');
+  expect(feeUsd('0', 3412.5)).toBe('$0.00');
 });

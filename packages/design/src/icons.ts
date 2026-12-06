@@ -48,6 +48,11 @@ export const icons = {
   flip: [['path', 'M8 4v15M4 15l4 4 4-4M16 20V5M12 9l4-4 4 4']],
   /** The private mark. */
   shield: [['path', 'M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6z']],
+  /** A name, such as mira.eth. */
+  at: [
+    ['circle', 12, 12, 4],
+    ['path', 'M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.9 7.9'],
+  ],
   globe: [
     ['circle', 12, 12, 9],
     ['path', 'M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18'],

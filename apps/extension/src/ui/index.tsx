@@ -6,8 +6,8 @@ import { createContext, useCallback, useContext, useEffect, useId, useMemo, useR
 import { createPortal } from 'react-dom';
 import qrcode from 'qrcode-generator';
 import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, ReactNode } from 'react';
-import { BLINK, EYE_16, EYE_32, blinkClosure, eyeRuns, icons, sigilSvg } from '@ender/design';
-import type { IconName, IconShape } from '@ender/design';
+import { BLINK, EYE_16, EYE_32, blinkClosure, exactParts, eyeRuns, icons, rounded, sigilSvg, usd } from '@ender/design';
+import type { ChainFacts, IconName, IconShape, Round } from '@ender/design';
 
 const cx = (...names: (string | false | null | undefined)[]): string => names.filter(Boolean).join(' ');
 
@@ -206,6 +206,128 @@ export const Amount = ({ children, className }: { children: string; className?: 
     </span>
   );
 };
+
+/**
+ * A number by the display rule (`rounded`): `~` where it lost digits, all the digits on hover. The
+ * subscript count of zeros is for the eye only: a reader and a copy get the zeros. `mark={false}`:
+ * the text before it says the direction already ("≤").
+ */
+export const Num = ({ value, round = 'nearest', mark = true }: { value: string; round?: Round; mark?: boolean }) => {
+  const r = rounded(value, round);
+  const text = mark ? r.text : r.text.replace(/^~/, '');
+  const sub = /^(.*0\.0)([₀-₉]+)(.*)$/.exec(text);
+  return (
+    <span className="num" title={r.exact}>
+      {sub ? (
+        <>
+          {sub[1]}
+          <span className="zsub" aria-hidden="true">
+            {sub[2]}
+          </span>
+          {/* The zeros that the count stands for: not drawn, but read and copied. */}
+          <span className="zhide">{'0'.repeat(Number([...sub[2]!].map((c) => '₀₁₂₃₄₅₆₇₈₉'.indexOf(c)).join('')) - 1)}</span>
+          {sub[3]}
+        </>
+      ) : (
+        text
+      )}
+    </span>
+  );
+};
+
+/**
+ * Dollars by the display rule (`usd`): no `~`, because each dollar value is an estimate. A value
+ * of a million or more shows in M, B or T, with all its digits on hover.
+ */
+export const Usd = ({ value, round = 'nearest' }: { value: number; round?: Round }) => (
+  <span title={Math.abs(value) >= 1_000_000 ? usd(value, round, true) : undefined}>{usd(value, round)}</span>
+);
+
+/** The amount that the user signs: all its digits, with those after the rounded ones dim. */
+export const Signed = ({ value }: { value: string }) => {
+  const { bright, dim } = exactParts(value);
+  return (
+    <>
+      {bright}
+      {dim && <span className="signed-dim">{dim}</span>}
+    </>
+  );
+};
+
+/**
+ * A small "?" (or `label`, such as "Why?") that opens an explanation over the page: the browser's
+ * popover. Escape or a click outside closes it. It keeps no state: it is closed each time.
+ */
+export const Help = ({ label = '?', name = 'What this means', children }: { label?: string; name?: string; children: ReactNode }) => {
+  const id = useId();
+  const anchor = `--help-${id.replace(/\W/g, '')}`;
+  return (
+    <>
+      <button type="button" className={label === '?' ? 'help-btn' : 'help-link'} popoverTarget={id} aria-label={label === '?' ? name : undefined} style={{ anchorName: anchor } as CSSProperties}>
+        {label}
+      </button>
+      {/* A span: the "?" can be in a line of text. */}
+      <span id={id} popover="auto" className="help-pop" style={{ positionAnchor: anchor } as CSSProperties}>
+        {children}
+      </span>
+    </>
+  );
+};
+
+/** A caution: one line, with no box. A danger is a `Notice` with `tone="negative"`. `help`: the full reason, behind "Why?". */
+export const Caution = ({ children, help }: { children: ReactNode; help?: ReactNode }) => (
+  <p className="caution">
+    <span>{children}</span>
+    {help && <Help label="Why?">{help}</Help>}
+  </p>
+);
+
+/**
+ * What the public chain shows of a transaction ("Public", the eye open) and what it hides
+ * ("Hidden", the eye shut), in short words. The two words carry the meaning: at 16 pixels the eye
+ * alone does not, and a line that needs a click to be understood is not said. A reader hears the
+ * longer words before each list.
+ */
+export const OnChain = ({ facts }: { facts: ChainFacts }) => (
+  <div className="chain" data-chain>
+    <p className="chain-line" title="Anyone can read this on the chain">
+      <Eye size={16} still />
+      <span className="chain-key" aria-hidden="true">
+        Public
+      </span>
+      <span className="sr">The chain shows: </span>
+      <span>{facts.shows.join(' · ')}</span>
+    </p>
+    {facts.hides.length > 0 && (
+      <p className="chain-line chain-hides" title="The chain does not show this">
+        <Eye size={16} still shut />
+        <span className="chain-key" aria-hidden="true">
+          Hidden
+        </span>
+        <span className="sr">The chain hides: </span>
+        <span>{facts.hides.join(' · ')}</span>
+      </p>
+    )}
+    {/* The same columns as the lines above: a mark, a word, the facts. */}
+    {facts.payer && (
+      <p className="chain-line chain-link" title="The chain links this address to the transaction">
+        <Icon name="link" size={16} />
+        <span className="chain-key" aria-hidden="true">
+          Linked
+        </span>
+        <span className="sr">The chain links this address to the transaction: </span>
+        <span>{facts.payer}, which pays the fee</span>
+      </p>
+    )}
+    {facts.then && (
+      <p className="chain-line">
+        <Icon name="shield" size={16} />
+        <span className="chain-key">Then</span>
+        <span>{facts.then}</span>
+      </p>
+    )}
+  </div>
+);
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'secondary' | 'danger';

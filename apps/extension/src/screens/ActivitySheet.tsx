@@ -1,8 +1,8 @@
 /** The details of one activity, in a sheet over the view that it was opened from. Home has the list. */
-import { addressKind, amount, chainShowsMove, chainShowsReceive, chainShowsSend, chainShowsSwap, exactAmount, short, usd } from '@ender/design';
+import { addressKind, chainShowsMove, chainShowsReceive, chainShowsSend, chainShowsSwap, short } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { Disc, Fact, Sheet, SheetTop, Sigil, Veiled } from '../ui';
+import { Caution, Disc, Fact, Num, OnChain, Sheet, SheetTop, Sigil, Signed, Usd, Veiled } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
@@ -56,23 +56,38 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
           title={KIND[item.kind]}
           // The day only: the line is short, next to the value. The time is in the list below.
           meta={dayOf(item)}
-          // With no dollar value at that time, the value is the token amount.
+          // With no dollar value at that time, the value is the token amount: by the display rule
+          // with its mark, as on each sheet. The lines below have all the digits.
           value={
             // An NFT has no price: how many.
             nft ? (
-              <Veiled>{`−${amount(item.amount)} ${item.amount === '1' ? 'NFT' : 'NFTs'}`}</Veiled>
+              <Veiled>
+                −<Num value={item.amount} /> {item.amount === '1' ? 'NFT' : 'NFTs'}
+              </Veiled>
             ) : (
-              <Veiled>{`${d.incoming ? '+' : item.kind === 'send' || (item.kind === 'site' && Number(item.amount) > 0) ? '−' : ''}${item.usd === null ? `${amount(item.amount)} ${token.symbol}` : usd(item.usd)}`}</Veiled>
+              <Veiled>
+                {d.incoming ? '+' : item.kind === 'send' || (item.kind === 'site' && Number(item.amount) > 0) ? '−' : ''}
+                {item.usd === null ? (
+                  <>
+                    <Num value={item.amount} /> {token.symbol}
+                  </>
+                ) : (
+                  <Usd value={item.usd} />
+                )}
+              </Veiled>
             )
           }
           onClose={onClose}
         />
       }
     >
-      <div className="part" data-sheet="activity">
-        <ReviewLine label="Status">{STATUS[item.status]}</ReviewLine>
+      {/* `data-status`: a confirmed transaction has no "Status" line, and the checks read its state here. */}
+      <div className="part" data-sheet="activity" data-status={item.status}>
+        {/* Only the exception: a confirmed transaction is the usual case. */}
+        {item.status !== 'confirmed' && <ReviewLine label="Status">{STATUS[item.status]}</ReviewLine>}
         <ReviewLine label="Time">{item.at === null ? 'Not known' : new Date(item.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</ReviewLine>
-        <ReviewLine label="Balance">{item.kind === 'shield' ? 'Public to private' : item.kind === 'unshield' ? 'Private to public' : item.side === 'private' ? 'Private' : 'Public'}</ReviewLine>
+        {/* The title of a move names both balances already. */}
+        {item.kind !== 'shield' && item.kind !== 'unshield' && <ReviewLine label="Balance">{item.side === 'private' ? 'Private' : 'Public'}</ReviewLine>}
         {/* The public address of the wallet that paid or received. */}
         {item.address && <ReviewLine label="Address">{named(item.address)}</ReviewLine>}
         {/* A site's transaction: the site that asked, and where it went. Its receiver is never offered as one. */}
@@ -90,7 +105,9 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
           <>
             <ReviewLine label="NFT">{sentTitle(nft)}</ReviewLine>
             <ReviewLine label="How many">
-              <Veiled>{exactAmount(item.amount)}</Veiled>
+              <Veiled>
+                <Signed value={item.amount} />
+              </Veiled>
             </ReviewLine>
             <div className="kvrow">
               <span className="k">Token ID</span>
@@ -105,7 +122,9 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
         {/* All the digits, from the text. */}
         {!nft && (
           <ReviewLine label={item.kind === 'swap' ? 'Paid' : item.kind === 'approve' ? (item.approves === 'swap' ? 'Allowance' : 'RAILGUN may move') : 'Amount'}>
-            <Veiled unit={token.symbol}>{exactAmount(item.amount)}</Veiled>
+            <Veiled unit={token.symbol}>
+              <Signed value={item.amount} />
+            </Veiled>
           </ReviewLine>
         )}
         {!token.builtIn && !nft && (
@@ -116,10 +135,16 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
         {/* What a swap gave, when the wallet knows it. The SDK's record has what it sold only. */}
         {got && (
           <ReviewLine label={item.toAmount !== undefined ? 'Got' : 'Bought'}>
-            {item.toAmount !== undefined ? <Veiled unit={got.symbol}>{exactAmount(item.toAmount)}</Veiled> : got.symbol}
+            {item.toAmount !== undefined ? (
+              <Veiled unit={got.symbol}>
+                <Signed value={item.toAmount} />
+              </Veiled>
+            ) : (
+              got.symbol
+            )}
           </ReviewLine>
         )}
-        {item.nfts && <ReviewLine label="NFTs">It moved NFTs too, which this list does not show</ReviewLine>}
+        {item.nfts && <ReviewLine label="NFTs">Moved too, not shown here</ReviewLine>}
         <ReviewLine label="Network">{networks.find((n) => n.key === item.network)?.name ?? item.network}</ReviewLine>
         <ReviewLine label="Transaction">
           <span className="mono">{short(item.hash)}</span>
@@ -138,12 +163,12 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
               <span className="memo">{item.memo}</span>
             </Fact>
           )}
-          <p className="caption">The sender wrote this. Anyone can write any address or text: the wallet cannot check it.</p>
+          <Caution help="Anyone can write any address or text: the wallet cannot check it.">The sender wrote this. It is not checked.</Caution>
         </div>
       )}
       {shows && (
         <div className="part">
-          <Fact label="The chain shows">{shows}</Fact>
+          <OnChain facts={shows} />
         </div>
       )}
       <div className="sheet-pad">

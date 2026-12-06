@@ -5,12 +5,12 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { chainShowsMove, exactAmount, short } from '@ender/design';
+import { chainShowsMove, short } from '@ender/design';
 
 import { useNav } from '../nav';
 import { assetOf, onPrivateNetworks, sameAsset, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
-import { Button, Fact, Notice, Segmented, Sheet, Sigil, Stages, useFail } from '../ui';
+import { Button, Caution, Help, Notice, Num, OnChain, Segmented, Sheet, Sigil, Signed, Stages, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
 import type { MoveDraft, Review, Side } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
@@ -57,8 +57,6 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
   const value = useAmount(source?.owner, asset, again?.amount);
   // The public side of the move. The address that receives stays the choice when the list has it no more.
   const other = to === 'private' ? addresses.find((a) => a.address === source?.owner) : (addressOf(receiver) ?? addresses[0]);
-  // The side that pays the network fee.
-  const from: Side = to === 'private' ? 'public' : 'private';
   const title = to === 'private' ? 'Make private' : 'Make public';
   const ready = !!asset && !!other && value.count !== null && !value.over && !value.wrong;
   const draft: MoveDraft | null =
@@ -131,7 +129,6 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
     // The transaction has its own screen, and the form is over.
     wallet.transfers.send(review.id).then(() => nav.home({ name: 'transfer' }), fail);
   };
-  const named = other ? `${other.label} · ${short(other.address)}` : '';
   const native = asset && tokens.find((t) => t.network === asset.token.network && t.address === null);
   // What arrives in the other balance: the amount less RAILGUN's fee, exact.
   const arrives = review?.railgunFee && asset ? arrivesOf(review.amount, review.railgunFee, asset.token.decimals) : null;
@@ -154,11 +151,6 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
       >
         <div className="form-top">
           <Segmented label="Direction" options={DIRECTIONS} value={to} onChange={turn} />
-          <p className="caption">
-            {to === 'private'
-              ? 'Private funds are yours only: the chain does not show what you hold or what you do with them.'
-              : 'Public funds sit at your public address, where every site and every person can see them.'}
-          </p>
         </div>
         <h2 className="send-label">From</h2>
         <div className="send-card">
@@ -166,19 +158,23 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
           {asset && <AssetPick asset={asset} onClick={() => setSheet('asset')} />}
         </div>
         {!asset && <p className="send-hint">{to === 'public' ? 'The private balance has nothing.' : publics.some((s) => s.assets.length > 0) ? 'This address has nothing. Choose another one.' : 'No public address has funds.'}</p>}
-        <h2 className="send-label">To</h2>
+        <h2 className="send-label">
+          To
+          {/* What the two balances are: an explanation, behind the "?". */}
+          <Help name="Private and public">
+            {to === 'private'
+              ? 'Private funds are yours only: the chain does not show what you hold or what you do with them.'
+              : 'Public funds sit at your public address, where every site and every person can see them.'}
+          </Help>
+        </h2>
         <div className="send-card">
           {to === 'private' ? (
-            <Pick name="receiver" picture={<SourcePicture owner={PRIVATE} />} title="Private balance" meta="Only you see what it has" />
+            <Pick name="receiver" picture={<SourcePicture owner={PRIVATE} />} title="Private balance" />
           ) : (
             other && <Pick name="receiver" picture={<Sigil seed={other.address} size={36} />} title={other.label} meta={<span className="mono">{short(other.address)}</span>} onClick={addresses.some((a) => a.address !== other.address) ? () => setSheet('receiver') : undefined} />
           )}
         </div>
         {asset && source && <AmountInput value={value} asset={asset} holder={to === 'private' ? source.label : 'The private balance'} inputRef={amountInput} />}
-        <div className="send-facts">
-          <Fact label="The chain shows">{chainShowsMove(to)}</Fact>
-          <ReviewLine label="Network fee">{wallet.transfers.fee(from)}</ReviewLine>
-        </div>
         {problem && (
           <div data-problem role="alert">
             <Notice tone="negative">{problem}</Notice>
@@ -206,43 +202,61 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
             {review.left > 1 && (
               <div className="part" data-steps={review.left}>
                 <p className="sheet-lead">
-                  {review.left === 3
-                    ? `Making ${symbol} private takes 3 transactions. This token must have its old allowance set to 0 first. Then an approve lets RAILGUN move exactly ${exactAmount(draft?.amount ?? '')} ${symbol}, and the last one makes it private.`
-                    : `Making ${symbol} private takes 2 transactions. This approve lets RAILGUN move exactly ${exactAmount(review.amount)} ${symbol}, and the next one makes it private.`}{' '}
-                  Each one has its own network fee, and you confirm each one.
+                  {review.left} transactions, each with its own fee.
+                  <Help name="Why more than one">
+                    {review.left === 3 ? (
+                      <>
+                        This token must have its old allowance set to 0 first. Then an approve lets RAILGUN move exactly <Signed value={draft?.amount ?? '0'} /> {symbol}, and the last one makes it private.
+                      </>
+                    ) : (
+                      <>
+                        This approve lets RAILGUN move exactly <Signed value={review.amount} /> {symbol}, and the next one makes it private.
+                      </>
+                    )}{' '}
+                    You confirm each one.
+                  </Help>
                 </p>
                 <Stages steps={STEPS[review.left as 2 | 3]} at={0} />
               </div>
             )}
             <div className="part">
-              {/* The address that pays, as the wallet checked it. */}
-              <ReviewLine label="From">{to === 'private' && review.from ? `${other.label} · ${short(review.from)}` : 'Private balance'}</ReviewLine>
-              <ReviewLine label="To">{to === 'private' ? 'Private balance' : named}</ReviewLine>
-              {review.kind === 'approve' && (
-                <ReviewLine label="RAILGUN may move">
-                  {exactAmount(review.amount)} {symbol} · <span className="mono">{short(review.to)}</span>
+              {/* The public side only: the title names the private one. The account that pays is named from the address that the core checked, not from the form's choice. */}
+              {to === 'private' ? (
+                <ReviewLine label="From">
+                  {review.from ? (addressOf(review.from)?.label ?? short(review.from)) : other.label} · {networkName(asset.token.network)}
+                </ReviewLine>
+              ) : (
+                <ReviewLine label="To">
+                  {other.label} · {networkName(asset.token.network)}
                 </ReviewLine>
               )}
+              {/* The amount is the allowance, just above: the line names who may move it. */}
+              {review.kind === 'approve' && (
+                <ReviewLine label="Spender">
+                  RAILGUN · <span className="mono">{short(review.to)}</span>
+                </ReviewLine>
+              )}
+              {/* RAILGUN's fee rounds up, and what arrives rounds down. The exact values on hover. */}
               {review.railgunFee !== null && (
                 <>
                   <ReviewLine label="RAILGUN fee">
-                    {exactAmount(review.railgunFee)} {symbol}
+                    <Num value={review.railgunFee} round="up" /> {symbol}
                   </ReviewLine>
                   <ReviewLine label={to === 'private' ? 'Arrives private' : 'Arrives'}>
-                    {exactAmount(arrives ?? '')} {symbol}
+                    <Num value={arrives ?? '0'} round="down" /> {symbol}
                   </ReviewLine>
                 </>
               )}
-              <ReviewLine label="Network">{networkName(asset.token.network)}</ReviewLine>
-              <ReviewLine label="Network fee">{feeText(review.fee, native, feePayer)}</ReviewLine>
+              <ReviewLine label="Network fee">{feeText(review.fee, native)}</ReviewLine>
             </div>
             <div className="part">
-              <Fact label="The chain shows">{review.kind === 'approve' ? APPROVE_SHOWS : chainShowsMove(to, feePayer)}</Fact>
+              <OnChain facts={review.kind === 'approve' ? APPROVE_SHOWS : chainShowsMove(to, feePayer)} />
             </div>
             <div className="sheet-pad">
-              {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}
+              {busy && <Caution>Another transaction runs. Wait until it ends.</Caution>}
+              {/* The verb only: the amount is just above. */}
               <Button size="lg" block disabled={busy} onClick={confirm}>
-                {review.kind !== 'approve' ? title : review.left === 3 ? 'Approve 0' : `Approve ${exactAmount(review.amount)} ${symbol}`}
+                {review.kind !== 'approve' ? title : 'Approve'}
               </Button>
             </div>
           </div>

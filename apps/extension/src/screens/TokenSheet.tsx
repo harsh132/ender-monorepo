@@ -1,12 +1,12 @@
 /** One token, in a sheet over home: its private and its public part, on each network, the public addresses that have it, and what to do with it. */
 import { useEffect, useState } from 'react';
-import { amount, short, sumAmounts, usd } from '@ender/design';
+import { short, sumAmounts } from '@ender/design';
 import { useStore } from '@ender/react';
 import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
-import { Button, Icon, Sheet, SheetTop, Sigil, TokenMark, Veiled, useFail } from '../ui';
+import { Button, Icon, Num, Sheet, SheetTop, Sigil, Signed, TokenMark, Usd, Veiled, useFail } from '../ui';
 import { hasPrivate, useWallet } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, tokenAt, worthOf } from '../wallet/holdings';
@@ -15,6 +15,9 @@ import { TokenNote } from './parts';
 
 /** No amount in a cell of the table. */
 const none = <span className="zero">–</span>;
+
+/** An amount of a row of the sheet: what the user has, rounded down, with the mark. The headline has all the digits. */
+const Part = ({ count }: { count: string }) => <Num value={count} round="down" />;
 
 /**
  * `asset`: the `assetKey` of the token to show, on every network. Null closes the sheet. A token with
@@ -82,7 +85,10 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
           title={token.name}
           meta={
             <>
-              <Veiled unit={token.symbol}>{amount(count())}</Veiled>
+              {/* The headline: exact, as the large amount of a review. A list rounds it; this sheet does not. */}
+              <Veiled unit={token.symbol}>
+                <Signed value={count()} />
+              </Veiled>
               {!token.builtIn && (
                 <>
                   {' · '}
@@ -91,7 +97,13 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
               )}
             </>
           }
-          value={priced ? <Veiled>{usd(worth())}</Veiled> : undefined}
+          value={
+            priced ? (
+              <Veiled>
+                <Usd value={worth()} round="down" />
+              </Veiled>
+            ) : undefined
+          }
           onClose={onClose}
         />
       }
@@ -105,11 +117,15 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
           {privately !== '0' ? (
             <>
               <span className="q">
-                <Veiled unit={token.symbol}>{amount(privately)}</Veiled>
+                <Veiled unit={token.symbol}>
+                  <Part count={privately} />
+                </Veiled>
               </span>
               {priced && (
                 <span className="usd">
-                  <Veiled>{usd(worth({ side: 'private' }))}</Veiled>
+                  <Veiled>
+                    <Usd value={worth({ side: 'private' })} round="down" />
+                  </Veiled>
                 </span>
               )}
             </>
@@ -124,7 +140,9 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
               Not spendable yet
             </span>
             <span className="q">
-              <Veiled unit={token.symbol}>{amount(sumAmounts(held.map((p) => p.amount)))}</Veiled>
+              <Veiled unit={token.symbol}>
+                <Part count={sumAmounts(held.map((p) => p.amount))} />
+              </Veiled>
             </span>
             <span className="usd">{etaText(heldEta, Date.now()) ?? 'Waits for proof of innocence'}</span>
           </div>
@@ -137,11 +155,15 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
           {publicly !== '0' ? (
             <>
               <span className="q">
-                <Veiled unit={token.symbol}>{amount(publicly)}</Veiled>
+                <Veiled unit={token.symbol}>
+                  <Part count={publicly} />
+                </Veiled>
               </span>
               {priced && (
                 <span className="usd">
-                  <Veiled>{usd(worth({ side: 'public' }))}</Veiled>
+                  <Veiled>
+                    <Usd value={worth({ side: 'public' })} round="down" />
+                  </Veiled>
                 </span>
               )}
             </>
@@ -150,36 +172,55 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
           )}
         </div>
       </div>
-      <div className="part">
-        <table className="nets">
-          <thead>
-            <tr>
-              <th scope="col">Network</th>
-              <th scope="col">Private</th>
-              <th scope="col">Public</th>
-            </tr>
-          </thead>
-          <tbody>
-            {networks
-              .filter((n) => count({ network: n.key }) !== '0')
-              .map((n) => {
-                const [here, there] = [count({ network: n.key, side: 'private' }), count({ network: n.key, side: 'public' })];
-                return (
-                  <tr key={n.key}>
-                    <th scope="row">
-                      <span>
-                        <i className="net-dot" style={{ background: n.color }} />
-                        {n.shortName}
-                      </span>
-                    </th>
-                    <td>{here !== '0' ? <Veiled>{amount(here)}</Veiled> : none}</td>
-                    <td>{there !== '0' ? <Veiled>{amount(there)}</Veiled> : none}</td>
-                  </tr>
-                );
-              })}
-          </tbody>
-        </table>
-      </div>
+      {/* On one network only, the table repeats the two lines above. */}
+      {networks.filter((n) => count({ network: n.key }) !== '0').length > 1 && (
+        <div className="part">
+          <table className="nets">
+            <thead>
+              <tr>
+                <th scope="col">Network</th>
+                <th scope="col">Private</th>
+                <th scope="col">Public</th>
+              </tr>
+            </thead>
+            <tbody>
+              {networks
+                .filter((n) => count({ network: n.key }) !== '0')
+                .map((n) => {
+                  const [here, there] = [count({ network: n.key, side: 'private' }), count({ network: n.key, side: 'public' })];
+                  return (
+                    <tr key={n.key}>
+                      <th scope="row">
+                        <span>
+                          <i className="net-dot" style={{ background: n.color }} />
+                          {n.shortName}
+                        </span>
+                      </th>
+                      <td>
+                        {here !== '0' ? (
+                          <Veiled>
+                            <Part count={here} />
+                          </Veiled>
+                        ) : (
+                          none
+                        )}
+                      </td>
+                      <td>
+                        {there !== '0' ? (
+                          <Veiled>
+                            <Part count={there} />
+                          </Veiled>
+                        ) : (
+                          none
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+            </tbody>
+          </table>
+        </div>
+      )}
       {holders.length > 0 && (
         <div className="part">
           <div className="part-title">Public addresses that have it</div>
@@ -191,7 +232,9 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
                 <span className="row-meta mono">{short(a.address)}</span>
               </span>
               <span className="q">
-                <Veiled unit={token.symbol}>{amount(a.has)}</Veiled>
+                <Veiled unit={token.symbol}>
+                  <Part count={a.has} />
+                </Veiled>
               </span>
             </div>
           ))}
@@ -199,9 +242,7 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
       )}
       {removing ? (
         <div className="part stack" data-part="remove">
-          <p className="caption">
-            The funds stay on the chain, at the contract <span className="mono">{short(token.address ?? '')}</span>. The lists do not show them any more. To see them again, add the token by its contract.
-          </p>
+          <p className="caption">The funds stay on the chain. To see them again, add the token by its contract.</p>
           <div className="sheet-acts">
             <Button variant="secondary" disabled={removing === 'busy'} onClick={() => setRemoving(null)}>
               Keep it

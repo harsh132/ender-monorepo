@@ -164,7 +164,7 @@ export const Security = () => {
       <SectionHeader title="Unlock" />
       <Row
         title="Unlock with a passkey"
-        meta="Your fingerprint, your face or this computer's PIN"
+        meta="Fingerprint, face or PIN"
         end={<Switch label="Unlock with a passkey" checked={vault.quickUnlock} disabled={vault.busy !== null} onChange={(on) => (on ? open('passkey') : passkeyOff())} />}
       />
       <Row title="Change the password" onClick={() => open('password')} />
@@ -189,7 +189,7 @@ export const Security = () => {
 
       <Sheet title="Change the password" open={sheet === 'password'} onClose={close}>
         <ChangePassword
-          onDone={(here) => finish(here, 'The password is changed. The passkey is off: turn it on again with the new password.')}
+          onDone={(here) => finish(here, 'Password changed. The passkey is off: turn it on again.')}
         />
       </Sheet>
 
@@ -199,7 +199,7 @@ export const Security = () => {
 
       <Sheet title="Delete the wallet" open={sheet === 'delete'} onClose={close}>
         <div className="sheet-pad">
-          <Notice tone="negative">This takes the wallet off this browser. Your funds stay on the chain: the recovery phrase gets them back, and nothing else does.</Notice>
+          <Notice tone="negative">This removes the wallet from this browser. The funds stay on the chain: only the recovery phrase gets them back.</Notice>
           <Checkbox checked={kept} onChange={setKept}>
             I have my recovery phrase, written down.
           </Checkbox>

@@ -46,7 +46,7 @@ export const Receive = ({ address: first }: { address?: string }) => {
             name="address"
             picture={<SourcePicture owner={entry ? entry.address : PRIVATE} />}
             title={entry ? entry.label : 'Private balance'}
-            meta={entry ? <span className="mono">{short(entry.address)}</span> : 'Only you see what comes in'}
+            meta={entry ? <span className="mono">{short(entry.address)}</span> : undefined}
             onClick={() => setChoosing(true)}
           />
         </div>
@@ -66,19 +66,20 @@ export const Receive = ({ address: first }: { address?: string }) => {
             </div>
           )}
           <p className="caption center" style={{ maxWidth: 300 }}>
+            {/* "Into" names where it goes: the line says only what is not plain from that. */}
             {!entry
-              ? 'What comes to this address goes into your private balance. The sender needs a wallet that knows RAILGUN addresses.'
+              ? 'The sender needs a wallet that knows RAILGUN addresses.'
               : entry.site
-                ? `This is the address that ${entry.label} uses. What comes to it is public.`
+                ? `Public. Only ${entry.label} uses this address.`
                 : entry.account?.autoShield
-                  ? 'What comes to this address is public on the chain. The wallet then makes it private.'
-                  : 'What comes to this address is public until you make it private.'}
+                  ? 'Public when it arrives. Then the wallet makes it private.'
+                  : 'Public until you make it private.'}
           </p>
         </div>
       </Screen>
       <Sheet title="Receive into" open={choosing} onClose={() => setChoosing(false)}>
         <div data-sheet="receive-into">
-          <Row leading={<SourcePicture owner={PRIVATE} size={40} />} title="Private balance" meta="Only you see what comes in" end={entry ? undefined : chosenMark} onClick={() => choose(PRIVATE)} />
+          <Row leading={<SourcePicture owner={PRIVATE} size={40} />} title="Private balance" end={entry ? undefined : chosenMark} onClick={() => choose(PRIVATE)} />
           {addresses.map((a) => (
             <Row
               key={a.address}

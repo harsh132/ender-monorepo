@@ -911,8 +911,6 @@ export const createMockWallet = (pace = 1): Wallet => {
           };
         });
       },
-      // As in the real wallet: the review gives a public payment's fee.
-      fee: (side) => (side === 'private' ? 'Sponsored' : 'In the review'),
       clear: () => {
         const { phase } = transfers.getState();
         if (phase === 'done' || phase === 'failed') transfers.set(IDLE);

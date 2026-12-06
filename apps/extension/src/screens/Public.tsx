@@ -4,12 +4,12 @@
  */
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { amount, short, usd } from '@ender/design';
+import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
-import { Button, Field, Icon, IconButton, Row, Sheet, SheetTop, Sigil, Switch, TokenMark, Veiled, useFail } from '../ui';
+import { Button, Eye, Field, Help, Icon, IconButton, Num, Row, Sheet, SheetTop, Sigil, Switch, TokenMark, Usd, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
@@ -51,11 +51,20 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
       </div>
       <div className="sum">
         <div className="grow">
-          <div className="sum-value" data-balance="public">
-            <Veiled>{usd(worthOf(holdings, tokens, { side: 'public' }))}</Veiled>
+          <div className="sum-value">
+            <span data-balance="public">
+              <Veiled>
+                <Usd value={worthOf(holdings, tokens, { side: 'public' })} round="down" />
+              </Veiled>
+            </span>
+            {/* What the sum does not count: information, behind the "?". */}
+            {notCounted(unpriced(holdings, tokens, { side: 'public' })) && <Help name="Not in the total">{notCounted(unpriced(holdings, tokens, { side: 'public' }))}</Help>}
           </div>
-          <p>Anyone can see this money on the chain.</p>
-          {notCounted(unpriced(holdings, tokens, { side: 'public' })) && <p>{notCounted(unpriced(holdings, tokens, { side: 'public' }))}</p>}
+          {/* The open eye: what the chain shows. */}
+          <p className="sum-eye">
+            <Eye size={16} still />
+            Anyone can see it
+          </p>
         </div>
         <Button variant="secondary" onClick={() => nav.go({ name: 'move', to: 'private' })}>
           Make private
@@ -122,7 +131,12 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
                 }
               />
             ))}
-            {archived.length === 0 && <p className="sheet-note">Nothing is in the archive. An address that you archive goes out of the list, and stays yours.</p>}
+            {archived.length === 0 && (
+              <p className="sheet-note">
+                Nothing is in the archive.
+                <Help name="The archive">An address that you archive goes out of the list, and stays yours.</Help>
+              </p>
+            )}
           </div>
         )}
       </Sheet>
@@ -198,8 +212,10 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
         <div className="part">
           <div className="arow">
             <span className="row-main">
-              <span className="row-title">Make incoming private</span>
-              <span className="row-meta">What arrives here goes into the private balance</span>
+              <span className="row-title">
+                Make incoming private
+                <Help name="Make incoming private">What arrives here goes into the private balance.</Help>
+              </span>
             </span>
             <Switch label="Make incoming private" checked={account.autoShield} onChange={(on) => void wallet.accounts.setAutoShield(account.index, on).catch(fail)} />
           </div>
@@ -232,11 +248,16 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
               {/* A token with no price has no dollar value. */}
               {h.token.price !== null && (
                 <span className="q">
-                  <Veiled>{usd(h.worth)}</Veiled>
+                  <Veiled>
+                    <Usd value={h.worth} round="down" />
+                  </Veiled>
                 </span>
               )}
+              {/* A sheet: what the address has, rounded down, with the mark. */}
               <span className="row-meta">
-                <Veiled unit={h.token.symbol}>{amount(h.amount)}</Veiled>
+                <Veiled unit={h.token.symbol}>
+                  <Num value={h.amount} round="down" />
+                </Veiled>
                 {h.old && <OldMark reason={h.old} />}
               </span>
             </span>
@@ -316,8 +337,10 @@ const NewAddress = ({ next, onClose }: { next: string; onClose: () => void }) =>
       <Field label="Name" placeholder={next} value={label} onText={setLabel} maxLength={32} data-autofocus hint="A name for you only." />
       <div className="arow">
         <span className="row-main">
-          <span className="row-title">Make incoming private</span>
-          <span className="row-meta">What arrives here goes into the private balance</span>
+          <span className="row-title">
+            Make incoming private
+            <Help name="Make incoming private">What arrives here goes into the private balance.</Help>
+          </span>
         </span>
         <Switch label="Make incoming private" checked={autoShield} onChange={setAutoShield} />
       </div>

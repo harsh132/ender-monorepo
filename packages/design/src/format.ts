@@ -1,17 +1,7 @@
 /** How the two apps write money, amounts, addresses and times. English only for now. */
 
-export const usd = (value: number): string => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-
-/**
- * A token amount for a list: grouped, rounded to at most `places` decimals, with no trailing zeros.
- * Decimal text is formatted as text, not through a number.
- */
-export const amount = (value: number | string, places = 4): string =>
-  // `format` takes decimal text and keeps all its digits (Intl.NumberFormat v3). TypeScript's types know only numbers.
-  new Intl.NumberFormat('en-US', { maximumFractionDigits: places }).format(value as number);
-
 /** An amount where the user confirms it: the decimal text with all its digits, and groups in its whole part. */
-export const exactAmount = (text: string): string => {
+const exactAmount = (text: string): string => {
   const [whole = '0', digits] = text.split('.');
   return `${whole.replace(/\B(?=(\d{3})+$)/g, ',')}${digits ? `.${digits}` : ''}`;
 };
@@ -108,12 +98,6 @@ export const addressKind = (text: string): AddressKind | null => {
 /** What a receiver is, in the words of a form and of the search. */
 export const addressKindText: Record<AddressKind, string> = { private: 'A private address', public: 'A public address', name: 'A name for a public address' };
 
-/**
- * How many times the wallet paid a receiver before. The wallet says this before a payment: an
- * address that was never paid can be a mistake, or one that only looks like a known one.
- */
-export const paidText = (times: number): string => (times === 0 ? 'Never paid' : times === 1 ? 'Paid one time' : `Paid ${times} times`);
-
 /** A number or decimal text as an integer and a scale: "3412.5" is 34125 and 1. JavaScript writes a small number with an exponent. */
 const decimalOf = (text: string): { units: bigint; scale: number } => {
   const m = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(text);
@@ -135,4 +119,134 @@ export const tokensFor = (dollars: string, price: number, decimals: number): str
   const p = decimalOf(String(price));
   if (p.units === 0n) return '0';
   return fromUnits((d.units * 10n ** BigInt(places + p.scale)) / (p.units * 10n ** BigInt(d.scale)), places);
+};
+
+/**
+ * Which way a number is rounded. A rounded number is never better for the user than the truth:
+ * `down` for what the user has or gets, and for "at least"; `up` for what the user pays, "at most"
+ * and a fee; `nearest` for a rate or a price.
+ */
+export type Round = 'down' | 'nearest' | 'up';
+
+/** Units at `scale` decimals, rounded to `places` decimals (it can be below 0: tens, thousands). */
+const roundTo = (units: bigint, scale: number, places: number, round: Round): bigint => {
+  if (places >= scale) return units * 10n ** BigInt(places - scale);
+  const step = 10n ** BigInt(scale - places);
+  const [q, r] = [units / step, units % step];
+  return r === 0n || round === 'down' || (round === 'nearest' && 2n * r < step) ? q : q + 1n;
+};
+
+const groups = (whole: string): string => whole.replace(/\B(?=(\d{3})+$)/g, ',');
+const SUBSCRIPT = '₀₁₂₃₄₅₆₇₈₉';
+
+/**
+ * A number as a screen shows it, from decimal text. `text`: what the eye sees; `plain`: the same
+ * number without subscript zeros, for a screen reader and a copy; `exact`: all the digits, for the
+ * hover. `approx`: the display lost digits, and `text` and `plain` start with `~`.
+ *
+ * Four significant digits, but below 1,000,000 never fewer than two decimals where the value has
+ * them. No zeros at the end. From 1,000,000: two decimals with M, B or T. Where the whole part is 0
+ * and four or more zeros follow the point, they are a subscript count: `0.0₄2493`.
+ */
+export const rounded = (value: string, round: Round = 'nearest'): { text: string; plain: string; exact: string; approx: boolean } => {
+  const { units, scale } = decimalOf(value);
+  const exact = fromUnits(units, scale);
+  const whole = units / 10n ** BigInt(scale);
+  /** In millions, billions or trillions: the first unit that leaves less than 1,000 of it. */
+  const big = (u: bigint, s: number, lost: boolean) => {
+    for (const [power, unit] of [
+      [6, 'M'],
+      [9, 'B'],
+      [12, 'T'],
+    ] as const) {
+      const q = roundTo(u, s, 2 - power, round);
+      if (q >= 100_000n && unit !== 'T') continue;
+      const approx = lost || q * 10n ** BigInt(power - 2 + s) !== u;
+      const [w, d] = fromUnits(q, 2).split('.');
+      const text = `${approx ? '~' : ''}${groups(w ?? '0')}${d ? `.${d}` : ''}${unit}`;
+      return { text, plain: text, exact: exactAmount(exact), approx };
+    }
+    throw new Error('unreachable');
+  };
+  if (whole >= 1_000_000n) return big(units, scale, false);
+  const zeros = whole > 0n ? 0 : (/^0\.(0*)/.exec(exact)?.[1]?.length ?? 0);
+  const places = whole > 0n ? Math.max(2, 4 - whole.toString().length) : zeros + 4;
+  const q = roundTo(units, scale, places, round);
+  const shown = fromUnits(q, places);
+  const approx = shown !== exact;
+  // Rounded up to 1,000,000: it is in millions now.
+  if (q / 10n ** BigInt(places) >= 1_000_000n) return big(q, places, approx);
+  const mark = approx ? '~' : '';
+  const [w = '0', d] = shown.split('.');
+  const plain = `${mark}${groups(w)}${d ? `.${d}` : ''}`;
+  const z = w === '0' && d ? (/^0*/.exec(d)?.[0].length ?? 0) : 0;
+  const text = z >= 4 ? `${mark}0.0${[...String(z)].map((c) => SUBSCRIPT[Number(c)]).join('')}${d!.slice(z)}` : plain;
+  return { text, plain, exact: exactAmount(exact), approx };
+};
+
+/**
+ * The amount that the user signs, with all its digits, in two parts: the digits that `rounded`
+ * would show (`bright`), and the rest (`dim`). `20.000045921729` is "20" and ".000045921729". A rest
+ * of one or two digits is not dim: `0.149877` is all bright.
+ */
+export const exactParts = (value: string): { bright: string; dim: string } => {
+  const { units, scale } = decimalOf(value);
+  const all = exactAmount(fromUnits(units, scale));
+  const point = all.indexOf('.');
+  if (point < 0) return { bright: all, dim: '' };
+  const whole = all.slice(0, point).replace(/,/g, '');
+  const keep = whole !== '0' ? Math.max(2, 4 - whole.length) : (/^0*/.exec(all.slice(point + 1))?.[0].length ?? 0) + 4;
+  const bright = all.slice(0, point + 1 + keep).replace(/\.?0+$/, '');
+  const dim = all.slice(bright.length);
+  // One or two dim digits at the end look like a fault of the screen: only a longer rest is dim.
+  return dim.replace('.', '').length < 3 ? { bright: all, dim: '' } : { bright, dim };
+};
+
+/** A network fee in dollars: the fee (decimal text in the native currency) at `price`, rounded up to the cent. */
+export const feeUsd = (fee: string, price: number): string => {
+  const f = decimalOf(fee);
+  const p = decimalOf(String(price));
+  const cents = roundTo(f.units * p.units, f.scale + p.scale, 2, 'up').toString().padStart(3, '0');
+  return `$${groups(cents.slice(0, -2))}.${cents.slice(-2)}`;
+};
+
+/**
+ * Dollars as a screen shows them. Each dollar value is an estimate from a price, so it has no `~`.
+ * Below 1,000,000: two decimals and groups. From 1,000,000: two decimals with M, B or T
+ * (`$32.49M`). Above 0 and below one cent: `<$0.01`. `round`: down for what the user has, up for
+ * a fee, else to the nearest. `whole`: all the digits to the cent, for the hover of a large value.
+ */
+export const usd = (value: number, round: Round = 'nearest', whole = false): string => {
+  if (value < 0) return `-${usd(-value, round === 'down' ? 'up' : round === 'up' ? 'down' : round, whole)}`;
+  if (value > 0 && value < 0.01) return '<$0.01';
+  // In cents, as an integer. The small margin takes away a float's error: 0.29 × 100 is 28.999…,
+  // and 0.15 × 3412.5 × 100 is a hair below its half cent.
+  const scaled = value * 100;
+  const cents = BigInt(round === 'down' ? Math.floor(scaled + 1e-6) : round === 'up' ? Math.ceil(scaled - 1e-6) : Math.round(scaled + 1e-6));
+  const text = (units: bigint, unit = ''): string => `$${groups((units / 100n).toString())}.${(units % 100n).toString().padStart(2, '0')}${unit}`;
+  if (whole || cents < 100_000_000n) return text(cents);
+  for (const [power, unit] of [
+    [6, 'M'],
+    [9, 'B'],
+    [12, 'T'],
+  ] as const) {
+    // Hundredths of the unit: the cents are hundredths of a dollar already.
+    const q = roundTo(cents, power, 0, round);
+    if (q < 100_000n || unit === 'T') return text(q, unit);
+  }
+  throw new Error('unreachable');
+};
+
+/**
+ * One amount of decimal text divided by another, as decimal text, rounded down at `places`
+ * decimals: a rate, with no floating-point number. "0" when the divisor is 0.
+ */
+export const divide = (dividend: string, divisor: string, places = 36): string => {
+  const a = decimalOf(dividend);
+  const b = decimalOf(divisor);
+  if (b.units === 0n) return '0';
+  // (a.units / 10^a.scale) / (b.units / 10^b.scale), with `places` decimals.
+  const shift = places + b.scale - a.scale;
+  const q = shift >= 0 ? (a.units * 10n ** BigInt(shift)) / b.units : a.units / (b.units * 10n ** BigInt(-shift));
+  return fromUnits(q, places);
 };
