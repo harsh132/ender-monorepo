@@ -1,0 +1,23 @@
+{
+  "name": "@ender/site",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "bun build.mjs",
+    "check": "bun build.mjs && bun check.mjs",
+    "check:routes": "bun check-routes.mjs",
+    "dev": "bun build.mjs && wrangler dev --port 4610",
+    "deploy:preview": "bun build.mjs && wrangler deploy --env=\"\"",
+    "deploy:live": "bun build.mjs && wrangler deploy --env live"
+  },
+  "dependencies": {
+    "@ender/design": "workspace:*"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^5.2.8",
+    "@fontsource-variable/geist-mono": "^5.2.7",
+    "puppeteer-core": "^25.16.0",
+    "wrangler": "4.152.0"
+  }
+}

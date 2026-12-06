@@ -1,0 +1,49 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+
+  // The homepage of Ender: the built page, the route of the waitlist and the Android app's file.
+  // Two Workers have it:
+  //   no environment   "ender-eye-mockup" at preview.ender.money. A look at a change before it is public.
+  //   --env live       "ender-site" at ender.money and www.ender.money. The public site.
+  //
+  //   bun run build            (writes public/)
+  //   bun run dev              (this computer only, with a database on this computer)
+  //   bun run deploy:preview   (the preview address; only when the owner says so)
+  //   bun run deploy:live      (the public site; only when the owner says so)
+  //
+  // The Worker "ender-site" had an older site (the repository `ender-money`, folder `site/`) until
+  // 2026-12-06. A deploy from that folder puts the older site back.
+  "name": "ender-eye-mockup",
+  "main": "worker.js",
+  "compatibility_date": "2026-10-06",
+  "observability": { "enabled": true },
+
+  // The page is a static file. The Worker runs for these two paths only.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/waitlist", "/.well-known/assetlinks.json"] },
+
+  // The workers.dev address shows the account's name, so it is off.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "preview.ender.money", "custom_domain": true }],
+
+  // The list of the waitlist: one database for the two Workers.
+  "d1_databases": [{ "binding": "DB", "database_name": "ender-waitlist", "database_id": "59f15f58-cb23-4db0-be85-9de96ea512da" }],
+
+  // One network address can send the form five times in a minute. Each number is one counter in the
+  // account: 4102 was the older site's too, and 4101 is the gateway's.
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "4610", "simple": { "limit": 5, "period": 60 } }],
+
+  "env": {
+    "live": {
+      "name": "ender-site",
+      // ender.money and www are zone routes: the older site made them, and they stay as they were.
+      "routes": [
+        { "pattern": "ender.money/*", "zone_name": "ender.money" },
+        { "pattern": "www.ender.money/*", "zone_name": "ender.money" }
+      ],
+      // An environment does not take the bindings of the top: each one is here again.
+      "d1_databases": [{ "binding": "DB", "database_name": "ender-waitlist", "database_id": "59f15f58-cb23-4db0-be85-9de96ea512da" }],
+      "ratelimits": [{ "name": "LIMIT", "namespace_id": "4102", "simple": { "limit": 5, "period": 60 } }]
+    }
+  }
+}

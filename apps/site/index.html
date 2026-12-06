@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ender: a wallet with a private balance</title>
+<meta name="description" content="Ender is a self-custody Ethereum wallet. It keeps a private balance on RAILGUN beside your public addresses. You decide what the chain shows.">
+<link rel="canonical" href="https://ender.money/">
+<link rel="icon" href="{{favicon}}">
+<style>
+/*FONTS*/
+/*TOKENS*/
+/*SHARED_CSS*/
+
+/* ================= A: the eye. The first screen is the eye and one promise. ================= */
+/* The bar floats 14 px below the top of the window, at the top of the page and after a scroll. The space
+   is the `top` of the part that sticks: a margin on the bar goes out of this box, and then the bar sticks at 0. */
+.nav { position: sticky; top: 14px; z-index: 30; height: 0; pointer-events: none; }
+.nav-in { pointer-events: auto; display: flex; align-items: center; gap: 4px; width: min(880px, 100% - 28px); height: 60px; margin: 0 auto; padding: 0 10px 0 18px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-line); box-shadow: var(--sh-glass); -webkit-backdrop-filter: blur(20px) saturate(1.3); backdrop-filter: blur(20px) saturate(1.3); }
+.links { display: flex; gap: 2px; margin-inline: auto; }
+.links a { padding: 9px 14px; border-radius: 999px; color: var(--fg2); font: 500 14.5px/20px var(--ui); transition: color var(--t-quick), background-color var(--t-quick); }
+.links a:hover { color: var(--fg); background: var(--lens); }
+@container page (max-width: 820px) { .links { display: none; } .nav-in .ibtn { margin-left: auto; } }
+/* The button of the bar has its long text only where the bar has the space for it. */
+.nav-in .btn .narrow { display: none; }
+/* In the bar, the button has no glow: the glow is larger than the space below the button, and it goes out of the bar. */
+.nav-in .btn.primary, .nav-in .btn.primary:hover { box-shadow: var(--sh-accent-edge); }
+@container page (max-width: 380px) { .nav-in .btn .wide { display: none; } .nav-in .btn .narrow { display: inline; } }
+
+/* The first screen fills the window. It is the same picture at each size: every part is a share of the
+   window's height, up to the size that it has in a large window. The parts take a little more than half
+   of the height, and the rest is space above and below them. */
+.a-hero { position: relative; display: grid; grid-template-rows: 1fr auto; min-height: var(--vh); padding-top: 88px; text-align: center;
+  --eye: 192px; --h1: clamp(40px, min(10cqw, calc(var(--vh) * 0.078)), 128px); }
+/* The eye is 32 by 32: each of its pixels gets a whole number of the screen's. */
+@supports (width: round(down, 100px, 32px)) { .a-hero { --eye: round(down, clamp(96px, min(50cqw, calc(var(--vh) * 0.26 - 32px)), 384px), 32px); } }
+.a-hero .stagebg { opacity: calc(1 - var(--p, 0) * 1.3); -webkit-mask: radial-gradient(82% 78% at 50% 42%, #000 26%, transparent 88%); mask: radial-gradient(82% 78% at 50% 42%, #000 26%, transparent 88%); }
+.a-hero > .wrap { align-self: center; }
+.a-top { transform: translateY(calc(var(--p, 0) * 120px)) scale(calc(1 - var(--p, 0) * 0.2)); opacity: calc(1 - var(--p, 0) * 1.5); will-change: transform; }
+.a-eyebtn { display: block; width: var(--eye); height: var(--eye); margin: 0 auto; padding: 0; border: 0; border-radius: 50%; background: none; transition: transform var(--t-move) var(--ease); }
+.a-eyebtn:hover { transform: scale(1.03); }
+.a-eyebtn:active { transform: scale(0.96); }
+.a-eyebtn .eye { width: var(--eye); height: var(--eye); animation: bob 3.4s steps(1, end) infinite; }
+.page[data-hidden='1'] .a-eyebtn .eye { animation: none; }
+.a-hero .floor { width: calc(var(--eye) * 1.18); height: calc(var(--eye) * 0.19); margin: calc(var(--eye) * -0.1) auto 0; transition: opacity 700ms; }
+.page[data-hidden='1'] .a-hero .floor { opacity: 0.25; }
+.a-hero h1 { margin-top: calc(var(--h1) * 0.36); font: 600 var(--h1) / 1 var(--ui); letter-spacing: -0.04em; }
+.a-hero h1 .l { display: block; overflow: hidden; padding: 0 0.12em 0.12em; margin: 0 -0.12em; }
+.a-hero h1 .l > span { display: block; }
+.lead { margin: clamp(12px, calc(var(--h1) * 0.2), 24px) auto 0; max-width: 37em; color: var(--fg2); font: 400 clamp(16px, min(1.75cqw, calc(var(--vh) * 0.0158)), 26px) / 1.5 var(--ui); text-wrap: pretty; }
+.cta { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 26px; }
+.a-hero .cta { margin-top: clamp(14px, calc(var(--vh) * 0.026), 36px); }
+.a-hero .cta .btn { height: clamp(50px, calc(var(--vh) * 0.041), 68px); padding-inline: clamp(24px, calc(var(--vh) * 0.0225), 38px); font-size: clamp(16px, calc(var(--vh) * 0.0122), 20px); }
+/* The waitlist: a label with the state, and a form in one pill, the field and its button. The first screen
+   and the last card have one each. The answer of the form goes into the pill, and a fault goes below it
+   without a change of the height: the first screen keeps its size. */
+.join { flex-direction: column; align-items: center; gap: 8px; }
+.soon { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); font: 600 12.5px/16px var(--mono); letter-spacing: 0.04em; text-transform: uppercase; }
+.soon i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.wait { --h: 56px; position: relative; display: flex; align-items: center; width: min(440px, 100%); height: var(--h); padding: 5px; border-radius: 999px; background: var(--field); border: 1px solid var(--line2); box-shadow: var(--sh-edge); text-align: left; transition: border-color var(--t-quick); }
+.wait:focus-within { border-color: var(--accent); }
+/* The field has no width of its own: it takes the space that the button leaves. With its default width, the form is wider than a phone. */
+.wait input[type='email'] { flex: 1 1 0; width: 0; min-width: 0; height: 100%; padding: 0 8px 0 18px; border: 0; border-radius: 999px; background: none; color: var(--fg); font: 400 16px/20px var(--ui); outline: 0; }
+.wait input::placeholder { color: var(--fg3); }
+.wait .btn, .a-hero .cta .wait .btn { height: 100%; padding-inline: 20px; font-size: 15px; box-shadow: var(--sh-accent-edge); }
+.wait .btn:hover { transform: none; }
+.wait .hp { position: absolute; left: -9999px; width: 1px; } /* a person does not see this field: a program that fills each field does */
+.wait-done { display: none; flex: 1; align-items: center; justify-content: center; gap: 8px; color: var(--accent); font: 600 15.5px/20px var(--ui); }
+.wait[data-state='done'] > :not(.wait-done) { display: none; }
+.wait[data-state='done'] .wait-done { display: flex; }
+.wait[data-state='busy'] .btn { opacity: 0.6; pointer-events: none; }
+.wait-note { position: absolute; left: 0; right: 0; top: 100%; margin-top: 8px; color: var(--negative); font: 500 13.5px/18px var(--ui); text-align: center; }
+.wait-fact { margin-top: 34px; color: var(--fg3); font: 400 13.5px/19px var(--ui); }
+.a-hero .wait { --h: clamp(48px, calc(var(--vh) * 0.042), 66px); }
+.a-hero .cta .wait .btn { padding-inline: clamp(18px, calc(var(--vh) * 0.02), 30px); font-size: clamp(15px, calc(var(--vh) * 0.0118), 18px); }
+/* the way down: one chevron at the foot of the first screen */
+.a-down { justify-self: center; display: grid; place-items: center; width: 44px; height: 44px; margin: 6px 0 clamp(8px, calc(var(--vh) * 0.019), 30px); border-radius: 50%; color: var(--fg2); transition: color var(--t-quick), background-color var(--t-quick); }
+.a-down:hover { color: var(--fg); background: var(--lens); }
+.a-down .ic { opacity: calc(1 - var(--p, 0) * 8); animation: nudge 2.2s ease-in-out infinite; }
+@keyframes nudge { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(4px); } }
+/* The start: a field of stars, a flight through it, a stop, and then the streaks build the eye, one for each
+   of its pixels. The script draws it on this canvas. While it runs (`sky`), the real eye, its floor and the stage wait. */
+.a-sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity 300ms; }
+.a-sky[hidden] { display: none; }
+/*test-panel*/
+/* The test panel of the turn. It is not a part of the homepage, so it has its own colours. */
+.a-test { position: fixed; left: 12px; bottom: 12px; z-index: 90; display: grid; gap: 8px; width: 264px; padding: 12px 14px; border-radius: 12px; background: rgba(18, 20, 19, 0.92); color: #e9ece9; font: 500 12px/16px system-ui, sans-serif; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); }
+.a-test label { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+.a-test output { font-variant-numeric: tabular-nums; opacity: 0.75; }
+.a-test input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: #22c88c; }
+.a-test button { height: 28px; padding: 0 13px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 999px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.thread > .a-test { position: static; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; width: auto; margin-bottom: 10px; box-shadow: none; }
+.a-test input[type='text'] { box-sizing: border-box; height: 26px; padding: 0 8px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 6px; background: rgba(0, 0, 0, 0.35); color: inherit; font: 11px/1 ui-monospace, Consolas, monospace; }
+.a-test input[aria-invalid='true'] { border-color: #e5484d; }
+.thread > .a-test label { flex: 1 1 130px; }
+.thread > .a-test label:has(input[type='text']) { flex-basis: 220px; }
+.thread > .a-test button { display: none; } /* the frame's bar has this button */
+/*end-test-panel*/
+.page.js .a-hero.sky .a-eyebtn { scale: 1; opacity: 0; transition: none; }
+.page.js:not(.go) .a-hero .stagebg, .page.js:not(.go) .a-hero .floor, .page.js .a-hero.sky .stagebg, .page.js .a-hero.sky .floor { opacity: 0; }
+.a-hero.lit .stagebg { transition: opacity 900ms; }
+/* then the text comes in. The two words are dots until the eye is there.
+   The transitions are on `go` only: before it, the parts are hidden at once, with no fade out. */
+.page.js .seq { opacity: 0; translate: 0 18px; }
+.page.js.go .seq { opacity: 1; translate: none; transition: opacity var(--t-enter) var(--ease) calc(var(--i) * 70ms + 500ms), translate 900ms var(--ease) calc(var(--i) * 70ms + 500ms); }
+.page.js .a-hero h1 .l > span { translate: 0 105%; }
+.page.js.go .a-hero h1 .l > span { translate: none; transition: translate 1000ms var(--ease) calc(var(--i) * 90ms + 520ms); }
+.page.js .a-eyebtn { scale: 0.86; opacity: 0; transition: scale 900ms var(--ease), opacity var(--t-enter) var(--ease), transform var(--t-move) var(--ease); }
+.page.js.go .a-eyebtn { scale: 1; opacity: 1; }
+@container page (max-width: 700px) {
+  .a-hero { padding-top: 84px; }
+  /* On a phone, the field keeps the space for an address: the button gets less space at its sides. */
+  .wait .btn, .a-hero .cta .wait .btn { padding-inline: 16px; }
+}
+
+/* the wallet's sentence: a scroll lights its words, hides three of them, and shuts the eye */
+.a-say { position: relative; height: calc(var(--vh) * 2.6); }
+.a-say-pin { position: sticky; top: 0; height: var(--vh); display: grid; align-items: center; overflow: hidden; }
+.a-say-pin::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(60% 50% at 78% 50%, var(--wash), transparent 70%); opacity: var(--p, 0); }
+.a-say-grid { display: grid; grid-template-columns: 1fr auto; gap: 56px; align-items: center; }
+.a-say-text { margin-top: 22px; font: 600 clamp(34px, 5.5cqw, 72px) / 1.08 var(--ui); letter-spacing: -0.035em; }
+.a-say-text .w { color: var(--fg3); opacity: 0.45; transition: color var(--t-move), opacity var(--t-move); }
+.a-say-text .w.on { color: var(--fg); opacity: 1; }
+.a-say-text .v, .a-hero h1 .v { position: relative; display: inline-block; white-space: nowrap; }
+.a-say-text .v .t, .a-hero h1 .v .t { transition: opacity var(--t-move), filter var(--t-move); }
+.a-say-text .v .d, .a-hero h1 .v .d { position: absolute; inset: 0; opacity: 0; color: var(--accent); transition: opacity var(--t-move);
+  background: radial-gradient(circle, currentColor 0.075em, transparent 0.085em) 0 58% / 0.36em 0.36em round no-repeat; background-repeat: round no-repeat; }
+.a-say-text .v.hid .t, .page[data-hidden='1'] .a-hero h1 .v .t { opacity: 0; filter: blur(10px); }
+.a-say-text .v.hid .d, .page[data-hidden='1'] .a-hero h1 .v .d { opacity: 1; }
+.a-say-note { margin-top: 28px; max-width: 34em; color: var(--fg2); font: 400 18px/1.5 var(--ui); opacity: 0; translate: 0 12px; transition: opacity var(--t-enter) var(--ease), translate var(--t-enter) var(--ease); }
+.a-say.end .a-say-note { opacity: 1; translate: none; }
+.a-say-eye { display: grid; justify-items: center; }
+.a-say-eye .eye { width: 224px; height: 224px; }
+.a-say-eye .floor { width: 250px; height: 40px; margin-top: -18px; opacity: calc(1 - var(--p, 0) * 0.8); }
+.a-say-bar { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: 0 50%; scale: var(--p, 0) 1; }
+@container page (max-width: 820px) {
+  .a-say-grid { grid-template-columns: 1fr; gap: 20px; }
+  .a-say-eye { order: -1; justify-items: start; }
+  .a-say-eye .eye { width: 128px; height: 128px; }
+  .a-say-eye .floor { display: none; }
+  .a-say-note { font-size: 16px; }
+}
+
+/* the three moves: the wallet's own steps, the line fills as they come in */
+.a-moves { padding: 110px 0 40px; }
+.h2 { font: 600 clamp(30px, 4.2cqw, 54px) / 1.04 var(--ui); letter-spacing: -0.035em; text-wrap: balance; }
+.sub { margin-top: 14px; max-width: 36em; color: var(--fg2); font: 400 18px/1.5 var(--ui); text-wrap: pretty; }
+.a-steps { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 54px; }
+.a-steps li { position: relative; padding: 34px 28px 0 0; }
+.a-steps li::before { content: ''; position: absolute; top: 0; left: 0; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--fg3); background: var(--bg); z-index: 1; transition: background-color var(--t-move) calc(var(--i) * 420ms + 200ms), border-color var(--t-move) calc(var(--i) * 420ms + 200ms), box-shadow var(--t-enter) calc(var(--i) * 420ms + 200ms); }
+.a-steps li::after { content: ''; position: absolute; top: 5.5px; left: 0; width: 100%; height: 2px; background: linear-gradient(90deg, var(--accent) 50%, var(--line2) 50%) 100% 0 / 200% 100%; transition: background-position 700ms var(--ease) calc(var(--i) * 420ms + 300ms); }
+.a-steps.in li::before { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 16%, transparent); }
+.a-steps.in li::after { background-position: 0 0; }
+.a-steps h3 { display: flex; align-items: center; gap: 9px; font: 600 21px/26px var(--ui); letter-spacing: -0.02em; }
+.a-steps h3 .ic { color: var(--accent); }
+.a-steps p { margin-top: 8px; color: var(--fg2); font: 400 16px/1.5 var(--ui); max-width: 23em; }
+.page.js .a-steps li > * { opacity: 0; translate: 0 12px; transition: opacity var(--t-enter) var(--ease) calc(var(--i) * 420ms + 260ms), translate 700ms var(--ease) calc(var(--i) * 420ms + 260ms); }
+.page.js .a-steps.in li > * { opacity: 1; translate: none; }
+@container page (max-width: 820px) {
+  .a-moves { padding-top: 72px; }
+  .a-steps { grid-template-columns: 1fr; gap: 0; margin-top: 36px; }
+  .a-steps li { padding: 0 0 34px 34px; }
+  .a-steps li::after { top: 0; left: 5.5px; width: 2px; height: 100%; background: linear-gradient(180deg, var(--accent) 50%, var(--line2) 50%) 0 100% / 100% 200%; }
+  .a-steps.in li::after { background-position: 0 0; }
+}
+
+/* the rows: a screen on its stage, and what it does */
+.a-rows { display: grid; gap: 28px; padding: 60px 0 40px; }
+.a-row { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: stretch; }
+.a-pic { position: relative; height: 560px; overflow: hidden; border-radius: 34px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--sh-edge); display: grid; justify-items: center; }
+.a-pic .stagebg { -webkit-mask: none; mask: none; background: radial-gradient(60% 50% at 50% 46%, var(--wash), transparent 72%), radial-gradient(circle, var(--grid-dot) 1px, transparent 1.4px) 0 0 / 16px 16px; }
+.a-pic .panel { width: 320px; margin-top: 54px; translate: 0 calc((0.5 - var(--p, 0.5)) * 90px); will-change: translate; }
+.a-pic.low .panel { margin-top: -134px; }
+.a-txt { display: grid; align-content: center; padding: 28px clamp(8px, 4cqw, 60px); }
+.a-txt .rule { margin: 22px 0; }
+.a-txt p { color: var(--fg2); font: 400 18px/1.55 var(--ui); max-width: 30em; text-wrap: pretty; }
+.a-txt .more { display: inline-flex; align-items: center; gap: 6px; margin-top: 22px; color: var(--accent); font: 600 15px/20px var(--ui); }
+.a-txt .more .ic { transition: translate var(--t-move) var(--ease); }
+.a-txt .more:hover .ic { translate: 3px -3px; }
+.a-row:nth-child(even) .a-pic { order: 2; }
+@container page (max-width: 820px) {
+  .a-row { grid-template-columns: 1fr; gap: 6px; }
+  .a-row:nth-child(even) .a-pic { order: 0; }
+  .a-pic { height: 430px; border-radius: 28px; }
+  .a-pic .panel { width: 270px; margin-top: 36px; }
+  .a-pic.low .panel { margin-top: -140px; }
+  .a-txt { padding: 22px 6px 34px; }
+}
+
+/* every screen, in both themes: two lines that go past each other. shared.js makes each line endless. */
+.a-all { padding: 90px 0 30px; overflow: hidden; }
+.a-all .wrap { text-align: center; }
+.a-all .sub { margin-inline: auto; }
+.mq { display: flex; gap: 36px; width: max-content; margin-top: 36px; animation: mq 60s linear infinite; }
+.mq.back { animation-direction: reverse; }
+.a-all:hover .mq { animation-play-state: paused; }
+.mq .panel { width: 216px; border-radius: 22px; box-shadow: none; transition: transform var(--t-move) var(--ease); }
+.mq .panel:hover { transform: translateY(-6px); }
+@keyframes mq { to { transform: translateX(calc(-1 * var(--set, 0px))); } }
+.a-all .first { margin-top: 48px; }
+
+/* what is yours */
+.a-yours { padding: 100px 0 40px; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 44px; }
+.tile { padding: 26px 26px 28px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--sh-edge), var(--sh-lift); transition: background-color var(--t-state), translate var(--t-move) var(--ease), border-color var(--t-state); }
+.tile:hover { background: var(--surface2); border-color: var(--line2); translate: 0 -3px; }
+.tile .mark { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--lens); box-shadow: var(--sh-lens); color: var(--accent); transition: rotate var(--t-enter) var(--ease); }
+.tile:hover .mark { rotate: -8deg; }
+.tile h3 { margin-top: 20px; font: 600 19px/24px var(--ui); letter-spacing: -0.02em; }
+.tile p { margin-top: 7px; color: var(--fg2); font: 400 15.5px/1.5 var(--ui); }
+.tile kbd { padding: 0 6px; border-radius: 6px; border: 1px solid var(--line2); font: 500 13px/20px var(--mono); }
+@container page (max-width: 900px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+@container page (max-width: 560px) { .tiles { grid-template-columns: 1fr; } .a-yours { padding-top: 64px; } }
+
+/* the end: the eye opens */
+.a-end { padding: 70px 0 90px; }
+.a-end-card { position: relative; overflow: hidden; padding: 64px 28px 70px; border-radius: 38px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--sh-edge); text-align: center; }
+.a-end-card .eye { width: 128px; height: 128px; margin: 0 auto; animation: bob 3.4s steps(1, end) infinite; }
+.a-end-card .floor { width: 150px; height: 26px; margin: -12px auto 0; }
+.a-end-card .h2 { margin-top: 26px; }
+.a-end-card .sub { margin-inline: auto; }
+@container page (max-width: 700px) { .a-end-card { padding: 44px 20px 48px; border-radius: 28px; } }
+</style>
+</head>
+<body>
+<!--PAGE-->
+<div class="page" id="top" data-hidden="0">
+  <!-- Before the first paint, so that the first screen does not show its text ahead of the start. -->
+  <script>document.currentScript.parentNode.classList.add('js');</script>
+  <header class="nav">
+    <div class="nav-in">
+      <a class="brand" href="#top" aria-label="Ender"><svg class="eye" data-eye="16" aria-hidden="true"></svg>Ender</a>
+      <nav class="links" aria-label="The page">
+        <a href="#chain">How it works</a>
+        <a href="#features">Features</a>
+        <a href="#screens">Screens</a>
+        <a href="#yours">Security</a>
+      </nav>
+      <button class="ibtn" data-theme-toggle aria-label="Change the theme"><i class="half"></i></button>
+      <button class="btn primary sm" type="button" data-join><span class="wide">Join the waitlist</span><span class="narrow">Waitlist</span></button>
+    </div>
+  </header>
+
+  <section class="a-hero" data-scrub="exit" data-fold>
+    <div class="stagebg" aria-hidden="true"></div>
+    <canvas class="a-sky" hidden aria-hidden="true"></canvas>
+    <div class="wrap">
+      <div class="a-top">
+        <button class="a-eyebtn" data-eye-toggle aria-pressed="false" aria-label="Hide the balances"><svg class="eye" data-eye="32" data-follow data-shut aria-hidden="true"></svg></button>
+        <span class="floor" aria-hidden="true"></span>
+      </div>
+      <h1><span class="l"><span style="--i:0">A wallet with</span></span> <span class="l"><span style="--i:1">a <span class="v"><span class="t">private balance</span><span class="d" aria-hidden="true"></span></span>.</span></span></h1>
+      <p class="lead seq" style="--i:4">Ender is a self-custody Ethereum wallet. It keeps a private balance on RAILGUN beside your public addresses. You decide what the chain shows.</p>
+      <div class="cta join seq" style="--i:5">
+        <p class="soon"><i aria-hidden="true"></i>Alpha coming soon on Chrome</p>
+        <form class="wait" method="post" action="/waitlist">
+          <input type="email" name="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" aria-label="Your e-mail address">
+          <input class="hp" type="text" name="company" tabindex="-1" autocomplete="off" aria-hidden="true">
+          <button class="btn primary" type="submit">Join the waitlist</button>
+          <span class="wait-done" role="status">{{icon:check:18}} You are on the list.</span>
+          <span class="wait-note" role="alert"></span>
+        </form>
+      </div>
+    </div>
+    <a class="a-down seq" style="--i:9" href="#chain" aria-label="Scroll to what the chain shows">{{icon:chevronDown:24}}</a>
+  </section>
+
+  <section class="a-say" id="chain" data-scrub="pin">
+    <div class="a-say-pin">
+      <div class="wrap a-say-grid">
+        <div>
+          <p class="eyebrow">{{icon:shield:16}} What the chain shows</p>
+          <p class="a-say-text" id="say" aria-label="A RAILGUN transaction. Not the sender, the receiver or the amount."></p>
+          <p class="a-say-note">The wallet says this before you confirm a payment from your private balance to a private address.</p>
+        </div>
+        <div class="a-say-eye" aria-hidden="true"><svg class="eye" data-eye="32" data-still id="sayeye"></svg><span class="floor"></span></div>
+      </div>
+      <span class="a-say-bar" aria-hidden="true"></span>
+    </div>
+  </section>
+
+  <section class="a-moves" id="moves">
+    <div class="wrap">
+      <h2 class="h2 rv">Two balances. You move money between them.</h2>
+      <p class="sub rv" style="--i:1">The private balance uses RAILGUN on Ethereum, Arbitrum and Polygon. Your public addresses stay beside it.</p>
+      <ol class="a-steps" data-seen>
+        <li style="--i:0"><h3>{{icon:shield:20}} Make private</h3><p>Move tokens from a public address into the private balance.</p></li>
+        <li style="--i:1"><h3>{{icon:send:20}} Pay or swap</h3><p>Pay a private address, a public address or an ENS name. Swap ETH and USDC.</p></li>
+        <li style="--i:2"><h3>{{icon:globe:20}} Make public</h3><p>Move tokens back to a public address when you need them there.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="a-rows wrap" id="features">
+    <article class="a-row">
+      <figure class="a-pic low rv zoom" data-scrub="through"><div class="stagebg" aria-hidden="true"></div><span class="panel">{{shot:token-sheet|The sheet of a token: its private part and its public part on each network}}</span></figure>
+      <div class="a-txt rv" style="--i:2">
+        <h2 class="h2">One total. Each token shows its private and public parts.</h2>
+        <span class="rule"></span>
+        <p>Home shows a single total across all networks and addresses. A token opens in a sheet with its private part and its public part on each network.</p>
+      </div>
+    </article>
+    <article class="a-row">
+      <figure class="a-pic low rv zoom" data-scrub="through"><div class="stagebg" aria-hidden="true"></div><span class="panel">{{shot:move-review|The review of a make private: the RAILGUN fee, what arrives, and what the chain shows}}</span></figure>
+      <div class="a-txt rv" style="--i:2">
+        <h2 class="h2">A review before each move.</h2>
+        <span class="rule"></span>
+        <p>The review shows every detail that matters: the fees, what arrives, and what the chain shows.</p>
+      </div>
+    </article>
+    <article class="a-row">
+      <figure class="a-pic rv zoom" data-scrub="through"><div class="stagebg" aria-hidden="true"></div><span class="panel">{{shot:send-running|A payment that runs: the eye, and the steps Proof, Network and Confirmed}}</span></figure>
+      <div class="a-txt rv" style="--i:2">
+        <h2 class="h2">Your computer makes the proof.</h2>
+        <span class="rule"></span>
+        <p>A payment from the private balance needs a proof. Your computer makes it. You can leave the screen while the transaction runs: home then shows its steps.</p>
+      </div>
+    </article>
+    <article class="a-row" id="sites">
+      <figure class="a-pic rv zoom" data-scrub="through"><div class="stagebg" aria-hidden="true"></div><span class="panel">{{shot:request-window|A site asks to connect: it gets a new address, only for this site}}</span></figure>
+      <div class="a-txt rv" style="--i:2">
+        <h2 class="h2">Each dApp gets its own address.</h2>
+        <span class="rule"></span>
+        <p>A dApp sees only that address, never your other addresses. Before you say yes, the wallet shows what a transaction would do.</p>
+      </div>
+    </article>
+  </section>
+
+  <section class="a-all" id="screens">
+    <div class="wrap">
+      <h2 class="h2 rv">A beautifully crafted UI.</h2>
+    </div>
+    <div class="mq first" aria-hidden="true">
+      <span class="panel">{{shot:home|}}</span><span class="panel">{{shot:token-sheet|}}</span><span class="panel">{{shot:send-running|}}</span><span class="panel">{{shot:send-done|}}</span><span class="panel">{{shot:nfts|}}</span><span class="panel">{{shot:activity|}}</span><span class="panel">{{shot:move-review|}}</span><span class="panel">{{shot:request-window|}}</span>
+    </div>
+    <div class="mq back inverse" aria-hidden="true">
+      <span class="panel">{{shot:activity|}}</span><span class="panel">{{shot:request-window|}}</span><span class="panel">{{shot:home|}}</span><span class="panel">{{shot:move-review|}}</span><span class="panel">{{shot:nfts|}}</span><span class="panel">{{shot:send-done|}}</span><span class="panel">{{shot:token-sheet|}}</span><span class="panel">{{shot:send-running|}}</span>
+    </div>
+  </section>
+
+  <section class="a-yours" id="yours">
+    <div class="wrap">
+      <h2 class="h2 rv">Yours, on your device.</h2>
+      <ul class="tiles">
+        <li class="tile rv" style="--i:0"><span class="mark">{{icon:lock:20}}</span><h3>Self-custody</h3><p>Start a new wallet or bring a recovery phrase. A password locks it, and a passkey unlocks it quickly.</p></li>
+        <li class="tile rv" style="--i:1"><span class="mark">{{icon:nodes:20}}</span><h3>No indexer</h3><p>The wallet finds your tokens and your NFTs in the networks' own logs.</p></li>
+        <li class="tile rv" style="--i:2"><span class="mark">{{icon:search:20}}</span><h3>A search that stays on your device</h3><p>Press <kbd>/</kbd> to find an action, a token, an address or a setting. The search reads the wallet's own data and asks the network nothing.</p></li>
+        <li class="tile rv" style="--i:0"><span class="mark">{{icon:show:20}}</span><h3>The eye</h3><p>Click the eye to hide your balances, and the pictures and counts of your NFTs.</p></li>
+        <li class="tile rv" style="--i:1"><span class="mark">{{icon:portfolio:20}}</span><h3>NFTs</h3><p>ERC-721 and ERC-1155. See them, add one, hide one, send one.</p></li>
+        <li class="tile rv" style="--i:2"><span class="mark">{{icon:globe:20}}</span><h3>Your networks and tokens</h3><p>Add a network with its RPC, which the wallet checks. Add a token by its contract.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="a-end">
+    <div class="wrap">
+      <div class="a-end-card rv zoom" data-seen id="end">
+        <div class="stagebg" aria-hidden="true"></div>
+        <svg class="eye" data-eye="32" data-shut data-still aria-hidden="true" id="endeye"></svg>
+        <span class="floor" aria-hidden="true"></span>
+        <h2 class="h2">You decide what the chain shows.</h2>
+        <p class="sub">Ender opens in the side panel of Chrome. The phone app follows, on Android and iOS.</p>
+        <div class="cta join">
+          <p class="soon"><i aria-hidden="true"></i>Alpha coming soon on Chrome</p>
+          <form class="wait" method="post" action="/waitlist">
+            <input type="email" name="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" aria-label="Your e-mail address">
+            <input class="hp" type="text" name="company" tabindex="-1" autocomplete="off" aria-hidden="true">
+            <button class="btn primary" type="submit">Join the waitlist</button>
+            <span class="wait-done" role="status">{{icon:check:18}} You are on the list.</span>
+            <span class="wait-note" role="alert"></span>
+          </form>
+        </div>
+        <p class="wait-fact">The list keeps your e-mail address and the time that you joined. Nothing more.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <div class="wrap">
+      <a class="brand" href="#top"><svg class="eye" data-eye="16" data-still aria-hidden="true"></svg>Ender</a>
+      <nav aria-label="The foot"><a href="#chain">How it works</a><a href="#features">Features</a><a href="#screens">Screens</a><a href="#yours">Security</a></nav>
+      <p class="line">A self-custody Ethereum wallet with a private balance on RAILGUN.</p>
+    </div>
+  </footer>
+</div>
+<!--/PAGE-->
+<script>window.ENDER = __DATA__;</script>
+<script>/*SHARED_JS*/</script>
+<script>
+(() => {
+  const { page, vp, reduce, setHidden, onScrub, ready, goTo } = window.Ender;
+  const hero = page.querySelector('.a-hero');
+  const sky = hero.querySelector('.a-sky');
+  const heroEye = hero.querySelector('.a-eyebtn .eye');
+  const rgb = (hex) => { const n = parseInt(hex.trim().slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+
+  // The start, when motion is on, as in the film of the eye. It has two movements, and each of them is one
+  // cubic-bezier curve, as in CSS:
+  //   out   the camera flies into a field of stars: slowly first, then faster and faster, so that each
+  //         star is a streak, and then it slows to a stop: the streaks get short and are stars again;
+  //   back  the stopped stars fly back, slowly first, and each of them becomes one pixel of the open eye.
+  //         They come home at almost the same time, and they are slow at the end: the eye comes out of a
+  //         cloud of slow stars, all at once. There is one star for each pixel, so no star stays behind.
+  // The stars have no speed where the one curve ends and the other starts, so the turn has no jump.
+  // The camera flies to the eye's middle. The canvas eye has the real eye's pixels at the real eye's
+  // place, so the change from the one to the other does not show.
+  // The two curves and their times, in ms. The test panel at the end of this script changes them.
+  let OUT = 2350;
+  let OUT_CURVE = [1, 0, 0.72, 1];
+  let BACK = 1200;
+  let BACK_CURVE = [0.26, 0, 0.46, 1];
+  const CHANCE = 90; // the part of the way back that chance adds
+  // The field of stars has a depth of 1. A star that comes to NEAREST is behind the camera: it comes in
+  // again at the far end, at a new place on its line.
+  const NEAREST = 0.1;
+  const DEPTH = 1.99; // the depth that the camera goes on its way out
+  const TRAIL = 26; // a streak is a star's way of the last 26 ms
+  let BACK_TRAIL = 30; // the same for the way back. The test panel changes it.
+  /** A cubic-bezier curve: the part of the way that is done at the part `x` of the time. */
+  const bezier = ([x1, y1, x2, y2]) => (x) => {
+    if (x <= 0 || x >= 1) return x <= 0 ? 0 : 1;
+    // The curve's own measure for this time. The time goes up with it, so a search by halves finds it.
+    let low = 0;
+    let high = 1;
+    for (let i = 0; i < 22; i++) {
+      const u = (low + high) / 2;
+      if (3 * (1 - u) ** 2 * u * x1 + 3 * (1 - u) * u * u * x2 + u ** 3 < x) low = u;
+      else high = u;
+    }
+    const u = (low + high) / 2;
+    return 3 * (1 - u) ** 2 * u * y1 + 3 * (1 - u) * u * u * y2 + u ** 3;
+  };
+  let stopSky = () => {};
+  const playSky = (onText, onWhole) => {
+    const ctx = sky.getContext('2d');
+    const outAt = bezier(OUT_CURVE);
+    const backAt = bezier(BACK_CURVE);
+    /** The time until the eye is whole. */
+    const full = OUT + BACK + CHANCE;
+    hero.classList.add('sky');
+    sky.hidden = false;
+    sky.style.opacity = '1';
+    const art = window.ENDER.eye32;
+    const half = art.size / 2;
+    const accent = rgb(getComputedStyle(page).getPropertyValue('--accent'));
+    // On the dark page some stars are lighter than the accent; on the light page a lighter star does not show.
+    const light = page.dataset.theme === 'dark' ? rgb(window.ENDER.colors.H) : accent;
+    // The measures of the first screen. A new size of window changes them, and the frame of the thread
+    // gets its size after the start: each change of the first screen's size measures again.
+    //   near   the eye's own place and a little more: a star has no light there
+    //   far    how far from the middle a star at the far end of the field can be: almost to the corners
+    let dpr = 1, cell = 0, ex = 0, ey = 0, cx = 0, cy = 0, near = 1, far = 2;
+    const measure = () => {
+      const box = hero.getBoundingClientRect();
+      const eyeBox = heroEye.getBoundingClientRect();
+      // In the frame of the thread, the page is smaller than its own measures.
+      const zoom = box.width / hero.offsetWidth || 1;
+      dpr = Math.min(devicePixelRatio || 1, 2);
+      const w = hero.offsetWidth;
+      const h = hero.offsetHeight;
+      // A canvas goes empty when it gets a size, the same size too.
+      if (sky.width !== Math.round(w * dpr)) sky.width = Math.round(w * dpr);
+      if (sky.height !== Math.round(h * dpr)) sky.height = Math.round(h * dpr);
+      cell = eyeBox.width / zoom / art.size;
+      ex = (eyeBox.left - box.left) / zoom;
+      ey = (eyeBox.top - box.top) / zoom;
+      cx = ex + cell * half;
+      cy = ey + cell * half;
+      near = cell * half * 1.06;
+      far = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)) * 0.8;
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(hero);
+    // One star for each pixel of the open eye. It is on the line from the eye's middle through its pixel,
+    // so that its way home is straight and does not go across the pixels that are there before it.
+    // The pupil is a gap: its pixels have no star.
+    const pixels = [];
+    art.rows.forEach((row, y) => [...row].forEach((c, x) => {
+      if (c === '.') return;
+      const a = Math.atan2(y + 0.5 - half, x + 0.5 - half) + (Math.random() - 0.5) * 0.12;
+      const mix = Math.random() ** 2 * 0.9;
+      pixels.push({
+        x, y, pupil: c === 'P', to: rgb(window.ENDER.colors[c]), cos: Math.cos(a), sin: Math.sin(a),
+        deep: NEAREST + Math.random() * (1 - NEAREST),
+        seed: Math.random() * 1000,
+        size: 1.1 + Math.random() * 1.4,
+        four: Math.random() < 0.07,
+        shine: 0.75 + Math.random() * 0.25,
+        colour: accent.map((v, i) => Math.round(v + (light[i] - v) * mix)),
+        /** The time of the way back. */
+        home: BACK + Math.random() * CHANCE,
+      });
+    }));
+    const px = (v) => Math.round(v * dpr);
+    const part = (v) => Math.min(1, Math.max(0, v));
+    const start = performance.now();
+    const timers = [];
+    let raf = 0;
+    let texted = false;
+    let whole = false;
+    let most = 0;
+    const end = () => {
+      cancelAnimationFrame(raf);
+      timers.forEach(clearTimeout);
+      watch.disconnect();
+      sky.hidden = true;
+      hero.classList.remove('sky', 'lit');
+      stopSky = () => {};
+    };
+    const draw = (now) => {
+      const t = now - start;
+      ctx.clearRect(0, 0, sky.width, sky.height);
+      /** The depth that the camera went, on the first curve, and where it was a moment before. */
+      const gone = DEPTH * outAt(t / OUT);
+      const before = DEPTH * outAt((t - TRAIL) / OUT);
+      // The farthest that the camera went. A star comes in again only on the way out: a curve that goes
+      // past its end and comes back does not undo that.
+      most = Math.max(most, gone);
+      const built = t - OUT;
+      /** On the way back a star goes inward, so it is the inner end of its streak. */
+      const inward = built > 0;
+      const fade = Math.min(1, t / 400);
+      let all = built >= 0;
+      // The headline comes up while the pixels go to their places. The canvas has the clock: a browser
+      // that holds the canvas, as for a frame that is out of view, holds the text with it.
+      if (!texted && t >= full - 900) {
+        texted = true;
+        onText();
+      }
+      for (const p of pixels) {
+        const k = part(built / p.home);
+        const tx = ex + p.x * cell;
+        const ty = ey + p.y * cell;
+        if (k === 1) {
+          // In its place: on the screen's own pixels, so that two pixels have no seam between them.
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = `rgb(${p.to})`;
+          ctx.fillRect(px(tx), px(ty), px(tx + cell) - px(tx), px(ty + cell) - px(ty));
+          continue;
+        }
+        all = false;
+        // A star becomes its pixel in the slow part of its way home, so the eye comes out of the slow stars.
+        const grow = part((k - 0.55) / 0.45) ** 2;
+        if (p.pupil) {
+          // The pupil has no star. It comes in with the pixels around it.
+          ctx.globalAlpha = grow;
+          ctx.fillStyle = `rgb(${p.to})`;
+          ctx.fillRect(px(tx), px(ty), px(tx + cell) - px(tx), px(ty + cell) - px(ty));
+          continue;
+        }
+        // The star's depth now, and how many times it came in again.
+        const laps = Math.max(0, Math.ceil((NEAREST - (p.deep - most)) / (1 - NEAREST)));
+        const deep = p.deep - gone + laps * (1 - NEAREST);
+        const chance = Math.sin(p.seed + laps * 37.3) * 43758.5;
+        // Its distance from the middle on the screen: a near star is far out. The head is the star, and
+        // the tail is where the star was a moment before. A is the streak's inner end, and B its outer end.
+        const reach = far * Math.sqrt(chance - Math.floor(chance));
+        const head = Math.min(reach / deep, far * 2);
+        const tail = (head * deep) / Math.min(1, Math.max(NEAREST / 2, deep + gone - before));
+        let ax = cx + p.cos * (inward ? head : tail);
+        let ay = cy + p.sin * (inward ? head : tail);
+        let bx = cx + p.cos * (inward ? tail : head);
+        let by = cy + p.sin * (inward ? tail : head);
+        if (k > 0) {
+          // The way back, on the second curve. The streak has the same rule as on the way out: its far end
+          // is where the star was a moment before. Thus a slow star has a short streak, in each direction.
+          const first = backAt(k);
+          const last = backAt((built - BACK_TRAIL) / p.home);
+          ax += (tx + cell / 2 - ax) * first;
+          ay += (ty + cell / 2 - ay) * first;
+          bx += (tx + cell / 2 - bx) * last;
+          by += (ty + cell / 2 - by) * last;
+        }
+        const long = Math.hypot(bx - ax, by - ay);
+        // A star gets its light as it comes nearer. It has none in the eye's place, and none behind the camera.
+        // The pull back does not take the light away: the far end counts from the camera's farthest place.
+        const alpha = fade * Math.min(1, p.shine * part((1 - deep + most - gone) / 0.12) * part((deep - NEAREST) / 0.04) * part((head - near) / (near * 1.2)) ** 2 + k * 2);
+        const colour = `rgb(${grow ? p.colour.map((v, i) => Math.round(v + (p.to[i] - v) * grow)) : p.colour})`;
+        const thick = p.size * (0.8 + 0.8 * (1 - Math.min(1, deep)));
+        if (long > thick) {
+          // A streak: the longer it is, the less light it has, and its leading half has the most.
+          const lead = inward ? 0 : 1;
+          ctx.strokeStyle = colour;
+          ctx.lineWidth = thick * dpr;
+          for (const share of [1, 0.5]) {
+            ctx.globalAlpha = alpha * Math.max(0.3, Math.min(1, Math.sqrt(36 / long))) * (share === 1 ? 0.55 : 1);
+            ctx.beginPath();
+            ctx.moveTo((lead ? bx + (ax - bx) * share : ax) * dpr, (lead ? by + (ay - by) * share : ay) * dpr);
+            ctx.lineTo((lead ? bx : ax + (bx - ax) * share) * dpr, (lead ? by : ay + (by - ay) * share) * dpr);
+            ctx.stroke();
+          }
+        }
+        // The star, and then the pixel that it becomes.
+        const side = thick + (cell - thick) * grow;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = colour;
+        ctx.fillRect(((inward ? ax : bx) - side / 2) * dpr, ((inward ? ay : by) - side / 2) * dpr, side * dpr, side * dpr);
+        if (p.four && long <= thick * 2 && !grow) {
+          // A star with four points, while it has almost no speed: two thin lines across it.
+          const arm = thick * 3;
+          const sx = inward ? ax : bx;
+          const sy = inward ? ay : by;
+          ctx.fillRect((sx - arm) * dpr, (sy - 0.5) * dpr, arm * 2 * dpr, dpr);
+          ctx.fillRect((sx - 0.5) * dpr, (sy - arm) * dpr, dpr, arm * 2 * dpr);
+        }
+      }
+      if (all && !whole) {
+        // The eye is whole: the real eye comes below it, the stage gets its light, and the page goes on.
+        whole = true;
+        hero.classList.add('lit');
+        hero.classList.remove('sky');
+        onWhole();
+        timers.push(setTimeout(() => { sky.style.opacity = '0'; }, 560), setTimeout(end, 980));
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    stopSky = end;
+    raf = requestAnimationFrame(draw);
+  };
+
+  // The first show. The words "private balance" are dots until the eye is there; then the words come back.
+  // With no flight, the eye is shut first and then opens. A click on the eye hides and shows the words.
+  let goes = 0;
+  let opens = 0;
+  setHidden(true);
+  ready(() => {
+    stopSky();
+    clearTimeout(goes);
+    clearTimeout(opens);
+    // No flight for a visitor who asked for less motion, or when the first screen is not in view.
+    const still = reduce || (vp ? vp.scrollTop : scrollY) > 20;
+    if (!still) return playSky(() => page.classList.add('go'), () => setHidden(false));
+    goes = setTimeout(() => page.classList.add('go'), 0);
+    opens = setTimeout(() => setHidden(false), reduce ? 0 : 1500);
+  }, () => {
+    stopSky();
+    clearTimeout(goes);
+    clearTimeout(opens);
+    setHidden(true);
+  });
+
+  /*test-panel*/
+  // The test panel of the start: a field for each curve and a slider for each time, for the trial of the
+  // values. It is not a part of the public page: build.mjs keeps it in dist/page.html only, for later
+  // trials. A new value plays the start again.
+  const test = document.createElement('form');
+  test.className = 'a-test';
+  test.innerHTML = `<b>The start: test</b>
+    <label>Out curve<input type="text" name="outCurve" spellcheck="false" value="cubic-bezier(${OUT_CURVE.join(', ')})"></label>
+    <label>Back curve<input type="text" name="backCurve" spellcheck="false" value="cubic-bezier(${BACK_CURVE.join(', ')})"></label>
+    <label>Out time <output></output><input type="range" name="out" min="1200" max="4000" step="50" value="${OUT}"></label>
+    <label>Back time <output></output><input type="range" name="back" min="800" max="3200" step="50" value="${BACK}"></label>
+    <label>Back streak <output></output><input type="range" name="trail" min="10" max="200" step="2" value="${BACK_TRAIL}"></label>
+    <button type="button">Play the start again</button>`;
+  /** The four numbers of a curve as text. As in CSS, the first and the third are from 0 to 1. Not a curve: null. */
+  const curveOf = (text) => {
+    const n = (text.match(/-?\d*\.?\d+/g) ?? []).map(Number);
+    return n.length === 4 && n[0] >= 0 && n[0] <= 1 && n[2] >= 0 && n[2] <= 1 ? n : null;
+  };
+  // In the frame of the thread the panel is a row below the frame's bar. By itself, the page has it in a corner.
+  const bar = document.querySelector('.thread .tbar');
+  if (bar) bar.after(test);
+  else document.body.append(test);
+  const showTest = () => {
+    for (const name of ['out', 'back', 'trail']) test.elements[name].previousElementSibling.textContent = `${test.elements[name].value} ms`;
+  };
+  const playTest = () => {
+    // A field that is not a curve gets a red edge, and its curve stays as it was.
+    const [out, back] = ['outCurve', 'backCurve'].map((name) => {
+      const curve = curveOf(test.elements[name].value);
+      test.elements[name].setAttribute('aria-invalid', String(!curve));
+      return curve;
+    });
+    OUT_CURVE = out ?? OUT_CURVE;
+    BACK_CURVE = back ?? BACK_CURVE;
+    OUT = Number(test.elements.out.value);
+    BACK = Number(test.elements.back.value);
+    BACK_TRAIL = Number(test.elements.trail.value);
+    window.Ender.again();
+  };
+  test.addEventListener('input', showTest);
+  test.addEventListener('change', playTest);
+  test.addEventListener('submit', (e) => e.preventDefault());
+  test.querySelector('button').addEventListener('click', playTest);
+  showTest();
+  /*end-test-panel*/
+
+  // The sentence: its words light one after the other, three of them become dots, and the eye shuts.
+  const say = document.getElementById('say');
+  const words = window.ENDER.chain.send['private>private'];
+  // The parts that the chain does not show: the sentence names them itself.
+  const hiddenParts = ['the sender,', 'the receiver', 'the amount.'];
+  let html = words;
+  for (const part of hiddenParts) html = html.replace(part, `<span class="v"><span class="t">${part.replace(/ /g, ' ')}</span><span class="d"></span></span>`);
+  say.innerHTML = html.replace(/(<span class="v">.*?<\/span><\/span>)|([^\s<]+)/g, (m) => `<span class="w">${m}</span>`).replace('transaction.</span> ', 'transaction.</span><br>');
+  const ws = [...say.querySelectorAll('.w')];
+  const vs = [...say.querySelectorAll('.v')];
+  const track = page.querySelector('.a-say');
+  const sayEye = document.getElementById('sayeye').eye;
+  onScrub(track, (p) => {
+    ws.forEach((w, i) => w.classList.toggle('on', p > 0.04 + (i / ws.length) * 0.36));
+    vs.forEach((v, i) => v.classList.toggle('hid', p > 0.5 + i * 0.12));
+    sayEye.at((p - 0.46) / 0.36);
+    track.classList.toggle('end', p > 0.86);
+  });
+
+  // The waitlist. A form sends the address to the site's own route, "/waitlist". When the route takes it,
+  // each form of the page shows that the visitor is on the list.
+  const waits = [...page.querySelectorAll('form.wait')];
+  for (const form of waits) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (form.dataset.state === 'busy') return;
+      const note = form.querySelector('.wait-note');
+      form.dataset.state = 'busy';
+      note.textContent = '';
+      try {
+        const answer = await fetch(form.action, { method: 'POST', body: new FormData(form) });
+        if (!answer.ok) throw new Error(String(answer.status));
+        for (const each of waits) each.dataset.state = 'done';
+      } catch {
+        form.dataset.state = '';
+        note.textContent = 'That did not work. Try again.';
+      }
+    });
+  }
+  // The button of the bar goes to the nearer form: the first screen's at the top of the page, the last card's after a scroll.
+  page.querySelector('[data-join]').addEventListener('click', () => {
+    const top = (vp ? vp.scrollTop : scrollY) < 200;
+    if (!top) goTo(document.getElementById('end'));
+    waits[top ? 0 : waits.length - 1].email.focus({ preventScroll: true });
+  });
+
+  // The end: the eye opens when the card is in view.
+  const end = document.getElementById('end');
+  end.addEventListener('seen', () => setTimeout(() => { const eye = document.getElementById('endeye'); eye.eye.set(false); delete eye.dataset.still; }, 500));
+})();
+</script>
+</body>
+</html>
