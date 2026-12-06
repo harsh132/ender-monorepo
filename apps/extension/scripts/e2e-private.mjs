@@ -385,7 +385,19 @@ try {
   };
   /** The lines of a review, by name. */
   const line = (shown, name) => new RegExp(`${name}([^A-Z]+?)(?=[A-Z]|$)`).exec(shown ?? '')?.[1]?.trim() ?? null;
-  const feeIn = (shown) => /Network feeAt most ([\d.]+) ETH · \S*\$/.exec(shown ?? '')?.[1] ?? null;
+  /**
+   * The most fee of the open review, in ETH: exact, from its `data-fee`. The text is "≤" and the fee
+   * in dollars, rounded up to the cent, so the check reads the attribute and checks the text's form.
+   */
+  const feeIn = async () => {
+    const [fee, shown] = (await page.$eval(`${review} [data-fee]`, (el) => [el.dataset.fee, el.textContent]).catch(() => [])) ?? [];
+    return fee && /^≤ (\$\d[\d,]*\.\d\d|<\$0\.01)$/.test(shown) ? fee : null;
+  };
+  /** The exact value of a line of the open review: the `title` of its number, which the line rounds. Null with no such line. */
+  const exactOf = (name) =>
+    page.$$eval(`${review} .kvrow`, (rows, name) => rows.find((r) => r.querySelector('.k')?.textContent === name)?.querySelector('.q .num')?.title.replaceAll(',', '') ?? null, name);
+  /** What the chain shows, hides and links, as the review's lines say it. */
+  const chainSays = (shown, kind, facts) => shown.includes(`The chain ${kind}: ${facts}`);
   /** Confirms a review, and waits for the result screen. Gives the newest record. */
   const confirm = async (label, name) => {
     await click(label, 'button', sheet);
@@ -404,9 +416,10 @@ try {
   await moveForm('Sepolia Ether', '0.01');
   const ethShown = await toReview();
   await shoot('shield-eth-review');
-  const ethFee = feeIn(ethShown);
-  check(ethShown.startsWith('0.01 ETH') && ethShown.includes('RAILGUN fee0.000025 ETH') && ethShown.includes('Arrives private0.009975 ETH') && !!ethFee, `the review of 0.01 ETH shows: ${ethShown}`);
-  check(ethShown.includes(`FromAccount 1 · ${address.slice(0, 6)}`), `the review does not name the address that pays: ${ethShown}`);
+  const ethFee = await feeIn();
+  check(ethShown.startsWith('0.01 ETH') && (await exactOf('RAILGUN fee')) === '0.000025' && (await exactOf('Arrives private')) === '0.009975' && !!ethFee, `the review of 0.01 ETH shows: ${ethShown}`);
+  // The "From" line names the account and the network: the address is on the form.
+  check(ethShown.includes('FromAccount 1 · Sepolia'), `the review does not name the address that pays: ${ethShown}`);
   check(!ethShown.includes('takes 2 transactions'), 'the review of the native currency says that it takes more than one transaction');
   let record = await confirm('Make private', 'shield-eth');
   check(record?.kind === 'shield' && record.status === 'confirmed', `the record of the ETH shield: ${JSON.stringify(record)}`);
@@ -438,14 +451,15 @@ try {
   await moveForm('Wrapped Ether', '0.02');
   const approveShown = await toReview();
   await shoot('shield-weth-approve-review');
-  const approveFee = feeIn(approveShown);
+  const approveFee = await feeIn();
+  // The allowance is the large amount; the "Spender" line names RAILGUN; the reason for two transactions is behind "?".
   check(
-    approveShown.includes('Making WETH private takes 2 transactions') && approveShown.includes('RAILGUN may move0.02 WETH') && !!approveFee && (await page.$(`${review} .stages`)) !== null,
+    approveShown.startsWith('0.02 WETH') && approveShown.includes('2 transactions, each with its own fee.') && approveShown.includes('This approve lets RAILGUN move exactly 0.02 WETH') && approveShown.includes('SpenderRAILGUN') && !!approveFee && (await page.$(`${review} [data-steps="2"] .stages`)) !== null,
     `the review of the approve shows: ${approveShown}`,
   );
   // The page closes while the approve waits for a block. A new page shows it, then its next step.
   await rpc('evm_setAutomine', [false]);
-  await click('Approve 0.02 WETH', 'button', sheet);
+  await click('Approve', 'button', sheet);
   await screen('move-running');
   await page.waitForSelector('[data-phase="pending"]', { timeout: 60_000 });
   await page.close();
@@ -459,7 +473,7 @@ try {
   await rpc('evm_setAutomine', [true]);
   await rpc('evm_mine');
   await page.waitForSelector('[data-screen="home"] [data-progress="done"]', { visible: true, timeout: 60_000 }).catch(() => check(false, 'home does not show the next step after the approve'));
-  check(((await text('[data-progress="done"]')) ?? '').includes('Open it to make the funds private'), `the next step on home says "${await text('[data-progress="done"]')}"`);
+  check(((await text('[data-progress="done"]')) ?? '').includes('Open it for the next step') && (await page.$eval('[data-progress="done"] [data-next]', (el) => el.dataset.next).catch(() => null)) === 'move', `the next step on home says "${await text('[data-progress="done"]')}"`);
   await shoot('shield-weth-next-step', '[data-progress]');
   record = await newest();
   const railgun = record?.to;
@@ -475,7 +489,7 @@ try {
   await page.waitForSelector(review, { visible: true, timeout: 120_000 });
   const wethShown = await text(review);
   await shoot('shield-weth-review');
-  check(wethShown.startsWith('0.02 WETH') && wethShown.includes('RAILGUN fee0.00005 WETH') && wethShown.includes('Arrives private0.01995 WETH') && !!feeIn(wethShown), `the review of the WETH shield shows: ${wethShown}`);
+  check(wethShown.startsWith('0.02 WETH') && (await exactOf('RAILGUN fee')) === '0.00005' && (await exactOf('Arrives private')) === '0.01995' && !!(await feeIn()), `the review of the WETH shield shows: ${wethShown}`);
   eth = await ethOf(me.address);
   record = await confirm('Make private', 'shield-weth');
   check(record?.kind === 'shield' && record.status === 'confirmed', `the record of the WETH shield: ${JSON.stringify(record)}`);
@@ -491,12 +505,12 @@ try {
   // 3b. 5 USDC: an approve, then the shield, for the spends of a token below.
   await moveForm('USD Coin', '5');
   const usdcApprove = await toReview();
-  check(usdcApprove.includes('RAILGUN may move5 USDC'), `the review of the USDC approve shows: ${usdcApprove}`);
-  record = await confirm('Approve 5 USDC', 'shield-usdc-approve');
+  check(usdcApprove.startsWith('5 USDC') && usdcApprove.includes('This approve lets RAILGUN move exactly 5 USDC') && usdcApprove.includes('SpenderRAILGUN'), `the review of the USDC approve shows: ${usdcApprove}`);
+  record = await confirm('Approve', 'shield-usdc-approve');
   check(record?.kind === 'approve' && record.status === 'confirmed', `the record of the USDC approve: ${JSON.stringify(record)}`);
   await click('Go to the next step');
   await page.waitForSelector(review, { visible: true, timeout: 120_000 });
-  check((await text(review)).includes('Arrives private4.9875 USDC'), `the review of the USDC shield shows: ${await text(review)}`);
+  check((await exactOf('Arrives private')) === '4.9875', `the review of the USDC shield shows: ${await text(review)}`);
   record = await confirm('Make private', 'shield-usdc');
   check(record?.kind === 'shield' && record.status === 'confirmed', `the record of the USDC shield: ${JSON.stringify(record)}`);
   await click('Done');
@@ -512,9 +526,9 @@ try {
   await moveForm('Sepolia Ether', 'Max');
   const maxShown = await toReview();
   await shoot('shield-max-review');
-  const maxFee = feeIn(maxShown);
+  const maxFee = await feeIn();
   const maxAmount = /^([\d.]+) ETH/.exec(maxShown ?? '')?.[1];
-  const maxRailgun = line(maxShown, 'RAILGUN fee')?.replace(' ETH', '');
+  const maxRailgun = await exactOf('RAILGUN fee');
   check(!!maxFee && !!maxAmount && units(maxAmount) + units(maxFee) === eth, `"Max" of ${eth} wei shows ${maxAmount} ETH and a fee of ${maxFee} ETH`);
   record = await confirm('Make private', 'shield-max');
   paid = await feeOf(record.hash);
@@ -597,9 +611,9 @@ try {
     }
   };
   /** The review shows who pays the network fee: "Sponsored", or the most fee and the account that pays it, and the chain's link to that account. */
-  const paysRight = (shown, account, what) => {
-    if (sponsored) return check(line(shown, 'Network fee') === null && shown.includes('Network feeSponsored') && !shown.includes('chain links that address'), `the review of ${what} does not say "Sponsored": ${shown}`);
-    check(!!feeIn(shown) && shown.includes(`paid by ${account}`) && shown.includes(`${account} paid the network fee: the chain links that address to this transaction.`), `the review of ${what} does not name ${account} as the payer of the fee: ${shown}`);
+  const paysRight = async (shown, account, what) => {
+    if (sponsored) return check(line(shown, 'Network fee') === null && shown.includes('Network feeSponsored') && !shown.includes('The chain links'), `the review of ${what} does not say "Sponsored": ${shown}`);
+    check(!!(await feeIn()) && chainSays(shown, 'links this address to the transaction', `${account}, which pays the fee`), `the review of ${what} does not name ${account} as the payer of the fee: ${shown}`);
   };
   /** Confirms a spend: the screen shows the proof with its progress, then the result. Gives the newest record. */
   const spendConfirm = async (label, kind, name) => {
@@ -660,10 +674,11 @@ try {
   await publicForm('Sepolia Ether', '0.005', 'Account 1');
   let shown = await spendReview();
   await shoot('unshield-eth-review');
-  check(shown.startsWith('0.005 ETH') && line(shown, 'RAILGUN fee') === formatUnits(railgunFeeOf(spent), 18) && line(shown, 'Arrives') === formatUnits(spent - railgunFeeOf(spent), 18), `the review of make public 0.005 ETH shows: ${shown}`);
-  check(shown.includes('FromPrivate balance') && shown.includes('ToAccount 1'), `the review of make public does not name both sides: ${shown}`);
-  paysRight(shown, 'Account 2', 'make public 0.005 ETH');
-  let fee = feeIn(shown);
+  check(shown.startsWith('0.005 ETH') && (await exactOf('RAILGUN fee')) === formatUnits(railgunFeeOf(spent), 18) && (await exactOf('Arrives')) === formatUnits(spent - railgunFeeOf(spent), 18), `the review of make public 0.005 ETH shows: ${shown}`);
+  // The title "Make public" names the private balance; the "To" line names the address.
+  check(!shown.includes('FromPrivate balance') && shown.includes('ToAccount 1'), `the review of make public does not name the receiver once: ${shown}`);
+  await paysRight(shown, 'Account 2', 'make public 0.005 ETH');
+  let fee = await feeIn();
   let before2 = await ethOf(second);
   await click('Make public', 'button', sheet);
   await page.waitForSelector('[data-screen="move-running"][data-phase="proving"]', { timeout: 30_000 });
@@ -697,9 +712,9 @@ try {
   await publicForm('USD Coin', '1.5', 'Account 2');
   shown = await spendReview();
   await shoot('unshield-usdc-review');
-  check(shown.startsWith('1.5 USDC') && line(shown, 'RAILGUN fee') === formatUnits(railgunFeeOf(spent), 6) && line(shown, 'Arrives') === formatUnits(spent - railgunFeeOf(spent), 6), `the review of make public 1.5 USDC shows: ${shown}`);
-  paysRight(shown, 'Account 2', 'make public 1.5 USDC');
-  fee = feeIn(shown);
+  check(shown.startsWith('1.5 USDC') && (await exactOf('RAILGUN fee')) === formatUnits(railgunFeeOf(spent), 6) && (await exactOf('Arrives')) === formatUnits(spent - railgunFeeOf(spent), 6), `the review of make public 1.5 USDC shows: ${shown}`);
+  await paysRight(shown, 'Account 2', 'make public 1.5 USDC');
+  fee = await feeIn();
   r = await spendConfirm('Make public', 'move', 'unshield-usdc');
   await spendRecord(r, 'unshield', second, 'make public 1.5 USDC');
   check((await usdcOf(second)) === spent - railgunFeeOf(spent), `Account 2 has ${await usdcOf(second)} USDC base units, not what the review said arrives`);
@@ -714,9 +729,9 @@ try {
   await payForm(theirs, 'Sepolia Ether', '0.002');
   shown = await spendReview();
   await shoot('transfer-review');
-  check(shown.startsWith('0.002 ETH') && line(shown, 'RAILGUN fee') === null && shown.includes('FromPrivate balance') && shown.includes('A RAILGUN transaction'), `the review of the private payment shows: ${shown}`);
-  paysRight(shown, 'Account 1', 'the private payment');
-  r = await spendConfirm('Send 0.002 ETH', 'send', 'transfer');
+  check(shown.startsWith('0.002 ETH') && !shown.includes('RAILGUN fee') && shown.includes('FromPrivate balance') && chainSays(shown, 'shows', 'RAILGUN transaction') && chainSays(shown, 'hides', 'Sender · Receiver · Amount'), `the review of the private payment shows: ${shown}`);
+  await paysRight(shown, 'Account 1', 'the private payment');
+  r = await spendConfirm('Send', 'send', 'transfer');
   await spendRecord(r, 'transfer', address, 'the private payment');
   check(r?.to === theirs, `the private payment went to ${r?.to}`);
   if (!sponsored) check((await ethOf(me.address)) === before1 - (await feeOf(r.hash)), 'Account 1 did not pay exactly the fee of the private payment');
@@ -729,9 +744,9 @@ try {
   await payForm(OUTSIDE, 'Sepolia Ether', '0.001');
   shown = await spendReview();
   await shoot('unshield-outside-review');
-  check(shown.startsWith('0.001 ETH') && line(shown, 'Arrives') === formatUnits(spent - railgunFeeOf(spent), 18) && shown.includes('Not who sent it'), `the review of the payment to ${OUTSIDE} shows: ${shown}`);
-  paysRight(shown, 'Account 1', 'the payment to a 0x address');
-  r = await spendConfirm('Send 0.001 ETH', 'send', 'unshield-outside');
+  check(shown.startsWith('0.001 ETH') && (await exactOf('Arrives')) === formatUnits(spent - railgunFeeOf(spent), 18) && chainSays(shown, 'hides', 'Sender'), `the review of the payment to ${OUTSIDE} shows: ${shown}`);
+  await paysRight(shown, 'Account 1', 'the payment to a 0x address');
+  r = await spendConfirm('Send', 'send', 'unshield-outside');
   await spendRecord(r, 'unshield', address, 'the payment to a 0x address');
   let outside = await ethOf(OUTSIDE);
   check(outside === spent - railgunFeeOf(spent), `the address outside the wallet has ${outside} wei, not what the review said arrives`);
@@ -760,10 +775,11 @@ try {
       await click(get, 'button.row', sheet);
       await sheetGone();
     }
-    check(((await text('.send-facts')) ?? '').includes('You getIn the review'), `the swap form says before its review: ${await text('.send-facts')}`);
+    // What the chain shows and the network fee are on the review only.
+    check(!(await page.$('[data-screen="swap"] [data-chain]')) && !((await text('[data-screen="swap"]')) ?? '').includes('Network fee'), `the swap form says before its review: ${await text('[data-screen="swap"]')}`);
   };
-  /** The least that a review says, in base units of the bought token: "At least" and, for a private swap, what arrives. */
-  const leastIn = (shown, name, decimals) => units(new RegExp(`${name}(?:At least )?([\\d,.]+) `).exec(shown ?? '')?.[1]?.replaceAll(',', '') ?? '0', decimals);
+  /** The least that a review says, in base units of the bought token: "At least" and, for a private swap, what arrives. Exact, from the line's `title`: the text rounds it down. */
+  const leastIn = async (name, decimals) => units((await exactOf(name)) ?? '0', decimals);
   /** A transaction of a public swap: confirmed, then its screen's result. Gives the newest record. */
   const publicStep = async (label, name) => {
     await click(label, 'button', sheet);
@@ -804,16 +820,16 @@ try {
   await swapForm('Private balance', 'Sepolia Ether', '0.002', 'USD Coin');
   shown = await spendReview();
   await shoot('swap-private-review');
-  const usdcLeast = leastIn(shown, 'At least', 6);
-  const usdcArrives = leastIn(shown, 'Arrives private', 6);
+  const usdcLeast = await leastIn('At least', 6);
+  const usdcArrives = await leastIn('Arrives private', 6);
   check(
-    shown.startsWith('0.002 ETH') && /You get≈ [\d,.]+ USDC/.test(shown) && shown.includes(`RAILGUN fee${formatUnits(railgunFeeOf(spent), 18)} ETH, and 0.25% of what comes back`) && usdcLeast > 0n && usdcArrives === usdcLeast - railgunFeeOf(usdcLeast),
+    shown.startsWith('0.002 ETH') && /You get~?[\d,.]+ USDC/.test(shown) && !shown.includes('≈') && (await exactOf('RAILGUN fee')) === formatUnits(railgunFeeOf(spent), 18) && shown.includes('ETH + 0.25% of what comes back') && usdcLeast > 0n && usdcArrives === usdcLeast - railgunFeeOf(usdcLeast),
     `the review of the private swap shows: ${shown}`,
   );
-  check(shown.includes('InPrivate balance · Sepolia') && shown.includes('A swap by RAILGUN'), `the review of the private swap does not say where it swaps: ${shown}`);
-  paysRight(shown, 'Account 1', 'the private swap');
-  fee = feeIn(shown);
-  r = await spendConfirm('Swap 0.002 ETH', 'swap', 'swap-private');
+  check(shown.includes('InPrivate balance · Sepolia') && chainSays(shown, 'shows', 'RAILGUN swap · Tokens · Amounts') && chainSays(shown, 'hides', 'Who swapped'), `the review of the private swap does not say where it swaps: ${shown}`);
+  await paysRight(shown, 'Account 1', 'the private swap');
+  fee = await feeIn();
+  r = await spendConfirm('Swap', 'swap', 'swap-private');
   await spendRecord(r, 'swap', address, 'the private swap');
   if (!sponsored) check((await ethOf(me.address)) === before1 - (await feeOf(r.hash)) && (await feeOf(r.hash)) <= units(fee ?? '0'), 'Account 1 did not pay exactly the fee of the private swap, within the review');
   await privateTokenIs(WETH, wethLeft - spent, 'after the private swap');
@@ -829,10 +845,10 @@ try {
   await swapForm('Private balance', 'USD Coin', '1', 'Sepolia Ether');
   shown = await spendReview();
   await shoot('swap-back-review');
-  const wethArrives = leastIn(shown, 'Arrives private', 18);
-  check(shown.startsWith('1 USDC') && shown.includes(`RAILGUN fee${formatUnits(railgunFeeOf(spent), 6)} USDC, and 0.25% of what comes back`) && wethArrives > 0n, `the review of the swap back shows: ${shown}`);
-  paysRight(shown, 'Account 1', 'the swap back');
-  r = await spendConfirm('Swap 1 USDC', 'swap', 'swap-back');
+  const wethArrives = await leastIn('Arrives private', 18);
+  check(shown.startsWith('1 USDC') && (await exactOf('RAILGUN fee')) === formatUnits(railgunFeeOf(spent), 6) && shown.includes('USDC + 0.25% of what comes back') && wethArrives > 0n, `the review of the swap back shows: ${shown}`);
+  await paysRight(shown, 'Account 1', 'the swap back');
+  r = await spendConfirm('Swap', 'swap', 'swap-back');
   await spendRecord(r, 'swap', address, 'the swap back');
   await privateTokenIs(USDC, usdc - spent, 'after the swap back');
   const gotWeth = await until(async () => ((await privateOf(WETH)) - wethLeft >= wethArrives ? (await privateOf(WETH)) - wethLeft : false), 5 * 60_000);
@@ -849,11 +865,11 @@ try {
   await swapForm('Account 1', 'Sepolia Ether', '0.002', 'USD Coin');
   shown = await toReview();
   await shoot('swap-public-review');
-  const publicLeast = leastIn(shown, 'At least', 6);
-  check(shown.startsWith('0.002 ETH') && /You get≈ [\d,.]+ USDC/.test(shown) && publicLeast > 0n && !shown.includes('RAILGUN fee') && shown.includes('InAccount 1 · Sepolia') && !!feeIn(shown), `the review of the public swap shows: ${shown}`);
-  check(shown.includes('Your address, the swap, the tokens and the amounts.'), `the public swap's review says the chain shows: ${shown}`);
-  fee = feeIn(shown);
-  r = await publicStep('Swap 0.002 ETH', 'swap-public');
+  const publicLeast = await leastIn('At least', 6);
+  check(shown.startsWith('0.002 ETH') && /You get~?[\d,.]+ USDC/.test(shown) && !shown.includes('≈') && publicLeast > 0n && !shown.includes('RAILGUN fee') && shown.includes('InAccount 1 · Sepolia') && !!(await feeIn()), `the review of the public swap shows: ${shown}`);
+  check(chainSays(shown, 'shows', 'Your address · Swap · Tokens · Amounts'), `the public swap's review says the chain shows: ${shown}`);
+  fee = await feeIn();
+  r = await publicStep('Swap', 'swap-public');
   check(r?.kind === 'public-swap' && r.status === 'confirmed' && r.account === address, `the record of the public swap: ${JSON.stringify(r)}`);
   paid = r ? await feeOf(r.hash) : 0n;
   check((await ethOf(me.address)) === ethBefore - spent - paid && paid <= units(fee ?? '0'), 'Account 1 did not pay exactly 0.002 ETH and the fee, within the review');
@@ -873,9 +889,9 @@ try {
   await swapForm('Account 1', 'USD Coin', '5', 'Sepolia Ether');
   shown = await toReview();
   await shoot('swap-approve-review');
-  check(shown.includes('A swap of USDC takes 3 transactions') && shown.includes('Permit2 may move5 USDC') && !!feeIn(shown) && (await page.$(`${review} .stages`)) !== null, `the review of the approve of Permit2 shows: ${shown}`);
-  fee = feeIn(shown);
-  r = await publicStep('Approve 5 USDC', 'swap-approve');
+  check(shown.startsWith('5 USDC') && shown.includes('3 transactions, each with its own fee.') && shown.includes('This approve lets Permit2 move exactly 5 USDC') && shown.includes('SpenderPermit2') && !!(await feeIn()) && (await page.$(`${review} [data-steps="3"] .stages`)) !== null, `the review of the approve of Permit2 shows: ${shown}`);
+  fee = await feeIn();
+  r = await publicStep('Approve', 'swap-approve');
   check(r?.kind === 'approve' && r.status === 'confirmed' && r.to?.toLowerCase() === PERMIT2, `the record of the approve of Permit2: ${JSON.stringify(r)}`);
   paid = r ? await feeOf(r.hash) : 0n;
   check((await usdcAllowance(me.address, PERMIT2)) === spent, `the allowance of Permit2 after its approve is ${await usdcAllowance(me.address, PERMIT2)}, not exactly 5 USDC`);
@@ -884,11 +900,11 @@ try {
   await page.waitForSelector(review, { visible: true, timeout: 120_000 });
   shown = await text(review);
   await shoot('swap-permit2-review');
-  check(shown.includes("Uniswap's router may move5 USDC") && shown.includes('The next one swaps') && !!feeIn(shown), `the review of Permit2's approve shows: ${shown}`);
-  fee = feeIn(shown);
+  check(shown.startsWith('5 USDC') && shown.includes("Spender") && shown.includes("Uniswap's router ·") && shown.includes('The next one swaps') && !!(await feeIn()), `the review of Permit2's approve shows: ${shown}`);
+  fee = await feeIn();
   ethBefore = await ethOf(me.address);
   await rpc('evm_setAutomine', [false]);
-  await click('Approve 5 USDC', 'button', sheet);
+  await click('Approve', 'button', sheet);
   await screen('swap-running');
   await page.waitForSelector('[data-phase="pending"]', { timeout: 60_000 });
   await page.close();
@@ -900,7 +916,7 @@ try {
   await rpc('evm_setAutomine', [true]);
   await rpc('evm_mine');
   await page.waitForSelector('[data-screen="home"] [data-progress="done"]', { visible: true, timeout: 60_000 }).catch(() => check(false, "home does not show the next step after Permit2's approve"));
-  check(((await text('[data-progress="done"]')) ?? '').includes('Open it to go on with the swap'), `the next step of the swap on home says "${await text('[data-progress="done"]')}"`);
+  check(((await text('[data-progress="done"]')) ?? '').includes('Open it for the next step') && (await page.$eval('[data-progress="done"] [data-next]', (el) => el.dataset.next).catch(() => null)) === 'swap', `the next step of the swap on home says "${await text('[data-progress="done"]')}"`);
   await shoot('swap-next-step', '[data-progress]');
   r = await newest();
   check(r?.kind === 'approve' && r.status === 'confirmed' && r.to?.toLowerCase() === ROUTER, `the record of Permit2's approve: ${JSON.stringify(r)}`);
@@ -913,11 +929,11 @@ try {
   await page.waitForSelector(review, { visible: true, timeout: 120_000 });
   shown = await text(review);
   await shoot('swap-usdc-review');
-  const ethLeast = leastIn(shown, 'At least', 18);
-  check(shown.startsWith('5 USDC') && /You get≈ [\d,.]+ ETH/.test(shown) && ethLeast > 0n && !shown.includes('transactions'), `the review of the swap of USDC shows: ${shown}`);
-  fee = feeIn(shown);
+  const ethLeast = await leastIn('At least', 18);
+  check(shown.startsWith('5 USDC') && /You get~?[\d,.]+ ETH/.test(shown) && !shown.includes('≈') && ethLeast > 0n && !shown.includes('transactions'), `the review of the swap of USDC shows: ${shown}`);
+  fee = await feeIn();
   ethBefore = await ethOf(me.address);
-  r = await publicStep('Swap 5 USDC', 'swap-usdc');
+  r = await publicStep('Swap', 'swap-usdc');
   check(r?.kind === 'public-swap' && r.status === 'confirmed', `the record of the swap of USDC: ${JSON.stringify(r)}`);
   paid = r ? await feeOf(r.hash) : 0n;
   check((await usdcOf(me.address)) === usdcBefore - spent, `Account 1 has ${await usdcOf(me.address)} USDC base units, not exactly 5 USDC less`);
@@ -951,7 +967,7 @@ try {
   await shoot('unshield-max-review');
   const max = units(/^([\d.]+) ETH/.exec(shown ?? '')?.[1] ?? '0');
   check(max === wethLeft - (sponsored ? 1n : 0n), `"Max" of ${wethLeft} wei of private WETH shows ${max} wei`);
-  r = await spendConfirm('Send ', 'send', 'unshield-max');
+  r = await spendConfirm('Send', 'send', 'unshield-max');
   await spendRecord(r, 'unshield', address, '"Max"');
   check((await ethOf(OUTSIDE)) === outside + max - railgunFeeOf(max), `after "Max", the address outside has ${await ethOf(OUTSIDE)} wei, not ${outside + max - railgunFeeOf(max)}`);
   await privateTokenIs(WETH, sponsored ? 1n : 0n, 'after "Max"');
@@ -999,10 +1015,13 @@ try {
   check(rowsRight(), `the activity shows: ${rows.join(' | ')}`);
   await shoot('activity', '[data-list="activity"]');
   /** The details of the first row that has `label`: each kind says what the chain shows. */
+  /** The state of the last details that `detailsOf` opened. */
+  let detailsStatus = null;
   const detailsOf = async (label, name) => {
     await page.$$eval('[data-list="activity"] .row', (r, label) => r.find((x) => x.textContent.toLowerCase().includes(label.toLowerCase())).click(), label);
     await sheetIs('activity');
     const shown = (await text(`${sheet} [data-sheet="activity"]`)) ?? '';
+    detailsStatus = await page.$eval(`${sheet} [data-sheet="activity"]`, (el) => el.dataset.status);
     check(((await text(sheet)) ?? '').includes('The chain shows'), `the details of "${label}" do not say what the chain shows`);
     await shoot(`activity-${name}`);
     await page.keyboard.press('Escape');
@@ -1011,7 +1030,8 @@ try {
   };
   // The private payment to the second wallet's 0zk address.
   const details = await detailsOf('0zk1', 'transfer');
-  check(details.includes('StatusConfirmed') && details.includes('BalancePrivate') && details.includes('To0zk1') && !details.includes('Address'), `the details of the private payment say: ${details}`);
+  // A confirmed transaction has no "Status" line: its state is in `data-status`.
+  check(detailsStatus === 'confirmed' && !details.includes('Status') && details.includes('BalancePrivate') && details.includes('To0zk1') && !details.includes('Address'), `the details of the private payment say: ${details}`);
   await detailsOf('Made private', 'shield');
   await detailsOf('Made public', 'unshield');
   await detailsOf(OUTSIDE.slice(0, 6), 'unshield-outside');
@@ -1066,7 +1086,7 @@ try {
   await sheetIs('activity');
   const receipt = (await text(sheet)) ?? '';
   check(
-    receipt.includes('Received') && receipt.includes('Amount0.002 ETH') && receipt.includes(unknown ? 'TimeNot known' : 'Time') && (!unknown || receipt.includes('Time unknown')) && receipt.includes('A RAILGUN transaction. Not the sender, the receiver or the amount.') && !(await page.$(`${sheet} [data-claim]`)) && !receipt.includes('From'),
+    receipt.includes('Received') && receipt.includes('Amount0.002 ETH') && receipt.includes(unknown ? 'TimeNot known' : 'Time') && (!unknown || receipt.includes('Time unknown')) && chainSays(receipt, 'shows', 'RAILGUN transaction') && chainSays(receipt, 'hides', 'Sender · Receiver · Amount') && !(await page.$(`${sheet} [data-claim]`)) && !receipt.includes('From'),
     `the details of the receive say: ${receipt}`,
   );
   await shoot('receiver-details');

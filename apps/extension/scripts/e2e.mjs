@@ -358,7 +358,7 @@ try {
   for (const [i, value] of [PASSWORD, NEW_PASSWORD, NEW_PASSWORD].entries()) await fields[i].type(value);
   await click('Change the password', 'button', sheet);
   await sheetGone();
-  check((await text('[data-screen="security"] .notice'))?.startsWith('The password is changed'), 'no note says that the password is changed');
+  check((await text('[data-screen="security"] .notice'))?.startsWith('Password changed. The passkey is off'), 'no note says that the password is changed');
   await back();
   await view('Home', 'home');
   await lock();
@@ -689,8 +689,14 @@ try {
     await page.waitForSelector(review, { visible: true, timeout: 60_000 });
     return text(review);
   };
-  /** The most fee that the review shows, in ETH. */
-  const feeIn = (shown) => /Network feeAt most ([\d.]+) ETH/.exec(shown ?? '')?.[1] ?? null;
+  /**
+   * The most fee of the open review, in ETH: exact, from its `data-fee`. The text rounds it up to
+   * four digits, so the check reads the attribute, and the text must have "≤" and the unit.
+   */
+  const feeIn = async () => {
+    const [fee, shown] = (await page.$eval(`${sheet} [data-fee]`, (el) => [el.dataset.fee, el.textContent]).catch(() => [])) ?? [];
+    return fee && /^≤ .+ ETH$/.test(shown) ? fee : null;
+  };
   /**
    * Confirms the review, and waits until the payment is in a block. Gives the payment's hash.
    * `whilePending` runs while the local chain holds the payment out of a block.
@@ -727,14 +733,14 @@ try {
   await shoot('pay-form');
   await page.locator(amountField).fill('0.5');
   const nativeShown = await toReview();
-  const fee = feeIn(nativeShown);
+  const fee = await feeIn();
   check(!!fee && /0\.5 ETH/.test(nativeShown) && nativeShown.includes('0x1234…5678'), `the review of a payment of 0.5 ETH shows: ${nativeShown}`);
   await shoot('pay-review');
   // The transaction that runs is the core's: a page that opens while it waits for a block shows it,
   // on home and on its own screen. The first page then closes, and the second one sees the end.
   // A page in the background polls no animation frames: the second page opens only while the
   // payment waits, and the first comes to the front again after it.
-  let hash = await confirm('Send 0.5 ETH', 'pay', async () => {
+  let hash = await confirm('Send', 'pay', async () => {
     const second = await browser.newPage();
     await second.setViewport({ width: 360, height: 720 });
     second.on('pageerror', (e) => errors.push(`second page error: ${e.message}`));
@@ -801,7 +807,7 @@ try {
   await shoot('token-form-refused');
   // 4. What the wallet read: the contract's words, its address whole, and that the wallet does not know it.
   const tst = await tokenForm(TST);
-  for (const part of ['SymbolTST', 'NameTest Token', 'Decimals6', 'NetworkAnvil', TST, 'The wallet does not know this token']) check(!!tst.read?.includes(part), `what the wallet read of the test token does not have "${part}": ${tst.read}`);
+  for (const part of ['SymbolTST', 'Test Token', 'Decimals6', 'NetworkAnvil', TST, 'The wallet does not know this token']) check(!!tst.read?.includes(part), `what the wallet read of the test token does not have "${part}": ${tst.read}`);
   await shoot('token-form-read');
   await click('Done');
   await screen('tokens');
@@ -809,7 +815,7 @@ try {
   check(again.refused === 'That token is already in the list.', `a second add of the test token says "${again.refused ?? again.read}"`);
   // The copy that calls itself ETH: the form says that a built-in token has that symbol.
   const copy = await tokenForm(COPY);
-  for (const part of ['SymbolETH', 'NameEther Coin', COPY, 'A built-in token has the symbol ETH too']) check(!!copy.read?.includes(part), `what the wallet read of the copy does not have "${part}": ${copy.read}`);
+  for (const part of ['SymbolETH', 'Ether Coin', COPY, 'A built-in token has the symbol ETH too']) check(!!copy.read?.includes(part), `what the wallet read of the copy does not have "${part}": ${copy.read}`);
   await shoot('token-form-copy');
   await click('Done');
   await screen('tokens');
@@ -843,9 +849,9 @@ try {
   await payForm(OUTSIDE, 'Test Token');
   await page.locator(amountField).fill('12.5');
   const tokenShown = await toReview();
-  check(/12\.5 TST/.test(tokenShown) && !!feeIn(tokenShown) && !!(await page.$(`${review} .review-amt [aria-label="Not a built-in token"]`)),`the review of a payment of 12.5 TST shows: ${tokenShown}`);
+  check(/12\.5 TST/.test(tokenShown) && !!(await feeIn()) && !!(await page.$(`${review} .review-amt [aria-label="Not a built-in token"]`)),`the review of a payment of 12.5 TST shows: ${tokenShown}`);
   await shoot('pay-token-review');
-  await confirm('Send 12.5 TST', 'pay-token');
+  await confirm('Send', 'pay-token');
   check((await tokenOf(TST, OUTSIDE)) === 12_500_000n && (await tokenOf(TST, ANVIL_ADDRESS)) === 237_500_000n, 'the token payment did not move exactly 12.5 TST');
   log('paid the token');
 
@@ -898,11 +904,11 @@ try {
   await payForm(OUTSIDE, 'Anvil ETH');
   await page.locator('[data-tool="max"]').click();
   const maxShown = await toReview();
-  const maxFee = feeIn(maxShown);
+  const maxFee = await feeIn();
   const maxAmount = /^([\d.]+) ETH/.exec((await text(`${review} .review-amt`)) ?? '')?.[1];
   check(!!maxFee && !!maxAmount && units(maxAmount, 18) + units(maxFee, 18) === before, `"Max" of ${before} wei shows ${maxAmount} ETH and a fee of ${maxFee} ETH`);
   await shoot('pay-max-review');
-  hash = await confirm(`Send ${maxAmount} ETH`, 'pay-max');
+  hash = await confirm('Send', 'pay-max');
   paid = await feeOf(hash);
   const left = await balanceOf(ANVIL_ADDRESS);
   check(!!maxFee && left === units(maxFee, 18) - paid, `after "Max", Account 1 has ${left} wei, not the most fee less the fee that the chain took`);
@@ -919,7 +925,8 @@ try {
   await shoot('pay-activity');
   await page.locator('[data-list="activity"] .row').click();
   await page.waitForSelector(`${sheet} [data-sheet="activity"]`, { visible: true });
-  check((await text(`${sheet} [data-sheet="activity"]`))?.includes('StatusConfirmed'), `the details say: ${await text(`${sheet} [data-sheet="activity"]`)}`);
+  // A confirmed transaction shows no "Status" line: its state is in `data-status`.
+  check((await page.$eval(`${sheet} [data-sheet="activity"]`, (el) => el.dataset.status)) === 'confirmed' && !(await text(`${sheet} [data-sheet="activity"]`))?.includes('Status'), `the details say: ${await text(`${sheet} [data-sheet="activity"]`)}`);
   await shoot('pay-details');
   await page.keyboard.press('Escape');
   await sheetGone();
@@ -1306,7 +1313,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await popup.locator('input[type="password"]').fill(PASSWORD);
   await popup.locator('[data-screen="unlock"] button[type="submit"]:not([disabled])').click();
   await popup.waitForSelector('[data-request="connect"]', { visible: true, timeout: 180_000 });
-  check(((await popup.$eval('.request', (el) => el.textContent)) ?? '').includes('got before'), 'the connect after the unlock does not say that the site had the address before');
+  check(((await popup.$eval('.request', (el) => el.textContent)) ?? '').includes('Its address, as before'), 'the connect after the unlock does not say that the site had the address before');
   await popup.locator('.request .btn-primary').click();
   check(JSON.stringify((await answerOf(siteA2, lockedConnect)).result) === JSON.stringify([A]), 'the site that connected after the unlock did not get its address of before');
   check(JSON.stringify((await callOn(siteB, 'eth_accounts')).result) === JSON.stringify([B]), 'the connected site does not have its address after the unlock');
@@ -1361,8 +1368,9 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   check((await part('to')) === short4(R), `the transaction's receiver is ${await part('to')}`);
   check((await part('value'))?.startsWith('0.01 ETH'), `the transaction's value is ${await part('value')}`);
   check(shownTx.includes('NetworkAnvil'), 'the transaction does not name its network');
-  const mostFee = units((await part('fee')).split(' ')[0], 18);
-  check(mostFee > 0n, `the most fee is ${await part('fee')}`);
+  // The text rounds the most fee up; `data-fee` has it exact.
+  const mostFee = units((await page.$eval(`${sheet} [data-part="fee"] [data-fee]`, (el) => el.dataset.fee).catch(() => null)) ?? '0', 18);
+  check(mostFee > 0n && /^≤ .+ ETH$/.test((await part('fee')) ?? ''), `the most fee is ${await part('fee')}`);
   check(shownTx.includes(`Send 0.01 ETH to ${getAddress(R).slice(0, 6)}`) && shownTx.includes('Lose 0.01 ETH'), `the preview does not show the send and what the address loses: ${shownTx}`);
   const seenTx = await recorder.evaluate(() => window.seen.flatMap((s) => s.requests).filter((r) => r.kind === 'transaction').map((r) => r.preview.status));
   check(seenTx[0] === 'pending' && seenTx.includes('done'), `the preview did not go from pending to done: ${seenTx}`);
@@ -1545,7 +1553,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await page.$$eval('[data-list="activity"] .row', (rows) => rows.find((r) => r.textContent.includes('site-a.test') && r.textContent.includes('Calls')).click());
   await page.waitForSelector(`${sheet} [data-sheet="activity"]`, { visible: true });
   const details = await page.$eval(sheet, (el) => el.textContent);
-  check(details.includes('Sent for a site') && details.includes('Sitesite-a.test') && details.includes('ToIts calls, through the address itself') && details.includes('StatusConfirmed') && details.includes(short4(batchHash)), `the details of the batch: ${details}`);
+  check(details.includes('Sent for a site') && details.includes('Sitesite-a.test') && details.includes('ToIts calls, through the address itself') && (await page.$eval(`${sheet} [data-sheet="activity"]`, (el) => el.dataset.status)) === 'confirmed' && !details.includes('Status') && details.includes(short4(batchHash)), `the details of the batch: ${details}`);
   await shoot('site-activity-sheet');
   await page.keyboard.press('Escape');
   await sheetGone();
@@ -1694,7 +1702,9 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   check(JSON.stringify(await nftKeysNow()) === JSON.stringify(listBefore), `a refused NFT changed the list: ${await nftKeysNow()}`);
   // 1. The form adds an ERC-721 of Account 1: what it read, then the list and the sheet.
   const artRead = (await nftForm(ART, '1')).read ?? '';
-  for (const part of ['NameHarbor #1', 'CollectionHarbor Art', 'NetworkAnvil', 'Held byAccount 1', 'StandardERC-721', 'Token ID1', ART, 'The wallet does not know this NFT']) check(artRead.includes(part), `what the wallet read of the NFT does not have "${part}": ${artRead}`);
+  // The name and the collection are the title and the line under it: no rows repeat them.
+  check(artRead.startsWith('Harbor #1Harbor Art') && !artRead.includes('NameHarbor') && !artRead.includes('CollectionHarbor'), `what the wallet read of the NFT repeats or misses its name: ${artRead}`);
+  for (const part of ['NetworkAnvil', 'Held byAccount 1', 'StandardERC-721', 'Token ID1', ART, 'The wallet does not know this NFT']) check(artRead.includes(part), `what the wallet read of the NFT does not have "${part}": ${artRead}`);
   await shoot('add-nft-read');
   await click('Done');
   await screen('home');
@@ -1794,7 +1804,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   check(!!ticketAgain?.src?.startsWith('data:image/'), `the image of the ERC-1155 did not come again after the unlock: ${JSON.stringify(ticketAgain)}`);
   await shoot('nft-list-unlocked');
   const back1 = (await nftForm(ART, '1')).read ?? '';
-  check(back1.includes('NameHarbor #1') && (await nftKeysNow()).some(hiddenKey), 'an add does not bring the hidden NFT back');
+  check(back1.includes('Harbor #1') && (await nftKeysNow()).some(hiddenKey), 'an add does not bring the hidden NFT back');
   await click('Done');
   await screen('home');
   log('the NFTs: the form, the list, the pictures, the hide');
@@ -1853,10 +1863,11 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await page.waitForSelector('[data-screen="send-nft"] .send-rest', { timeout: 10_000 });
   await shoot('send-nft');
   const artReview = (await reviewNft()).review ?? '';
-  const nftFee = feeIn(artReview);
-  check(!!nftFee && artReview.includes('Harbor #1') && artReview.includes(`To${getAddress(OUTSIDE)}`) && artReview.includes('FromAccount 1 · Anvil') && artReview.includes('paid by Account 1') && artReview.includes('How many1'), `the review of the NFT's send: ${artReview}`);
+  const nftFee = await feeIn();
+  // The "From" line names the account that pays; one of an ERC-721 needs no "How many".
+  check(!!nftFee && artReview.includes('Harbor #1') && artReview.includes(`To${getAddress(OUTSIDE)}`) && artReview.includes('FromAccount 1 · Anvil') && !artReview.includes('How many'), `the review of the NFT's send: ${artReview}`);
   await shoot('send-nft-review');
-  await click('Send the NFT', 'button', sheet);
+  await click('Send', 'button', sheet);
   await page.waitForSelector('[data-screen="nft-done"]', { timeout: 90_000 }).catch(async () => check(false, `the NFT's send did not end in a block: ${await text('.run')}`));
   await shoot('send-nft-done');
   const nftHash = (await fromCore([], 300)).states.send?.transactions?.find((t) => t.kind === 'nft')?.hash;
@@ -1873,8 +1884,8 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await page.type(nftTo, OUTSIDE);
   await page.locator('[data-screen="send-nft"] input[name="count"]').fill('2');
   const ticketReview = (await reviewNft()).review ?? '';
-  check(ticketReview.includes('How many2') && ticketReview.includes('2 of 5'), `the review of 2 of the ERC-1155: ${ticketReview}`);
-  await click('Send 2', 'button', sheet);
+  check(ticketReview.includes('2 of 5'), `the review of 2 of the ERC-1155: ${ticketReview}`);
+  await click('Send', 'button', sheet);
   await page.waitForSelector('[data-screen="nft-done"]', { timeout: 90_000 }).catch(async () => check(false, `the send of 2 did not end in a block: ${await text('.run')}`));
   await click('Done');
   await screen('home');
