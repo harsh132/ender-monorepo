@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useMemo, useR
 import { createPortal } from 'react-dom';
 import qrcode from 'qrcode-generator';
 import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, ReactNode } from 'react';
-import { BLINK, EYE_16, EYE_32, blinkClosure, exactParts, eyeRuns, icons, rounded, sigilSvg } from '@ender/design';
+import { BLINK, EYE_16, EYE_32, blinkClosure, exactParts, eyeRuns, icons, rounded, sigilSvg, usd } from '@ender/design';
 import type { ChainFacts, IconName, IconShape, Round } from '@ender/design';
 
 const cx = (...names: (string | false | null | undefined)[]): string => names.filter(Boolean).join(' ');
@@ -235,6 +235,14 @@ export const Num = ({ value, round = 'nearest', mark = true }: { value: string; 
   );
 };
 
+/**
+ * Dollars by the display rule (`usd`): no `~`, because each dollar value is an estimate. A value
+ * of a million or more shows in M, B or T, with all its digits on hover.
+ */
+export const Usd = ({ value, round = 'nearest' }: { value: number; round?: Round }) => (
+  <span title={Math.abs(value) >= 1_000_000 ? usd(value, round, true) : undefined}>{usd(value, round)}</span>
+);
+
 /** The amount that the user signs: all its digits, with those after the rounded ones dim. */
 export const Signed = ({ value }: { value: string }) => {
   const { bright, dim } = exactParts(value);
@@ -300,15 +308,21 @@ export const OnChain = ({ facts }: { facts: ChainFacts }) => (
         <span>{facts.hides.join(' · ')}</span>
       </p>
     )}
+    {/* The same columns as the lines above: a mark, a word, the facts. */}
     {facts.payer && (
-      <p className="chain-line chain-link">
+      <p className="chain-line chain-link" title="The chain links this address to the transaction">
         <Icon name="link" size={16} />
-        <span>{facts.payer} pays the fee: the chain links it to this transaction</span>
+        <span className="chain-key" aria-hidden="true">
+          Linked
+        </span>
+        <span className="sr">The chain links this address to the transaction: </span>
+        <span>{facts.payer}, which pays the fee</span>
       </p>
     )}
     {facts.then && (
       <p className="chain-line">
         <Icon name="shield" size={16} />
+        <span className="chain-key">Then</span>
         <span>{facts.then}</span>
       </p>
     )}

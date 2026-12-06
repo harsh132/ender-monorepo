@@ -2,7 +2,7 @@
  * The search of the wallet: what it can find, and how it ranks. It reads the wallet's own data only.
  * It asks the network nothing, also for a name.
  */
-import { addressKind, addressKindText, amount, short } from '@ender/design';
+import { addressKind, addressKindText, short } from '@ender/design';
 import type { IconName } from '@ender/design';
 import type { NetworkInfo } from '@ender/sdk';
 
@@ -31,7 +31,7 @@ export type Hit = {
   sub?: string;
   /** `sub` is an address. */
   mono?: boolean;
-  /** `sub` is an amount of this token: the eye hides the amount, and the unit stays. */
+  /** `sub` is an amount of this token, as exact decimal text: the screen rounds it, the eye hides it, and the unit stays. */
   unit?: string;
   kind: 'Action' | 'Token' | 'Public address' | 'Setting' | 'Network' | 'Site';
   /** More words that find it. */
@@ -94,7 +94,7 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
     ...[...new Map(tokens.map((t) => [assetKey(t), t])).entries()]
       .map(([key, t]) => ({ key, t, has: amountOf(holdings, tokens, { asset: key }) }))
       .filter(({ has }) => has !== '0')
-      .map(({ key, t, has }): Hit => ({ title: t.name, short: t.symbol, sub: amount(has), unit: t.symbol, kind: 'Token', keys: t.builtIn ? t.symbol : `${t.symbol} ${t.address}`, lead: { token: t.symbol, builtIn: t.builtIn }, open: { token: key } })),
+      .map(({ key, t, has }): Hit => ({ title: t.name, short: t.symbol, sub: has, unit: t.symbol, kind: 'Token', keys: t.builtIn ? t.symbol : `${t.symbol} ${t.address}`, lead: { token: t.symbol, builtIn: t.builtIn }, open: { token: key } })),
     ...addresses.map((a): Hit => ({ title: a.label, sub: short(a.address), mono: true, kind: 'Public address', keys: a.address, lead: { sigil: a.address }, open: { address: a.address } })),
     NETWORKS,
     TOKENS,

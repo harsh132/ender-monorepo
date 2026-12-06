@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { icons, text, themes } from '@ender/design';
 import type { IconName, ThemeName } from '@ender/design';
 
-import { Amount, Button, Caution, Card, Checkbox, Disc, Disclosure, Eye, Fact, Field, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Num, OnChain, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Signed, Stages, Switch, TokenMark, ToastProvider, Veiled, useFail } from './ui';
+import { Amount, Button, Caution, Card, Checkbox, Disc, Disclosure, Eye, Fact, Field, Help, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Num, OnChain, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Signed, Stages, Switch, TokenMark, ToastProvider, Usd, Veiled, useFail } from './ui';
 
 const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
 
@@ -154,23 +154,44 @@ const Components = ({ theme }: { theme: ThemeName }) => {
       <Section title="Card and lines">
         <div className="stack">
           <Card>
-            <KeyValue label="Rate">1 ETH = 3,412.50 USDC</KeyValue>
-            <KeyValue label="Seen on-chain as">A swap by RAILGUN</KeyValue>
-            <KeyValue label="Gas">Sponsored</KeyValue>
+            <KeyValue label="Rate">
+              1 ETH = <Num value="3412.504" /> USDC
+            </KeyValue>
+            <KeyValue label="Network fee">Sponsored</KeyValue>
             <Fact label="A fact">A sentence below its label.</Fact>
             <KeyValue label="Numbers">
               <Num value="32487924" /> · <Num value="0.000024932" round="up" /> · <Signed value="20.000045921729" />
             </KeyValue>
+            <KeyValue label="In a list">
+              <Num value="1.24637" round="down" mark={false} /> · <Usd value={32487924.13} round="down" /> · <Usd value={0.004} />
+            </KeyValue>
+            <KeyValue label="Explained">
+              Not built in
+              <Help name="An explanation">An explanation that was always on the screen: behind the "?".</Help>
+            </KeyValue>
           </Card>
           <Card>
             <OnChain facts={{ shows: ['Receiver', 'Token', 'Amount'], hides: ['Sender'], payer: 'Account 2' }} />
+          </Card>
+          <Card>
+            <OnChain facts={{ shows: ['Your address', 'Token', 'Amount'], hides: [], then: 'Private' }} />
           </Card>
         </div>
       </Section>
       <Section title="Rows">
         <div style={{ margin: '0 -16px' }}>
           <SectionHeader title="Today" action={<Menu label="Network" options={NETWORKS} value={network} onChange={setNetwork} />} />
-          <Row leading={<TokenMark symbol="ETH" />} title="Ether" meta="2.057 ETH" trailing="$7,019.52" onClick={() => {}} />
+          <Row
+            leading={<TokenMark symbol="ETH" />}
+            title="Ether"
+            meta={
+              <>
+                <Num value="2.0578" round="down" mark={false} /> ETH
+              </>
+            }
+            trailing={<Usd value={7019.52} round="down" />}
+            onClick={() => {}}
+          />
           <Row leading={<Sigil seed="0x71c7656ec7ab88b098defb751b7401b5f6d89a3f" />} title="0x71c7…9a3f" meta="Received · 11:47" trailing={<span className="accent">+$1,200.00</span>} />
           <Row leading={<Disc icon="swap" />} title="ETH to USDC" meta="Private swap · Yesterday" trailing="0.3 ETH" />
           <Row title="Unlock with a passkey" meta="A setting with a switch" end={<Switch label="Unlock with a passkey" checked={checked} onChange={setChecked} />} />
@@ -183,7 +204,7 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           <Meter value={0.5} label="Strength" tone="warning" />
           <Stages steps={['Proof', 'Network', 'Confirmed']} at={1} />
           <Stages steps={['Proof', 'Network', 'Confirmed']} at={0} note="40%" />
-          <Notice>This build uses sample data.</Notice>
+          <Notice>Make sure that no person and no camera sees this window.</Notice>
           <Notice tone="negative">The two passwords are different.</Notice>
           <Caution help="The full reason, one click away.">A caution in one line.</Caution>
           <Fails />

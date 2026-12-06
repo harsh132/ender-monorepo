@@ -1,9 +1,9 @@
 /** What a site asks for, and the user's answer: in a sheet over the side panel, or in the request's own window. */
 import { useState, type ReactNode } from 'react';
-import { short, usd } from '@ender/design';
+import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { Button, Caution, Card, Checkbox, Disc, Disclosure, Fact, KeyValue, Notice, Num } from '../ui';
+import { Button, Caution, Card, Checkbox, Disc, Disclosure, Fact, Help, KeyValue, Notice, Num, Usd } from '../ui';
 import { useWallet } from '../wallet';
 import type { SiteRequest, TxPreview } from '../wallet';
 import { tokenAt } from '../wallet/holdings';
@@ -71,16 +71,13 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
   // A transaction whose check runs, or that has a warning with danger, takes a second step: the box.
   const care = sends(request) ? (request.preview.status === 'pending' ? AGREE_PENDING : request.preview.warnings.some((w) => w.danger) ? AGREE_DANGER : null) : null;
   const [agreed, setAgreed] = useState<string | null>(null);
+  // The title says what the site asks: a connect and a signature need no line more.
   const meta =
-    request.kind === 'connect'
-      ? 'wants to connect to your wallet'
-      : request.kind === 'sign'
-        ? request.typed
-          ? 'wants your signature on typed data'
-          : 'wants your signature on a message'
-        : request.kind === 'transaction'
-          ? 'From its own address'
-          : `${request.calls.length === 1 ? 'A call' : `${request.calls.length} calls`} in one transaction, from its own address`;
+    request.kind === 'connect' || request.kind === 'sign'
+      ? null
+      : request.kind === 'transaction'
+        ? 'From its own address'
+        : `${request.calls.length === 1 ? 'A call' : `${request.calls.length} calls`} in one transaction, from its own address`;
   return (
     <div className="request" data-request={request.kind}>
       <div className="request-site">
@@ -89,19 +86,19 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
           <span className="row-title" data-origin>
             {siteName(request.origin)}
           </span>
-          <span className="row-meta">{meta}</span>
+          {meta && <span className="row-meta">{meta}</span>}
         </span>
       </div>
       {request.risk && <Notice tone="negative">{request.risk}</Notice>}
       {request.kind === 'connect' ? (
         <Card>
           {request.name && <KeyValue label="It calls itself">{request.name}</KeyValue>}
-          <KeyValue label="Address for this site">
+          {/* The address is only for this site: new, or the one that it got before. */}
+          <KeyValue label={request.known ? 'Its address, as before' : 'A new address for it'}>
             <span className="mono">{short(request.address)}</span>
           </KeyValue>
-          <Fact label="This address">{request.known ? 'The address that this site got before. Only this site has it.' : 'A new address, only for this site.'}</Fact>
-          <Fact label="The site sees">This address, and what it holds.</Fact>
-          <Fact label="It cannot see">Your private balance and your other addresses.</Fact>
+          <KeyValue label="It sees">This address and its funds</KeyValue>
+          <KeyValue label="Hidden">Private balance · Other addresses</KeyValue>
         </Card>
       ) : request.kind === 'sign' ? (
         <>
@@ -113,7 +110,10 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
           </Card>
           {request.typed && (
             <>
-              <p className="caption">Domain: the contract and the network that the signature is for</p>
+              <p className="caption">
+                Domain
+                <Help name="Domain">The contract and the network that the signature is for.</Help>
+              </p>
               <pre className="message" tabIndex={0} aria-label="The domain of the typed data" data-part="domain">
                 {request.typed.domain}
               </pre>
@@ -123,10 +123,11 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
           <pre className="message" tabIndex={0} aria-label="The message to sign" data-part="message">
             {request.message}
           </pre>
+          {/* A caution: one line in view, the reason behind "Why?". */}
           {request.typed ? (
-            <Notice>Typed data can be a permit: with this signature, the site can move tokens from this address, with no other question. Sign only if you know what this message does.</Notice>
+            <Caution help="With a permit, the site can move tokens from this address, with no other question. Sign only if you know what this message does.">It can be a permit: the site could then move your tokens.</Caution>
           ) : (
-            <Notice>Sign only a message that you understand. A signature can give a site rights over this address.</Notice>
+            <Caution help="A signature can give a site rights over this address.">Sign only a message that you understand.</Caution>
           )}
         </>
       ) : (
@@ -183,7 +184,12 @@ const TransactionPart = ({ request }: { request: Transaction }) => {
   const money = (text: string) => (
     <>
       <Num value={text} round="up" /> {symbol}
-      {native.price !== null && Number(text) > 0 && <span className="caption"> · {usd(Number(text) * native.price)}</span>}
+      {native.price !== null && Number(text) > 0 && (
+        <span className="caption">
+          {' · '}
+          <Usd value={Number(text) * native.price} round="up" />
+        </span>
+      )}
     </>
   );
   const { preview } = request;

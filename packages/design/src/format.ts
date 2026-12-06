@@ -1,17 +1,7 @@
 /** How the two apps write money, amounts, addresses and times. English only for now. */
 
-export const usd = (value: number): string => value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-
-/**
- * A token amount for a list: grouped, rounded to at most `places` decimals, with no trailing zeros.
- * Decimal text is formatted as text, not through a number.
- */
-export const amount = (value: number | string, places = 4): string =>
-  // `format` takes decimal text and keeps all its digits (Intl.NumberFormat v3). TypeScript's types know only numbers.
-  new Intl.NumberFormat('en-US', { maximumFractionDigits: places }).format(value as number);
-
 /** An amount where the user confirms it: the decimal text with all its digits, and groups in its whole part. */
-export const exactAmount = (text: string): string => {
+const exactAmount = (text: string): string => {
   const [whole = '0', digits] = text.split('.');
   return `${whole.replace(/\B(?=(\d{3})+$)/g, ',')}${digits ? `.${digits}` : ''}`;
 };
@@ -107,12 +97,6 @@ export const addressKind = (text: string): AddressKind | null => {
 
 /** What a receiver is, in the words of a form and of the search. */
 export const addressKindText: Record<AddressKind, string> = { private: 'A private address', public: 'A public address', name: 'A name for a public address' };
-
-/**
- * How many times the wallet paid a receiver before. The wallet says this before a payment: an
- * address that was never paid can be a mistake, or one that only looks like a known one.
- */
-export const paidText = (times: number): string => (times === 0 ? 'Never paid' : times === 1 ? 'Paid one time' : `Paid ${times} times`);
 
 /** A number or decimal text as an integer and a scale: "3412.5" is 34125 and 1. JavaScript writes a small number with an exponent. */
 const decimalOf = (text: string): { units: bigint; scale: number } => {
@@ -224,4 +208,44 @@ export const feeUsd = (fee: string, price: number): string => {
   const p = decimalOf(String(price));
   const cents = roundTo(f.units * p.units, f.scale + p.scale, 2, 'up').toString().padStart(3, '0');
   return `$${groups(cents.slice(0, -2))}.${cents.slice(-2)}`;
+};
+
+/**
+ * Dollars as a screen shows them. Each dollar value is an estimate from a price, so it has no `~`.
+ * Below 1,000,000: two decimals and groups. From 1,000,000: two decimals with M, B or T
+ * (`$32.49M`). Above 0 and below one cent: `<$0.01`. `round`: down for what the user has, up for
+ * a fee, else to the nearest. `whole`: all the digits to the cent, for the hover of a large value.
+ */
+export const usd = (value: number, round: Round = 'nearest', whole = false): string => {
+  if (value < 0) return `-${usd(-value, round === 'down' ? 'up' : round === 'up' ? 'down' : round, whole)}`;
+  if (value > 0 && value < 0.01) return '<$0.01';
+  // In cents, as an integer. The small margin takes away a float's error: 0.29 × 100 is 28.999….
+  const scaled = value * 100;
+  const cents = BigInt(round === 'down' ? Math.floor(scaled + 1e-6) : round === 'up' ? Math.ceil(scaled - 1e-6) : Math.round(scaled));
+  const text = (units: bigint, unit = ''): string => `$${groups((units / 100n).toString())}.${(units % 100n).toString().padStart(2, '0')}${unit}`;
+  if (whole || cents < 100_000_000n) return text(cents);
+  for (const [power, unit] of [
+    [6, 'M'],
+    [9, 'B'],
+    [12, 'T'],
+  ] as const) {
+    // Hundredths of the unit: the cents are hundredths of a dollar already.
+    const q = roundTo(cents, power, 0, round);
+    if (q < 100_000n || unit === 'T') return text(q, unit);
+  }
+  throw new Error('unreachable');
+};
+
+/**
+ * One amount of decimal text divided by another, as decimal text, rounded down at `places`
+ * decimals: a rate, with no floating-point number. "0" when the divisor is 0.
+ */
+export const divide = (dividend: string, divisor: string, places = 36): string => {
+  const a = decimalOf(dividend);
+  const b = decimalOf(divisor);
+  if (b.units === 0n) return '0';
+  // (a.units / 10^a.scale) / (b.units / 10^b.scale), with `places` decimals.
+  const shift = places + b.scale - a.scale;
+  const q = shift >= 0 ? (a.units * 10n ** BigInt(shift)) / b.units : a.units / (b.units * 10n ** BigInt(-shift));
+  return fromUnits(q, places);
 };

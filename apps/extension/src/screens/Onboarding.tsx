@@ -132,7 +132,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     return (
       <Frame step={step} steps={steps} onBack={back}>
         <h1>Write down your recovery phrase</h1>
-        <p className="lead">These {words.length} words are the only way to get your wallet back. Ender cannot recover them for you. Keep them off this computer.</p>
+        <p className="lead">These words are the only way to get your wallet back. Ender cannot recover them. Keep them off this computer.</p>
         <ol className="words" style={{ marginTop: 18 }}>
           {words.map((word, i) => (
             <li key={i}>{word}</li>
@@ -159,7 +159,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     return (
       <Frame step={step} steps={steps} onBack={back}>
         <h1>Type your recovery phrase</h1>
-        <p className="lead">The 12 or 24 words of your wallet, with a space between them.</p>
+        <p className="lead">12 or 24 words, with a space between them.</p>
         <div className="stack" style={{ marginTop: 18 }}>
           <Field label="Recovery phrase" hideLabel rows={4} placeholder="word word word…" value={phrase} onText={setPhrase} hint={count ? `${count} ${count === 1 ? 'word' : 'words'}` : null} />
         </div>
@@ -177,7 +177,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     return (
       <Frame step={step} steps={steps} onBack={creating ? undefined : back}>
         <h1>Set a password</h1>
-        <p className="lead">It opens the wallet on this computer. It does not replace the recovery phrase.</p>
+        <p className="lead">For this computer only. It does not replace the recovery phrase.</p>
         <form className="form" style={{ marginTop: 18 }} onSubmit={create}>
           <div className="stack" style={{ gap: 8 }}>
             <Field
@@ -210,7 +210,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   return (
     <Frame step="quick" steps={steps}>
       <h1>Unlock with a passkey</h1>
-      <p className="lead">A passkey opens the wallet with your fingerprint, your face or this computer's PIN. Your password still works, and you can change this in the settings.</p>
+      <p className="lead">Your fingerprint, your face or this computer's PIN opens the wallet. The password still works.</p>
       <div className="page-actions">
         {error && <Notice tone="negative">{error}</Notice>}
         <Button size="lg" block busy={turningOn} onClick={turnOnPasskey}>

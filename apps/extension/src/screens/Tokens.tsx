@@ -1,11 +1,10 @@
 /** The tokens that the wallet does not have built in: their list in the settings, and the form that adds one by its contract. */
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { amount } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
-import { Button, Caution, Field, KeyValue, Notice, Row, Sheet, TokenMark, Veiled, useFail } from '../ui';
+import { Button, Caution, Field, Help, KeyValue, Notice, Num, Row, Sheet, TokenMark, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { amountOf, assetKey } from '../wallet/holdings';
@@ -31,7 +30,8 @@ export const Tokens = () => {
       }
     >
       <p className="caption" style={{ padding: '12px 24px 4px' }}>
-        The tokens that you added by their contract, and the tokens that the wallet found. The wallet does not know them: their names are their contracts' own words.
+        Not built in
+        <Help name="These tokens">The tokens that you added by their contract, and the tokens that the wallet found. The wallet does not know them: their names are their contracts' own words.</Help>
       </p>
       {added.map((t) => {
         const has = amountOf(holdings, tokens, { asset: assetKey(t) });
@@ -47,12 +47,20 @@ export const Tokens = () => {
                 <TokenNote token={t} />
               </>
             }
-            trailing={has === '0' ? <span className="dim">None</span> : <Veiled unit={t.symbol}>{amount(has)}</Veiled>}
+            trailing={
+              has === '0' ? (
+                <span className="dim">None</span>
+              ) : (
+                <Veiled unit={t.symbol}>
+                  <Num value={has} round="down" mark={false} />
+                </Veiled>
+              )
+            }
             onClick={() => nav.open({ token: assetKey(t) })}
           />
         );
       })}
-      {added.length === 0 && <p className="list-note">No token yet. A token that you add by its contract shows here, also when you have none of it.</p>}
+      {added.length === 0 && <p className="list-note">No token yet.</p>}
     </Screen>
   );
 };
@@ -174,7 +182,6 @@ export const AddToken = ({ network: first }: { network?: string }) => {
               setError(null);
             }}
             autoFocus
-            hint="The wallet reads the token's symbol, name and decimals from its contract."
           />
           {error && (
             <Notice tone="negative">

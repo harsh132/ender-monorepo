@@ -18,7 +18,7 @@ export type ChainFacts = {
    * that address sends it, so the chain links the address to the transaction.
    */
   payer?: string;
-  /** What is true after it, such as "Then private". */
+  /** What is true after it, such as "Private": the app draws it after the word "Then". */
   then?: string;
 };
 
@@ -32,7 +32,7 @@ export const chainShowsSend = (from: Side, to: AddressKind, payer?: string): Cha
 
 /** A move of the user's own funds into the other balance. `payer`: as for a payment, for a make public. */
 export const chainShowsMove = (to: Side, payer?: string): ChainFacts =>
-  to === 'private' ? { shows: ['Your address', 'Token', 'Amount'], hides: [], then: 'Then private' } : facts(['Receiving address', 'Token', 'Amount'], ['Private balance that paid'], payer);
+  to === 'private' ? { shows: ['Your address', 'Token', 'Amount'], hides: [], then: 'Private' } : facts(['Receiving address', 'Token', 'Amount'], ['Private balance that paid'], payer);
 
 /** A swap. `payer`: the address that pays the network fee of a private swap, when no sponsor pays it. */
 export const chainShowsSwap = (side: Side, payer?: string): ChainFacts =>

@@ -8,24 +8,30 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { addressKind, addressKindText, amount, short } from '@ender/design';
+import { addressKind, rounded, short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import { receiversOf, sameReceiver } from '../send';
-import { Button, Fact, Field, Icon, KeyValue, Notice, OnChain, Row, Sheet, SheetTop, Sigil, Veiled, useFail, useHidden } from '../ui';
+import { Button, Caution, Fact, Field, Icon, KeyValue, Notice, Num, OnChain, Row, Sheet, SheetTop, Sigil, Veiled, useFail, useHidden } from '../ui';
 import { NotYet, useWallet } from '../wallet';
 import type { Nft, NftSendDraft, Review } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { PRIVATE_NFT, SITE_NFT, entryKey, nftImageSrc, nftKey, nftTitle } from '../wallet/nfts';
-import { Pick, ReceiverField, ReviewLine, UNFINISHED, chosenMark, feeText, useSources } from './form';
+import { KindMark, Pick, ReceiverField, ReviewLine, UNFINISHED, chosenMark, feeText, useSources } from './form';
 import { NFT_SHOWS, Screen } from './parts';
 
 const STANDARD: Record<Nft['standard'], string> = { erc721: 'ERC-721', erc1155: 'ERC-1155' };
 
-/** What the wallet says of every NFT: it cannot check its words, and a scam airdrop is common. */
-const UNKNOWN =
-  'The wallet does not know this NFT. Its name, its collection and its picture are the words of its contract and of a document that anyone can write. Anyone can send an NFT to any address: an NFT that you did not ask for can tell you to open a site. Do not open a site that an NFT names, and do not sign what such a site asks.';
+/**
+ * What the wallet says of every NFT: it cannot check its words, and a scam airdrop is common. A
+ * caution: the line that stays in view has what to do, the reason is behind "Why?".
+ */
+const Unknown = () => (
+  <Caution help="The wallet does not know this NFT. Its name, its collection and its picture are the words of its contract and of a document that anyone can write. Anyone can send an NFT to any address: an NFT that you did not ask for can tell you to open a site.">
+    Do not open a site that an NFT names, or sign what such a site asks.
+  </Caution>
+);
 
 /**
  * An NFT's picture: the image that the wallet made, or a plain placeholder when it has none, when it
@@ -55,20 +61,26 @@ export const NftPicture = ({ nft, size = 40 }: { nft: Nft; size?: number }) => {
 };
 
 /** How many an address holds, when it is more than one: the eye hides it, as an amount. */
-const Count = ({ nft }: { nft: Nft }) => (nft.count === '1' ? null : <Veiled>{`×${amount(nft.count)}`}</Veiled>);
+const Count = ({ nft }: { nft: Nft }) =>
+  nft.count === '1' ? null : (
+    <Veiled>
+      ×<Num value={nft.count} round="down" mark={false} />
+    </Veiled>
+  );
 
 /** An NFT in a list: its picture, its name, its collection and the address that holds it. */
 export const NftRow = ({ nft, holder, onClick }: { nft: Nft; holder: string; onClick: () => void }) => (
   <Row leading={<NftPicture nft={nft} />} title={nftTitle(nft)} meta={nft.collection ? `${nft.collection} · ${holder}` : holder} trailing={nft.count === '1' ? undefined : <Count nft={nft} />} onClick={onClick} />
 );
 
-/** The words that the wallet read of an NFT, and its contract and token ID whole: the sheet and the add show them. */
+/**
+ * What the wallet read of an NFT, and its contract and token ID whole: the sheet and the add show
+ * them. Its name and its collection are the title above.
+ */
 const NftFacts = ({ nft, holders }: { nft: Nft; holders: Array<{ address: string; label: string }> }) => {
   const { networks } = useStore(useWallet().networks);
   return (
     <>
-      <KeyValue label="Name">{nft.name ?? 'None'}</KeyValue>
-      <KeyValue label="Collection">{nft.collection ?? 'None'}</KeyValue>
       <KeyValue label="Network">{networks.find((n) => n.key === nft.network)?.name ?? nft.network}</KeyValue>
       {holders.map((h) => (
         <KeyValue key={h.address} label="Held by">
@@ -76,9 +88,14 @@ const NftFacts = ({ nft, holders }: { nft: Nft; holders: Array<{ address: string
         </KeyValue>
       ))}
       <KeyValue label="Standard">{STANDARD[nft.standard]}</KeyValue>
-      <KeyValue label="How many">
-        <Veiled>{amount(nft.count)}</Veiled>
-      </KeyValue>
+      {/* One is the usual case: only more than one shows. */}
+      {nft.count !== '1' && (
+        <KeyValue label="How many">
+          <Veiled>
+            <Num value={nft.count} round="down" />
+          </Veiled>
+        </KeyValue>
+      )}
       <div className="fact">
         <span>Token ID</span>
         <code className="address">{nft.tokenId}</code>
@@ -87,7 +104,7 @@ const NftFacts = ({ nft, holders }: { nft: Nft; holders: Array<{ address: string
         <span>Contract</span>
         <code className="address">{nft.contract}</code>
       </div>
-      {!nft.metadata && <p className="caption">The wallet could not read its name and its picture yet. It tries again at a later read.</p>}
+      {!nft.metadata && <p className="caption">No name and picture yet. The wallet tries again later.</p>}
     </>
   );
 };
@@ -149,11 +166,11 @@ export const NftSheet = ({ entry, onClose }: { entry: string | null; onClose: ()
         <NftFacts nft={nft} holders={[{ address: nft.owner, label: holder?.label ?? 'Not in the wallet' }]} />
       </div>
       <div className="sheet-pad">
-        <Notice>{UNKNOWN}</Notice>
+        <Unknown />
       </div>
       {hiding ? (
         <div className="part stack" data-part="hide">
-          <p className="caption">The NFT stays on the chain, at the same address. The list does not show it any more, and the later reads do not bring it back. To see it again, add it by its contract and its token ID.</p>
+          <p className="caption">The NFT stays on the chain, at the same address. It stays out of the list until you add it again.</p>
           <div className="sheet-acts">
             <Button variant="secondary" disabled={hiding === 'busy'} onClick={() => setHiding(null)}>
               Keep it
@@ -251,8 +268,7 @@ export const AddNft = ({ network: first }: { network?: string }) => {
             <div>
               <NftFacts nft={nft} holders={added.map((x) => ({ address: x.owner, label: holderOf(x.owner)?.label ?? short(x.owner) }))} />
             </div>
-            <Notice>{UNKNOWN}</Notice>
-            <p className="caption">It is in your list now.</p>
+            <Unknown />
           </div>
         </div>
       </Screen>
@@ -286,7 +302,6 @@ export const AddNft = ({ network: first }: { network?: string }) => {
             className="mono"
             value={tokenId}
             onText={typed(setTokenId)}
-            hint="The wallet reads the NFT on its network, and adds it when one of your public addresses holds it."
           />
           {error && (
             <Notice tone="negative">
@@ -429,13 +444,37 @@ export const SendNft = ({ nft: wanted, again }: { nft?: string; again?: NftSendD
         }
       >
         <div className="send-card" style={{ marginTop: 12 }}>
-          <Pick name="nft" picture={<NftPicture nft={nft} size={36} />} title={nftTitle(nft)} meta={nft.collection ?? STANDARD[nft.standard]} end={nft.count === '1' ? undefined : <span className="bal">{`×${amount(nft.count)}`}</span>} />
+          <Pick
+            name="nft"
+            picture={<NftPicture nft={nft} size={36} />}
+            title={nftTitle(nft)}
+            meta={nft.collection ?? STANDARD[nft.standard]}
+            end={
+              nft.count === '1' ? undefined : (
+                <span className="bal">
+                  ×<Num value={nft.count} round="down" mark={false} />
+                </span>
+              )
+            }
+          />
         </div>
         <h2 className="send-label">To</h2>
         <ReceiverField
           to={to}
           onTo={setTo}
-          chosen={kind ? { title: own ? own.label : <span className="addr">{short(receiver)}</span>, meta: own ? `Your address · ${short(receiver)}` : addressKindText[kind] } : null}
+          chosen={
+            kind
+              ? {
+                  title: (
+                    <>
+                      {own ? own.label : <span className="addr">{short(receiver)}</span>}
+                      <KindMark kind={kind} />
+                    </>
+                  ),
+                  meta: own ? <span className="mono">{short(receiver)}</span> : undefined,
+                }
+              : null
+          }
           placeholder="0x… or a name"
           hint={hint}
         />
@@ -445,7 +484,17 @@ export const SendNft = ({ nft: wanted, again }: { nft?: string; again?: NftSendD
               <section aria-label="Recent">
                 <h2 className="send-label">Recent</h2>
                 {receivers.map((r) => (
-                  <Row key={r} leading={<Sigil seed={r} />} title={<span className="addr">{short(r)}</span>} meta={addressKindText[addressKind(r) ?? 'public']} onClick={() => setTo(r)} />
+                  <Row
+                    key={r}
+                    leading={<Sigil seed={r} />}
+                    title={
+                      <>
+                        <span className="addr">{short(r)}</span>
+                        <KindMark kind={addressKind(r) ?? 'public'} />
+                      </>
+                    }
+                    onClick={() => setTo(r)}
+                  />
                 ))}
               </section>
             )}
@@ -474,14 +523,10 @@ export const SendNft = ({ nft: wanted, again }: { nft?: string; again?: NftSendD
                   autoComplete="off"
                   value={count}
                   onText={setCount}
-                  error={count.trim() && !whole ? 'Type a whole number, more than zero.' : over ? `${holder?.label ?? 'The address'} holds ${amount(nft.count)}.` : null}
+                  error={count.trim() && !whole ? 'Type a whole number, more than zero.' : over ? `${holder?.label ?? 'The address'} holds ${rounded(nft.count).exact}.` : null}
                 />
               </div>
             )}
-            <div className="send-facts">
-              <OnChain facts={NFT_SHOWS} />
-              <ReviewLine label="Network fee">{`In the review · paid by ${holder?.label ?? short(nft.owner)}`}</ReviewLine>
-            </div>
             {problem && (
               <div data-problem role="alert">
                 <Notice tone="negative">{problem}</Notice>
@@ -498,7 +543,15 @@ export const SendNft = ({ nft: wanted, again }: { nft?: string; again?: NftSendD
               <NftPicture nft={nft} size={56} />
               <span className="row-main">
                 <span className="row-title">{nftTitle(nft)}</span>
-                <span className="row-meta">{review.amount === '1' ? STANDARD[nft.standard] : `${review.amount} of ${amount(nft.count)}`}</span>
+                <span className="row-meta">
+                  {review.amount === '1' ? (
+                    STANDARD[nft.standard]
+                  ) : (
+                    <>
+                      {review.amount} of <Num value={nft.count} round="down" />
+                    </>
+                  )}
+                </span>
               </span>
             </div>
             <div className="part">
@@ -509,16 +562,17 @@ export const SendNft = ({ nft: wanted, again }: { nft?: string; again?: NftSendD
               <ReviewLine label="From">
                 {holder?.label ?? short(nft.owner)} · {networkName(nft.network)}
               </ReviewLine>
-              <ReviewLine label="How many">{review.amount}</ReviewLine>
-              <ReviewLine label="Network fee">{feeText(review.fee, native, holder?.label ?? short(nft.owner))}</ReviewLine>
+              {/* How many: the line under the NFT's name. The "From" line names the account that pays the fee. */}
+              <ReviewLine label="Network fee">{feeText(review.fee, native)}</ReviewLine>
             </div>
             <div className="part">
               <OnChain facts={NFT_SHOWS} />
             </div>
             <div className="sheet-pad">
-              {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}
+              {busy && <Caution>Another transaction runs. Wait for its end.</Caution>}
+              {/* The verb only: what it sends is just above. */}
               <Button size="lg" block disabled={busy} onClick={confirm}>
-                {review.amount === '1' ? 'Send the NFT' : `Send ${review.amount}`}
+                Send
               </Button>
             </div>
           </div>

@@ -3,7 +3,6 @@
  * shows the wallet's `transfers` state, so the user can leave it while the transaction runs, and
  * open it again from home.
  */
-import { exactAmount } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
@@ -13,6 +12,7 @@ import { useWallet } from '../wallet';
 import type { Transfer as Asked } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { tokenAt } from '../wallet/holdings';
+import { lengthOf } from './form';
 import { Screen, TokenNote, labelIn, stagesOf, transferParts } from './parts';
 
 /**
@@ -36,8 +36,8 @@ export const Transfer = () => {
   const running = phase === 'proving' || phase === 'sending' || phase === 'pending';
   // A payment that failed on the chain was sent: its fee can be spent.
   const sent = phase === 'failed' && !!activity;
-  // All the digits, from the text. An approve shows its allowance.
-  const count = exactAmount(approve ?? draft.amount);
+  // An approve shows its allowance.
+  const count = approve ?? draft.amount;
   /** After an approve, the make private or the swap goes on: its next transaction has its own review. */
   const next = phase === 'done' && approve !== null;
   /** Leaves the result. The wallet forgets it. */
@@ -61,11 +61,12 @@ export const Transfer = () => {
                 ? 'It can still arrive. Check the private balance before you send it again.'
                 : 'Nothing left your wallet.'
             : next
-              ? draft.kind === 'swap'
-                ? `Exactly ${count} ${parts.token.symbol} is approved for this swap now. The next transaction has its own review.`
+              ? // The amount above is the allowance. The next step has its own review.
+                draft.kind === 'swap'
+                ? 'Next: the swap, with its own review.'
                 : approve === '0'
-                ? `The old allowance is 0 now. Next, an approve lets RAILGUN move exactly ${exactAmount(draft.amount)} ${parts.token.symbol}.`
-                : `RAILGUN can move exactly ${count} ${parts.token.symbol} from this address now. The next transaction makes it private.`
+                  ? 'The old allowance is 0. Next: the approve.'
+                  : 'Next: the make private, with its own review.'
               : null;
 
   return (
@@ -81,8 +82,8 @@ export const Transfer = () => {
           <Eye size={128} shut={phase === 'proving' ? (progress ?? 0) : phase === 'sending' && parts.proof} />
           <i className="floor" aria-hidden="true" />
         </div>
-        <p className="run-amt" data-len={count.length + parts.token.symbol.length > 9 ? 'l' : 's'}>
-          <Signed value={approve ?? draft.amount} /> <i>{parts.token.symbol}</i>
+        <p className="run-amt" data-len={lengthOf(count) + parts.token.symbol.length > 9 ? 'l' : 's'}>
+          <Signed value={count} /> <i>{parts.token.symbol}</i>
         </p>
         {!parts.token.builtIn && (
           <p className="run-where">

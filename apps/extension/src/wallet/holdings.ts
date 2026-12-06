@@ -61,10 +61,13 @@ export const amountOf = (holdings: Holding[], tokens: TokenInfo[], where: Where 
 /** The keys of the networks that the wallet has something on: a holding, or an activity. */
 export const networksUsed = (holdings: Holding[], activity: { network: string }[]): Set<string> => new Set([...holdings, ...activity].map((x) => x.network));
 
-/** The value in US dollars, to the cent. A token without a price counts as nothing. */
+/**
+ * The value in US dollars, to the cent, rounded down: it is what the user has. A token without a
+ * price counts as nothing.
+ */
 export const worthOf = (holdings: Holding[], tokens: TokenInfo[], where: Where = {}): number =>
-  // The small addition: a product such as 0.15 × 3412.5 is a hair below its half cent.
-  holdingsOf(holdings, tokens, where).reduce((cents, h) => cents + Math.round((Number(h.amount) * (tokenAt(tokens, h.network, h.token).price ?? 0) + 1e-9) * 100), 0) / 100;
+  // The small addition: a product such as 2.3 × 100 is a hair below 230.
+  holdingsOf(holdings, tokens, where).reduce((cents, h) => cents + Math.floor(Number(h.amount) * (tokenAt(tokens, h.network, h.token).price ?? 0) * 100 + 1e-6), 0) / 100;
 
 /**
  * The dollar value of some holdings as a screen writes it. Null when each of them has no price: an
@@ -73,7 +76,7 @@ export const worthOf = (holdings: Holding[], tokens: TokenInfo[], where: Where =
  */
 export const worthText = (holdings: Holding[], tokens: TokenInfo[], where: Where = {}): string | null => {
   const some = holdingsOf(holdings, tokens, where);
-  return some.length > 0 && some.every((h) => tokenAt(tokens, h.network, h.token).price === null) ? null : usd(worthOf(some, tokens));
+  return some.length > 0 && some.every((h) => tokenAt(tokens, h.network, h.token).price === null) ? null : usd(worthOf(some, tokens), 'down');
 };
 
 /** The assets with no price among some holdings, one time each (`assetKey`): a total does not count them. */

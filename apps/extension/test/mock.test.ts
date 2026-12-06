@@ -546,7 +546,8 @@ test('the sample wallet: each total is the exact sum of its parts, and each hold
   const { tokens, holdings } = wallet.portfolio.getState();
   const cents = (dollars: number): number => Math.round(dollars * 100);
   const total = worthOf(holdings, tokens);
-  expect(total).toBe(9648.79);
+  // Each holding rounds down to the cent: what the user has is never more than the truth.
+  expect(total).toBe(9648.77);
   expect(cents(worthOf(holdings, tokens, { side: 'private' })) + cents(worthOf(holdings, tokens, { side: 'public' }))).toBe(cents(total));
   const networks = wallet.networks.getState().networks.map((n) => n.key);
   expect(networks.reduce((sum, network) => sum + cents(worthOf(holdings, tokens, { network })), 0)).toBe(cents(total));

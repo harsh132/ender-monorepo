@@ -512,8 +512,6 @@ export type Transfers = Store<TransferState> & {
    * shows how it goes. One at a time.
    */
   send(review: string): Promise<void>;
-  /** The line "Network fee" of a form, before its review: the review gives the payment's own fee. */
-  fee(side: Side): string;
   /** Back to `idle`, when the result has been seen. */
   clear(): void;
 };

@@ -5,12 +5,12 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { amount, chainShowsSwap, exactAmount, short } from '@ender/design';
+import { chainShowsSwap, divide, fromUnits, short, toUnits } from '@ender/design';
 
 import { useNav } from '../nav';
 import { assetOf, onPrivateNetworks, sameAsset, sameToken, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
-import { Button, Notice, OnChain, Row, Sheet, Stages, TokenMark, useFail } from '../ui';
+import { Button, Caution, Help, Notice, Num, OnChain, Row, Sheet, Signed, Stages, TokenMark, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
 import type { Review, Side, SwapDraft } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
@@ -130,10 +130,17 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   const native = asset && tokens.find((t) => t.network === asset.token.network && t.address === null);
   const symbol = asset?.token.symbol ?? '';
   const got = review?.swap && asset ? tokenAt(tokens, asset.token.network, review.swap.token) : get;
-  const of = (count: string): string => `${exactAmount(count)} ${got?.symbol ?? ''}`;
-  // What the pool swaps: the amount less RAILGUN's fee on the way out. Only for show.
-  const swapped = review ? Number(review.amount) - Number(review.railgunFee ?? 0) : 0;
-  const rate = review?.swap && swapped > 0 ? `1 ${symbol} ≈ ${amount(Number(review.swap.quote) / swapped, 6)} ${got?.symbol ?? ''}` : '';
+  /** What the user gets, rounded down: the label says why ("At least"). */
+  const of = (count: string) => (
+    <>
+      <Num value={count} round="down" /> {got?.symbol ?? ''}
+    </>
+  );
+  // What the pool swaps: the amount less RAILGUN's fee on the way out, exact, from the texts.
+  const decimals = asset?.token.decimals ?? 18;
+  const swapped = review ? fromUnits((toUnits(review.amount, decimals) ?? 0n) - (toUnits(review.railgunFee ?? '0', decimals) ?? 0n), decimals) : '0';
+  // A rate rounds to the nearest. Decimal text: no floating-point number.
+  const rate = review?.swap && swapped !== '0' ? divide(review.swap.quote, swapped) : null;
   // The account that pays the network fee of a private swap: the chain links it to the swap.
   const feePayer = secret && review?.from ? (addressOf(review.from)?.label ?? short(review.from)) : undefined;
   const steps = review && review.left > 1 ? STEPS[review.left as 2 | 3] : null;
@@ -171,12 +178,6 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
                 onClick={() => setSheet('get')}
               />
             </div>
-            <div className="send-facts">
-              <OnChain facts={chainShowsSwap(side)} />
-              {/* The quote comes from the network: the review asks for it, not each key. */}
-              <ReviewLine label="You get">In the review</ReviewLine>
-              <ReviewLine label="Network fee">{wallet.transfers.fee(side)}</ReviewLine>
-            </div>
           </>
         )}
         {problem && (
@@ -213,10 +214,20 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
             {steps && (
               <div className="part" data-steps={review.left}>
                 <p className="sheet-lead">
-                  {review.left === 3
-                    ? `A swap of ${symbol} takes 3 transactions. This approve lets Permit2 move exactly ${exactAmount(review.amount)} ${symbol}. The next one lets Uniswap's router move it through Permit2 until the swap's deadline, and the last one swaps.`
-                    : `This transaction lets Uniswap's router move exactly ${exactAmount(review.amount)} ${symbol} through Permit2 until the swap's deadline. The next one swaps.`}{' '}
-                  Each one has its own network fee, and you confirm each one.
+                  {review.left} transactions, each with its own fee.
+                  <Help name="Why more than one">
+                    {review.left === 3 ? (
+                      <>
+                        This approve lets Permit2 move exactly <Signed value={review.amount} /> {symbol}. The next one lets Uniswap's router move it through Permit2 until the swap's deadline, and the
+                        last one swaps.
+                      </>
+                    ) : (
+                      <>
+                        This transaction lets Uniswap's router move exactly <Signed value={review.amount} /> {symbol} through Permit2 until the swap's deadline. The next one swaps.
+                      </>
+                    )}{' '}
+                    You confirm each one.
+                  </Help>
                 </p>
                 <Stages steps={steps} at={0} />
               </div>
@@ -224,37 +235,43 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
             <div className="part">
               {review.swap && (
                 <>
-                  <ReviewLine label="You get">≈ {of(review.swap.quote)}</ReviewLine>
+                  {/* The quote: what the pool gives now. "At least": the least that the swap takes. */}
+                  <ReviewLine label="You get">{of(review.swap.quote)}</ReviewLine>
                   <ReviewLine label="At least">{of(review.swap.least)}</ReviewLine>
-                  {rate && <ReviewLine label="Rate">{rate}</ReviewLine>}
+                  {rate && (
+                    <ReviewLine label="Rate">
+                      1 {symbol} = <Num value={rate} /> {got?.symbol ?? ''}
+                    </ReviewLine>
+                  )}
                 </>
               )}
-              {/* The first of three transactions lets Permit2 move the token; the next one, Uniswap's router. */}
+              {/* The amount is the allowance, just above. The first of three transactions lets Permit2 move the token; the next one, Uniswap's router. */}
               {review.kind === 'approve' && (
-                <ReviewLine label={review.left === 3 ? 'Permit2 may move' : "Uniswap's router may move"}>
-                  {exactAmount(review.amount)} {symbol} · <span className="mono">{short(review.to)}</span>
+                <ReviewLine label="Spender">
+                  {review.left === 3 ? 'Permit2' : "Uniswap's router"} · <span className="mono">{short(review.to)}</span>
                 </ReviewLine>
               )}
-              {/* RAILGUN takes its fee on the way out and on what comes back. */}
+              {/* RAILGUN takes its fee on the way out and on what comes back. A fee rounds up. */}
               {review.railgunFee !== null && (
                 <ReviewLine label="RAILGUN fee">
-                  {exactAmount(review.railgunFee)} {symbol}
-                  {review.swap?.backFee ? `, and ${review.swap.backFee / 100}% of what comes back` : ''}
+                  <Num value={review.railgunFee} round="up" /> {symbol}
+                  {review.swap?.backFee ? ` + ${review.swap.backFee / 100}% of what comes back` : ''}
                 </ReviewLine>
               )}
               {review.swap && review.swap.arrives !== review.swap.least && <ReviewLine label="Arrives private">At least {of(review.swap.arrives)}</ReviewLine>}
               <ReviewLine label="In">
                 {source.label} · {networkName(asset.token.network)}
               </ReviewLine>
-              <ReviewLine label="Network fee">{feeText(review.fee, native, feePayer)}</ReviewLine>
+              <ReviewLine label="Network fee">{feeText(review.fee, native)}</ReviewLine>
             </div>
             <div className="part">
               <OnChain facts={review.kind === 'approve' ? APPROVE_SWAP_SHOWS : chainShowsSwap(side, feePayer)} />
             </div>
             <div className="sheet-pad">
-              {busy && <Notice>Another transaction runs. Wait until it is over.</Notice>}
+              {busy && <Caution>Another transaction runs. Wait for its end.</Caution>}
+              {/* The verb only: the amount is just above. */}
               <Button size="lg" block disabled={busy} onClick={confirm}>
-                {review.kind === 'approve' ? `Approve ${exactAmount(review.amount)} ${symbol}` : `Swap ${exactAmount(review.amount)} ${symbol}`}
+                {review.kind === 'approve' ? 'Approve' : 'Swap'}
               </Button>
             </div>
           </div>

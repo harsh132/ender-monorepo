@@ -7,7 +7,7 @@ import { useStore } from '@ender/react';
 import type { MockRequest } from '../background';
 import { useNav } from '../nav';
 import { setTheme, useTheme } from '../theme';
-import { Button, Eye, Field, Icon, KeyValue, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Veiled, useFail } from '../ui';
+import { Button, Caution, Eye, Field, Help, Icon, KeyValue, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
 import type { Network } from '../wallet';
 import { worthText } from '../wallet/holdings';
@@ -112,7 +112,7 @@ const WalletName = ({ name, onClose }: { name: string | null; onClose: () => voi
   };
   return (
     <form className="sheet-pad" data-sheet="wallet-name" onSubmit={save}>
-      <Field label="Name" placeholder={NO_NAME} value={text} onText={setText} maxLength={24} data-autofocus hint="A name for you only. It is not on the chain." />
+      <Field label="Name" placeholder={NO_NAME} value={text} onText={setText} maxLength={24} data-autofocus hint="For you only. Not on the chain." />
       <Button type="submit" size="lg" block>
         Save
       </Button>
@@ -139,9 +139,6 @@ export const Networks = () => {
           </Button>
         }
       >
-        <p className="caption" style={{ padding: '12px 24px 4px' }}>
-          The wallet looks for your funds on each of these networks.
-        </p>
         {networks.map((n) => {
           // A network that the user added has no price for anything: no dollar value, not even "$0.00".
           const worth = n.builtIn ? worthText(holdings, tokens, { network: n.key }) : null;
@@ -204,9 +201,7 @@ const AddedNetwork = ({ network: n, onClose }: { network: Network; onClose: () =
         <KeyValue label="Reads from">{n.rpcHost}</KeyValue>
         <KeyValue label="Explorer">{n.blockExplorer ? hostOf(n.blockExplorer) : 'None'}</KeyValue>
       </div>
-      <p className="caption">
-        When you remove the network, its tokens, its balances and its activity do not show in the wallet any more. The funds stay on the chain: add the network again to see them.
-      </p>
+      <p className="caption">Its tokens, balances and activity go from the wallet. The funds stay on the chain: add the network again to see them.</p>
       <Button variant="danger" size="lg" block busy={busy} onClick={remove}>
         Remove the network
       </Button>
@@ -260,9 +255,7 @@ export const AddNetwork = () => {
         <Field label="RPC URL" name="rpcUrl" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.rpcUrl} onText={set('rpcUrl')} hint="HTTPS, or HTTP on this computer." />
         <Field label="Currency symbol" name="symbol" placeholder="ETH" value={form.symbol} onText={set('symbol')} maxLength={12} />
         <Field label="Explorer URL (optional)" name="explorer" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.explorer} onText={set('explorer')} />
-        <Notice>
-          The RPC that you give sees your public addresses and the IP address of this computer. It can also show balances that are not true. Use an RPC that you trust.
-        </Notice>
+        <Caution help="It can also show balances that are not true. Use an RPC that you trust.">The RPC sees your public addresses and the IP address of this computer.</Caution>
         {error && (
           <Notice tone="negative">
             <span data-problem>{error}</span>
@@ -284,7 +277,8 @@ export const Sites = () => {
     <Screen name="sites" title="Connected sites">
       {sites.length > 0 && (
         <p className="caption" style={{ padding: '12px 24px 4px' }}>
-          Each site has its own address of yours, so two sites cannot tell that one person uses both.
+          An address for each site
+          <Help name="An address for each site">Each site has its own address of yours, so two sites cannot tell that one person uses both.</Help>
         </p>
       )}
       {sites.map((s) => (
@@ -308,7 +302,6 @@ export const Sites = () => {
             <Eye size={64} />
           </div>
           <h2>No site is connected</h2>
-          <p>A site that you connect to shows here, with the address that it got.</p>
         </div>
       )}
     </Screen>

@@ -4,13 +4,13 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
-import { addressKindText, amount, exactAmount, feeUsd, fromUnits, short, toUnits, usd } from '@ender/design';
+import { addressKindText, feeUsd, fromUnits, rounded, short, toUnits } from '@ender/design';
 import type { AddressKind } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { countOf, sameToken, sourcesOf } from '../send';
 import type { Asset, Source } from '../send';
-import { Disc, Icon, IconButton, Num, Row, Signed, Sigil, TokenMark, lessMotion } from '../ui';
+import { Disc, Icon, IconButton, Num, Row, Signed, Sigil, TokenMark, Usd, lessMotion } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
@@ -160,9 +160,10 @@ export const AssetPick = ({ asset, onClick }: { asset: Asset; onClick: () => voi
       picture={<TokenMark symbol={asset.token.symbol} builtIn={asset.token.builtIn} size={36} />}
       title={asset.token.name}
       meta={<TokenWhere token={asset.token} />}
+      // A picker is a list's row: rounded down, with no mark, and the exact amount on hover.
       end={
         <span className="bal">
-          <Num value={asset.amount} round="down" /> {asset.token.symbol}
+          <Num value={asset.amount} round="down" mark={false} /> {asset.token.symbol}
         </span>
       }
       onClick={onClick}
@@ -199,7 +200,7 @@ export const SourceList = ({ sources, chosen, why, onPick }: { sources: Source[]
           key={s.owner}
           leading={<SourcePicture owner={s.owner} size={40} />}
           title={s.label}
-          meta={s.owner === PRIVATE ? 'Hides who pays' : <span className="mono">{short(s.owner)}</span>}
+          meta={s.owner === PRIVATE ? undefined : <span className="mono">{short(s.owner)}</span>}
           end={
             <>
               <span className="row-value dim">{reason ?? s.worth}</span>
@@ -241,9 +242,14 @@ export const AssetList = ({ source, chosen, onPick }: { source: Source; chosen?:
             leading={<TokenMark symbol={a.token.symbol} builtIn={a.token.builtIn} />}
             title={a.token.name}
             meta={<TokenWhere token={a.token} />}
-            trailing={`${amount(a.amount)} ${a.token.symbol}`}
+            // A list: what the source has, rounded down, with no mark. The exact amount on hover.
+            trailing={
+              <>
+                <Num value={a.amount} round="down" mark={false} /> {a.token.symbol}
+              </>
+            }
             // A token with no price has no dollar value.
-            trailingMeta={a.token.price === null ? undefined : usd(a.worth)}
+            trailingMeta={a.token.price === null ? undefined : <Usd value={a.worth} round="down" />}
             end={sameToken(a.token, chosen?.token) ? chosenMark : undefined}
             onClick={() => onPick(a)}
           />
@@ -383,7 +389,7 @@ export const AmountInput = ({ value, asset, holder, inputRef }: { value: ReturnT
                 <Num value={value.count ?? '0'} /> {symbol}
               </>
             ) : (
-              usd(value.worth ?? 0)
+              <Usd value={value.worth ?? 0} />
             )}
           </button>
         )}
@@ -409,42 +415,51 @@ export const AmountInput = ({ value, asset, holder, inputRef }: { value: ReturnT
 };
 
 /**
+/** The count of characters of an amount with all its digits: a long one takes a smaller font. */
+export const lengthOf = (count: string): number => rounded(count).exact.length;
+
+/**
  * The amount at the top of a review, with all its digits from its text (those after the rounded
  * ones dim), and its value in dollars (none for a token with no price). A token that is not built
  * in has its mark and its contract.
  */
 export const ReviewAmount = ({ count, token, worth }: { count: string; token: TokenInfo; worth: number | null }) => (
-  <p className="review-amt" data-len={exactAmount(count).length + token.symbol.length > 10 ? 'l' : 's'}>
+  <p className="review-amt" data-len={lengthOf(count) + token.symbol.length > 10 ? 'l' : 's'}>
     <Signed value={count} /> <i>{token.symbol}</i>
     {!token.builtIn && (
       <small>
         <TokenNote token={token} />
       </small>
     )}
-    {worth !== null && <small>{usd(worth)}</small>}
+    {worth !== null && (
+      <small>
+        <Usd value={worth} />
+      </small>
+    )}
   </p>
 );
 
 /**
  * The network fee of a review: the most that it can be, in dollars rounded up to the cent, or with
  * no price, in the native currency (`native`) rounded up. The exact fee on hover. Null: a sponsor
- * pays. `payer`: the account that pays it.
+ * pays. It never names the payer: the "From" line names an account that pays, and the lines of what
+ * the chain shows name an account whose fee payment the chain links.
  */
-export const feeText = (fee: string | null, native: TokenInfo | undefined, payer?: string): ReactNode =>
+export const feeText = (fee: string | null, native: TokenInfo | undefined): ReactNode =>
   fee === null ? (
     'Sponsored'
   ) : (
-    <>
+    // `data-fee`: the exact most fee, for the checks; the text rounds it up.
+    <span data-fee={fee}>
       {'≤ '}
       {native?.price ? (
-        <span title={`${exactAmount(fee)} ${native.symbol}`}>{feeUsd(fee, native.price)}</span>
+        <span title={`${rounded(fee).exact} ${native.symbol}`}>{feeUsd(fee, native.price)}</span>
       ) : (
         <>
           <Num value={fee} round="up" mark={false} /> {native?.symbol ?? ''}
         </>
       )}
-      {payer && ` · paid by ${payer}`}
-    </>
+    </span>
   );
 
 /** What arrives of an amount, after RAILGUN's fee: exact, from the texts. */

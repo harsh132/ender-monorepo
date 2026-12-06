@@ -10,7 +10,7 @@ import { useStore } from '@ender/react';
 import { TILES, find, recentOf, searchIndex } from '../search';
 import { useNav } from '../nav';
 import type { Hit, Lead } from '../search';
-import { Disc, Icon, IconButton, Sigil, TokenMark, Veiled } from '../ui';
+import { Disc, Icon, IconButton, Num, Sigil, TokenMark, Veiled } from '../ui';
 import { useWallet } from '../wallet';
 import { listedAddresses } from '../wallet/addresses';
 
@@ -160,7 +160,18 @@ export const Search = ({
                   <Picture lead={h.lead} size={36} />
                   <span className="row-main">
                     <span className="row-title">{h.title}</span>
-                    {h.sub && <span className={h.mono ? 'row-meta mono' : 'row-meta'}>{h.unit ? <Veiled unit={h.unit}>{h.sub}</Veiled> : h.sub}</span>}
+                    {/* A list: what the user has, rounded down, with no mark. */}
+                    {h.sub && (
+                      <span className={h.mono ? 'row-meta mono' : 'row-meta'}>
+                        {h.unit ? (
+                          <Veiled unit={h.unit}>
+                            <Num value={h.sub} round="down" mark={false} />
+                          </Veiled>
+                        ) : (
+                          h.sub
+                        )}
+                      </span>
+                    )}
                   </span>
                   <span className="kind">{h.kind}</span>
                 </button>
@@ -168,7 +179,7 @@ export const Search = ({
             </div>
           ) : (
             <div className="search-results" style={nth(1)}>
-              <p role="status">Nothing in this wallet matches. The search does not ask the network.</p>
+              <p role="status">Nothing in this wallet matches.</p>
             </div>
           )
         ) : (
