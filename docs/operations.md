@@ -117,3 +117,31 @@ The engine reads RAILGUN's QuickSync data (V2 events and TXIDs) from Ender's cop
 3. To compare the copy with the Squid, run `bun scripts/quicksync-check.ts [blocksBack]`. It exits with 1 when the rows differ.
 
 A RAILGUN wallet SDK update can change RAILGUN's queries. The Worker prints them from the installed SDK at each build (`gen-queries.mjs`), so deploy it again after an update. The engine build stops when a patched QuickSync line moves (`packages/engine/build.mjs`).
+
+## Site (`apps/site`)
+
+The homepage of `ender.money`: one static page and a Cloudflare Worker (`worker.js`) for the waitlist and the Android app's file. Two Workers have the same code:
+
+| Environment | Worker | Address | Use |
+|---|---|---|---|
+| none | `ender-eye-mockup` | `preview.ender.money` | A look at a change before it is public. A header keeps search engines away. |
+| `live` | `ender-site` | `ender.money`, `www.ender.money` | The public site. |
+
+Run each command in `apps/site`.
+
+| Command | Does |
+|---|---|
+| `bun run build` | Makes `public/index.html` (the page that the Worker serves) and `dist/page.html` (the same page with the test panel of the start animation). It needs the pictures of the extension's screens: run `bun run smoke` in `apps/extension` first. |
+| `CHROME=<a Chromium binary> bun run check` | Builds, then checks the page in Chromium at many window sizes, in both themes. `STRIP=1` also saves pictures of the whole page to `dist/shots/`. |
+| `bun run dev` | Builds, then runs the Worker at `http://localhost:4610`, with a database on this computer. |
+| `bun run check:routes [base URL]` | Checks the Worker: the headers, the Android app's file and the waitlist's route. The default is the Worker of `bun run dev`. |
+
+To deploy:
+
+1. Run `bun run deploy:preview`. It builds, then deploys to the preview address. Look at `preview.ender.money`.
+2. Run `bun run deploy:live`. It builds, then deploys to the public site.
+3. Run `bun run check:routes https://ender.money`. This adds one row `check-<digits>@example.com` to the real list. Delete it: `bunx wrangler d1 execute ender-waitlist --remote --command "DELETE FROM waitlist WHERE email GLOB 'check-[0-9]*@example.com'"`.
+
+CAUTION: do not remove or change `/.well-known/assetlinks.json` (in `worker.js`). The Android app `money.ender.app` uses it for passkeys, and they stop without it.
+
+The Worker `ender-site` had an older site until 2026-12-06, from the repository `ender-money` (folder `site/`). A deploy from that folder puts the older site back. To go back to a version of the Worker, run `bunx wrangler rollback <version ID> --env live`; `bunx wrangler deployments list --env live` shows the versions.
