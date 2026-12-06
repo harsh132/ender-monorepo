@@ -268,7 +268,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
               <OnChain facts={review.kind === 'approve' ? APPROVE_SWAP_SHOWS : chainShowsSwap(side, feePayer)} />
             </div>
             <div className="sheet-pad">
-              {busy && <Caution>Another transaction runs. Wait for its end.</Caution>}
+              {busy && <Caution>Another transaction runs. Wait until it ends.</Caution>}
               {/* The verb only: the amount is just above. */}
               <Button size="lg" block disabled={busy} onClick={confirm}>
                 {review.kind === 'approve' ? 'Approve' : 'Swap'}

@@ -414,7 +414,6 @@ export const AmountInput = ({ value, asset, holder, inputRef }: { value: ReturnT
   );
 };
 
-/**
 /** The count of characters of an amount with all its digits: a long one takes a smaller font. */
 export const lengthOf = (count: string): number => rounded(count).exact.length;
 

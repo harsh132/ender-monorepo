@@ -569,7 +569,7 @@ export const SendNft = ({ nft: wanted, again }: { nft?: string; again?: NftSendD
               <OnChain facts={NFT_SHOWS} />
             </div>
             <div className="sheet-pad">
-              {busy && <Caution>Another transaction runs. Wait for its end.</Caution>}
+              {busy && <Caution>Another transaction runs. Wait until it ends.</Caution>}
               {/* The verb only: what it sends is just above. */}
               <Button size="lg" block disabled={busy} onClick={confirm}>
                 Send

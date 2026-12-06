@@ -12,6 +12,8 @@ test('dollars: two decimals, M, B or T from a million, and the way of the roundi
   expect([usd(0.149, 'down'), usd(0.149), usd(0.141, 'up')]).toEqual(['$0.14', '$0.15', '$0.15']);
   // A float's error does not move a whole cent: 0.29 × 100 is 28.999….
   expect([usd(0.29, 'down'), usd(0.29, 'up')]).toEqual(['$0.29', '$0.29']);
+  // A half cent rounds up: through a number, 0.15 × 3412.5 is 511.87499999999994.
+  expect(usd(0.15 * 3412.5)).toBe('$511.88');
   // Above 0 and below one cent.
   expect([usd(0.004), usd(0.009, 'down'), usd(0.001, 'up')]).toEqual(['<$0.01', '<$0.01', '<$0.01']);
   expect(usd(999_999.99)).toBe('$999,999.99');

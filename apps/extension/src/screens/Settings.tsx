@@ -201,7 +201,7 @@ const AddedNetwork = ({ network: n, onClose }: { network: Network; onClose: () =
         <KeyValue label="Reads from">{n.rpcHost}</KeyValue>
         <KeyValue label="Explorer">{n.blockExplorer ? hostOf(n.blockExplorer) : 'None'}</KeyValue>
       </div>
-      <p className="caption">Its tokens, balances and activity go from the wallet. The funds stay on the chain: add the network again to see them.</p>
+      <p className="caption">The wallet stops showing its tokens, balances and activity. The funds stay on the chain: add the network again to see them.</p>
       <Button variant="danger" size="lg" block busy={busy} onClick={remove}>
         Remove the network
       </Button>
@@ -255,7 +255,8 @@ export const AddNetwork = () => {
         <Field label="RPC URL" name="rpcUrl" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.rpcUrl} onText={set('rpcUrl')} hint="HTTPS, or HTTP on this computer." />
         <Field label="Currency symbol" name="symbol" placeholder="ETH" value={form.symbol} onText={set('symbol')} maxLength={12} />
         <Field label="Explorer URL (optional)" name="explorer" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.explorer} onText={set('explorer')} />
-        <Caution help="It can also show balances that are not true. Use an RPC that you trust.">The RPC sees your public addresses and the IP address of this computer.</Caution>
+        {/* What to do stays in view, with the first reason. */}
+        <Caution help="It can also show balances that are not true.">Use an RPC that you trust: it sees your public addresses and the IP address of this computer.</Caution>
         {error && (
           <Notice tone="negative">
             <span data-problem>{error}</span>

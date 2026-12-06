@@ -199,7 +199,7 @@ export const Security = () => {
 
       <Sheet title="Delete the wallet" open={sheet === 'delete'} onClose={close}>
         <div className="sheet-pad">
-          <Notice tone="negative">The wallet goes from this browser. The funds stay on the chain: only the recovery phrase gets them back.</Notice>
+          <Notice tone="negative">This removes the wallet from this browser. The funds stay on the chain: only the recovery phrase gets them back.</Notice>
           <Checkbox checked={kept} onChange={setKept}>
             I have my recovery phrase, written down.
           </Checkbox>

@@ -258,7 +258,7 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
               <OnChain facts={chainShowsSend(side, paysTo ?? 'public', payer)} />
             </div>
             <div className="sheet-pad">
-              {busy && <Caution>Another transaction runs. Wait for its end.</Caution>}
+              {busy && <Caution>Another transaction runs. Wait until it ends.</Caution>}
               {/* The verb only: the amount is just above. */}
               <Button size="lg" block disabled={busy} onClick={confirm}>
                 Send

@@ -219,9 +219,10 @@ export const feeUsd = (fee: string, price: number): string => {
 export const usd = (value: number, round: Round = 'nearest', whole = false): string => {
   if (value < 0) return `-${usd(-value, round === 'down' ? 'up' : round === 'up' ? 'down' : round, whole)}`;
   if (value > 0 && value < 0.01) return '<$0.01';
-  // In cents, as an integer. The small margin takes away a float's error: 0.29 × 100 is 28.999….
+  // In cents, as an integer. The small margin takes away a float's error: 0.29 × 100 is 28.999…,
+  // and 0.15 × 3412.5 × 100 is a hair below its half cent.
   const scaled = value * 100;
-  const cents = BigInt(round === 'down' ? Math.floor(scaled + 1e-6) : round === 'up' ? Math.ceil(scaled - 1e-6) : Math.round(scaled));
+  const cents = BigInt(round === 'down' ? Math.floor(scaled + 1e-6) : round === 'up' ? Math.ceil(scaled - 1e-6) : Math.round(scaled + 1e-6));
   const text = (units: bigint, unit = ''): string => `$${groups((units / 100n).toString())}.${(units % 100n).toString().padStart(2, '0')}${unit}`;
   if (whole || cents < 100_000_000n) return text(cents);
   for (const [power, unit] of [

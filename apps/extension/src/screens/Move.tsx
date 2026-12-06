@@ -220,10 +220,10 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
               </div>
             )}
             <div className="part">
-              {/* The public side only: the title names the private one. The address that pays, as the wallet checked it. */}
+              {/* The public side only: the title names the private one. The account that pays is named from the address that the core checked, not from the form's choice. */}
               {to === 'private' ? (
                 <ReviewLine label="From">
-                  {other.label} · {networkName(asset.token.network)}
+                  {review.from ? (addressOf(review.from)?.label ?? short(review.from)) : other.label} · {networkName(asset.token.network)}
                 </ReviewLine>
               ) : (
                 <ReviewLine label="To">
@@ -253,7 +253,7 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
               <OnChain facts={review.kind === 'approve' ? APPROVE_SHOWS : chainShowsMove(to, feePayer)} />
             </div>
             <div className="sheet-pad">
-              {busy && <Caution>Another transaction runs. Wait for its end.</Caution>}
+              {busy && <Caution>Another transaction runs. Wait until it ends.</Caution>}
               {/* The verb only: the amount is just above. */}
               <Button size="lg" block disabled={busy} onClick={confirm}>
                 {review.kind !== 'approve' ? title : 'Approve'}
