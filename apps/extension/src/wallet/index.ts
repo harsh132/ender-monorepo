@@ -214,11 +214,16 @@ export type Pending = {
 /** The read of the private balance on one network. */
 export type Scan = {
   network: string;
-  /** `failed`: `error` says why, in words for the user. */
+  /**
+   * `failed`: `error` says why, in words for the user. A read that failed only once or twice in a
+   * row is `waiting`: the wallet reads again by itself, and says nothing before the third failure.
+   */
   status: 'waiting' | 'scanning' | 'done' | 'failed';
   /** 0 to 1 while it scans. */
   progress: number;
   error: string | null;
+  /** Of a `failed` read: the wallet reads again by itself, and the user can ask for it now. False after a failure of the wallet itself: `error` says what to do. */
+  retry: boolean;
   /** The last read of the private activity on this network failed: why, in words for the user. Its earlier rows stay. */
   history: string | null;
 };

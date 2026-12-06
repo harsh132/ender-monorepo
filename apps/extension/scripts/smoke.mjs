@@ -1463,10 +1463,65 @@ try {
   await page.waitForSelector('[data-list="nfts"] .void', { visible: true });
   await shoot('nfts-empty');
   await writer.evaluate((nfts) => localStorage.setItem('ender.mock.v13', JSON.stringify({ ...JSON.parse(localStorage.getItem('ender.mock.v13')), nfts })), keptNfts);
-  await writer.close();
   await page.waitForFunction(() => document.querySelectorAll('[data-list="nfts"] .row').length === 4);
   if (dialogs.length) errors.push(`a dialog opened: ${dialogs.join(' | ')}`);
   await click('Tokens', 'label');
+
+  // The notifications. The reads of the private balance are a button in the top bar, with its sheet:
+  // home has no bar and no box for them. The mock reads no network, so the walk stores the reads.
+  const scanOf = (network, status, more = {}) => ({ network, status, progress: 0, error: null, retry: true, history: null, ...more });
+  const reads = async (scans) => {
+    await writer.evaluate((scans) => localStorage.setItem('ender.mock.v13', JSON.stringify({ ...JSON.parse(localStorage.getItem('ender.mock.v13')), scans })), scans);
+    await page.bringToFront();
+  };
+  const notes = `${sheet} [data-sheet="notifications"]`;
+  const openNotes = async () => {
+    await page.locator('[data-notes]').click();
+    await sheetIs('notifications');
+  };
+  const closeNotes = async () => {
+    await page.locator(`${sheet} button[aria-label="Close"]`).click();
+    await sheetGone();
+  };
+  if (await page.$('[data-notes]')) errors.push('the notifications button shows with nothing to say');
+  // A read that runs is silent: a ring on the button, and no dot.
+  await reads([scanOf('ethereum', 'scanning', { progress: 0.58 }), scanOf('arbitrum', 'waiting')]);
+  await page.waitForSelector('[data-notes="reading"] .bell-ring', { visible: true });
+  if (await page.$('[data-notes] .bell-dot')) errors.push('a read that runs has the dot of a failure');
+  if (await page.$('[data-screen="home"] [role="progressbar"], [data-screen="home"] .notice')) errors.push('home shows the read of the private balance');
+  await shoot('home-reading');
+  await openNotes();
+  const running = await text(notes);
+  for (const part of ['Ethereum', 'Reading the private balance · 58%', 'Arbitrum', 'The private balance waits for its read']) {
+    if (!running.includes(part)) errors.push(`the notifications do not say "${part}": ${running}`);
+  }
+  if (running.includes('Try now')) errors.push('a read that runs has "Try now"');
+  await shoot('notifications-reading');
+  // A read that failed, while the sheet is open: the reason, that the wallet tries again, and a way to try now. It is first.
+  await reads([scanOf('arbitrum', 'scanning', { progress: 0.2 }), scanOf('ethereum', 'failed', { error: 'The scan did not finish.' })]);
+  await page.waitForSelector(`${notes} [data-note="failed"]`);
+  if ((await page.$eval(`${notes} li`, (li) => li.dataset.note)) !== 'failed') errors.push('the read that failed is not first in the notifications');
+  const failed = await text(`${notes} [data-note="failed"]`);
+  if (!failed.includes('The private balance did not load. The scan did not finish. The wallet tries again.') || !failed.includes('Try now')) errors.push(`the read that failed says: ${failed}`);
+  await shoot('notifications-failed');
+  await click('Try now', 'button', sheet);
+  await closeNotes();
+  // On home: the dot on the button, and still no box.
+  await page.waitForSelector('[data-notes="failed"] .bell-dot', { visible: true });
+  if (await page.$('[data-screen="home"] .notice')) errors.push('home shows the read that failed');
+  await shoot('home-read-failed');
+  // A failure of the wallet itself: one line for all the networks, and no retry to offer.
+  await reads(['ethereum', 'arbitrum'].map((n) => scanOf(n, 'failed', { error: 'The engine did not start.', retry: false })));
+  await openNotes();
+  await page.waitForFunction((notes) => document.querySelector(notes)?.textContent.includes('The engine did not start.'), {}, notes);
+  const own = await text(notes);
+  if ((await page.$$(`${notes} li`)).length !== 1 || own.includes('Try now') || own.includes('tries again')) errors.push(`the wallet's own failure says: ${own}`);
+  // The last read ends while the sheet is open: the sheet says so, and the button is gone.
+  await reads(undefined);
+  await page.waitForFunction(() => !document.querySelector('[data-notes]'));
+  if (!(await text(notes)).includes('each private balance is read')) errors.push(`with nothing to say, the notifications say: ${await text(notes)}`);
+  await closeNotes();
+  await writer.close();
   await view('Settings', 'settings');
 
   // The end of the wallet on this browser: the setup starts again.

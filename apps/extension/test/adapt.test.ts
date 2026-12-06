@@ -61,7 +61,7 @@ const balances: BalancesState = {
   phase: 'ready',
   railgunAddress: '0zk1qexample',
   balances: [note(WETH, 'Spendable', '1000000000000000000'), note(USDC, 'Spendable', '100000'), note(USDC, 'ShieldPending', '1000000'), note(USDC, 'MissingInternalPOI', '500000'), note(USDC, 'Spent', '9000000')],
-  scans: [{ network: 'sepolia', status: 'done', progress: 1, checkedAt: 1, updatedAt: 1, error: null, readyAt: 1234, txidPaused: false }],
+  scans: [{ network: 'sepolia', status: 'done', progress: 1, checkedAt: 1, updatedAt: 1, error: null, failures: 0, readyAt: 1234, txidPaused: false }],
   error: null,
   msPerHash: null,
 };
@@ -111,12 +111,15 @@ test('private funds that wait are apart from what the user can spend, with when 
   expect(p.pending).toEqual([{ network: 'sepolia', token: USDC, amount: '1.5', readyAt: 1234 }]);
 });
 
-test('the scans: a failed network says why, and a failed wallet fails each network that is not read', () => {
-  const failed = portfolioOf({ ...states, balances: { ...balances, phase: 'ready', scans: [{ ...balances.scans[0]!, status: 'error', error: 'The scan did not finish.' }] } });
-  expect(failed.scans).toEqual([{ network: 'sepolia', status: 'failed', progress: 1, error: 'The scan did not finish.', history: null }]);
+test('the scans: a network says that it failed at its third failure in a row, and a failed wallet fails each network that is not read', () => {
+  const after = (failures: number) => portfolioOf({ ...states, balances: { ...balances, phase: 'ready', scans: [{ ...balances.scans[0]!, status: 'error', error: 'The scan did not finish.', failures }] } }).scans;
+  // The SDK reads again by itself: before the third failure, the network waits, with nothing to say.
+  for (const failures of [1, 2]) expect(after(failures)).toEqual([{ network: 'sepolia', status: 'waiting', progress: 1, error: null, retry: true, history: null }]);
+  for (const failures of [3, 9]) expect(after(failures)).toEqual([{ network: 'sepolia', status: 'failed', progress: 1, error: 'The scan did not finish.', retry: true, history: null }]);
+  // The wallet's own failure: no retry repairs it.
   const broken = portfolioOf({ ...states, balances: { ...balances, phase: 'error', scans: [], error: 'The engine did not start.' } });
-  expect(broken.scans.map((s) => [s.network, s.status, s.error])).toEqual(
-    ['ethereum', 'arbitrum', 'polygon', 'sepolia'].map((n) => [n, 'failed', 'The engine did not start.']),
+  expect(broken.scans.map((s) => [s.network, s.status, s.error, s.retry])).toEqual(
+    ['ethereum', 'arbitrum', 'polygon', 'sepolia'].map((n) => [n, 'failed', 'The engine did not start.', false]),
   );
 });
 

@@ -158,6 +158,9 @@ export type SdkStates = {
   privateHistory?: PrivateHistoryState | null;
 };
 
+/** How many failures in a row of a network's read before the wallet says so: the SDK reads again by itself after each. */
+const LOUD = 3;
+
 const EMPTY: PortfolioState = { tokens: [], holdings: [], pending: [], loading: false, scans: [] };
 
 /**
@@ -215,10 +218,14 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
         railgun.map((n) => {
           const s = open.scans.find((x) => x.network === n.key);
           return s?.status === 'done'
-            ? { network: n.key, status: 'done', progress: 1, error: null, history: history(n.key) }
-            : { network: n.key, status: 'failed', progress: 0, error: open.error, history: history(n.key) };
+            ? { network: n.key, status: 'done', progress: 1, error: null, retry: true, history: history(n.key) }
+            : { network: n.key, status: 'failed', progress: 0, error: open.error, retry: false, history: history(n.key) };
         })
-      : open.scans.map((s) => ({ network: s.network, status: s.status === 'error' ? 'failed' : s.status, progress: s.progress, error: s.error, history: history(s.network) }));
+      : open.scans.map((s) => {
+          // A first or second failure: the network waits for its next read, with nothing to say.
+          const quiet = s.status === 'error' && s.failures < LOUD;
+          return { network: s.network, status: quiet ? 'waiting' : s.status === 'error' ? 'failed' : s.status, progress: s.progress, error: quiet ? null : s.error, retry: true, history: history(s.network) };
+        });
 
   return {
     tokens: list,

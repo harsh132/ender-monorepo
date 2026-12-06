@@ -199,6 +199,21 @@ button { cursor: pointer; }
 .scrolled .bar-top { background: color-mix(in srgb, var(--bg) 76%, transparent); backdrop-filter: blur(16px); }
 .wname { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font: 600 15px/20px var(--font-ui); }
 .wname > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The notifications: the ring fills while the wallet reads, and the dot is a failure. */
+.bell { position: relative; }
+.bell-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.bell-ring circle:first-child { stroke: var(--surface-2); }
+.bell-ring circle:last-child { stroke: var(--accent); transition: stroke-dasharray var(--time-state); }
+.bell-dot { position: absolute; top: 7px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--negative); box-shadow: 0 0 0 2px var(--bg); }
+.notes { display: grid; gap: 4px; margin: 0; padding: 2px 20px 8px; list-style: none; }
+.note { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; }
+.note > .net-dot { margin-top: 6px; }
+.note-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.note-title { font: 600 14.5px/19px var(--font-ui); }
+.note-text { font: 400 12.5px/18px var(--font-ui); color: var(--fg-2); overflow-wrap: anywhere; }
+.note.bad .note-title { color: var(--negative); }
+.note .meter { margin-top: 4px; }
+.note > .link { flex: none; line-height: 19px; }
 .view { position: relative; }
 .view-title { padding: 8px 24px 14px; font: 600 24px/30px var(--font-ui); letter-spacing: -0.3px; }
 /* A title with its actions. */
@@ -214,7 +229,6 @@ button { cursor: pointer; }
 .old { display: inline-grid; margin-left: 5px; vertical-align: -2px; color: var(--warning); }
 .old-note { color: var(--warning); }
 .scans { display: grid; gap: 8px; padding: 14px 16px 0; }
-.scan { display: grid; gap: 6px; padding: 0 8px; }
 /* The room that the dock takes at the end of a view. */
 .tail { height: 118px; }
 
