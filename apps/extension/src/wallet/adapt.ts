@@ -35,12 +35,14 @@ import type { SwapAsk } from '../core/payment';
 import type { SiteQuestions } from '../core/site';
 import { NotYet, PRIVATE } from './index';
 import { SITE_NFT } from './nfts';
-import type { AccountsState, Activity, Holding, MoveDraft, Network, NetworkForm, Nft, NftSendDraft, NftsState, SendDraft, NetworksState, Pending, PortfolioState, Scan, SiteRequest, SitesState, SwapDraft, TokenInfo } from './index';
+import type { AccountsState, Activity, Blocked, Holding, MoveDraft, Network, NetworkForm, Nft, NftSendDraft, NftsState, SendDraft, NetworksState, Pending, PortfolioState, Scan, SiteRequest, SitesState, SwapDraft, TokenInfo } from './index';
 
 /** RAILGUN's buckets of notes that wait on proof of innocence: they clear by themselves. */
-// ponytail: `ShieldBlocked` (a shield that proof of innocence refused) is not shown; it does not
-// clear, and it needs a screen of its own to send it back.
 const WAITS = new Set(['ShieldPending', 'ProofSubmitted', 'MissingInternalPOI', 'MissingExternalPOI']);
+/** RAILGUN's bucket of a shield that proof of innocence refused: it never clears. */
+// ponytail: the wallet shows these funds and cannot send them back; the return to the address that
+// made them private (RAILGUN's unshield to origin) needs a screen of its own.
+const BLOCKED = 'ShieldBlocked';
 
 /** The address book, oldest first as the lists show it. `active`: the first address that is not archived. */
 export const accountsOf = (book: SdkAccounts | null, balances: BalancesState | null): AccountsState => {
@@ -161,7 +163,7 @@ export type SdkStates = {
 /** How many failures in a row of a network's read before the wallet says so: the SDK reads again by itself after each. */
 const LOUD = 3;
 
-const EMPTY: PortfolioState = { tokens: [], holdings: [], pending: [], loading: false, scans: [] };
+const EMPTY: PortfolioState = { tokens: [], holdings: [], pending: [], blocked: [], loading: false, scans: [] };
 
 /**
  * The private balance holds the native currency as its wrapped token, and the SDK's private flows
@@ -190,22 +192,25 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
 
   const open = balances && balances.phase !== 'locked' ? balances : null;
   // The buckets of one token on one network add up: base units by network, token and kind.
-  const sums = new Map<string, { network: string; token: string | null; spendable: boolean; units: bigint }>();
+  const sums = new Map<string, { network: string; token: string | null; kind: 'spendable' | 'waits' | 'blocked'; units: bigint }>();
   for (const b of open?.balances ?? []) {
-    const spendable = b.bucket === 'Spendable';
-    if (!spendable && !WAITS.has(b.bucket)) continue;
+    const kind = b.bucket === 'Spendable' ? 'spendable' : b.bucket === BLOCKED ? 'blocked' : WAITS.has(b.bucket) ? 'waits' : null;
+    // A spent note counts nowhere.
+    if (!kind) continue;
     const token = privateToken(b.network, b.token);
-    const key = `${b.network} ${token} ${spendable}`;
-    const sum = sums.get(key) ?? { network: b.network, token, spendable, units: 0n };
+    const key = `${b.network} ${token} ${kind}`;
+    const sum = sums.get(key) ?? { network: b.network, token, kind, units: 0n };
     sums.set(key, { ...sum, units: sum.units + BigInt(b.raw) });
   }
   const pending: Pending[] = [];
+  const blocked: Blocked[] = [];
   for (const s of sums.values()) {
     const decimals = decimalsOf(s.network, s.token);
     // A token that the list does not have yet: the SDK learns it, and the next state has it.
     if (decimals === undefined || s.units <= 0n) continue;
     const amount = fromUnits(s.units, decimals);
-    if (s.spendable) holdings.push({ network: s.network, token: s.token, owner: PRIVATE, amount });
+    if (s.kind === 'spendable') holdings.push({ network: s.network, token: s.token, owner: PRIVATE, amount });
+    else if (s.kind === 'blocked') blocked.push({ network: s.network, token: s.token, amount });
     else pending.push({ network: s.network, token: s.token, amount, readyAt: open?.scans.find((x) => x.network === s.network)?.readyAt ?? null });
   }
 
@@ -231,6 +236,7 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
     tokens: list,
     holdings,
     pending,
+    blocked,
     loading: publicBalances?.phase === 'loading' || open?.phase === 'opening',
     scans,
   };

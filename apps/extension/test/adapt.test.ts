@@ -111,6 +111,20 @@ test('private funds that wait are apart from what the user can spend, with when 
   expect(p.pending).toEqual([{ network: 'sepolia', token: USDC, amount: '1.5', readyAt: 1234 }]);
 });
 
+test('private funds that proof of innocence refused are apart: not a holding, and not funds that wait', () => {
+  expect(portfolioOf(states).blocked).toEqual([]);
+  const more = [note(USDC, 'ShieldBlocked', '2000000'), note(WETH, 'ShieldBlocked', '500000000000000000')];
+  const p = portfolioOf({ ...states, balances: { ...balances, balances: [...balances.balances, ...more] } });
+  // The wrapped token is the native currency, as in a holding.
+  expect(p.blocked).toEqual([
+    { network: 'sepolia', token: USDC, amount: '2' },
+    { network: 'sepolia', token: null, amount: '0.5' },
+  ]);
+  // What the user can spend and what waits do not change.
+  expect(p.holdings).toEqual(portfolioOf(states).holdings);
+  expect(p.pending).toEqual(portfolioOf(states).pending);
+});
+
 test('the scans: a network says that it failed at its third failure in a row, and a failed wallet fails each network that is not read', () => {
   const after = (failures: number) => portfolioOf({ ...states, balances: { ...balances, phase: 'ready', scans: [{ ...balances.scans[0]!, status: 'error', error: 'The scan did not finish.', failures }] } }).scans;
   // The SDK reads again by itself: before the third failure, the network waits, with nothing to say.
@@ -137,7 +151,7 @@ test('a locked wallet gives nothing', () => {
     publicBalances: { phase: 'locked', balances: [] },
     balances: { ...balances, phase: 'locked' },
   });
-  expect(locked).toEqual({ tokens: [], holdings: [], pending: [], loading: false, scans: [] });
+  expect(locked).toEqual({ tokens: [], holdings: [], pending: [], blocked: [], loading: false, scans: [] });
   // Before the core sends a state.
   expect(portfolioOf({ networks: null, tokens: null, prices: null, publicBalances: null, balances: null }).holdings).toEqual([]);
   const book: AccountsState = { phase: 'locked', accounts: [], next: null, error: null };

@@ -211,6 +211,19 @@ export type Pending = {
   readyAt: number | null;
 };
 
+/**
+ * Private funds that proof of innocence refused. They never clear, and the private balance cannot
+ * spend them: they can only go back to the public address that made them private. They are not a
+ * holding, a form never offers them, and no total counts them.
+ */
+export type Blocked = {
+  network: string;
+  /** As in a holding. */
+  token: string | null;
+  /** Decimal text in whole tokens. */
+  amount: string;
+};
+
 /** The read of the private balance on one network. */
 export type Scan = {
   network: string;
@@ -234,6 +247,7 @@ export type PortfolioState = {
   /** What the user can spend. */
   holdings: Holding[];
   pending: Pending[];
+  blocked: Blocked[];
   /** A read runs before the wallet has any amount: an empty list is not yet "nothing". */
   loading: boolean;
   /** One for each network that has a private balance, in the order of the network list. */

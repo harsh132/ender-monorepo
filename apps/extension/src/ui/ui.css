@@ -575,8 +575,8 @@ button.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .help-btn:hover { color: var(--fg); border-color: var(--fg-3); }
 .help-link { flex: none; padding: 0; border: 0; background: none; color: var(--fg-2); font: 500 12.5px/18px var(--font-ui); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .help-link:hover { color: var(--fg); }
-/* Below its button, across the wallet's screen. */
-.help-pop { position: fixed; inset: auto; top: calc(anchor(bottom) + 6px); left: anchor(--screen left); right: anchor(--screen right); margin: 0 16px; padding: 12px 14px; border-radius: 16px; background: var(--raised); border: 1px solid var(--line-2); box-shadow: var(--shadow-pop); color: var(--fg); font: 400 13px/19px var(--font-ui); text-align: left; }
+/* Below its button, across the wallet's screen. Above its button when it has no room below (a "?" at the end of a list). */
+.help-pop { position: fixed; inset: auto; top: calc(anchor(bottom) + 6px); position-try-fallbacks: flip-block; left: anchor(--screen left); right: anchor(--screen right); margin: 0 16px; padding: 12px 14px; border-radius: 16px; background: var(--raised); border: 1px solid var(--line-2); box-shadow: var(--shadow-pop); color: var(--fg); font: 400 13px/19px var(--font-ui); text-align: left; }
 .caution { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font: 500 13px/18px var(--font-ui); color: var(--fg); }
 .caution::before { content: ''; align-self: flex-start; width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--warning); flex: none; }
 .caution > span:first-of-type { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }

@@ -11,7 +11,7 @@ import { hasPrivate, useWallet } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, tokenAt, worthOf } from '../wallet/holdings';
 import type { Where } from '../wallet/holdings';
-import { TokenNote } from './parts';
+import { BlockedHelp, TokenNote } from './parts';
 
 /** No amount in a cell of the table. */
 const none = <span className="zero">–</span>;
@@ -26,7 +26,7 @@ const Part = ({ count }: { count: string }) => <Num value={count} round="down" /
 export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: () => void }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { tokens, holdings, pending } = useStore(wallet.portfolio);
+  const { tokens, holdings, pending, blocked } = useStore(wallet.portfolio);
   const { networks } = useStore(wallet.networks);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
@@ -45,6 +45,8 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
   // Private funds that RAILGUN still holds: apart from what the user can spend, with when they can clear.
   const held = pending.filter((p) => assetKey(tokenAt(tokens, p.network, p.token)) === asset);
   const heldEta = held.reduce<number | null>((t, p) => (p.readyAt === null ? t : Math.max(t ?? 0, p.readyAt)), null);
+  // Private funds that proof of innocence refused: apart too, and they never clear.
+  const refused = blocked.filter((b) => assetKey(tokenAt(tokens, b.network, b.token)) === asset);
   const holders = publicAddresses(accounts, sites)
     .map((a) => ({ ...a, has: count({ owner: a.address }) }))
     .filter((a) => a.has !== '0');
@@ -58,7 +60,7 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
   const swappable = token.builtIn || hasPrivate(networks, token.network);
   // Only a token that is not built in can leave the list. A private balance that holds it brings it back at the next unlock: the sheet does not offer that.
   const removable = !token.builtIn && token.address !== null;
-  const heldPrivately = privately !== '0' || held.length > 0;
+  const heldPrivately = privately !== '0' || held.length > 0 || refused.length > 0;
   const remove = (): void => {
     if (!token.address) return;
     setRemoving('busy');
@@ -145,6 +147,22 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
               </Veiled>
             </span>
             <span className="usd">{etaText(heldEta, Date.now()) ?? 'Waits for proof of innocence'}</span>
+          </div>
+        )}
+        {refused.length > 0 && (
+          <div className="kvrow" data-blocked>
+            <span className="k">
+              <Icon name="shield" size={15} />
+              Blocked
+            </span>
+            <span className="q">
+              <Veiled unit={token.symbol}>
+                <Part count={sumAmounts(refused.map((b) => b.amount))} />
+              </Veiled>
+            </span>
+            <span className="usd">
+              <BlockedHelp label="Why?" />
+            </span>
           </div>
         )}
         <div className="kvrow">
