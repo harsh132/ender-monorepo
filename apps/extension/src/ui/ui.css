@@ -29,6 +29,9 @@ button { cursor: pointer; }
 .eye-fluid { width: 50%; width: round(nearest, 50%, 32px); height: auto; aspect-ratio: 1; }
 .sigil svg { display: block; }
 .disc { border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line); display: inline-grid; place-items: center; color: var(--accent); flex: none; }
+/* A site's icon in a disc, as large as the picture of a sigil. The site chose the image: it stays inside the disc. */
+.site-icon { overflow: hidden; }
+.site-icon img { display: block; width: 62%; height: 62%; object-fit: contain; border-radius: 3px; }
 .token-mark { overflow: hidden; border: 0; box-shadow: 0 0 0 1px var(--line); font-weight: 600; line-height: 1; color: var(--fg); }
 .token-mark svg { display: block; width: 100%; height: 100%; }
 .amount { font-family: var(--font-dot); font-weight: 400; letter-spacing: -0.02em; white-space: nowrap; }

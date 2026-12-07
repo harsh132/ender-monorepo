@@ -35,15 +35,23 @@ test('site: the sender that Chrome names is the site: the main frame of a tab, a
 
 test("site: a page's message is data, narrowed before use", () => {
   const raw = (body: Record<string, unknown>) => JSON.stringify({ tag: 'ender:eip1193', token: PAGE_TOKEN, id: 'r1', method: 'eth_accounts', ...body });
-  expect(narrow({ raw: raw({}), name: ' Uniswap ' })).toEqual({ request: { id: 'r1', method: 'eth_accounts', params: [] }, name: 'Uniswap' });
-  expect(narrow({ raw: raw({ method: 'personal_sign', params: ['hi', '0x1'] }), name: '' })).toEqual({ request: { id: 'r1', method: 'personal_sign', params: ['hi', '0x1'] }, name: null });
+  expect(narrow({ raw: raw({}), name: ' Uniswap ' })).toEqual({ request: { id: 'r1', method: 'eth_accounts', params: [] }, name: 'Uniswap', icon: null });
+  expect(narrow({ raw: raw({ method: 'personal_sign', params: ['hi', '0x1'] }), name: '' })).toEqual({ request: { id: 'r1', method: 'personal_sign', params: ['hi', '0x1'] }, name: null, icon: null });
   // A long title is cut; a title that is not text is none.
   expect(narrow({ raw: raw({}), name: 'x'.repeat(500) })?.name).toHaveLength(100);
   expect(narrow({ raw: raw({}), name: { toString: 1 } })?.name).toBeNull();
   // Params that are not a list are none.
   expect(narrow({ raw: raw({ params: { 0: 'x' } }) })?.request.params).toEqual([]);
   // A field that names another site changes nothing: the narrowed request has no such field.
-  expect(narrow({ raw: raw({ origin: 'https://other.org', url: 'https://other.org' }) })).toEqual({ request: { id: 'r1', method: 'eth_accounts', params: [] }, name: null });
+  expect(narrow({ raw: raw({ origin: 'https://other.org', url: 'https://other.org' }) })).toEqual({ request: { id: 'r1', method: 'eth_accounts', params: [] }, name: null, icon: null });
+  // The URL of the page's icon: an https URL or a `data:` image, whole. Another one is none: the wallet would not read it.
+  const icon = (value: unknown) => narrow({ raw: raw({}), icon: value })?.icon;
+  expect(icon('https://app.example.org/favicon.ico')).toBe('https://app.example.org/favicon.ico');
+  expect(icon('data:image/svg+xml,%3Csvg%3E%3C/svg%3E')).toBe('data:image/svg+xml,%3Csvg%3E%3C/svg%3E');
+  for (const no of ['http://app.example.org/favicon.ico', 'data:text/html,<script>1</script>', 'javascript:alert(1)', 'chrome-extension://x/icon.png', 'file:///c:/icon.png', '//app.example.org/icon.png', '', 7, null, { href: 'https://x.org' }]) expect(icon(no)).toBeNull();
+  // A URL that the SDK would cut is none: a part of a `data:` image is no image.
+  expect(icon(`https://app.example.org/${'x'.repeat(2048)}`)).toBeNull();
+  expect(icon(`data:image/png;base64,${'A'.repeat(2048)}`)).toBeNull();
   for (const no of [
     null,
     'text',
@@ -94,6 +102,11 @@ test("site: the questions that go to a wallet page name a keyed RPC by its host 
   expect((hidden.requests[0] as { preview: { warnings: { text: string }[] } }).preview.warnings[0]!.text).toBe('Could not simulate: request to eth-sepolia.example-rpc.io/ failed (status 500)');
   // The rest stays as it was.
   expect(hidden.requests[0]).toMatchObject({ id: 'q1', kind: 'transaction', fee: '1' });
+  // A connect goes to a page without the URL of the site's icon: the site chose it, and a page must not load it.
+  const connect: SdkSiteRequest = { id: 'q2', origin: 'app.example.org', address: '0xabc', chainId: 1, kind: 'connect', name: 'Example', iconUri: 'https://tracker.example.org/pixel.png', verification: 'BROWSER', known: false };
+  const forPage = hideQuestions({ phase: 'ready', requests: [connect], held: [] }, hide);
+  expect(JSON.stringify(forPage)).not.toContain('tracker.example.org');
+  expect(forPage.requests[0]).toMatchObject({ id: 'q2', kind: 'connect', name: 'Example', iconUri: null });
 });
 
 test('site: a question shows in the side panel, else in one request window', () => {

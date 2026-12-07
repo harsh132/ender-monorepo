@@ -5,10 +5,12 @@ import { short } from '@ender/design';
 import type { ChainFacts, IconName } from '@ender/design';
 
 import { useNav } from '../nav';
-import { Button, Disclosure, Help, Icon, IconButton, Notice } from '../ui';
-import type { Place, TokenInfo, Transfer, TransferState } from '../wallet';
+import { Button, Disclosure, Help, Icon, IconButton, Notice, Sigil } from '../ui';
+import { useWallet } from '../wallet';
+import type { Place, Site, TokenInfo, Transfer, TransferState } from '../wallet';
+import type { PublicAddress } from '../wallet/addresses';
 import { tokenAt } from '../wallet/holdings';
-import { sentTitle } from '../wallet/nfts';
+import { nftImageSrc, sentTitle } from '../wallet/nfts';
 
 /**
  * A button that copies `text`. It says "Copied" for a short time. The browser can refuse the
@@ -80,6 +82,36 @@ export const TokenNote = ({ token }: { token: TokenInfo }) =>
       {token.address && <span className="mono">{short(token.address)}</span>}
     </span>
   );
+
+/**
+ * The picture of a site in a list: its icon, else the sigil of its address. The icon is a
+ * `data:image/…` URL that the wallet made (`wallet.sites.icon`), in an `<img>`: the page loads
+ * nothing from the site. It is the site's own choice, as its name: a fake site can copy a known
+ * site's icon, so the question of a site does not show it.
+ */
+export const SiteMark = ({ site, size = 40 }: { site: Pick<Site, 'origin' | 'address' | 'connected'>; size?: number }) => {
+  const wallet = useWallet();
+  // The icon with its site: a row that gets another site never shows the icon of the first one.
+  const [got, setGot] = useState<{ origin: string; src: string | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void wallet.sites.icon(site.origin).then((src) => live && setGot({ origin: site.origin, src }));
+    return () => {
+      live = false;
+    };
+    // Again at a connect: the site's page can name another icon then, and a screen of the dock stays in the page.
+  }, [site.origin, site.connected]);
+  const shown = got?.origin === site.origin ? nftImageSrc(got.src) : null;
+  if (!shown) return <Sigil seed={site.address} size={size} />;
+  return (
+    <span className="disc site-icon" style={{ width: size, height: size }} data-site-icon>
+      <img src={shown} alt="" draggable={false} />
+    </span>
+  );
+};
+
+/** The picture of one of the wallet's public addresses: the icon of its site when it is a site's, else its sigil. */
+export const AddressMark = ({ entry, size }: { entry: Pick<PublicAddress, 'address' | 'site'>; size?: number }) => (entry.site ? <SiteMark site={entry.site} size={size} /> : <Sigil seed={entry.address} size={size} />);
 
 /** What blocked private funds are, behind a "?" (or `label`): the same words on home and in a token's sheet. */
 export const BlockedHelp = ({ label }: { label?: string }) => (

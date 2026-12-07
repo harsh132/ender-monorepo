@@ -167,6 +167,9 @@ export const createRemoteWallet = (): Wallet => {
     // The core gives the network's refusal of a transaction; its words have no key.
     answer: (id, approve) => siteAsks.call(approve ? 'approve' : 'reject', id),
     disconnect: (origin) => siteList.call('disconnect', siteOrigin(origin)),
+    // Only a `data:image/…` URL, also from the core. The page keeps no copy: the core has the icons of
+    // this unlock, and a new connect of the site can name another one.
+    icon: (origin) => siteList.call('icon', siteOrigin(origin)).then(nftImageSrc, () => null),
   };
   const portfolio: Portfolio = {
     ...derive([nets, tokens, prices, publicBalances, balances, privateHistory], () =>

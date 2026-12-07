@@ -15,7 +15,7 @@ import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
 import type { PublicAddress } from '../wallet/addresses';
 import { holdingsOf, notCounted, tokenAt, unpriced, worthOf, worthText } from '../wallet/holdings';
-import { CopyButton, OldMark, TokenNote } from './parts';
+import { AddressMark, CopyButton, OldMark, TokenNote } from './parts';
 
 /** What is open over the view: one address, the form for a new one, or the archive. */
 export type PublicSheet = { kind: 'address'; address: string } | { kind: 'new' } | { kind: 'archive' } | null;
@@ -73,7 +73,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
       {shown.map((a) => (
         <Row
           key={a.address}
-          leading={<Sigil seed={a.address} />}
+          leading={<AddressMark entry={a} />}
           title={a.label}
           meta={<span className="mono">{short(a.address)}</span>}
           end={
@@ -98,7 +98,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
         title={entry?.label ?? (open ? TITLES[open.kind] : '')}
         open={!!open && (open.kind !== 'address' || !!entry)}
         onClose={close}
-        head={entry && <SheetTop leading={<Sigil seed={entry.address} size={44} />} title={entry.label} meta={<span className="mono">{short(entry.address)}</span>} value={worth(entry.address) !== null && <Veiled>{worth(entry.address)}</Veiled>} onClose={close} />}
+        head={entry && <SheetTop leading={<AddressMark entry={entry} size={44} />} title={entry.label} meta={<span className="mono">{short(entry.address)}</span>} value={worth(entry.address) !== null && <Veiled>{worth(entry.address)}</Veiled>} onClose={close} />}
       >
         {entry && (
           <Address

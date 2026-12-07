@@ -4,7 +4,7 @@
  * link (`../link.ts`) and the registry at the end of this file.
  */
 import { fromUnits } from '@ender/design';
-import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type SendDraft, type SendPreview, type ShieldDraft, type SpendDraft, type Store } from '@ender/sdk';
+import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type SendDraft, type IconsService, type SendPreview, type ShieldDraft, type SitesState, type SpendDraft, type Store } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
@@ -163,7 +163,7 @@ const wallet = createWallet({
   sponsor: SPONSOR,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
-const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, shield, spend, publicSwap, nfts, nftImages } = wallet;
+const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, shield, spend, publicSwap, nfts, nftImages, icons } = wallet;
 vault.load().catch(() => {});
 
 /**
@@ -428,17 +428,16 @@ const nftsForPage = (s: NftsState): PageNfts => ({ ...s, nfts: s.nfts.map(nftFor
 const IMAGE_WAIT_MS = 20_000;
 
 /**
- * The image of an NFT of the list, as a `data:image/…` URL that `nftImages` made: it reads the URL
- * through the transport (Nox), at most 2 MB, and forgets it at each lock. Null: the NFT has no image,
- * the read failed, or it did not come in time. One image for each call: a state with every image
- * would send them all to each page at each change.
+ * The image of a URL that is not the wallet's choice (an NFT's, a site's icon), as a `data:image/…`
+ * URL that `service` made: it reads the URL through the transport (Nox), up to its own size limit,
+ * and forgets it at each lock. Null: no URL, the read failed, or it did not come in time. One image
+ * for each call: a state with every image would send them all to each page at each change.
  */
-const imageOf = (chainId: number, contract: string, tokenId: string): Promise<string | null> => {
-  const url = nfts.getState().nfts.find((x) => x.chainId === chainId && x.contract === String(contract).toLowerCase() && x.tokenId === String(tokenId))?.image;
+const imageAt = (service: IconsService, url: string | null | undefined): Promise<string | null> => {
   if (!url) return Promise.resolve(null);
-  const have = (): string | null => nftImageSrc(nftImages.getState().icons[url]);
+  const have = (): string | null => nftImageSrc(service.getState().icons[url]);
   // A `data:` image comes at once, inside the call: the state has it before `icon` returns.
-  const first = nftImageSrc(nftImages.icon(url)) ?? have();
+  const first = nftImageSrc(service.icon(url)) ?? have();
   if (first) return Promise.resolve(first);
   return new Promise((done) => {
     const end = (src: string | null): void => {
@@ -446,12 +445,28 @@ const imageOf = (chainId: number, contract: string, tokenId: string): Promise<st
       clearTimeout(timer);
       done(src);
     };
-    const off = nftImages.subscribe(() => {
+    const off = service.subscribe(() => {
       if (have()) end(have());
     });
     const timer = setTimeout(() => end(null), IMAGE_WAIT_MS);
   });
 };
+
+/** The image of an NFT of the list, at most 2 MB. Null also when the NFT has none. */
+const imageOf = (chainId: number, contract: string, tokenId: string): Promise<string | null> =>
+  imageAt(nftImages, nfts.getState().nfts.find((x) => x.chainId === chainId && x.contract === String(contract).toLowerCase() && x.tokenId === String(tokenId))?.image);
+
+/**
+ * The sites as a page gets them: with no URL of an icon. The URL is the site's choice, and the page
+ * must never load it: the page names a site, and the core finds the URL in its own list (`siteIconOf`).
+ */
+const sitesForPage = (s: SitesState): SitesState => ({ ...s, sites: s.sites.map((x) => ({ ...x, iconUri: null })) });
+
+/**
+ * The icon of a site of the list, at most 256 KB: the one that the site's page named at its last
+ * connect. Null also when the site named none that the wallet reads.
+ */
+const siteIconOf = (origin: string): Promise<string | null> => imageAt(icons, sites.getState().sites.find((x) => x.origin === String(origin))?.iconUri);
 
 /** The wallet's public addresses: its accounts and the addresses of its sites. */
 const ownAddresses = (): string[] => [...accounts.getState().accounts.map((a) => a.address), ...sites.getState().sites.map((s) => s.address)];
@@ -605,7 +620,9 @@ const registry = (page: chrome.runtime.Port) => ({
     view(privateHistory, (s) => ({ ...s, errors: Object.fromEntries(Object.entries(s.errors).map(([k, e]) => [k, hideKeys(e) ?? ''])) })),
     {},
   ),
-  sites: expose(sites, { disconnect: (origin: string) => sites.disconnect(origin) }),
+  // No `connect`, `preview` or `signer`: a connect is the answer to a site's question. The icon is one
+  // image for each call, as an NFT's.
+  sites: expose(view(sites, sitesForPage), { disconnect: (origin: string) => sites.disconnect(origin), icon: (origin: string) => siteIconOf(origin) }),
   // The public transactions, and their records. No `track`: only the core records what it sends.
   send: expose(send, {
     /** Where a payment to a name goes on a network: a public or a private (0zk) address. */

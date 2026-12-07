@@ -62,9 +62,9 @@ const AGREE_PENDING = 'Send it before the check ends';
 const AGREE_DANGER = 'I read the warnings, and I want to send it';
 
 /**
- * The origin comes first: the browser gave it. The name is the site's own words. The wallet loads no
- * icon of a site: the request to the site's server would tell it when the user looks, and a copy of a
- * known site's logo is a tool of a fake site.
+ * The origin comes first: the browser gave it. The name is the site's own words. A question shows no
+ * icon of the site: a copy of a known site's logo is a tool of a fake site, and here the user decides
+ * whether to trust it. The lists of the sites that the user connected show the icon (`SiteMark`).
  */
 export const SiteRequestBody = ({ question }: { question: Question & { request: SiteRequest } }) => {
   const { request, sending, error, answer, dismiss } = question;

@@ -1560,6 +1560,40 @@ try {
   await writer.evaluate(() => localStorage.setItem('ender.mock.v13', JSON.stringify({ ...JSON.parse(localStorage.getItem('ender.mock.v13')), blocked: undefined })));
   await page.bringToFront();
   await page.waitForFunction(() => !document.querySelector('[data-blocked]'));
+
+  // The icon of a site, in a list of the sites that the user connected: an image that the wallet made,
+  // in an <img>. Without one, the sigil of the site's address. The mock reads no site, so the walk stores
+  // one. The walk disconnected its sites and moved their funds: it connects the first one again, for its row.
+  const siteIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e8590c'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23fff'/%3E%3C/svg%3E";
+  /** Stores the first site as connected or not, with or without an icon. Returns its host. */
+  const firstSite = async (connected, icon) => {
+    const host = await writer.evaluate(
+      (connected, icon) => {
+        const saved = JSON.parse(localStorage.getItem('ender.mock.v13'));
+        const sites = saved.sites.map((s, i) => (i === 0 ? { ...s, connected } : s));
+        localStorage.setItem('ender.mock.v13', JSON.stringify({ ...saved, sites, siteIcons: icon ? { [sites[0].origin]: icon } : undefined }));
+        return new URL(sites[0].origin).host;
+      },
+      connected,
+      icon,
+    );
+    await page.bringToFront();
+    return host;
+  };
+  /** What the rows of a site show in the public addresses: `sigil`, or the address of the icon's image. */
+  const marksOf = (host) => page.$$eval('[data-screen="public"] .row', (rows, host) => rows.filter((row) => row.textContent.includes(host)).map((row) => (row.querySelector('.sigil') ? 'sigil' : (row.querySelector('[data-site-icon] img')?.getAttribute('src') ?? 'none'))), host);
+  const iconHost = await firstSite(true, null);
+  await view('Public addresses', 'public');
+  await page.waitForFunction((host) => [...document.querySelectorAll('[data-screen="public"] .row')].some((row) => row.textContent.includes(host)), {}, iconHost);
+  if (JSON.stringify(await marksOf(iconHost)) !== '["sigil"]' || (await page.$('[data-site-icon]'))) errors.push(`a site with no icon shows: ${JSON.stringify(await marksOf(iconHost))}`);
+  // The site's page names an icon at its next connect: the row of the site shows it, and no other row.
+  await firstSite(false, siteIcon);
+  await page.waitForFunction((host) => ![...document.querySelectorAll('[data-screen="public"] .row')].some((row) => row.textContent.includes(host)), {}, iconHost);
+  await firstSite(true, siteIcon);
+  await page.waitForSelector('[data-screen="public"] [data-site-icon] img', { visible: true });
+  if (JSON.stringify(await marksOf(iconHost)) !== JSON.stringify([siteIcon]) || (await page.$$('[data-site-icon]')).length !== 1) errors.push(`the site with an icon shows: ${JSON.stringify(await marksOf(iconHost))}`);
+  if (!(await page.$eval('[data-screen="public"] [data-site-icon] img', (image) => image.naturalWidth > 0))) errors.push("the site's icon did not load as an image");
+  await shoot('public-site-icon');
   await writer.close();
   await view('Settings', 'settings');
 
