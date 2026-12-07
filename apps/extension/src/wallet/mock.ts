@@ -111,6 +111,8 @@ type Saved = {
   scans?: PortfolioState['scans'];
   /** Private funds that proof of innocence refused, for the walk: the sample has none. */
   blocked?: PortfolioState['blocked'];
+  /** The icons of sites, by origin, as `data:image/…` URLs, for the walk: the mock reads no site, and the sample has none. */
+  siteIcons?: Record<string, string>;
 };
 
 /** Forty hex digits from a text: a made-up address that is the same each time. */
@@ -668,6 +670,10 @@ export const createMockWallet = (pace = 1): Wallet => {
         reread();
         // The site keeps its address: it can have funds, and the site gets it again at its next connect.
         save({ sites: saved.sites.map((s) => (s.origin === origin ? { ...s, connected: false } : s)) });
+      },
+      icon: async (origin) => {
+        reread();
+        return saved.siteIcons?.[origin] ?? null;
       },
     },
     mock: {

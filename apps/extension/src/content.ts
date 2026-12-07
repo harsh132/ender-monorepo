@@ -6,7 +6,18 @@
  * It connects at the page's first request, not at its load: most pages never ask. Chrome names this
  * frame as the port's sender, and the core trusts that, not what the page says.
  */
-import { MAX_MESSAGE, SITE_PORT, type FromSite, type ToSite } from './link';
+import { MAX_ICON_URL, MAX_MESSAGE, SITE_PORT, type FromSite, type ToSite } from './link';
+
+/**
+ * The URL of the page's icon, as the page names it (its first `<link rel="icon">`), else the site's
+ * `/favicon.ico`, as a browser takes it. It is the site's own words, as the title. Nothing loads it
+ * here: the core reads it through Nox. A longer URL (a large `data:` image) is not sent, as each
+ * request would carry it.
+ */
+const iconOf = (): string | null => {
+  const href = document.querySelector<HTMLLinkElement>('link[rel~="icon" i]')?.href || `${location.origin}/favicon.ico`;
+  return href.length <= MAX_ICON_URL ? href : null;
+};
 
 /** To the page's provider, on the page's own window. */
 const toPage = (fn: 'resolve' | 'reject' | 'emit' | 'init', args: unknown[]): void => window.postMessage({ ender: 'answer', fn, args }, location.origin);
@@ -55,7 +66,7 @@ window.addEventListener('message', (e: MessageEvent) => {
   };
   void portOf().then((own) => {
     try {
-      own.postMessage({ raw, name: document.title } satisfies FromSite);
+      own.postMessage({ raw, name: document.title, icon: iconOf() } satisfies FromSite);
     } catch {
       // The port closed before this request.
       failed();

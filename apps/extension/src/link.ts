@@ -116,8 +116,10 @@ export const SITE_PORT = 'ender-site';
 export const PAGE_TOKEN = 'extension';
 /** The most characters of one request of a page: typed data is a few kilobytes. */
 export const MAX_MESSAGE = 128 * 1024;
-/** A page's request: the provider's message, and the page's title (the site's own words). */
-export type FromSite = { raw: string; name: string };
+/** The longest URL of an icon that a page's request carries: the SDK keeps a site's icon URL whole up to this length. */
+export const MAX_ICON_URL = 2048;
+/** A page's request: the provider's message, the page's title and the URL of its icon (the site's own words, both). */
+export type FromSite = { raw: string; name: string; icon: string | null };
 /** To a page: an answer, an EIP-1193 event, or the site's network when the port opens (`init`, with no event). */
 export type ToSite =
   | { id: string; result: unknown }

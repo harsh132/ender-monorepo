@@ -1048,7 +1048,10 @@ try {
   // side panel (its port), as it counts the real one.
   let helper;
   const accountAddresses = after.map((a) => a.address.toLowerCase());
-  const siteHtml = (title) => `<!doctype html><html><head><title>${title}</title></head><body><script>
+  // Each page names its icon as a `data:` image: the wallet reads an icon's URL through Nox, and a check
+  // sends no request to an outside host. A page with no icon would name `/favicon.ico` of its `.test` host.
+  const siteIcon = (host) => `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23${host === 'site-a.test' ? 'e8590c' : '1c7ed6'}'/%3E%3C/svg%3E`;
+  const siteHtml = (title, host) => `<!doctype html><html><head><title>${title}</title><link rel="icon" href="${siteIcon(host)}"></head><body><script>
 window.found = []; window.events = []; window.answers = {}; window.posts = [];
 window.addEventListener('eip6963:announceProvider', (e) => window.found.push(e.detail));
 window.addEventListener('message', (e) => { if (e.data && e.data.ender === 'answer') window.posts.push(e.data); });
@@ -1080,7 +1083,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
     p.on('request', (r) => {
       const u = new URL(r.url());
       if (!u.hostname.endsWith('.test')) return void r.abort();
-      void r.respond(u.pathname === '/' ? { status: 200, contentType: 'text/html', body: siteHtml(`Site ${u.hostname}`) } : { status: 404, body: '' });
+      void r.respond(u.pathname === '/' ? { status: 200, contentType: 'text/html', body: siteHtml(`Site ${u.hostname}`, u.hostname) } : { status: 404, body: '' });
     });
     await p.goto(`https://${host}/`);
     await prepare(p);
@@ -1121,6 +1124,11 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await page.waitForSelector(`${sheet} [data-request="connect"]`, { visible: true, timeout: 30_000 });
   check((await sheetOrigin(page, sheet)) === 'site-a.test', `the connect in the side panel shows the origin "${await sheetOrigin(page, sheet)}"`);
   check(requestWindows().length === 0, 'a request window opened while the side panel is open');
+  // The page names an icon. The question goes to a wallet page without the icon's URL, and shows no
+  // icon: a fake site can copy the logo of a known one.
+  const connectAsked = (await fromCore([], 300)).states.siteRequests?.requests ?? [];
+  check(connectAsked.length === 1 && connectAsked[0].kind === 'connect' && connectAsked[0].iconUri === null, `the connect question, as a page gets it: ${JSON.stringify(connectAsked)}`);
+  check(!(await page.$(`${sheet} [data-site-icon]`)), "the connect question shows the site's icon");
   await shoot('site-connect-panel');
   await click('Connect', 'button', sheet);
   await sheetGone();
@@ -1291,6 +1299,15 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] .row').length === 2, { timeout: 10_000 }).catch(() => {});
   const listed = await page.$$eval('[data-screen="sites"] .row', (rows) => rows.map((r) => r.textContent));
   check(listed.some((r) => r.includes('site-a.test') && r.includes(`${A.slice(0, 6)}…${A.slice(-4)}`)) && listed.some((r) => r.includes('site-b.test')), `the connected sites: ${listed.join(' | ')}`);
+  // The icon of each site, in the list: the image that the core made from what the site's page named,
+  // in an <img>. A page gets the image by the site's name, and never the URL that the site chose.
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] [data-site-icon] img').length === 2, { timeout: 10_000 }).catch(() => {});
+  const iconsShown = await page.$$eval('[data-screen="sites"] .row', (rows) => rows.map((r) => [r.querySelector('.row-title').textContent, r.querySelector('[data-site-icon] img')?.getAttribute('src') ?? null]));
+  check(iconsShown.length === 2 && iconsShown.every(([host, src]) => src === siteIcon(host)), `the icons of the connected sites: ${JSON.stringify(iconsShown)}`);
+  const sitesForPage = (await fromCore([['sites', 'icon', ['site-a.test']], ['sites', 'icon', ['site-c.test']]], 300));
+  check(sitesForPage.answers[1]?.value === siteIcon('site-a.test'), `the core's icon of site-a.test: ${JSON.stringify(sitesForPage.answers[1])}`);
+  check(sitesForPage.answers[2]?.value === null, `the core's icon of a site that never connected: ${JSON.stringify(sitesForPage.answers[2])}`);
+  check((sitesForPage.states.sites?.sites ?? []).length >= 2 && sitesForPage.states.sites.sites.every((x) => x.iconUri === null), "a page got the URL of a site's icon");
   await shoot('site-sites');
   await page.$$eval('[data-screen="sites"] .row', (rows) => rows.find((r) => r.textContent.includes('site-a.test')).querySelector('button.link').click());
   await siteA2.waitForFunction(() => window.events.some(([e, v]) => e === 'accounts' && v.length === 0), { timeout: 10_000, polling: 100 }).catch(() => check(false, 'the page did not get an empty accountsChanged after the disconnect'));

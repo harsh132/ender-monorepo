@@ -6,12 +6,12 @@ import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
-import { Button, Icon, Num, Sheet, SheetTop, Sigil, Signed, TokenMark, Usd, Veiled, useFail } from '../ui';
+import { Button, Icon, Num, Sheet, SheetTop, Signed, TokenMark, Usd, Veiled, useFail } from '../ui';
 import { hasPrivate, useWallet } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, tokenAt, worthOf } from '../wallet/holdings';
 import type { Where } from '../wallet/holdings';
-import { BlockedHelp, TokenNote } from './parts';
+import { AddressMark, BlockedHelp, TokenNote } from './parts';
 
 /** No amount in a cell of the table. */
 const none = <span className="zero">–</span>;
@@ -244,7 +244,7 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
           <div className="part-title">Public addresses that have it</div>
           {holders.map((a) => (
             <div key={a.address} className="arow">
-              <Sigil seed={a.address} size={32} />
+              <AddressMark entry={a} size={32} />
               <span className="row-main">
                 <span className="row-title">{a.label}</span>
                 <span className="row-meta mono">{short(a.address)}</span>

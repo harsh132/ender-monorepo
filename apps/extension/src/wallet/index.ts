@@ -150,6 +150,13 @@ export type Sites = Store<SitesState> & {
    */
   answer(id: string, approve: boolean): Promise<void>;
   disconnect(origin: string): Promise<void>;
+  /**
+   * The icon of a site of the list, as a `data:image/…` URL that the wallet made, or null: the site
+   * named none at its connect, or it did not come. The site chooses the icon's URL, so a page never
+   * gets the URL and loads nothing from it: the core reads it, and only through Nox. A page shows the
+   * image only in an `<img>`.
+   */
+  icon(origin: string): Promise<string | null>;
 };
 
 /** One of the wallet's two balances. */

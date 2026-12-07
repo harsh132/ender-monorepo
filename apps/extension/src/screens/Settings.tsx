@@ -7,11 +7,11 @@ import { useStore } from '@ender/react';
 import type { MockRequest } from '../background';
 import { useNav } from '../nav';
 import { setTheme, useTheme } from '../theme';
-import { Button, Caution, Eye, Field, Help, Icon, KeyValue, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Veiled, useFail } from '../ui';
+import { Button, Caution, Eye, Field, Help, Icon, KeyValue, Notice, Row, SectionHeader, Segmented, Sheet, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
 import type { Network } from '../wallet';
 import { worthText } from '../wallet/holdings';
-import { Screen } from './parts';
+import { Screen, SiteMark } from './parts';
 
 const THEMES = [
   { value: 'system', label: 'System' },
@@ -285,8 +285,8 @@ export const Sites = () => {
       {sites.map((s) => (
         <Row
           key={s.origin}
-          // The picture of the address, as in the list of the public addresses.
-          leading={<Sigil seed={s.address} />}
+          // The picture of the site, as in the list of the public addresses.
+          leading={<SiteMark site={s} />}
           title={new URL(s.origin).host}
           meta={<span className="mono">{short(s.address)}</span>}
           end={

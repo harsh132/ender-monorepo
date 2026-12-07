@@ -13,7 +13,7 @@
  */
 import { ProviderError, parsePageMessage, siteKey, type PageRequest, type SiteRequestsService, type SiteRequestsState, type SitesService, type Store, type VaultState } from '@ender/sdk';
 
-import { MAX_MESSAGE, PAGE_TOKEN, SITE_PORT, type ToSite } from '../link';
+import { MAX_ICON_URL, MAX_MESSAGE, PAGE_TOKEN, SITE_PORT, type ToSite } from '../link';
 
 /**
  * The most questions of one site at once: the ones that wait, a connect that waits for an unlock,
@@ -53,14 +53,21 @@ export const siteOf = (sender: chrome.runtime.MessageSender | undefined, extensi
   return siteKey(sender.url) ? sender.url : null;
 };
 
-/** A page's message, narrowed: the provider's request (`parsePageMessage`) and the page's title. Null: not one. */
-export const narrow = (message: unknown): { request: PageRequest; name: string | null } | null => {
+/**
+ * The URL of a page's icon that the wallet can read: an https URL, or a `data:` image. Null: another
+ * one, or one too long for the SDK to keep whole. It is the page's choice: no page of the wallet
+ * gets it, and only the SDK's `icons` reads it, through Nox.
+ */
+const iconUrl = (icon: unknown): string | null => (typeof icon === 'string' && icon.length <= MAX_ICON_URL && /^(https:\/\/|data:image\/)/i.test(icon) ? icon : null);
+
+/** A page's message, narrowed: the provider's request (`parsePageMessage`), the page's title and the URL of its icon. Null: not one. */
+export const narrow = (message: unknown): { request: PageRequest; name: string | null; icon: string | null } | null => {
   if (!message || typeof message !== 'object') return null;
-  const { raw, name } = message as Record<string, unknown>;
+  const { raw, name, icon } = message as Record<string, unknown>;
   if (typeof raw !== 'string' || raw.length > MAX_MESSAGE) return null;
   const request = parsePageMessage(raw, PAGE_TOKEN);
   if (!request || request.method.length > 100) return null;
-  return { request, name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 100) : null };
+  return { request, name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 100) : null, icon: iconUrl(icon) };
 };
 
 /**
@@ -89,9 +96,13 @@ export const questionLimit = () => {
 
 /**
  * The questions as a wallet page gets them: a transaction's preview can quote an RPC's error, and
- * an RPC's error can quote its URL, with its key.
+ * an RPC's error can quote its URL, with its key. A connect goes without the URL of the site's icon:
+ * the URL is the site's choice, and a page must never load it.
  */
-export const hideQuestions = (q: SiteQuestions, hideKeys: (text: string) => string): SiteQuestions => JSON.parse(hideKeys(JSON.stringify(q))) as SiteQuestions;
+export const hideQuestions = (q: SiteQuestions, hideKeys: (text: string) => string): SiteQuestions => {
+  const hidden = JSON.parse(hideKeys(JSON.stringify(q))) as SiteQuestions;
+  return { ...hidden, requests: hidden.requests.map((r) => (r.kind === 'connect' ? { ...r, iconUri: null } : r)) };
+};
 
 /**
  * The host of an RPC's URL: what a page may know of it. A key is in the path or the query most of
@@ -272,9 +283,10 @@ export const serveSites = ({
     if (unseen) show();
   };
 
-  const request = async (page: Page, call: PageRequest, name: string | null): Promise<unknown> => {
+  const request = async (page: Page, call: PageRequest, name: string | null, icon: string | null): Promise<unknown> => {
     const { method } = call;
-    const meta = { name, iconUri: null, verification: 'BROWSER' as const, signal: page.ends.signal };
+    // The SDK keeps the name and the icon's URL at a connect.
+    const meta = { name, iconUri: icon, verification: 'BROWSER' as const, signal: page.ends.signal };
     const run = () => siteRequests.request(page.url, { method, params: call.params }, meta);
     if (!CONNECTS.has(method) && !ASKS.has(method)) return run();
     const connect = CONNECTS.has(method);
@@ -286,7 +298,7 @@ export const serveSites = ({
         await first.catch((e: unknown) => {
           if ((e as { code?: unknown })?.code === 4001) throw e;
         });
-        return request(page, call, name);
+        return request(page, call, name, icon);
       }
       if (accountsOf(page.key).length) return run();
     }
@@ -338,7 +350,7 @@ export const serveSites = ({
       const { id } = m.request;
       if (page.running >= MAX_RUNNING) return post(page, { id, error: { code: -32005, message: 'Too many requests at once.' } });
       page.running++;
-      request(page, m.request, m.name)
+      request(page, m.request, m.name, m.icon)
         .then(
           (result) => post(page, { id, result }),
           (e: unknown) => {
