@@ -13,7 +13,7 @@ import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, holdingsOf, networksUsed, notCounted, tokenAt, unpriced, worthOf } from '../wallet/holdings';
 import { entryKey } from '../wallet/nfts';
 import { NftRow } from './Nfts';
-import { OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
+import { BlockedHelp, OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
 import { ActivityRow, claimed, dayOf } from './rows';
 
 const TABS = [
@@ -107,7 +107,7 @@ export const Home = ({
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { tokens, holdings, pending, loading, scans } = useStore(wallet.portfolio);
+  const { tokens, holdings, pending, blocked, loading, scans } = useStore(wallet.portfolio);
   const activity = useStore(wallet.activity);
   const { networks } = useStore(wallet.networks);
   const { accounts } = useStore(wallet.accounts);
@@ -170,10 +170,11 @@ export const Home = ({
     return () => clearInterval(timer);
   }, [pending.length]);
 
-  const empty = holdings.length === 0 && pending.length === 0;
+  const empty = holdings.length === 0 && pending.length === 0 && blocked.length === 0;
   // Before the first read ends, an empty wallet is not yet known to be empty.
   const reading = empty && loading;
   const waiting = pending.filter((p) => !network || p.network === network);
+  const refused = blocked.filter((b) => !network || b.network === network);
   // One row for each asset: a built-in token on several networks is one row, and a token that is not built in has its own.
   const held = [...new Map(tokens.map((t) => [assetKey(t), t])).entries()]
     .map(([key, t]) => ({
@@ -272,6 +273,31 @@ export const Home = ({
                   trailing={
                     <Veiled unit={token.symbol}>
                       <Num value={p.amount} round="down" mark={false} />
+                    </Veiled>
+                  }
+                />
+              );
+            })}
+          </section>
+        )}
+        {refused.length > 0 && (
+          <section aria-label="Blocked" data-blocked>
+            <div className="sec">
+              <h2>
+                Blocked <BlockedHelp />
+              </h2>
+            </div>
+            {refused.map((b) => {
+              const token = tokenAt(tokens, b.network, b.token);
+              return (
+                <Row
+                  key={`${b.network} ${b.token}`}
+                  leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
+                  title={token.name}
+                  meta="Proof of innocence refused it"
+                  trailing={
+                    <Veiled unit={token.symbol}>
+                      <Num value={b.amount} round="down" mark={false} />
                     </Veiled>
                   }
                 />

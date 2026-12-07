@@ -1521,6 +1521,45 @@ try {
   await page.waitForFunction(() => !document.querySelector('[data-notes]'));
   if (!(await text(notes)).includes('each private balance is read')) errors.push(`with nothing to say, the notifications say: ${await text(notes)}`);
   await closeNotes();
+
+  // Private funds that proof of innocence refused: a section of their own below the tokens, and a
+  // line in the token's sheet. No total counts them. The sample has none, so the walk stores one.
+  if (await page.$('[data-blocked]')) errors.push('home shows blocked funds, and the wallet has none');
+  const unblocked = await totalText();
+  await writer.evaluate(() => localStorage.setItem('ender.mock.v13', JSON.stringify({ ...JSON.parse(localStorage.getItem('ender.mock.v13')), blocked: [{ network: 'ethereum', token: null, amount: '0.5' }] })));
+  await page.bringToFront();
+  await page.waitForSelector('[data-screen="home"] [data-blocked] .row');
+  const blockedText = await text('[data-screen="home"] [data-blocked]');
+  for (const part of ['Blocked', 'Ether', '0.5', 'Proof of innocence refused it']) if (!blockedText.includes(part)) errors.push(`the blocked funds on home do not say "${part}": ${blockedText}`);
+  if ((await totalText()) !== unblocked) errors.push(`the total counts the blocked funds: ${unblocked} became ${await totalText()}`);
+  if (await page.$('[data-blocked] button.row')) errors.push('a row of blocked funds opens something');
+  await page.$eval('[data-screen="home"] [data-blocked]', (el) => el.scrollIntoView({ block: 'center' }));
+  await shoot('home-blocked');
+  // The "?" is at the end of a long list. With no room below it (here it is just above the dock), its words open above it.
+  await page.$eval('[data-blocked] .help-btn', (button) => {
+    const scrolls = (el) => el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY);
+    let box = button.parentElement;
+    while (box && !scrolls(box)) box = box.parentElement;
+    (box ?? document.scrollingElement).scrollBy(0, button.getBoundingClientRect().bottom - document.querySelector('.dock').getBoundingClientRect().top + 12);
+  });
+  await page.locator('[data-blocked] .help-btn').click();
+  await page.waitForSelector('[data-blocked] .help-pop:popover-open');
+  if (!(await text('[data-blocked] .help-pop')).includes('They can only go back to the public address that made them private.')) errors.push(`the help of the blocked funds says: ${await text('[data-blocked] .help-pop')}`);
+  const pop = await page.$eval('[data-blocked] .help-pop', (el) => ({ top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom, screen: innerHeight }));
+  if (pop.top < 0 || pop.bottom > pop.screen) errors.push(`the help of the blocked funds opens out of the screen: ${JSON.stringify(pop)}`);
+  await shoot('home-blocked-help');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector(':popover-open'));
+  await click('Ether', 'button.row', '[data-list="tokens"]');
+  await sheetIs('token');
+  const blockedLine = await text(`${sheet} [data-blocked]`);
+  if (!blockedLine.includes('Blocked') || !blockedLine.includes('0.5')) errors.push(`the sheet of the token says of its blocked funds: ${blockedLine}`);
+  await shoot('token-sheet-blocked');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await writer.evaluate(() => localStorage.setItem('ender.mock.v13', JSON.stringify({ ...JSON.parse(localStorage.getItem('ender.mock.v13')), blocked: undefined })));
+  await page.bringToFront();
+  await page.waitForFunction(() => !document.querySelector('[data-blocked]'));
   await writer.close();
   await view('Settings', 'settings');
 

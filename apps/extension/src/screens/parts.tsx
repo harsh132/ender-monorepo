@@ -5,7 +5,7 @@ import { short } from '@ender/design';
 import type { ChainFacts, IconName } from '@ender/design';
 
 import { useNav } from '../nav';
-import { Button, Disclosure, Icon, IconButton, Notice } from '../ui';
+import { Button, Disclosure, Help, Icon, IconButton, Notice } from '../ui';
 import type { Place, TokenInfo, Transfer, TransferState } from '../wallet';
 import { tokenAt } from '../wallet/holdings';
 import { sentTitle } from '../wallet/nfts';
@@ -80,6 +80,13 @@ export const TokenNote = ({ token }: { token: TokenInfo }) =>
       {token.address && <span className="mono">{short(token.address)}</span>}
     </span>
   );
+
+/** What blocked private funds are, behind a "?" (or `label`): the same words on home and in a token's sheet. */
+export const BlockedHelp = ({ label }: { label?: string }) => (
+  <Help label={label} name="What blocked funds are">
+    Proof of innocence refused these funds. The private balance cannot spend them. They can only go back to the public address that made them private. Ender cannot do that yet.
+  </Help>
+);
 
 /**
  * The mark of a public amount whose last read failed: the amount is the last one read. `reason` says
