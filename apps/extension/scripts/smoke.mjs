@@ -86,8 +86,14 @@ try {
     await page.locator(`.dock button[aria-label="${label}"]`).click();
     await screen(name);
   };
+  /** The eye's change goes down the screen, in 260 ms at the most: the check reads the balances after it. */
+  const swept = () => new Promise((done) => setTimeout(done, 400));
   /** Home's total: all the networks, the private balance and the public addresses. */
-  const total = () => dollars('.total');
+  const total = async () => {
+    // The total counts to a new value: the check reads it at its end.
+    await page.waitForFunction(() => !document.querySelector('.total-line[data-counts]'), { timeout: 10_000 });
+    return dollars('.total');
+  };
   /** What the public addresses have: their view shows the sum. */
   const publicTotal = async () => {
     await view('Public addresses', 'public');
@@ -575,6 +581,7 @@ try {
   const afterSwap = await total();
   await page.locator('.stage-eye').click();
   await page.waitForFunction(() => !/\d/.test(document.querySelector('.total').textContent));
+  await swept();
   const dots = (await page.$$('[data-screen="home"] [aria-label="Hidden"]')).length;
   // The token that is not built in has no price: one amount, and no dollar value.
   if (dots !== 10) errors.push(`the shut eye hides ${dots} amounts of home, not the total, the two amounts of each of the four built-in tokens and the amount of the other one`);
@@ -587,6 +594,40 @@ try {
   await page.waitForSelector('.home.settled');
   await page.waitForFunction(() => /\d/.test(document.querySelector('.total').textContent));
   if ((await total()) !== afterSwap) errors.push('the total is not the same after the eye opens again');
+  // The motion. A closed sheet goes down: for that time it is on the page with its content, and then the content is gone.
+  const hiddenAmounts = () => page.$$eval('[data-screen="home"] .mdots', (all) => all.length);
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  await page.locator('[data-list="tokens"] .row').click();
+  await page.waitForSelector(`${sheet} .sheet-body`, { visible: true });
+  await page.$eval(sheet, (d) => (d.dataset.check = 'motion'));
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  if (!(await page.$('dialog[data-check="motion"] .sheet-body'))) errors.push('a closed sheet has no content while it goes down');
+  await page.waitForFunction(() => !document.querySelector('dialog[data-check="motion"] .sheet-body'), { timeout: 2_000 }).catch(() => errors.push('the content of a closed sheet stays on the page'));
+  // The eye hides the balances from the top of the screen to the bottom: at the end, each one is hidden.
+  await page.locator('.stage-eye').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="home"] .mdots').length === 10, { timeout: 2_000 }).catch(() => errors.push('the eye did not hide each balance of home'));
+  await page.locator('.stage-eye').click();
+  await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .mdots'), { timeout: 2_000 }).catch(() => errors.push('the eye did not show each balance of home again'));
+  // Less motion: nothing moves. The eye hides each balance at once (the last one of the usual motion comes after 150 ms).
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
+  await page.locator('.stage-eye').click();
+  await pause(100);
+  if ((await hiddenAmounts()) !== 10) errors.push('with less motion, the eye does not hide each balance at once');
+  await page.locator('.stage-eye').click();
+  await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .mdots'), { timeout: 2_000 });
+  // A sheet is in its place at once: it only fades. Closed, it is gone at once, with its content.
+  await page.locator('[data-list="tokens"] .row').click();
+  await page.waitForSelector(`${sheet} .sheet-body`, { visible: true });
+  if ((await page.$eval(sheet, (d) => getComputedStyle(d).transform)) !== 'none') errors.push('with less motion, a sheet moves as it opens');
+  await page.$$eval('dialog[data-check]', (all) => all.forEach((d) => delete d.dataset.check));
+  await page.$eval(sheet, (d) => (d.dataset.check = 'motion'));
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await pause(100);
+  if (await page.$('dialog[data-check="motion"] .sheet-body')) errors.push('with less motion, a closed sheet keeps its content on the page');
+  if ((await page.$eval('dialog[data-check="motion"]', (d) => getComputedStyle(d).display)) !== 'none') errors.push('with less motion, a closed sheet stays on the page');
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'no-preference' }]);
   await click('Activity', 'label');
   await list('activity');
   const rows = (await page.$$('[data-list="activity"] .row')).length;
@@ -1344,6 +1385,7 @@ try {
   // The eye hides the pictures and the counts, as it hides an amount.
   await page.locator('.stage-eye').click();
   await page.waitForFunction(() => !document.querySelector('[data-list="nfts"] img'));
+  await swept();
   if ((await text('[data-list="nfts"]')).includes('×5')) errors.push('the shut eye shows how many of the ERC-1155');
   await shoot('nfts-hidden');
   await page.locator('.stage-eye').click();

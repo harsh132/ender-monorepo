@@ -102,8 +102,12 @@ button { cursor: pointer; }
 .row > .net-dot { width: 10px; height: 10px; margin: 0 15px; }
 
 /* One choice from a few: a track, and a thumb that goes to the choice. `--n` choices, `--i` is the chosen one. */
-.seg { position: relative; display: flex; height: 36px; margin: 0; padding: 3px; min-width: 0; border-radius: 18px; background: var(--track); border: 1px solid var(--line); }
-.seg .thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--n)); border-radius: 15px; background: var(--thumb); box-shadow: var(--shadow-thumb); transform: translateX(calc(var(--i) * 100%)); transition: transform 0.45s var(--ease); }
+.seg { position: relative; display: flex; touch-action: pan-y; user-select: none; height: 36px; margin: 0; padding: 3px; min-width: 0; border-radius: 18px; background: var(--track); border: 1px solid var(--line); }
+.seg .thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--n)); border-radius: 15px; background: var(--thumb); box-shadow: var(--shadow-thumb); transform: translateX(calc(var(--i) * 100%)); scale: var(--pull, 1) 1; transition: transform 0.45s var(--ease), scale var(--time-state) var(--ease); }
+/* The light that a thumb takes as it lands. `land` in `index.tsx` shows it for a short time. */
+.seg .thumb::after, .lens::after { content: ''; position: absolute; inset: 0; border-radius: inherit; opacity: 0; pointer-events: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 26%, transparent), inset 0 0 14px color-mix(in srgb, var(--fg) 14%, transparent); }
+/* While the pointer carries a thumb, the thumb is at the pointer with no delay. */
+.carried > .thumb, .carried > .lens { transition: scale var(--time-state) var(--ease); }
 .seg label { position: relative; flex: 1; min-width: 0; cursor: pointer; }
 .seg span { display: grid; place-items: center; height: 100%; border-radius: 15px; font: 600 13px/18px var(--font-ui); color: var(--fg-2); transition: color var(--time-state); }
 .seg label:hover span, .seg input:checked + span { color: var(--fg); }
@@ -133,7 +137,7 @@ button { cursor: pointer; }
 .notice::before { content: ''; width: 6px; height: 6px; margin-top: 7px; border-radius: 50%; background: var(--warning); flex: none; }
 .notice-negative { border-color: color-mix(in srgb, var(--negative) 45%, transparent); }
 .notice-negative::before { background: var(--negative); }
-.toast { position: fixed; z-index: 30; top: 12px; left: 12px; right: 12px; max-width: 456px; margin: 0 auto; display: flex; gap: 9px; padding: 12px 14px; border-radius: 16px; background: var(--raised); border: 1px solid color-mix(in srgb, var(--negative) 45%, transparent); box-shadow: var(--shadow-pop); color: var(--fg); font: 400 13px/19px var(--font-ui); cursor: pointer; animation: toast-in var(--time-move) var(--ease); }
+.toast { position: fixed; z-index: 30; top: 12px; left: 12px; right: 12px; max-width: 456px; margin: 0 auto; display: flex; gap: 9px; padding: 12px 14px; border-radius: 16px; background: var(--raised); border: 1px solid color-mix(in srgb, var(--negative) 45%, transparent); box-shadow: var(--shadow-pop); color: var(--fg); font: 400 13px/19px var(--font-ui); cursor: pointer; touch-action: pan-y; user-select: none; transition: translate var(--time-state) var(--ease); animation: toast-in var(--time-move) var(--ease); }
 .toast::before { content: ''; width: 6px; height: 6px; margin-top: 7px; border-radius: 50%; background: var(--negative); flex: none; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } }
 
@@ -239,8 +243,8 @@ button { cursor: pointer; }
 .scrim { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; height: 140px; background: linear-gradient(color-mix(in srgb, var(--bg) 0%, transparent), color-mix(in srgb, var(--bg) 94%, transparent) 72%); pointer-events: none; animation-name: fade; }
 .dock { position: absolute; z-index: 9; left: 16px; right: 16px; bottom: 16px; height: 60px; animation-name: fade; }
 @keyframes fade { from { opacity: 0; } }
-.capsule { position: absolute; left: 0; right: 70px; top: 0; display: flex; height: 60px; padding: 5px; border-radius: 30px; border: 1px solid var(--glass-line); background: var(--glass); backdrop-filter: blur(22px) saturate(1.4); box-shadow: var(--shadow-glass); transition: opacity 0.25s, transform var(--time-enter) var(--ease); }
-.lens { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); border-radius: 25px; background: var(--lens); box-shadow: var(--shadow-lens); transform: translateX(calc(var(--i) * 100%)); transition: transform var(--time-enter) var(--ease); }
+.capsule { position: absolute; left: 0; right: 70px; top: 0; display: flex; touch-action: pan-y; height: 60px; padding: 5px; border-radius: 30px; border: 1px solid var(--glass-line); background: var(--glass); backdrop-filter: blur(22px) saturate(1.4); box-shadow: var(--shadow-glass); transition: opacity 0.25s, transform var(--time-enter) var(--ease); }
+.lens { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); border-radius: 25px; background: var(--lens); box-shadow: var(--shadow-lens); transform: translateX(calc(var(--i) * 100%)); scale: var(--pull, 1) 1; transition: transform var(--time-enter) var(--ease), scale var(--time-state) var(--ease); }
 .capsule button { position: relative; flex: 1; min-width: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: 25px; background: none; color: var(--fg-3); transition: color 0.25s, transform var(--time-state) var(--ease); }
 .capsule button:hover { color: var(--fg-2); }
 .capsule button:active { transform: scale(0.9); }
@@ -384,9 +388,14 @@ button { cursor: pointer; }
 /* On the bottom edge of the wallet's screen, not of a tall panel: an anchor, because long content
    makes the screen taller than `--screen`. Chrome has anchors from version 125 (the manifest's minimum). */
 .sheet { position: fixed; inset: auto 0 0 0; position-anchor: --screen; bottom: anchor(bottom); width: 100%; max-width: 480px; max-height: calc(var(--screen) * 0.86); margin: 0 auto; padding: 0; border: 0; border-radius: 26px 26px 0 0; background: none; color: var(--fg); overflow: hidden; }
-.sheet[open] { display: flex; animation: sheet-up var(--time-enter) var(--ease); }
-@keyframes sheet-up { from { transform: translateY(104%); } }
-.sheet::backdrop { background: var(--shade); animation: fade var(--time-move); }
+/* A closed sheet goes down, and it is on the page and in the top layer for that time. A close is faster than an open. */
+.sheet { transform: translateY(104%); pointer-events: none; transition: transform var(--time-move) ease-in, display var(--time-move) allow-discrete, overlay var(--time-move) allow-discrete; }
+.sheet:not([open])::backdrop { pointer-events: none; }
+.sheet[open] { display: flex; transform: none; pointer-events: auto; transition-duration: var(--time-enter); transition-timing-function: var(--ease); }
+@starting-style { .sheet[open] { transform: translateY(104%); } }
+.sheet::backdrop { background: var(--shade); opacity: 0; transition: opacity var(--time-move), display var(--time-move) allow-discrete, overlay var(--time-move) allow-discrete; }
+.sheet[open]::backdrop { opacity: 1; }
+@starting-style { .sheet[open]::backdrop { opacity: 0; } }
 .sheet-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding-bottom: 14px; background: var(--sheet); border: 1px solid var(--line-2); border-bottom: 0; border-radius: 26px 26px 0 0; box-shadow: var(--shadow-sheet); }
 .sheet-body::before { content: ''; display: block; width: 36px; height: 4px; margin: 8px auto 0; border-radius: 2px; background: var(--line-2); }
 .sheet-head { display: flex; align-items: center; height: 48px; padding: 0 10px 0 20px; }
@@ -555,8 +564,18 @@ button.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
   .nets th, .nets td { padding-left: 14px; }
 }
 
+/* Less motion: nothing moves and nothing loops, and a change still fades for a short time (`FADE` in `index.tsx`). */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition-duration: 0.01ms !important; transition-delay: 0s !important; animation: none !important; }
+  *, *::before, *::after { transition-property: opacity, color, background-color, border-color !important; transition-duration: 150ms !important; transition-delay: 0s !important; animation-duration: 150ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
+  .live, .stages .now::before, .stage-eye .eye { animation: none !important; }
+  /* The same names with no move: a part that comes in only fades. */
+  @keyframes come { from { opacity: 0; } }
+  @keyframes rise { from { opacity: 0; } }
+  @keyframes toast-in { from { opacity: 0; } }
+  .sheet { transform: none; opacity: 0; }
+  .sheet::backdrop { transition-duration: 150ms; }
+  .sheet[open] { opacity: 1; }
+  @starting-style { .sheet[open] { transform: none; opacity: 0; } }
 }
 
 /* An NFT's picture: the image that the wallet made, or a plain placeholder. Never a URL of the NFT. */

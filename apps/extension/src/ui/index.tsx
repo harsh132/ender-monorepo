@@ -5,8 +5,8 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import qrcode from 'qrcode-generator';
-import type { ButtonHTMLAttributes, CSSProperties, InputHTMLAttributes, ReactNode } from 'react';
-import { BLINK, EYE_16, EYE_32, blinkClosure, exactParts, eyeRuns, icons, rounded, sigilSvg, usd } from '@ender/design';
+import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, InputHTMLAttributes, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
+import { BLINK, EYE_16, EYE_32, blinkClosure, exactParts, eyeRuns, icons, motion, rounded, sigilSvg, usd } from '@ender/design';
 import type { ChainFacts, IconName, IconShape, Round } from '@ender/design';
 
 const cx = (...names: (string | false | null | undefined)[]): string => names.filter(Boolean).join(' ');
@@ -29,6 +29,129 @@ export const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => 
 
 /** The system asks for less motion. Read at each use: the user can change it while the wallet is open. */
 export const lessMotion = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** With less motion nothing moves, and a change still fades for this long, in milliseconds. `ui.css` has the same time. */
+export const FADE = 150;
+
+/**
+ * A number that goes to `to` in `ms` milliseconds, from where it is: fast at the start, and slow to
+ * its end. With less motion it is at `to` at once.
+ */
+export const useCount = (to: number, ms: number): number => {
+  const [at, setAt] = useState(to);
+  const now = useRef(to);
+  useEffect(() => {
+    const from = now.current;
+    if (from === to) return;
+    const set = (value: number): void => {
+      now.current = value;
+      setAt(value);
+    };
+    if (lessMotion()) return set(to);
+    let frame = 0;
+    const start = performance.now();
+    const tick = (time: number): void => {
+      const k = Math.min(1, (time - start) / ms);
+      set(k === 1 ? to : from + (to - from) * (1 - 2 ** (-10 * k)));
+      if (k < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+    // The time is that of the change that starts: a new time does not start the count again.
+  }, [to]);
+  return at;
+};
+
+/** A part of a list whose value (`of`) changed while it is in view: one trace of light crosses it, one time. */
+export const Trace = ({ of, children, ...rest }: { of: string } & HTMLAttributes<HTMLDivElement>) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const was = useRef(of);
+  useEffect(() => {
+    if (was.current === of) return;
+    was.current = of;
+    const el = ref.current;
+    if (!el || lessMotion()) return;
+    const light = `linear-gradient(100deg, transparent, color-mix(in srgb, ${getComputedStyle(el).getPropertyValue('--accent')} 20%, transparent), transparent)`;
+    // The band is as wide as half of the row: these two places are before its start and after its end.
+    const band = (x: string): Keyframe => ({ backgroundImage: light, backgroundRepeat: 'no-repeat', backgroundSize: '55% 100%', backgroundPosition: `${x} 0` });
+    el.animate([band('-125%'), band('225%')], { duration: 750, easing: 'ease-out' });
+  }, [of]);
+  return (
+    <div ref={ref} {...rest}>
+      {children}
+    </div>
+  );
+};
+
+/** The light that a thumb takes as it lands: at its peak after 75 ms, and gone in 0.7 s. It stretches on its way. */
+const land = (thumb: Element | null | undefined): void => {
+  if (!thumb || lessMotion()) return;
+  thumb.animate([{ scale: '1 1' }, { scale: '1.12 0.94', offset: 0.3 }, { scale: '1 1' }], { duration: motion.time.move + 150, easing: 'ease-out' });
+  thumb.animate([{ opacity: 0 }, { opacity: 1, offset: 0.11 }, { opacity: 0 }], { duration: 700, delay: 160, pseudoElement: '::after' });
+};
+
+/**
+ * The thumb of a row of choices follows the pointer. A press that moves carries the thumb, and it
+ * lets go on the choice that it is over. A press that does not move stays a click. The element of
+ * the ref has `--i`, the place of the thumb in choices, and the thumb is its `<i>`.
+ */
+export const useSlide = <E extends HTMLElement>(count: number, chosen: number, pick: (place: number) => void): RefObject<E | null> => {
+  const box = useRef<E>(null);
+  const live = useRef({ count, chosen, pick });
+  live.current = { count, chosen, pick };
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) first.current = false;
+    else land(box.current?.querySelector(':scope > i'));
+  }, [chosen]);
+  useEffect(() => {
+    const el = box.current;
+    const thumb = el?.querySelector<HTMLElement>(':scope > i');
+    if (!el || !thumb) return;
+    /** The place of the thumb, in choices, with its middle at `x`. */
+    const at = (x: number): number => Math.min(live.current.count - 1, Math.max(0, (x - el.getBoundingClientRect().left - el.clientLeft - thumb.offsetLeft) / thumb.offsetWidth - 0.5));
+    let start: number | null = null;
+    let last = { x: 0, time: 0 };
+    const down = (e: PointerEvent): void => {
+      if (e.button === 0) start = e.clientX;
+    };
+    const move = (e: PointerEvent): void => {
+      if (start === null) return;
+      if (!el.classList.contains('carried')) {
+        // A press that stays in its place is a click on a choice.
+        if (Math.abs(e.clientX - start) < 6) return;
+        el.classList.add('carried');
+        // The click that comes after goes to this element, and not to a choice.
+        el.setPointerCapture(e.pointerId);
+      }
+      const speed = Math.abs(e.clientX - last.x) / Math.max(1, e.timeStamp - last.time);
+      last = { x: e.clientX, time: e.timeStamp };
+      el.style.setProperty('--i', String(at(e.clientX)));
+      // The thumb is longer while it goes fast.
+      el.style.setProperty('--pull', String(1 + Math.min(0.16, speed * 0.1)));
+    };
+    const up = (e: PointerEvent): void => {
+      start = null;
+      if (!el.classList.contains('carried')) return;
+      el.classList.remove('carried');
+      el.style.removeProperty('--pull');
+      const to = e.type === 'pointerup' ? Math.round(at(e.clientX)) : live.current.chosen;
+      el.style.setProperty('--i', String(to));
+      if (to !== live.current.chosen) live.current.pick(to);
+    };
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    return () => {
+      el.removeEventListener('pointerdown', down);
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+    };
+  }, []);
+  return box;
+};
 
 /** The times of the lids when the eye shuts to hide the balances, and when it opens again, in milliseconds. */
 const SHUT = 170;
@@ -162,6 +285,9 @@ export const HiddenProvider = HiddenContext.Provider;
 /** True while the eye hides the balances: a part that is no text hides itself (an NFT's picture). */
 export const useHidden = (): boolean => useContext(HiddenContext);
 
+/** The time for the change to go from the top of the screen to its bottom, when the eye hides or shows the balances, in milliseconds. */
+const SWEEP = 260;
+
 const Dots = ({ count }: { count: number }) => (
   <span className="mdots" role="img" aria-label="Hidden">
     {Array.from({ length: count }, (_, i) => (
@@ -172,20 +298,31 @@ const Dots = ({ count }: { count: number }) => (
 
 /**
  * A balance in the text of its place. While the eye hides the balances, dots are in its place, and
- * `unit` stays: "•••• ETH". At each change, the new content comes out of a blur.
+ * `unit` stays: "•••• ETH". At each change, the new content comes out of a blur. The change goes
+ * down the screen: each balance changes at the time of its place.
  */
 export const Veiled = ({ children, unit, dots = 4 }: { children: ReactNode; unit?: string; dots?: number }) => {
   const hidden = useContext(HiddenContext);
   const ref = useRef<HTMLSpanElement>(null);
-  const was = useRef(hidden);
+  // What is in view now. It comes after `hidden` by the time of its place, `SWEEP` at the most.
+  const [veiled, setVeiled] = useState(hidden);
   useEffect(() => {
-    if (was.current === hidden) return;
-    was.current = hidden;
-    if (!lessMotion()) ref.current?.animate([{ filter: 'blur(7px)', opacity: 0 }, {}], { duration: 300 });
+    if (veiled === hidden) return;
+    const less = lessMotion();
+    // One that is not in view has no place: it changes at once.
+    const place = (ref.current?.getBoundingClientRect().top ?? 0) / innerHeight;
+    const timer = setTimeout(
+      () => {
+        setVeiled(hidden);
+        ref.current?.animate(less ? [{ opacity: 0 }, {}] : [{ filter: 'blur(7px)', opacity: 0 }, {}], { duration: less ? FADE : 300 });
+      },
+      less || place < 0 || place > 1 ? 0 : place * SWEEP,
+    );
+    return () => clearTimeout(timer);
   }, [hidden]);
   return (
     <span ref={ref}>
-      {hidden ? <Dots count={dots} /> : children}
+      {veiled ? <Dots count={dots} /> : children}
       {unit && ` ${unit}`}
     </span>
   );
@@ -456,15 +593,16 @@ export const Row = ({ leading, title, meta, trailing, trailingMeta, end, onClick
 /** `signal`: a dot after the label, with what it says. `bad` gives it the colour of a failure, and no motion. */
 type SegmentedOption<T> = { value: T; label: string; signal?: { label: string; bad?: boolean } };
 
-/** One choice from a few, all in view. Radio inputs below: the arrow keys move the choice. A thumb goes to the choice. */
+/** One choice from a few, all in view. Radio inputs below: the arrow keys move the choice. A thumb goes to the choice, and the pointer can carry it. */
 export const Segmented = <T extends string>({ label, options, value, onChange }: { label: string; options: readonly SegmentedOption<T>[]; value: T; onChange: (value: T) => void }) => {
   const name = useId();
   const chosen = Math.max(
     0,
     options.findIndex((o) => o.value === value),
   );
+  const box = useSlide<HTMLFieldSetElement>(options.length, chosen, (place) => onChange(options[place]!.value));
   return (
-    <fieldset className="seg" style={{ '--n': options.length, '--i': chosen } as CSSProperties}>
+    <fieldset ref={box} className="seg" style={{ '--n': options.length, '--i': chosen } as CSSProperties}>
       <legend className="sr">{label}</legend>
       <i className="thumb" />
       {options.map((o) => (
@@ -565,12 +703,63 @@ export const Notice = ({ tone = 'warning', children }: { tone?: 'warning' | 'neg
 
 /** How long a toast stays, in milliseconds. */
 const TOAST_MS = 6000;
+/** How far a pull to the side must go to send a toast away, in pixels. */
+const TOAST_PULL = 56;
 const ToastContext = createContext<(error: unknown) => void>(() => {});
 let toasts = 0;
 
+/** One toast. It goes away by itself, on a click, and when a pull to the side sends it away: then to that side. */
+const Toast = ({ text, onGone }: { text: string; onGone: () => void }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  /** Where the press started, and how far the pointer is from there. */
+  const pull = useRef<{ x: number; by: number } | null>(null);
+  const leave = (by = 0): void => {
+    const el = ref.current;
+    if (!el || lessMotion()) return onGone();
+    // While it leaves, a click goes to what is below it: the toast is above the bar of a screen.
+    el.style.pointerEvents = 'none';
+    // A close is faster than an open.
+    el.animate({ opacity: 0, translate: by ? `${Math.sign(by) * 120}% 0` : '0 -8px' }, { duration: motion.time.state, easing: 'ease-in', fill: 'forwards' }).finished.then(onGone, onGone);
+  };
+  useEffect(() => {
+    const timer = setTimeout(leave, TOAST_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const end = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const p = pull.current;
+    pull.current = null;
+    if (!p) return;
+    e.currentTarget.style.transition = '';
+    // A press with no move is a click. A short pull comes back.
+    if (e.type === 'pointerup' && (Math.abs(p.by) < 4 || Math.abs(p.by) > TOAST_PULL)) leave(Math.abs(p.by) > TOAST_PULL ? p.by : 0);
+    else e.currentTarget.style.translate = '';
+  };
+  return (
+    <div
+      ref={ref}
+      className="toast"
+      role="alert"
+      onPointerDown={(e) => {
+        pull.current = { x: e.clientX, by: 0 };
+        e.currentTarget.setPointerCapture(e.pointerId);
+        e.currentTarget.style.transition = 'none';
+      }}
+      onPointerMove={(e) => {
+        if (!pull.current) return;
+        pull.current.by = e.clientX - pull.current.x;
+        e.currentTarget.style.translate = `${pull.current.by}px 0`;
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+    >
+      {text}
+    </div>
+  );
+};
+
 /**
  * The failure of an action that the user started, where no field or screen can show it: a toast at
- * the top. One at a time: a new one takes the place of the last. It goes away by itself, and on a click.
+ * the top. One at a time: a new one takes the place of the last.
  */
 export const ToastProvider = ({ children }: { children: ReactNode }) => {
   const [toast, setToast] = useState<{ id: number; text: string; at: Element } | null>(null);
@@ -579,21 +768,11 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
     const sheets = document.querySelectorAll('dialog[open]');
     setToast({ id: ++toasts, text: error instanceof Error ? error.message : String(error), at: sheets[sheets.length - 1] ?? document.body });
   }, []);
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [toast]);
   return (
     <ToastContext.Provider value={fail}>
       {children}
-      {toast &&
-        createPortal(
-          <div key={toast.id} className="toast" role="alert" onClick={() => setToast(null)}>
-            {toast.text}
-          </div>,
-          toast.at,
-        )}
+      {/* Only the toast that leaves takes itself away: a newer one stays. */}
+      {toast && createPortal(<Toast key={toast.id} text={toast.text} onGone={() => setToast((now) => (now?.id === toast.id ? null : now))} />, toast.at)}
     </ToastContext.Provider>
   );
 };
@@ -614,12 +793,23 @@ export const Checkbox = ({ checked, onChange, children }: { checked: boolean; on
  *
  * `open` alone opens and closes it. Escape and a click outside only ask, through `onClose`: the
  * owner can then show something else in the same sheet. The content is on the page only while the
- * sheet is open, so what it holds is gone when it closes.
+ * sheet is open and while it goes down, so what it holds is gone when it closes.
  *
  * `head` takes the place of the line with the title: a `SheetTop`, for a sheet about one thing.
  */
 export const Sheet = ({ title, head, open, onClose, children }: { title: string; head?: ReactNode; open: boolean; onClose: () => void; children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null);
+  // The content of the last time that it was open stays while the sheet goes down: its owner has no content for it then.
+  const last = useRef({ title, head, children });
+  if (open) last.current = { title, head, children };
+  const shown = last.current;
+  // The content is on the page: from the open to the end of the way down.
+  const [kept, setKept] = useState(false);
+  // A new number at each open: a sheet that opens again while it goes down has new content.
+  const opens = useRef(0);
+  const was = useRef(false);
+  if (open && !was.current) opens.current++;
+  was.current = open;
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
@@ -629,14 +819,20 @@ export const Sheet = ({ title, head, open, onClose, children }: { title: string;
       // sheet is for takes it: React's `autoFocus` comes before the dialog is open, and does nothing.
       dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     }
-    if (!open && dialog.open) dialog.close();
+    if (open) return setKept(true);
+    if (!dialog.open) return;
+    dialog.close();
+    if (lessMotion()) return setKept(false);
+    // `ui.css` moves the closed dialog down in this time.
+    const timer = setTimeout(() => setKept(false), motion.time.move);
+    return () => clearTimeout(timer);
   }, [open]);
   return (
     // A click on the dialog itself is a click on its backdrop: the content is in the element below.
     <dialog
       ref={ref}
       className="sheet"
-      aria-label={title}
+      aria-label={shown.title}
       onCancel={(e) => {
         // Escape: without this, the dialog closes by itself while `open` still says that it is open.
         e.preventDefault();
@@ -644,15 +840,15 @@ export const Sheet = ({ title, head, open, onClose, children }: { title: string;
       }}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      {open && (
-        <div className="sheet-body">
-          {head || (
+      {(open || kept) && (
+        <div key={opens.current} className="sheet-body">
+          {shown.head || (
             <div className="sheet-head">
-              <h2>{title}</h2>
+              <h2>{shown.title}</h2>
               <IconButton icon="close" label="Close" onClick={onClose} />
             </div>
           )}
-          {children}
+          {shown.children}
         </div>
       )}
     </dialog>
