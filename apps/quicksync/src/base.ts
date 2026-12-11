@@ -34,6 +34,9 @@ const TOKEN_TYPES = ['ERC20', 'ERC721', 'ERC1155'];
 export const RPCS: [url: string, span: number][] = [
   ['https://base-rpc.publicnode.com', 50000],
   ['https://base.gateway.tenderly.co', 1000],
+  ['https://rpc.sentio.xyz/base', 1000],
+  ['https://base.api.pocket.network', 1000],
+  ['https://8453.rpc.thirdweb.com', 1000],
   ['https://base.drpc.org', 100],
 ];
 
@@ -73,6 +76,7 @@ export const logsOf = async (from: number, to: number, agree = 2, rpcs = RPCS): 
   const order = (a: Log, b: Log) => Number(a.blockNumber) - Number(b.blockNumber) || Number(a.logIndex) - Number(b.logIndex);
   const key = (logs: Log[]) => JSON.stringify(logs.map((l) => [l.transactionHash, Number(l.logIndex), l.topics, l.data]));
   const answers: Log[][] = [];
+  const hosts: string[] = [];
   for (const [url, span] of rpcs) {
     try {
       const logs: Log[] = [];
@@ -80,13 +84,14 @@ export const logsOf = async (from: number, to: number, agree = 2, rpcs = RPCS): 
         logs.push(...(await rpc<Log[]>(url, 'eth_getLogs', [{ address: BASE_CONTRACT, fromBlock: hex(f), toBlock: hex(Math.min(f + span - 1, to)) }])));
       }
       answers.push(logs.sort(order));
+      hosts.push(new URL(url).host);
     } catch (err) {
       console.warn(String(err));
     }
     if (answers.length === agree) break;
   }
   if (answers.length < agree) throw new Error(`Base blocks ${from}-${to}: ${answers.length} of ${agree} RPCs gave the logs`);
-  if (answers.some((a) => key(a) !== key(answers[0]!))) throw new Error(`Base blocks ${from}-${to}: the RPCs do not agree`);
+  if (answers.some((a) => key(a) !== key(answers[0]!))) throw new Error(`Base blocks ${from}-${to}: ${hosts.join(' and ')} do not agree`);
   return answers[0]!;
 };
 

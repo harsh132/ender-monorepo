@@ -35,9 +35,27 @@ First runs: the first sealed chunk 0035 (5.1 MB, 12 s); a run with no rows moved
 
 ## Other networks (2026-12-02)
 
-Sepolia (`sepolia/`, chain 11155111) and Arbitrum (`arb/`, chain 42161, finality 1,200 blocks) have copies too: Sepolia is 1 chunk (3.1 MB) and a tail, exported in 7 s; Arbitrum is 16 chunks (82 MB) and a tail. `bun scripts/quicksync-check.ts sepolia` and `... arbitrum 2000000` gave the same rows as the Squid for each kind, and `bun scripts/e2e-private.mjs` (a Sepolia fork) passed every check with the R2 load of Sepolia's history in 1.8 s. The Worker keeps all three; its block cap for each run is set for each network (Arbitrum's blocks are many and nearly empty).
+Sepolia (`sepolia/`, chain 11155111) and Arbitrum (`arb/`, chain 42161, finality 1,200 blocks) have copies too: Sepolia is 1 chunk (3.1 MB) and a tail, exported in 7 s; Arbitrum is 16 chunks (82 MB) and a tail. `bun scripts/quicksync-check.ts sepolia` and `... arbitrum 2000000` gave the same rows as the Squid for each kind, and `bun scripts/e2e-private.mjs` (a Sepolia fork) passed every check with the R2 load of Sepolia's history in 1.8 s. The Worker keeps them; its block cap for each run is set for each network (Arbitrum's blocks are many and nearly empty).
+
+## Base (2026-12-11)
+
+RAILGUN's wallet SDK reads Base (chain 8453) from 11.3.5 on, from its own indexer (`base-indexer.railgun.org`) and not from a Squid. On 2026-12-11 that server had no certificate for its name and gave 404 on port 80: it was down for every client. So the copy (`base/`) comes from the logs of the RAILGUN contract, written in the shapes that RAILGUN's `projectBlocks` gives its V2 formatters. Base has few events: 605 commitments, 293 nullifiers and 146 unshields to block 68975048, in one tail and no chunk.
+
+Checks of the copy:
+
+- The merkle root and the number of leaves are the contract's at the cursor's block (`bun scripts/quicksync-check.ts base`).
+- RAILGUN's QuickSync formatters on these rows gave the same events as the engine's own log decoder on the same logs: 358 commitment batches, 293 nullifiers, 146 unshields, no difference but the timestamp, which the log decoder does not have.
+- It is not compared with RAILGUN's indexer, which was down.
+
+Free RPCs refuse many requests from Cloudflare's addresses (publicnode and drpc gave "rate limit"), so the Worker has six, and takes the first two that answer.
+
+## Sotto's first read on Sepolia (2026-12-11)
+
+Sotto's `scripts/wallet-e2e.mjs` with `SCAN=1` (a new wallet, real Sepolia, SDK 11.3.5, through Nox): the R2 load took 2.2 s and the first balance read was done 46 s and 55 s after the script's start, in two runs. With the Squid it was 273 s.
+
+The TXID path ran there for the first time. The TXID rows from R2 are the Squid's, field by field and in the same order (5,374 rows). The engine stopped at row 4,188: the verification hash that RAILGUN's Squid gives for it (block 11816741) does not follow from the row before. The Squid's own rows have that break, so a read without R2 stops there too.
 
 ## Not tested
 
-- The TXID path in the engine (a run on a real network). The engine asks for the next TXID page only after a full page of 10,000, so the reader fills a short R2 page with the Squid's rows after the copy.
+- The TXID path on Ethereum and Arbitrum. The engine asks for the next TXID page only after a full page of 10,000, so the reader fills a short R2 page with the Squid's rows after the copy.
 - A phone: 182 MB of JSON parsed in the WebView.
