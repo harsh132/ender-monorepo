@@ -3,6 +3,7 @@
  * chunks, one tail and `head.json`, on a CDN. It stands in for the Squid's GraphQL SDK inside
  * RAILGUN's own QuickSync functions (the build patches them, `../build.mjs`), so RAILGUN's code
  * still pages, removes duplicates and formats the rows. Anything that fails goes to the Squid.
+ * Base has no Squid: its copy comes from the chain (`apps/quicksync/src/base.ts`).
  */
 
 type Row = { id: string; blockNumber: string } & Record<string, unknown>;
@@ -16,7 +17,10 @@ const BASES: Record<number, string> = {
   1: 'https://sync.ender.money/eth',
   11155111: 'https://sync.ender.money/sepolia',
   42161: 'https://sync.ender.money/arb',
+  8453: 'https://sync.ender.money/base',
 };
+/** Networks whose copy has no TXID rows: RAILGUN has no TXID source for Base. */
+const NO_TXIDS = [8453];
 const PAGE = 10000;
 const EVENT_KINDS: Kind[] = ['commitments', 'nullifiers', 'unshields'];
 
@@ -80,6 +84,22 @@ export const r2EventsSdk = async (chain: { type: number; id: number }, startingB
   }
 };
 
+/**
+ * For `quickSyncEventsRainderV2` (Base, from wallet SDK 11.3.5 on): the events from R2, in the shapes
+ * of RAILGUN's `projectBlocks`. `indexer` asks RAILGUN's own Base indexer.
+ */
+export const r2BaseEvents = async (startingBlock: number, indexer: () => Promise<Record<string, Row[]>>): Promise<Record<string, Row[]>> => {
+  try {
+    const started = Date.now();
+    const { cursor, rows } = await load(BASES[8453]!, startingBlock, EVENT_KINDS);
+    console.log(`QuickSync R2: chain 8453 from block ${startingBlock} to ${cursor} in ${Date.now() - started} ms`);
+    return rows;
+  } catch (err) {
+    console.warn(`QuickSync R2 failed, using RAILGUN's Base indexer: ${String(err)}`);
+    return indexer();
+  }
+};
+
 /** The TXID rows of the latest load, kept while the engine pages through them. */
 let txids: { chainId: number; fromBlock: number; rows: Row[] } | undefined;
 
@@ -89,7 +109,7 @@ const blockOfGraphId = (id: string) => (id.length >= 66 ? parseInt(id.slice(2, 6
 /** For `quickSyncRailgunTransactionsV2`: pages of PAGE rows from R2, then the Squid. */
 export const r2TxidsSdk = async (chain: { type: number; id: number }, idLow: string | undefined, squid: () => Sdk): Promise<Sdk> => {
   const root = base(chain);
-  if (!root) return squid();
+  if (!root || NO_TXIDS.includes(chain.id)) return squid();
   const fromBlock = blockOfGraphId(idLow ?? '0x00');
   try {
     if (!txids || txids.chainId !== chain.id || fromBlock < txids.fromBlock) {

@@ -2,7 +2,17 @@
 //   bun scripts/quicksync-check.ts [network=ethereum] [blocksBack=200000]
 // The R2 rows from (cursor - blocksBack) to the cursor must equal the Squid's rows for the same
 // blocks, for each kind. Then it loads the full history from R2, as a first sync does.
-import { r2EventsSdk, r2TxidsSdk } from '../packages/engine/src/quick-sync-r2.ts';
+//   bun scripts/quicksync-check.ts base
+// Base has no Squid: the merkle root of the R2 commitments must be the RAILGUN contract's root at
+// the cursor's block, each R2 nullifier must be spent in the contract, and the numbers of nullifiers
+// and unshields must be those that the contract's `Action` events give, read from another RPC
+// (only for the last `blocksBack` blocks).
+import { r2BaseEvents, r2EventsSdk, r2TxidsSdk } from '../packages/engine/src/quick-sync-r2.ts';
+
+if (process.argv[2] === 'base') {
+  await (await import('../apps/quicksync/check-base.ts')).checkBase(r2BaseEvents, Number(process.argv[3] ?? 50000));
+  process.exit();
+}
 
 const NETWORKS = {
   ethereum: { id: 1, dir: 'eth', squid: 'squid-railgun-ethereum-v2' },

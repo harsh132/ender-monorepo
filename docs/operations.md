@@ -110,11 +110,13 @@ Before each Chrome Web Store submission, read the MV3 policy on remotely hosted 
 
 ## QuickSync copy in R2 (`apps/quicksync`)
 
-The engine reads RAILGUN's QuickSync data (V2 events and TXIDs) from Ender's copy in the R2 bucket `ender-quicksync` (served at `https://sync.ender.money`, with a Cache Rule for that host and Smart Tiered Cache on the `ender.money` zone) first, and from RAILGUN's Squid when that fails (`packages/engine/src/quick-sync-r2.ts`). Ethereum, Sepolia and Arbitrum have a copy.
+The engine reads RAILGUN's QuickSync data (V2 events and TXIDs) from Ender's copy in the R2 bucket `ender-quicksync` (served at `https://sync.ender.money`, with a Cache Rule for that host and Smart Tiered Cache on the `ender.money` zone) first, and from RAILGUN's Squid when that fails (`packages/engine/src/quick-sync-r2.ts`). Ethereum, Sepolia, Arbitrum and Base have a copy.
 
-1. To start a network's copy, run `node scripts/quicksync-export.mjs <network> quicksync-out --upload ender-quicksync` (Ethereum: about 5 minutes from the Squid, about 180 MB; Sepolia: 10 s, 3 MB in a chunk and a tail). The bucket's `r2.dev` URL is off: only the custom domain serves it. Then add the network to `NETWORKS` in `apps/quicksync/src/index.ts` and to `BASES` in `quick-sync-r2.ts`.
+Base has no Squid. Its copy comes from the logs of the RAILGUN contract, which the Worker reads from free RPCs (`apps/quicksync/src/base.ts`): two RPCs must give the same logs, up to the chain's final block. When fewer than two RPCs answer, the cursor stays, the Worker logs the error, and the engine reads the newer blocks from its own RPC. The copy has no TXIDs, and the engine uses it only with the RAILGUN wallet SDK 11.3.5 or later, where Base is a network. When the copy fails, the engine asks RAILGUN's Base indexer (`base-indexer.railgun.org`).
+
+1. To start a network's copy, run `node scripts/quicksync-export.mjs <network> quicksync-out --upload ender-quicksync` (Ethereum: about 5 minutes from the Squid, about 180 MB; Sepolia: 10 s, 3 MB in a chunk and a tail; Base: up to an hour, as free RPCs serve its old blocks slowly). The bucket's `r2.dev` URL is off: only the custom domain serves it. Then add the network to `NETWORKS` in `apps/quicksync/src/index.ts` and to `BASES` in `quick-sync-r2.ts`.
 2. To deploy the cron Worker (every 5 minutes), go to `apps/quicksync` and run `bun run deploy`. Its log is in the Cloudflare dashboard (Workers, `ender-quicksync`, Logs).
-3. To compare the copy with the Squid, run `bun scripts/quicksync-check.ts [network] [blocksBack]` (`ethereum`, `sepolia` or `arbitrum`). It exits with 1 when the rows differ.
+3. To compare the copy with the Squid, run `bun scripts/quicksync-check.ts [network] [blocksBack]` (`ethereum`, `sepolia` or `arbitrum`). It exits with 1 when the rows differ. `bun scripts/quicksync-check.ts base` compares Base's copy with the RAILGUN contract: the merkle root and the number of leaves at the cursor's block, the newest nullifiers, and the numbers of nullifiers and unshields.
 
 A RAILGUN wallet SDK update can change RAILGUN's queries. The Worker prints them from the installed SDK at each build (`gen-queries.mjs`), so deploy it again after an update. The engine build stops when a patched QuickSync line moves (`packages/engine/build.mjs`).
 

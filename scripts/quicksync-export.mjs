@@ -6,7 +6,8 @@
 //   node scripts/quicksync-export.mjs [network] [outDir] --upload <bucket>   and puts them in R2
 //
 // The rows are the Squid's rows as RAILGUN's own queries ask for them, so the engine formats them
-// with RAILGUN's own code.
+// with RAILGUN's own code. Base has no Squid: its rows come from the RAILGUN contract's logs
+// (`apps/quicksync/src/base.ts`), about 5,000 requests to free RPCs for the old blocks.
 import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -26,6 +27,7 @@ const NETWORKS = {
   arbitrum: { dir: 'arb', squid: 'squid-railgun-arbitrum-v2', finality: 1200 },
   polygon: { dir: 'polygon', squid: 'squid-railgun-polygon-v2', finality: 256 },
   bsc: { dir: 'bsc', squid: 'squid-railgun-bsc-v2', finality: 64 },
+  base: { dir: 'base', fromBlock: 50224711 },
 };
 const PAGE = 10000;
 const CHUNK_BYTES = 5 * 1024 * 1024; // compressed
@@ -67,19 +69,47 @@ const fetchAll = async (doc, key, byId) => {
   return [...rows.values()];
 };
 
-const started = Date.now();
-const { squidStatus } = await gql('{ squidStatus { height } }');
-const cursor = squidStatus.height - net.finality;
-const data = {
-  commitments: await fetchAll(events.CommitmentsDocument, 'commitments'),
-  nullifiers: await fetchAll(events.NullifiersDocument, 'nullifiers'),
-  unshields: await fetchAll(events.UnshieldsDocument, 'unshields'),
-  transactions: await fetchAll(txids.GetRailgunTransactionsAfterGraphIDDocument, 'transactions', true),
+const fromSquid = async () => {
+  const { squidStatus } = await gql('{ squidStatus { height } }');
+  const data = {
+    commitments: await fetchAll(events.CommitmentsDocument, 'commitments'),
+    nullifiers: await fetchAll(events.NullifiersDocument, 'nullifiers'),
+    unshields: await fetchAll(events.UnshieldsDocument, 'unshields'),
+    transactions: await fetchAll(txids.GetRailgunTransactionsAfterGraphIDDocument, 'transactions', true),
+  };
+  return { cursor: squidStatus.height - net.finality, all: KINDS.flatMap((k) => data[k].map((row) => ({ k, b: Number(row.blockNumber), row }))) };
 };
-console.log(`Squid download: ${((Date.now() - started) / 1000).toFixed(0)} s, Squid height ${squidStatus.height}, cursor ${cursor}`);
+
+const fromChain = async () => {
+  const { RPCS, finalBlock, logsOf, rowsOf } = await import('../apps/quicksync/src/base.ts');
+  const cursor = await finalBlock();
+  // One RPC for each range here (the cron takes two): `quicksync-check.ts base` compares the result with the contract.
+  const parts = [];
+  for (let f = net.fromBlock; f <= cursor; ) {
+    const old = f < cursor - 13_000_000; // the first RPC does not keep these
+    const to = Math.min(f + (old ? 1000 : 50000) - 1, cursor);
+    parts.push({ from: f, to, rpcs: old ? RPCS.slice(1) : RPCS });
+    f = to + 1;
+  }
+  let done = 0;
+  const queue = parts.values();
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (const p of queue) {
+      for (let attempt = 1; !p.logs; attempt++) {
+        p.logs = await logsOf(p.from, p.to, 1, p.rpcs).catch((err) => { if (attempt === 20) throw err; });
+      }
+      if (++done % 100 === 0) console.log(`${done} of ${parts.length} block ranges`);
+    }
+  }));
+  return { cursor, all: rowsOf(parts.flatMap((p) => p.logs)) };
+};
+
+const started = Date.now();
+const { cursor, all } = await (net.squid ? fromSquid() : fromChain());
+console.log(`download: ${((Date.now() - started) / 1000).toFixed(0)} s, ${all.length} rows, cursor ${cursor}`);
 
 // Every row up to the cursor, in block order. A sort is stable, so each kind keeps the Squid's order.
-const rows = KINDS.flatMap((k) => data[k].map((row) => ({ k, b: Number(row.blockNumber), row })))
+const rows = all
   .filter((r) => r.b <= cursor)
   .sort((a, b) => a.b - b.b);
 
@@ -89,7 +119,7 @@ mkdirSync(join(out, 'tail'), { recursive: true });
 
 const chunks = [];
 let ratio = 0.4; // compressed / raw, measured again at each seal
-let open = { fromBlock: rows[0].b, rows: [], bytes: 0 };
+let open = { fromBlock: net.fromBlock ?? rows[0].b, rows: [], bytes: 0 };
 const seal = (toBlock) => {
   const body = { fromBlock: open.fromBlock, toBlock };
   for (const k of KINDS) body[k] = [];
