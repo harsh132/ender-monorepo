@@ -12,7 +12,7 @@
     "poseidon-lite": "0.3.0"
   },
   "devDependencies": {
-    "@railgun-community/wallet": "11.3.0",
+    "@railgun-community/wallet": "11.3.5",
     "graphql": "16.15.0",
     "typescript": "^6.0.0",
     "wrangler": "4.152.0"

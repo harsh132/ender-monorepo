@@ -41,7 +41,7 @@
         "poseidon-lite": "0.3.0",
       },
       "devDependencies": {
-        "@railgun-community/wallet": "11.3.0",
+        "@railgun-community/wallet": "11.3.5",
         "graphql": "16.15.0",
         "typescript": "^6.0.0",
         "wrangler": "4.152.0",
@@ -81,9 +81,9 @@
         "@railgun-community/curve25519-scalarmult-wasm": "0.1.5",
         "@railgun-community/engine": "9.9.1",
         "@railgun-community/poseidon-hash-wasm": "1.0.3",
-        "@railgun-community/shared-models": "8.2.1",
+        "@railgun-community/shared-models": "8.2.3",
         "@railgun-community/waku-broadcaster-client-web": "10.0.1",
-        "@railgun-community/wallet": "11.3.0",
+        "@railgun-community/wallet": "11.3.5",
         "abstract-leveldown": "7.2.0",
         "buffer": "^6.0.3",
         "crypto-browserify": "^3.12.1",
@@ -190,6 +190,10 @@
   "patchedDependencies": {
     "ethers@6.14.3": "patches/ethers@6.14.3.patch",
     "@journeyapps/wa-sqlite@2.0.10": "patches/@journeyapps%2Fwa-sqlite@2.0.10.patch",
+  },
+  "overrides": {
+    "@railgun-community/shared-models": "8.2.3",
+    "@railgun-community/wallet": "11.3.5",
   },
   "packages": {
     "2g": ["2g@1.0.1", "", { "peerDependencies": { "typescript": ">=5.8.0" }, "optionalPeers": ["typescript"], "bin": { "2g": "bin/cli.js" } }, "sha512-+uViadKOS/wwR4pFu5g8TPn3QHpKqoX19JHCnp8k/3cLpImdcXozwvZA6Q/5PeW3AcU8neL8faaMidBcv7o8CA=="],
@@ -812,11 +816,11 @@
 
     "@railgun-community/poseidon-hash-wasm": ["@railgun-community/poseidon-hash-wasm@1.0.3", "", {}, "sha512-3kh6uh9e+rvvhgI7Ihv9eEq2plofOmwbaMicFDPZClyI/Oxby4tfmEKclr1OsrqLl+t+i+m8lSd1JmzAW9wuHw=="],
 
-    "@railgun-community/shared-models": ["@railgun-community/shared-models@8.2.1", "", { "peerDependencies": { "ethers": "6.14.3" } }, "sha512-2L8nqP7kHls0Wyry/6YFSYgB916xLgLAkpg1zombDBYlaBFUhQwj3G/93g8zbSk/KST+jiOVYNsVtd0G5CEXnw=="],
+    "@railgun-community/shared-models": ["@railgun-community/shared-models@8.2.3", "", { "peerDependencies": { "ethers": "6.14.3" } }, "sha512-Ea0Nn2e2pQ/LLwMUoi9PIItac07ZXg0gHTOjgudqMdZuKzdNpa0KiZhMD0NWVUS/K5PB2q9PqNCNeyUiJciamA=="],
 
     "@railgun-community/waku-broadcaster-client-web": ["@railgun-community/waku-broadcaster-client-web@10.0.1", "", { "dependencies": { "@waku/discovery": "^0.0.13", "@waku/sdk": "^0.0.36", "patch-package": "^8.0.0" }, "peerDependencies": { "@railgun-community/shared-models": "~8.2.0", "@railgun-community/wallet": "~11.1.0" } }, "sha512-diGb9Qwd3Yx46hBm64yGKcetcJ+SpvXrgHAV8BkFE7aXqcGn5xvB7EsYrNc3+OdXYTs4nzC3O+7S3A2pmjPMww=="],
 
-    "@railgun-community/wallet": ["@railgun-community/wallet@11.3.0", "", { "dependencies": { "@graphql-mesh/cache-localforage": "^0.93.1", "@graphql-mesh/cross-helpers": "^0.3.4", "@graphql-mesh/graphql": "^0.93.1", "@graphql-mesh/http": "^0.93.1", "@graphql-mesh/merger-bare": "^0.93.1", "@graphql-mesh/merger-stitching": "^0.93.1", "@graphql-mesh/runtime": "^0.93.1", "@graphql-mesh/store": "^0.93.1", "@graphql-mesh/types": "^0.93.1", "@graphql-mesh/utils": "^0.93.1", "@noble/ed25519": "^1.7.1", "@railgun-community/engine": "^9.9.1", "@railgun-community/shared-models": "^8.2.1", "@whatwg-node/fetch": "^0.8.4", "assert": "2.0.0", "axios": "1.7.2", "brotli": "^1.3.3", "buffer": "^6.0.3", "crypto-browserify": "3.12.0", "ethereum-cryptography": "^2.0.0", "ethers": "6.14.3", "events": "3.3.0", "graphql": "^16.6.0", "stream-browserify": "3.0.0" } }, "sha512-qshOX6dULExkDlbFx3D4kz7wWhZhSynANSWY1r2B5BIQ4g9NKr/QDiApI97cuLld0GmsqG18QhSODRAvN96fPg=="],
+    "@railgun-community/wallet": ["@railgun-community/wallet@11.3.5", "", { "dependencies": { "@graphql-mesh/cache-localforage": "^0.93.1", "@graphql-mesh/cross-helpers": "^0.3.4", "@graphql-mesh/graphql": "^0.93.1", "@graphql-mesh/http": "^0.93.1", "@graphql-mesh/merger-bare": "^0.93.1", "@graphql-mesh/merger-stitching": "^0.93.1", "@graphql-mesh/runtime": "^0.93.1", "@graphql-mesh/store": "^0.93.1", "@graphql-mesh/types": "^0.93.1", "@graphql-mesh/utils": "^0.93.1", "@noble/ed25519": "^1.7.1", "@railgun-community/engine": "^9.9.1", "@railgun-community/shared-models": "^8.2.3", "@whatwg-node/fetch": "^0.8.4", "assert": "2.0.0", "axios": "1.7.2", "brotli": "^1.3.3", "buffer": "^6.0.3", "crypto-browserify": "3.12.0", "ethereum-cryptography": "^2.0.0", "ethers": "6.14.3", "events": "3.3.0", "graphql": "^16.6.0", "stream-browserify": "3.0.0" } }, "sha512-huX9SWfeAXlRrJUv0zpcuPYXRM5ggJppmFM+EX9U+VJqwKomZhzwrX09C9E3hKbcskqKdr+CgbkwE8M8E4OV4A=="],
 
     "@react-native-async-storage/async-storage": ["@react-native-async-storage/async-storage@2.2.0", "", { "dependencies": { "merge-options": "^3.0.4" }, "peerDependencies": { "react-native": "^0.0.0-0 || >=0.65 <1.0" } }, "sha512-gvRvjR5JAaUZF8tv2Kcq/Gbt3JHwbKFYfmb445rhOj6NUMx3qPLixmDx5pZAyb9at1bYvJ4/eTUipU5aki45xw=="],
 
