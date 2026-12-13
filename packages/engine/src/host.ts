@@ -214,11 +214,12 @@ export const createEngineHost = (
     deleteSql,
     noxFrame,
     noxBundle,
+    nymBundle,
     wakuBundle,
-  }: { openSql: OpenSql; deleteSql: DeleteSql; noxFrame?: string; noxBundle?: Promise<string>; wakuBundle?: Promise<string> },
+  }: { openSql: OpenSql; deleteSql: DeleteSql; noxFrame?: string; noxBundle?: Promise<string>; nymBundle?: () => Promise<string>; wakuBundle?: Promise<string> },
 ): EngineHost => {
   // Before any engine code reads: every request of this document goes through it.
-  const nox = createNox({ emit: (status) => emit({ event: 'nox', status }), iframeUrl: noxFrame, bundle: noxBundle });
+  const nox = createNox({ emit: (status) => emit({ event: 'nox', status }), iframeUrl: noxFrame, bundle: noxBundle, nymBundle });
   const ready = Promise.all([initPoseidonWasm(), initCurve25519Wasm()]).then(() =>
     emit({ event: 'ready', report: { msPerHash: timePoseidon(), origin: location.origin, isSecureContext } }),
   );
@@ -366,7 +367,7 @@ export const createEngineHost = (
     if (command.type === 'stop') return stop().then(() => null);
     if (command.type === 'transport') return nox.setMode(command.mode);
     if (command.type === 'rpcFetch') {
-      // Through the worker whatever this document's mode: the SDK's own requests in its `nox` mode, and
+      // Through the worker whatever this document's mode: the SDK's own requests in a mixnet mode, and
       // bytes of a site's choice (an icon) in both. Those never go direct, a local address neither.
       if (command.base64 && /^https?:\/\/(127\.|localhost|\[::1\])/i.test(command.url)) throw new Error('A local address is not fetched for a site.');
       // A site's bytes follow no redirect: its https address could send the request on to another.

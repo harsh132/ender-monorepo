@@ -17,7 +17,12 @@ const sql = createWebSqlite(
 
 const send = (msg: EngineMessage): void => window.parent.postMessage(encode(msg), location.origin);
 // Nox's iframe from a sandbox page of this extension: this frame's policy refuses inline scripts.
-const host = createEngineHost(send, { ...sql, noxFrame: new URL('nox-frame.html', location.href).href });
+// Nym's worker (18.6 MB) is read from this extension's files only when the user chooses it.
+const host = createEngineHost(send, {
+  ...sql,
+  noxFrame: new URL('nox-frame.html', location.href).href,
+  nymBundle: () => fetch(new URL('nym-worker.js', location.href)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`Nym's worker did not load (${r.status}).`)))),
+});
 
 window.addEventListener('message', (event) => {
   // The core only: the parent, from this extension.

@@ -125,10 +125,21 @@ it('transport: in nox mode every ethers request goes to the engine; direct mode 
   expect(e.commands.at(-1)).toEqual({ type: 'transport', mode: 'direct' });
 
   // The choice stays in the app database.
-  const again = createTransport({ engine: fakeEngine().engine });
+  const e2 = fakeEngine();
+  const again = createTransport({ engine: e2.engine });
   await again.open(db);
   expect(again.getState().mode).toBe('direct');
-  await again.setMode('nox');
+
+  // Nym: the SDK's requests go to the engine, as in nox mode, and the choice stays too. (The ethers
+  // hook is the last transport's: `again`'s.)
+  await again.setMode('nym');
+  expect(e2.commands.at(-1)).toEqual({ type: 'transport', mode: 'nym' });
+  expect(await provider.getBlockNumber()).toBe(0);
+  expect(remote(e2.commands)).toHaveLength(1);
+  const third = createTransport({ engine: fakeEngine().engine });
+  await third.open(db);
+  expect(third.getState().mode).toBe('nym');
+  await third.setMode('nox');
   provider.destroy();
 });
 
