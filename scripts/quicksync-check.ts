@@ -18,6 +18,7 @@ const NETWORKS = {
   ethereum: { id: 1, dir: 'eth', squid: 'squid-railgun-ethereum-v2' },
   sepolia: { id: 11155111, dir: 'sepolia', squid: 'squid-railgun-eth-sepolia-v2' },
   arbitrum: { id: 42161, dir: 'arb', squid: 'squid-railgun-arbitrum-v2' },
+  polygon: { id: 137, dir: 'polygon', squid: 'squid-railgun-polygon-v2' },
 };
 const net = NETWORKS[(process.argv[2] ?? 'ethereum') as keyof typeof NETWORKS];
 if (!net) throw new Error(`unknown network: ${Object.keys(NETWORKS).join(', ')}`);

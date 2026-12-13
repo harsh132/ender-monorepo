@@ -22,6 +22,7 @@ const NETWORKS = [
   { dir: 'eth', squid: 'squid-railgun-ethereum-v2', finality: 64, maxBlocks: 50000 },
   { dir: 'sepolia', squid: 'squid-railgun-eth-sepolia-v2', finality: 64, maxBlocks: 50000 },
   { dir: 'arb', squid: 'squid-railgun-arbitrum-v2', finality: 1200, maxBlocks: 2000000 },
+  { dir: 'polygon', squid: 'squid-railgun-polygon-v2', finality: 256, maxBlocks: 100000 },
   // No Squid: from the chain, up to its final block.
   { dir: 'base', squid: null, finality: 0, maxBlocks: 10000 },
 ];

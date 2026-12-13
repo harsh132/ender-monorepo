@@ -17,6 +17,7 @@ const BASES: Record<number, string> = {
   1: 'https://sync.ender.money/eth',
   11155111: 'https://sync.ender.money/sepolia',
   42161: 'https://sync.ender.money/arb',
+  137: 'https://sync.ender.money/polygon',
   8453: 'https://sync.ender.money/base',
 };
 /** Networks whose copy has no TXID rows: RAILGUN has no TXID source for Base. */

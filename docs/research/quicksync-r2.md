@@ -37,6 +37,8 @@ First runs: the first sealed chunk 0035 (5.1 MB, 12 s); a run with no rows moved
 
 Sepolia (`sepolia/`, chain 11155111) and Arbitrum (`arb/`, chain 42161, finality 1,200 blocks) have copies too: Sepolia is 1 chunk (3.1 MB) and a tail, exported in 7 s; Arbitrum is 16 chunks (82 MB) and a tail. `bun scripts/quicksync-check.ts sepolia` and `... arbitrum 2000000` gave the same rows as the Squid for each kind, and `bun scripts/e2e-private.mjs` (a Sepolia fork) passed every check with the R2 load of Sepolia's history in 1.8 s. The Worker keeps them; its block cap for each run is set for each network (Arbitrum's blocks are many and nearly empty).
 
+Polygon (`polygon/`, chain 137, finality 256 blocks) was added on 2026-12-13: 12 chunks and a tail (61 MB), 107,586 commitments to block 98960177. `bun scripts/quicksync-check.ts polygon 200000` gave the same rows as the Squid for each kind (269 commitments, 266 nullifiers, 117 unshields, 138 TXIDs), and the full history loaded from R2 in 6.8 s.
+
 ## Base (2026-12-11)
 
 RAILGUN's wallet SDK reads Base (chain 8453) from 11.3.5 on, from its own indexer (`base-indexer.railgun.org`) and not from a Squid. On 2026-12-11 that server had no certificate for its name and gave 404 on port 80: it was down for every client. So the copy (`base/`) comes from the logs of the RAILGUN contract, written in the shapes that RAILGUN's `projectBlocks` gives its V2 formatters. Base has few events: 605 commitments, 293 nullifiers and 146 unshields to block 68975048, in one tail and no chunk.
