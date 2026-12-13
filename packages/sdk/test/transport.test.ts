@@ -297,6 +297,38 @@ it('transport: a change that waits behind another one is saved before a lock clo
   expect(reader.getState().mode).toBe('direct');
 });
 
+it('transport: an open reads the mode after the saves of the changes before it', async () => {
+  const transport = createTransport({ engine: fakeEngine().engine });
+  const base = await openAppDb(memorySql(), 'k');
+  let hold: Promise<void> = Promise.resolve();
+  const db = {
+    ...base,
+    run: async (sql: string, params?: unknown[]) => {
+      if (/INSERT INTO settings/.test(sql)) await hold;
+      return base.run(sql, params as never);
+    },
+  } as typeof base;
+  await transport.open(db);
+  // Two changes and an open in one turn. The second save waits: a read that does not wait for it reads Direct.
+  let release = () => {};
+  let writes = 0;
+  hold = Promise.resolve();
+  const second = new Promise<void>((r) => (release = r));
+  const run = db.run;
+  db.run = async (sql: string, params?: unknown[]) => {
+    if (/INSERT INTO settings/.test(sql) && ++writes === 2) await second;
+    return run(sql, params);
+  };
+  const calls = [transport.setMode('direct'), transport.setMode('nox'), transport.open(db)];
+  await Bun.sleep(20);
+  release();
+  await Promise.all(calls);
+  expect(transport.getState().mode).toBe('nox');
+  const reader = createTransport({ engine: fakeEngine().engine });
+  await reader.open(db);
+  expect(reader.getState().mode).toBe('nox');
+});
+
 it("transport: the SDK's own HTTP requests (the sponsor's) go through Nox too, and straight in direct mode", async () => {
   const e = fakeEngine();
   const transport = createTransport({ engine: e.engine });

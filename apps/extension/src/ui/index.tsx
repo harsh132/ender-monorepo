@@ -95,7 +95,7 @@ const land = (thumb: Element | null | undefined): void => {
  * lets go on the choice that it is over. A press that does not move stays a click. The element of
  * the ref has `--i`, the place of the thumb in choices, and the thumb is its `<i>`.
  */
-export const useSlide = <E extends HTMLElement>(count: number, chosen: number, pick: (place: number) => void): RefObject<E | null> => {
+export const useSlide = <E extends HTMLElement>(count: number, chosen: number, pick: (place: number) => unknown): RefObject<E | null> => {
   const box = useRef<E>(null);
   const live = useRef({ count, chosen, pick });
   live.current = { count, chosen, pick };
@@ -152,7 +152,8 @@ export const useSlide = <E extends HTMLElement>(count: number, chosen: number, p
       el.style.removeProperty('--pull');
       const to = e.type === 'pointerup' ? Math.round(at(e.clientX)) : live.current.chosen;
       el.style.setProperty('--i', String(to));
-      if (to !== live.current.chosen) live.current.pick(to);
+      // A choice that fails leaves the controlled value as it was, and React does not set `--i` again: the thumb goes back here.
+      if (to !== live.current.chosen) void Promise.resolve(live.current.pick(to)).catch(() => el.style.setProperty('--i', String(live.current.chosen)));
     };
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
@@ -611,7 +612,8 @@ export const Row = ({ leading, title, meta, trailing, trailingMeta, end, onClick
 type SegmentedOption<T> = { value: T; label: string; signal?: { label: string; bad?: boolean } };
 
 /** One choice from a few, all in view. Radio inputs below: the arrow keys move the choice. A thumb goes to the choice, and the pointer can carry it. */
-export const Segmented = <T extends string>({ label, options, value, onChange }: { label: string; options: readonly SegmentedOption<T>[]; value: T; onChange: (value: T) => void }) => {
+/** `onChange` can give a promise: when it rejects, a thumb that the pointer carried goes back to the choice of `value`. The caller shows the error. */
+export const Segmented = <T extends string>({ label, options, value, onChange }: { label: string; options: readonly SegmentedOption<T>[]; value: T; onChange: (value: T) => void | Promise<unknown> }) => {
   const name = useId();
   const chosen = Math.max(
     0,
@@ -624,7 +626,7 @@ export const Segmented = <T extends string>({ label, options, value, onChange }:
       <i className="thumb" />
       {options.map((o) => (
         <label key={o.value}>
-          <input type="radio" className="sr" name={name} checked={o.value === value} onChange={() => onChange(o.value)} />
+          <input type="radio" className="sr" name={name} checked={o.value === value} onChange={() => void Promise.resolve(onChange(o.value)).catch(() => {})} />
           <span>
             {o.label}
             {o.signal && <i className={cx('live', o.signal.bad && 'bad')} role="img" aria-label={o.signal.label} title={o.signal.label} />}

@@ -125,7 +125,7 @@ const WhereOpens = () => {
   useEffect(() => watchOpens(setOpens), []);
   return (
     <div className="setting" data-opens={opens}>
-      <Segmented label="The toolbar icon opens the wallet in" options={OPENS} value={opens} onChange={(next) => void saveOpens(next).catch(fail)} />
+      <Segmented label="The toolbar icon opens the wallet in" options={OPENS} value={opens} onChange={(next) => saveOpens(next).catch((e: unknown) => (fail(e), Promise.reject(e)))} />
       <p className="caption">Where the toolbar icon opens the wallet, from the next click.</p>
     </div>
   );
@@ -146,7 +146,7 @@ const RpcMode = () => {
   const options = RPC_MODES.map((o) => (o === chosen && signal ? { ...o, signal } : o));
   return (
     <div className="setting" data-rpc={mode} data-worker={worker}>
-      <Segmented label="RPC requests go through" options={options} value={mode} onChange={(next) => void wallet.rpc.setMode(next).catch(fail)} />
+      <Segmented label="RPC requests go through" options={options} value={mode} onChange={(next) => wallet.rpc.setMode(next).catch((e: unknown) => (fail(e), Promise.reject(e)))} />
       {mode === 'direct' ? <Caution>{chosen.note}</Caution> : <p className="caption">{chosen.note}</p>}
       {failed && (
         <Notice tone="negative">

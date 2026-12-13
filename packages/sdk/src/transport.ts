@@ -112,7 +112,10 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
     open: (d) => {
       // At once: a change in the same turn saves in this database.
       db = d;
+      // The read comes after the saves of the changes before this call: it must not read a mode between two of them.
+      const before = saves;
       return serial(async () => {
+        await before;
         // A setting that cannot be read leaves `nox`: closed, not open.
         const saved = await readSetting(d, SETTING.rpcMode).catch(() => null);
         set({ mode: saved === 'direct' || saved === 'nym' ? saved : 'nox' });
