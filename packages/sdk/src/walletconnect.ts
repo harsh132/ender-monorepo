@@ -323,12 +323,15 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
       set({ phase: 'error', error: 'No WalletConnect project ID: the host gives one (a Reown project).' });
       return Promise.resolve();
     }
+    if (starting) return starting;
     const d = db;
     if (!d) return Promise.reject(new Error('Unlock the wallet first.'));
-    return (starting ??= (async () => {
-      const mine = generation;
-      const current = (): boolean => generation === mine;
-      set({ phase: 'starting', error: null });
+    const mine = generation;
+    const current = (): boolean => generation === mine;
+    set({ phase: 'starting', error: null });
+    // A listener can lock at that change: then nothing starts (and no start of an earlier unlock stays in `starting`).
+    if (!current()) return Promise.resolve();
+    return (starting = (async () => {
       let c: WcCore | null = null;
       try {
         // One client for each unlock, on that unlock's database. WalletConnect keeps the last client of

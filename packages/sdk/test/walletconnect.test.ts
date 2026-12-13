@@ -292,6 +292,18 @@ it(
       await Bun.sleep(3_000);
       expect(third.relayer.connected).toBe(false);
       expect(wallet.getState()).toEqual({ phase: 'off', error: null, sessions: [] });
+
+      // A lock at the "starting" change (a page locks then): the next unlock still starts.
+      const off = wallet.subscribe(() => {
+        if (wallet.getState().phase !== 'starting') return;
+        off();
+        void wallet.close();
+      });
+      await wallet.open(db, words);
+      expect(wallet.getState()).toEqual({ phase: 'off', error: null, sessions: [] });
+      await wallet.open(db, words);
+      await until(() => wallet.getState().phase === 'ready');
+      await wallet.close();
     } finally {
       await dapp.core.relayer.transportClose().catch(() => {});
     }
