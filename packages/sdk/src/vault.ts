@@ -19,8 +19,12 @@ import type { PasswordGate, SecretStore, Store } from './ports';
  *
  * Every unlock decrypts the keystore with the password, and checks what it decrypts. Quick unlock
  * (biometrics on mobile, a passkey in the extension) keeps the password behind a `PasswordGate` and
- * opens the keystore with it the same way; the keystore's address alone is plaintext and proves
- * nothing. A locked vault does not give that address either: the lock screen names no wallet. Quick unlock never opens the password gates: reveal, change password.
+ * opens the keystore with it the same way.
+ *
+ * The keystore stores no address: ethers writes one (`address`, and the file name in `x-ethers`, which
+ * ends with it), in the clear, and the vault takes both out, so a locked wallet names none. They are
+ * optional in the format, and the MAC does not cover them. A load takes them out of a keystore of an
+ * earlier build (or Ender's) with no password. The address shows only after an unlock. Quick unlock never opens the password gates: reveal, change password.
  *
  * Errors: the vault shows and throws only its own fixed messages. Errors from below (ethers, the
  * store) can carry the input, a password too, so they become a message with their code only.
@@ -82,7 +86,7 @@ const wellFormed = (s: string): boolean => {
 
 export type VaultState = {
   status: 'loading' | 'none' | 'locked' | 'unlocked';
-  /** Account 0, while unlocked only. The keystore stores it in the clear, but a locked vault gives no address. */
+  /** Account 0, while unlocked only: the keystore does not store it. */
   address: string | null;
   /** On: `quickUnlock` can open the vault. */
   quickUnlock: boolean;
@@ -121,10 +125,12 @@ export type VaultService = Store<VaultState> & {
   phrase(): string;
 };
 
-const addressOf = (json: string): string => {
-  const address = (JSON.parse(json) as { address?: unknown }).address;
-  if (typeof address !== 'string') throw new VaultError('The keystore has no address.');
-  return getAddress(address.startsWith('0x') ? address : `0x${address}`);
+/** The keystore without its address: no `address`, and no file name in `x-ethers`. Throws on a keystore that is not JSON. */
+const bare = (json: string): string => {
+  const k = JSON.parse(json) as { address?: unknown; 'x-ethers'?: { gethFilename?: unknown } };
+  delete k.address;
+  if (k['x-ethers']) delete k['x-ethers'].gethFilename;
+  return JSON.stringify(k);
 };
 
 const normal = (phrase: string): string => {
@@ -196,7 +202,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
    * gives another valid phrase that passes the password check. So the phrase must derive the very
    * key that the keystore holds, or the keystore is damaged.
    */
-  const decrypt = async (json: string, password: string): Promise<string> => {
+  const decrypt = async (json: string, password: string): Promise<{ phrase: string; address: string }> => {
     // A password that cannot be a stored one (create refuses it) is wrong, and ethers would quote it.
     if (!wellFormed(password)) throw new IncorrectPasswordError();
     let account: KeystoreAccount;
@@ -214,12 +220,13 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
     if (deriveAccount(phrase).privateKey !== account.privateKey) {
       throw new VaultError('The keystore is damaged: its recovery phrase does not match its key.');
     }
-    return phrase;
+    // ethers computes the address from the key, which matches the phrase's account 0.
+    return { phrase, address: getAddress(account.address) };
   };
 
-  const encrypt = async (phrase: string, password: string): Promise<string> => {
+  const encrypt = async (phrase: string, password: string): Promise<{ json: string; address: string }> => {
     const account = deriveAccount(phrase);
-    return encryptKeystoreJson(
+    const json = await encryptKeystoreJson(
       {
         address: account.address,
         privateKey: account.privateKey,
@@ -228,6 +235,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
       password,
       { scrypt: { N: SCRYPT_N }, progressCallback: onProgress },
     );
+    return { json: bare(json), address: account.address };
   };
 
   /** Unlocks, unless a lock or a destroy came while this operation ran. */
@@ -299,8 +307,18 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         // A cleanup that fails again must not stop the load.
         if (flag === 'off' && gate) await sweep(gate).catch(() => {});
         const quick = !!json && !!gate && flag === '1';
-        // A damaged keystore fails here, as it did when the lock screen read its address.
-        if (json) addressOf(json);
+        if (json) {
+          // A keystore that is not JSON fails here. One with an address (an earlier build's, or
+          // Ender's) is written again without it; if that write fails, the next load tries again.
+          const without = bare(json);
+          if (without !== json) {
+            try {
+              await secrets.set(VAULT_KEY, without);
+            } catch {
+              // A store can also throw at once: the load goes on all the same.
+            }
+          }
+        }
         set({ status: json ? 'locked' : 'none', address: null, quickUnlock: quick });
       }),
 
@@ -311,25 +329,25 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         // state, which another service over the same store may have made stale.
         const existing = await secrets.get(VAULT_KEY);
         if (state.status !== 'none' || existing) {
-          if (existing) set(state.status === 'unlocked' ? { address: addressOf(existing) } : { status: 'locked', address: null });
+          if (existing && state.status !== 'unlocked') set({ status: 'locked', address: null });
           throw new VaultError('This device already has a wallet. Destroy it first.');
         }
         checkPassword(password);
         const phraseNow = normal(phrase);
         // A new wallet never takes over quick unlock from an earlier one: the user turns it on.
         const swept = await quickOff();
-        const json = await encrypt(phraseNow, password);
+        const { json, address } = await encrypt(phraseNow, password);
         await secrets.set(VAULT_KEY, json);
         // The keystore is written. A lock that came meanwhile leaves it locked.
         if (generation !== started) set({ status: 'locked', address: null });
-        unlocked(phraseNow, addressOf(json), started);
+        unlocked(phraseNow, address, started);
         reportCopy(swept);
       }),
 
     unlock: (password) =>
       run('unlock', async (started) => {
-        const json = await keystore();
-        unlocked(await decrypt(json, password), addressOf(json), started);
+        const { phrase, address } = await decrypt(await keystore(), password);
+        unlocked(phrase, address, started);
       }),
 
     quickUnlock: () =>
@@ -344,16 +362,16 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
           throw new VaultError(QUICK_RESET);
         }
         if (password === null) return false;
-        let phrase: string;
+        let opened: { phrase: string; address: string };
         try {
-          phrase = await decrypt(json, password);
+          opened = await decrypt(json, password);
         } catch (e) {
           if (!(e instanceof IncorrectPasswordError)) throw e;
           // The copy is out of date: the keystore has another password now.
           await quickOff();
           throw new VaultError(QUICK_RESET);
         }
-        unlocked(phrase, addressOf(json), started);
+        unlocked(opened.phrase, opened.address, started);
         return true;
       }),
 
@@ -388,9 +406,9 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
     changePassword: (current, next) =>
       run('change-password', async () => {
         checkPassword(next);
-        const phrase = await decrypt(await keystore(), current);
+        const { phrase } = await decrypt(await keystore(), current);
         // The new keystore replaces the old in one write: there is never a moment with no keystore.
-        await secrets.set(VAULT_KEY, await encrypt(phrase, next));
+        await secrets.set(VAULT_KEY, (await encrypt(phrase, next)).json);
         // If this fails, the old copy stays; the next quick unlock finds it out of date and turns off.
         reportCopy(await quickOff());
       }),
@@ -406,7 +424,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         }
       }),
 
-    revealPhrase: (password) => run('reveal', async () => decrypt(await keystore(), password)),
+    revealPhrase: (password) => run('reveal', async () => (await decrypt(await keystore(), password)).phrase),
 
     destroy: () =>
       run('destroy', async () => {
