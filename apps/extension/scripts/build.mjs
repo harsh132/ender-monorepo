@@ -2,6 +2,9 @@
 //   bun scripts/build.mjs          the wallet: the SDK in the core (the offscreen document)
 //   bun scripts/build.mjs --mock   the mock wallet with sample data, into dist-mock/, for the smoke check
 //   bun scripts/build.mjs --no-sponsor   the wallet with no sponsor: an account pays each network fee
+//   bun scripts/build.mjs --web    the wallet in a page of a site (app.ender.money), into dist-web/: the
+//                                  same screens and core, with no keyed RPC (its files are public)
+//   bun scripts/build.mjs --web --mock   the web page with the mock wallet, into dist-web-mock/
 // `DIST`: another out folder, for a build with other RPCs (the fork check's, `e2e-private.mjs`).
 // `SPONSOR_URL` and `SPONSOR_CHAINS` (chain IDs, with commas): another sponsor (`sponsor.mjs` has the default).
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,11 +22,20 @@ import { SPONSOR } from './sponsor.mjs';
 
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mock = process.argv.includes('--mock');
-const dist = process.env.DIST ?? join(app, mock ? 'dist-mock' : 'dist');
+const web = process.argv.includes('--web');
+const dist = process.env.DIST ?? join(app, `dist${web ? '-web' : ''}${mock ? '-mock' : ''}`);
 const require = createRequire(import.meta.url);
 
 rmSync(dist, { recursive: true, force: true });
-cpSync(join(app, 'public'), dist, { recursive: true });
+if (web) {
+  // The page and its headers, and the frames of the engine and of Nox. No manifest, no extension page.
+  mkdirSync(dist);
+  for (const file of ['index.html', '_headers']) cpSync(join(app, 'web', file), join(dist, file));
+  if (!mock) for (const file of ['engine.html', 'nox-frame.html']) cpSync(join(app, 'public', file), join(dist, file));
+} else cpSync(join(app, 'public'), dist, { recursive: true });
+const version = JSON.parse(readFileSync(join(app, 'public', 'manifest.json'), 'utf8')).version;
+/** The constants of every bundle (`src/env.d.ts`). */
+const constants = { __MOCK__: String(mock), __WEB__: String(web), __VERSION__: JSON.stringify(version) };
 
 // The fonts come with the extension: a wallet must not tell a font host when it opens.
 const FONT_FILES = {
@@ -110,8 +122,9 @@ const core = () => {
       if (m) env[m[1]] = m[2];
     }
   }
-  const rpcs = Object.fromEntries(['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'SEPOLIA_RPC'].map((name) => [`process.env.${name}`, JSON.stringify(process.env[name] ?? env[name] ?? '')]));
-  if (rpcs['process.env.SEPOLIA_RPC'] === '""') console.warn('SEPOLIA_RPC is not set: the engine cannot scan Sepolia.');
+  // The web build's files are public, and so would be a key in them: it has none.
+  const rpcs = Object.fromEntries(['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'SEPOLIA_RPC'].map((name) => [`process.env.${name}`, JSON.stringify(web ? '' : (process.env[name] ?? env[name] ?? ''))]));
+  if (!web && rpcs['process.env.SEPOLIA_RPC'] === '""') console.warn('SEPOLIA_RPC is not set: the engine cannot scan Sepolia.');
   // Ender's sponsor: the default, another one, or none.
   const none = process.argv.includes('--no-sponsor');
   const sponsor = {
@@ -126,13 +139,18 @@ const core = () => {
   // Nym's worker: a file of the extension (not remote code), which the engine frame reads at the first `nym` mode.
   cpSync(nymBundlePath(), join(dist, 'nym-worker.js'));
   const engine = engineBuildOptions();
+  const define = { ...engine.define, ...rpcs, ...sponsor, ...constants };
   return [
     build({
       ...engine,
-      entryPoints: { offscreen: join(app, 'src', 'core', 'offscreen.ts'), 'engine-frame': join(app, 'src', 'core', 'engine-frame.ts') },
+      entryPoints: { ...(web ? {} : { offscreen: join(app, 'src', 'core', 'offscreen.ts') }), 'engine-frame': join(app, 'src', 'core', 'engine-frame.ts') },
       outdir: dist,
-      define: { ...engine.define, ...rpcs, ...sponsor },
+      define,
     }),
+    // The web build's page holds the core too: the engine's build settings, with the screens.
+    ...(web
+      ? [build({ ...engine, entryPoints: { app: join(app, 'src', 'web.tsx') }, outdir: dist, jsx: 'automatic', define: { ...define, 'process.env.NODE_ENV': '"production"' } })]
+      : []),
     build({ ...workerBuildOptions(), outfile: join(dist, 'sql-worker.js') }),
   ];
 };
@@ -141,24 +159,29 @@ const core = () => {
 // A file, not a script that a content script adds: a page's policy can refuse inline scripts. Its old
 // `chainId` is Ethereum's until the core gives the site's network (`init`). The mock has no core to
 // answer a site: it gives the pages no provider.
-if (mock) {
+if (web) {
+  // No provider: a page of the web cannot reach another site's page.
+} else if (mock) {
   const manifest = JSON.parse(readFileSync(join(dist, 'manifest.json'), 'utf8'));
   delete manifest.content_scripts;
   writeFileSync(join(dist, 'manifest.json'), JSON.stringify(manifest, null, 2));
 } else writeFileSync(join(dist, 'inpage.js'), providerScript({ chainId: '0x1', token: PAGE_TOKEN, post: 'window' }));
 
 // `__MOCK__` is a constant, so each build drops the other wallet's code.
-const web = { bundle: true, platform: 'browser', target: 'es2022', format: 'esm', outdir: dist, minify: true, logLevel: 'warning', define: { __MOCK__: String(mock) } };
+const page = { bundle: true, platform: 'browser', target: 'es2022', format: 'esm', outdir: dist, minify: true, logLevel: 'warning', define: constants };
+const ui = { ...page, jsx: 'automatic', define: { ...page.define, 'process.env.NODE_ENV': '"production"' } };
 await Promise.all([
   ...(mock ? [] : core()),
-  build({ ...web, entryPoints: { background: join(app, 'src', 'background.ts') } }),
-  // A content script is a classic script, not a module.
-  ...(mock ? [] : [build({ ...web, format: 'iife', entryPoints: { content: join(app, 'src', 'content.ts') } })]),
-  build({
-    ...web,
-    entryPoints: { sidepanel: join(app, 'src', 'sidepanel.tsx'), request: join(app, 'src', 'request.tsx'), gallery: join(app, 'src', 'gallery.tsx') },
-    jsx: 'automatic',
-    define: { ...web.define, 'process.env.NODE_ENV': '"production"' },
-  }),
+  ...(web
+    ? // The mock's page has no core: the screens' build settings. The real one's page is in `core()`.
+      mock
+      ? [build({ ...ui, entryPoints: { app: join(app, 'src', 'web.tsx') } })]
+      : []
+    : [
+        build({ ...page, entryPoints: { background: join(app, 'src', 'background.ts') } }),
+        // A content script is a classic script, not a module.
+        ...(mock ? [] : [build({ ...page, format: 'iife', entryPoints: { content: join(app, 'src', 'content.ts') } })]),
+        build({ ...ui, entryPoints: { sidepanel: join(app, 'src', 'sidepanel.tsx'), request: join(app, 'src', 'request.tsx'), gallery: join(app, 'src', 'gallery.tsx') } }),
+      ]),
 ]);
 console.log(`built ${dist}`);

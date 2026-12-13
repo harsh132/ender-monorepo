@@ -21,6 +21,7 @@ import { SiteRequestBody, requestTitle, useQuestion } from './screens/SiteReques
 import { Receive } from './screens/Receive';
 import { Search } from './screens/Search';
 import { Send } from './screens/Send';
+import { Sidebar } from './screens/Sidebar';
 import { Swap } from './screens/Swap';
 import { TokenSheet } from './screens/TokenSheet';
 import { Transfer } from './screens/Transfer';
@@ -160,6 +161,13 @@ const Wallet = () => {
     } else wallet.vault.lock();
   };
   const based = stack.length === 0;
+  /** The web build's sidebar: a view with no screen above it, and home's list. */
+  const toView = (to: View, list?: HomeTab): void => {
+    setSearch(false);
+    setStack([]);
+    show(to);
+    if (list) setTab(list);
+  };
 
   const name = useStore(wallet.walletName).name;
   const { privateAddress } = useStore(wallet.accounts);
@@ -170,6 +178,20 @@ const Wallet = () => {
   return (
     <NavContext.Provider value={nav}>
       <HiddenProvider value={hidden}>
+        {__WEB__ && (
+          <Sidebar
+            view={view}
+            tab={tab}
+            based={based}
+            onView={toView}
+            onSearch={() => {
+              setStack([]);
+              setSearch(true);
+            }}
+            hidden={hidden}
+            onHide={hide}
+          />
+        )}
         {/* The top screen is first in the document, so a search of the page finds it before a hidden one. */}
         {stack
           .map((l, depth) => (

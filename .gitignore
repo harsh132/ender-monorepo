@@ -27,5 +27,8 @@ apps/quicksync/worker-configuration.d.ts
 # The site (`apps/site`): the built page that the Worker serves.
 apps/site/public/
 
-# The extension's mock build (`bun run build:mock`).
+# The extension's mock build (`bun run build:mock`), and the web builds (`--web`).
 apps/extension/dist-mock/
+apps/extension/dist-web/
+apps/extension/dist-web-mock/
+apps/extension/web/.wrangler/

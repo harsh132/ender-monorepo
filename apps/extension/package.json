@@ -9,7 +9,13 @@
     "smoke": "bun scripts/build.mjs --mock && bun scripts/smoke.mjs",
     "e2e": "bun scripts/build.mjs --no-sponsor && bun scripts/e2e.mjs",
     "e2e:private": "bun scripts/e2e-private.mjs sponsor && bun scripts/e2e-private.mjs account",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:web": "bun scripts/build.mjs --web",
+    "smoke:web": "bun scripts/build.mjs --web --mock && bun scripts/smoke-web.mjs",
+    "e2e:web": "bun scripts/build.mjs --web && bun scripts/e2e-web.mjs",
+    "serve:web": "bun scripts/build.mjs --web && bun scripts/serve-web.mjs dist-web",
+    "deploy:web-preview": "bun scripts/build.mjs --web && wrangler deploy -c web/wrangler.jsonc --env=\"\"",
+    "deploy:web-live": "bun scripts/build.mjs --web && wrangler deploy -c web/wrangler.jsonc --env live"
   },
   "dependencies": {
     "@ender/design": "workspace:*",
@@ -30,6 +36,7 @@
     "@types/react-dom": "~19.2.2",
     "esbuild": "^0.28.2",
     "puppeteer-core": "^25.16.0",
-    "typescript": "^6.0.0"
+    "typescript": "^6.0.0",
+    "wrangler": "4.152.0"
   }
 }

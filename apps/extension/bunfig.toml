@@ -1,0 +1,3 @@
+# `bun test` in this folder: the build's constants, as the extension build sets them.
+[test]
+preload = ["./test/setup.ts"]

@@ -13,7 +13,7 @@
  */
 import { ProviderError, parsePageMessage, siteKey, type PageRequest, type SiteRequestsService, type SiteRequestsState, type SitesService, type Store, type VaultState } from '@ender/sdk';
 
-import { MAX_ICON_URL, MAX_MESSAGE, PAGE_TOKEN, SITE_PORT, type ToSite } from '../link';
+import { MAX_ICON_URL, MAX_MESSAGE, PAGE_TOKEN, SITE_PORT, type Port, type ToSite } from '../link';
 
 /**
  * The most questions of one site at once: the ones that wait, a connect that waits for an unlock,
@@ -175,7 +175,7 @@ export const serveSites = ({
   hideKeys: (text: string) => string;
 }) => {
   const pages = new Set<Page>();
-  const surfaces = new Map<chrome.runtime.Port, Surface>();
+  const surfaces = new Map<Port, Surface>();
   /** By site key: a connect that waits for an unlock. Its question comes after the unlock. */
   const held = new Map<string, Held>();
   /** By site key: the connect that runs. A second one of the same site waits for its answer. */
@@ -237,7 +237,7 @@ export const serveSites = ({
       if (Date.now() - asked < OPENING_MS) return;
       asked = Date.now();
     }
-    void chrome.runtime.sendMessage({ type: 'open-request-window' } satisfies OpenRequestWindow).catch(() => {});
+    if (!__WEB__) void chrome.runtime.sendMessage({ type: 'open-request-window' } satisfies OpenRequestWindow).catch(() => {});
   };
 
   let count = 0;
@@ -330,7 +330,8 @@ export const serveSites = ({
     return connected;
   };
 
-  chrome.runtime.onConnect.addListener((port) => {
+  // The web build has no way in for a site: a page of the web cannot reach another site's page.
+  if (!__WEB__) chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== SITE_PORT) return;
     const url = siteOf(port.sender, chrome.runtime.id);
     const key = siteKey(url);
@@ -371,8 +372,9 @@ export const serveSites = ({
   return {
     questions,
     /** A wallet page's port: a side panel or a request window shows the questions while it is open. */
-    surface: (port: chrome.runtime.Port): void => {
-      const kind = surfaceOf(port.sender?.url);
+    surface: (port: Port): void => {
+      // A Chrome port names its page. The web build's page is not a surface: it has no site to answer.
+      const kind = surfaceOf((port as { sender?: chrome.runtime.MessageSender }).sender?.url);
       if (!kind) return;
       surfaces.set(port, kind);
       if (kind === 'window') asked = 0;

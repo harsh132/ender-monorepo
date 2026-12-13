@@ -2,13 +2,16 @@
  * The core: the SDK, in the offscreen document, with the engine host in a frame of it. It stays open
  * when the side panel closes, so a scan and the state continue. The pages reach it only through the
  * link (`../link.ts`) and the registry at the end of this file.
+ *
+ * The web build runs this file in the wallet's own page (`../web.tsx`): the same core, with no
+ * Chrome API. Its files are next to the page, as the extension's are next to this document.
  */
 import { fromUnits } from '@ender/design';
 import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type SendDraft, type IconsService, type SendPreview, type ShieldDraft, type SitesState, type SpendDraft, type Store } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
-import { ask, expose, serve } from '../link';
+import { ask, expose, serve, type Port } from '../link';
 import type { PageNfts } from '../wallet/adapt';
 import type { RpcMode, RpcState } from '../wallet/index';
 import { nftImageSrc } from '../wallet/nfts';
@@ -19,9 +22,10 @@ import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf
  * ethers' async scrypt pauses on a timer every few milliseconds to report progress, and Chrome
  * slows timers in hidden documents such as this one: the vault's scrypt (N = 2^17) took about
  * 30 s here. The sync version does the same work with no pauses, in about a second, and blocks this
- * document for that time, only at create and unlock.
+ * document for that time, only at create and unlock. The web build's page is the one that the user
+ * sees: its timers run, and the async version does not stop the screen.
  */
-scrypt.register(async (passwd, salt, N, r, p, dkLen, progress) => {
+if (!__WEB__) scrypt.register(async (passwd, salt, N, r, p, dkLen, progress) => {
   progress?.(0);
   const key = scryptSync(passwd, salt, N, r, p, dkLen);
   progress?.(1);
@@ -31,8 +35,8 @@ scrypt.register(async (passwd, salt, N, r, p, dkLen, progress) => {
 // The SDK's encrypted SQLite worker, with the pool `ender`. The engine frame has its own worker and
 // pool: a pool VFS holds every file of its folder.
 const { openSql, deleteSql } = createWebSqlite(
-  new Worker(chrome.runtime.getURL('sql-worker.js'), { type: 'module' }),
-  chrome.runtime.getURL('mc-wa-sqlite.wasm'),
+  new Worker(new URL('/sql-worker.js', location.href), { type: 'module' }),
+  new URL('/mc-wa-sqlite.wasm', location.href).href,
 );
 
 /**
@@ -47,7 +51,9 @@ const loadEngine = (doc: number): void => {
   unlisten();
   frame?.remove();
   const own = document.createElement('iframe');
-  own.src = chrome.runtime.getURL('engine.html');
+  own.src = new URL('/engine.html', location.href).href;
+  // The web build's page shows the wallet: the frame is not seen.
+  own.hidden = true;
   // The offscreen page has no body element.
   document.documentElement.append(own);
   const listener = (e: MessageEvent): void => {
@@ -98,12 +104,12 @@ const sealed = (): Sealed | null => {
 };
 
 /** The page whose quick-unlock action runs. One at a time. */
-let asker: chrome.runtime.Port | null = null;
+let asker: Port | null = null;
 const askPage = (question: PasskeyAsk): Promise<PasskeyResult> => {
   if (!asker) return Promise.reject(new Error('No page to ask.'));
   return ask<NonNullable<PasskeyResult>>(asker, question);
 };
-const fromPage = <T>(page: chrome.runtime.Port, action: () => Promise<T>): Promise<T> => {
+const fromPage = <T>(page: Port, action: () => Promise<T>): Promise<T> => {
   if (asker) return Promise.reject(new Error('A passkey action is running.'));
   asker = page;
   return action().finally(() => (asker = null));
@@ -579,12 +585,12 @@ send.subscribe(() => {
  * (`./site.ts`), and a wallet page only answers a question by its ID: no `request`, and no `signer`,
  * `preview` or `connect` of `sites`.
  */
-const services = (page: chrome.runtime.Port) => {
+const services = (page: Port) => {
   // The side panel and the request window show the sites' questions while they are open.
   siteQuestions.surface(page);
   return registry(page);
 };
-const registry = (page: chrome.runtime.Port) => ({
+const registry = (page: Port) => ({
   // The questions of the sites, and the sites whose connect waits for an unlock. The answer is by the
   // question's ID: the SDK signs only what it kept when the site asked. First: a page gets the states
   // in this order, and the request window closes when the wallet is open and no question waits. A

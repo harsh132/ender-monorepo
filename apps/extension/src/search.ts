@@ -62,7 +62,8 @@ const WALLET_NAME = setting('Wallet name', 'home', { view: 'settings' }, 'rename
 const site = (s: SiteLink): Hit => ({ title: s.name, sub: s.host, kind: 'Site', keys: 'dapp', lead: { site: s }, open: { url: `https://${s.host}` } });
 
 /** What the search shows before the user types: a grid, 3 wide. */
-export const TILES: Hit[] = [MAKE_PRIVATE, MAKE_PUBLIC, RECEIVE, CONNECTED, NETWORKS, SECURITY, ...SITES.map(site)];
+// The web build connects to no site: "Tokens" in place of "Connected sites".
+export const TILES: Hit[] = [MAKE_PRIVATE, MAKE_PUBLIC, RECEIVE, __WEB__ ? TOKENS : CONNECTED, NETWORKS, SECURITY, ...SITES.map(site)];
 
 /** A payment to this receiver: an address, or a name. */
 const sendTo = (to: string, sub?: string): Hit => ({ title: `Send to ${short(to)}`, short: short(to, true), sub, kind: 'Action', lead: { sigil: to }, open: { screen: { name: 'send', to } } });
@@ -98,7 +99,7 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
     ...addresses.map((a): Hit => ({ title: a.label, sub: short(a.address), mono: true, kind: 'Public address', keys: a.address, lead: { sigil: a.address }, open: { address: a.address } })),
     NETWORKS,
     TOKENS,
-    CONNECTED,
+    ...(__WEB__ ? [] : [CONNECTED]),
     SECURITY,
     PHRASE,
     THEME,

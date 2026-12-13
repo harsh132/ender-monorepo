@@ -1,0 +1,143 @@
+/**
+ * The web build's sidebar, on a wide screen (`ui.css` shows it from 1024 px wide): the wallet with
+ * its total and its three actions, the places of the wallet, the search, and where the RPC requests
+ * go. On a narrow screen the dock and the search circle do this.
+ */
+import type { ReactNode } from 'react';
+import type { IconName } from '@ender/design';
+import { usd } from '@ender/design';
+import { useStore } from '@ender/react';
+
+import { useNav } from '../nav';
+import type { Route, View } from '../nav';
+import { Amount, Button, Eye, Icon, Sigil, Veiled } from '../ui';
+import { useWallet } from '../wallet';
+import { worthOf } from '../wallet/holdings';
+import { NO_NAME } from './Settings';
+import type { HomeTab } from './Home';
+
+/** What the RPC line says: the mode, and the dot of its worker. */
+const RPC_NAMES = { nox: 'Nox', nym: 'Nym', direct: 'no mixnet' } as const;
+
+type Link = { label: string; icon: IconName; to: { view: View; tab?: HomeTab } | { screen: Route }; end?: ReactNode; accent?: boolean };
+
+export const Sidebar = ({
+  view,
+  tab,
+  based,
+  onView,
+  onSearch,
+  hidden,
+  onHide,
+}: {
+  view: View;
+  tab: HomeTab;
+  /** No screen is open above the views. */
+  based: boolean;
+  /** Shows a view (and home's list), with no screen above it. */
+  onView: (view: View, tab?: HomeTab) => void;
+  onSearch: () => void;
+  hidden: boolean;
+  onHide: () => void;
+}) => {
+  const wallet = useWallet();
+  const nav = useNav();
+  const { holdings, tokens } = useStore(wallet.portfolio);
+  const name = useStore(wallet.walletName).name;
+  const { privateAddress } = useStore(wallet.accounts);
+  const { networks } = useStore(wallet.networks);
+  const { mode, worker } = useStore(wallet.rpc);
+  const total = worthOf(holdings, tokens);
+  const open = worthOf(holdings, tokens, { side: 'public' });
+  const shut = worthOf(holdings, tokens, { side: 'private' });
+
+  const go = (to: Link['to']): void => ('view' in to ? onView(to.view, to.tab) : nav.home(to.screen));
+  const current = (to: Link['to']): boolean => based && 'view' in to && to.view === view && (to.tab === undefined || to.tab === tab);
+  const links = (list: Link[]) => (
+    <nav className="side-nav">
+      {list.map((l) => (
+        <button key={l.label} type="button" aria-current={current(l.to) ? 'page' : undefined} onClick={() => go(l.to)}>
+          <Icon name={l.icon} size={18} />
+          <span>{l.label}</span>
+          {l.end !== undefined && <em className={l.accent ? 'accent' : undefined}>{l.end}</em>}
+        </button>
+      ))}
+    </nav>
+  );
+  const working = mode !== 'direct' && worker === 'booting';
+  const failed = mode !== 'direct' && worker === 'error';
+
+  return (
+    <aside className="side" aria-label="Wallet">
+      <div className="side-brand">
+        <Eye size={32} still label="Ender" />
+        <span>Ender</span>
+      </div>
+      <button type="button" className="side-find" onClick={onSearch}>
+        <Icon name="search" size={17} />
+        <span>Search Ender</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+
+      <div className="side-wallet">
+        <div className="side-who">
+          <Sigil seed={privateAddress} size={30} />
+          <b>{name ?? NO_NAME}</b>
+        </div>
+        <div className="side-total">
+          <Amount>{usd(total, 'down')}</Amount>
+          <button type="button" className="icon-btn" aria-pressed={hidden} aria-label={hidden ? 'Show the balances' : 'Hide the balances'} title={hidden ? 'Show the balances' : 'Hide the balances'} onClick={onHide}>
+            <Icon name="show" size={17} />
+          </button>
+        </div>
+        <p className="side-split">
+          <span>
+            <i className="dot-private" />
+            Private <Veiled>{usd(shut, 'down')}</Veiled>
+          </span>
+          <span>
+            <i className="dot-public" />
+            Public <Veiled>{usd(open, 'down')}</Veiled>
+          </span>
+        </p>
+        <div className="side-acts">
+          <Button variant="secondary" icon="send" onClick={() => nav.home({ name: 'send' })}>
+            Send
+          </Button>
+          <Button variant="primary" icon="receive" onClick={() => nav.home({ name: 'receive' })}>
+            Receive
+          </Button>
+          <Button variant="secondary" icon="swap" onClick={() => nav.home({ name: 'swap' })}>
+            Swap
+          </Button>
+        </div>
+      </div>
+
+      {links([
+        { label: 'Home', icon: 'home', to: { view: 'home', tab: 'tokens' } },
+        { label: 'NFTs', icon: 'archive', to: { view: 'home', tab: 'nfts' } },
+        { label: 'Activity', icon: 'sync', to: { view: 'home', tab: 'activity' } },
+        { label: 'Public addresses', icon: 'globe', to: { view: 'public' } },
+      ])}
+      <i className="side-rule" />
+      {links([
+        { label: 'Make private', icon: 'shield', to: { screen: { name: 'move', to: 'private' } }, ...(open > 0 && { end: <Veiled>{usd(open, 'down')}</Veiled>, accent: true }) },
+        { label: 'Networks', icon: 'nodes', to: { screen: { name: 'networks' } }, end: String(networks.length) },
+      ])}
+
+      <div className="side-foot">
+        <button type="button" className="side-rpc" data-worker={mode === 'direct' ? 'off' : worker} onClick={() => onView('settings')}>
+          <i className={failed ? 'live bad' : working || worker === 'ready' ? 'live' : 'live off'} />
+          <span>
+            RPC through <b>{RPC_NAMES[mode]}</b>
+            {failed ? ': did not start' : working ? ': starting' : ''}
+          </span>
+        </button>
+        {links([
+          { label: 'Security', icon: 'lock', to: { screen: { name: 'security' } } },
+          { label: 'Settings', icon: 'settings', to: { view: 'settings' } },
+        ])}
+      </div>
+    </aside>
+  );
+};

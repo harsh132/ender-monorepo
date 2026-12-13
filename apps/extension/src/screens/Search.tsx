@@ -10,7 +10,7 @@ import { useStore } from '@ender/react';
 import { TILES, find, recentOf, searchIndex } from '../search';
 import { useNav } from '../nav';
 import type { Hit, Lead } from '../search';
-import { Disc, Icon, IconButton, Num, Sigil, TokenMark, Veiled } from '../ui';
+import { Disc, Icon, IconButton, Num, Sigil, TokenMark, Veiled, wide } from '../ui';
 import { useWallet } from '../wallet';
 import { listedAddresses } from '../wallet/addresses';
 
@@ -113,7 +113,9 @@ export const Search = ({
     // The results stand on the field, the best one next to it: "up" goes into them.
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
-      setChosen((at + (e.key === 'ArrowUp' ? 1 : -1) + hits.length) % hits.length);
+      // The list reads up from the field at the bottom. On a wide screen of the web build, the field is at the top and the list reads down.
+      const down = wide() ? 1 : -1;
+      setChosen((at + (e.key === 'ArrowUp' ? -down : down) + hits.length) % hits.length);
     }
     if (e.key === 'Enter') {
       // Without this, the key goes on to the search's button, which has the focus after the search closes, and opens the search again.
