@@ -126,6 +126,9 @@ export const noxFrameScript = () => join(pkg('@anon-rpc/browser-harness'), 'dist
 /** The Nox worker's code (`@hisoka-io/anon-rpc-worker`). */
 export const noxBundlePath = () => join(pkg('@hisoka-io/anon-rpc-worker'), 'dist', 'anon-rpc-worker.js');
 
+/** Nym's worker code (`@nymproject/anon-rpc-worker`, 18.6 MB): a file of the app, loaded at the first `nym` mode. */
+export const nymBundlePath = () => join(pkg('@nymproject/anon-rpc-worker'), 'dist', 'nym-anon-rpc-worker.js');
+
 /**
  * esbuild options for a browser bundle that holds the engine. Spread into `build()`. `noxInline`:
  * the Nox worker's code in the bundle (1.8 MB). The mobile WebView loads no document above about

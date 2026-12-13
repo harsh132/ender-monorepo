@@ -35,6 +35,7 @@ import {
   type WalletConnectState,
   type WalletNameState,
 } from '@ender/sdk';
+import type { RpcMode } from '@ender/sdk/protocol';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
@@ -341,7 +342,7 @@ export type Action =
   | { type: 'public-refresh' }
   | { type: 'private-refresh' }
   | { type: 'testnets'; on: boolean }
-  | { type: 'rpc-mode'; mode: 'nox' | 'direct' }
+  | { type: 'rpc-mode'; mode: RpcMode }
   | { type: 'token-add'; chainId: number; address: string }
   | { type: 'token-remove'; chainId: number; address: string }
   | { type: 'send-preview'; draft: SendDraft }

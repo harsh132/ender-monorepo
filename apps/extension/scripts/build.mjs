@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { build } from 'esbuild';
 import { EYE_16, EYE_32, EYE_COLORS, fonts, motion, radius, shadows, text, themes } from '@ender/design';
-import { engineBuildOptions, noxFrameScript } from '@ender/engine/build';
+import { engineBuildOptions, noxFrameScript, nymBundlePath } from '@ender/engine/build';
 import { wasmPath, workerBuildOptions } from '@ender/web-sqlite/build';
 import { providerScript } from '@ender/sdk';
 import { PAGE_TOKEN } from '../src/link.ts';
@@ -123,6 +123,8 @@ const core = () => {
   // Nox's sandbox page: the engine frame's policy refuses inline scripts, so the harness loads its
   // iframe from this page (a manifest sandbox page, with its own policy).
   cpSync(noxFrameScript(), join(dist, 'nox-frame.js'));
+  // Nym's worker: a file of the extension (not remote code), which the engine frame reads at the first `nym` mode.
+  cpSync(nymBundlePath(), join(dist, 'nym-worker.js'));
   const engine = engineBuildOptions();
   return [
     build({

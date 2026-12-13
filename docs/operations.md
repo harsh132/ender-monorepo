@@ -95,7 +95,7 @@ Both POC hosts send a private spend through Canon's hosted sponsor (`https://can
 
 ## Nox
 
-Every RPC request goes through Nox, the Anon-RPC mixnet worker, unless the user chooses direct RPC (the POC hosts: "Use direct RPC").
+Every RPC request goes through Nox, the Anon-RPC mixnet worker, unless the user chooses Nym or direct RPC (the POC extension: the RPC select in the side panel).
 
 | Item | Value |
 |---|---|
@@ -103,10 +103,16 @@ Every RPC request goes through Nox, the Anon-RPC mixnet worker, unless the user 
 | Worker | `@hisoka-io/anon-rpc-worker` 0.5.0, in the engine build (`__NOX_BUNDLE__`) |
 | Harness | `@anon-rpc/browser-harness` 0.4.0, in the engine document |
 | Bootstrap read | `workerHash()` through PublicNode, once for each engine document, in the clear |
+| Nym specifier (Ethereum) | `0x3aCD9742C68F6d993066Ae25533e09b9e1f60eD0` |
+| Nym worker | `@nymproject/anon-rpc-worker` 0.1.5, a file of each extension (`nym-worker.js`), read at the first `nym` mode |
 
 When Nox publishes a new worker, every build stops with "The Nox worker in this build is out of date" until a release ships it. To update: install the `@hisoka-io/anon-rpc-worker` version whose `dist/anon-rpc-worker.js.keccak256` equals the contract's new `workerHash()` (`cast call 0x35133267A8F7EC35046a83DCA0f4Ca8A6e1b7A9A 'workerHash()(bytes32)' --rpc-url https://ethereum-sepolia-rpc.publicnode.com`), build and release. Direct RPC still works meanwhile, if the user chooses it.
 
-Before each Chrome Web Store submission, read the MV3 policy on remotely hosted code again. Link the worker's source, provenance file and reproducible build ([nox-sdk](https://github.com/hisoka-io/nox-sdk)) in the review notes.
+Nym's worker is the same: when Nym's specifier names a new `workerHash()`, `nym` mode stops with "The Nym worker in this build is out of date". To update: install the `@nymproject/anon-rpc-worker` version whose `dist/nym-anon-rpc-worker.js` has that keccak (`cast call 0x3aCD9742C68F6d993066Ae25533e09b9e1f60eD0 'workerHash()(bytes32)' --rpc-url https://ethereum-rpc.publicnode.com`; `workerResolvers()` names the version), build and release.
+
+`CHROME=<chromium binary> bun scripts/e2e-nym.mjs` in `poc/extension`, after its build, switches the RPC to Nym and back to Nox with no wallet, and checks that an RPC request and an HTTPS GET answer through each.
+
+Before each Chrome Web Store submission, read the MV3 policy on remotely hosted code again. Link each worker's source, provenance file and reproducible build ([nox-sdk](https://github.com/hisoka-io/nox-sdk), [nymtech/anon-rpc-worker](https://github.com/nymtech/anon-rpc-worker)) in the review notes.
 
 ## QuickSync copy in R2 (`apps/quicksync`)
 

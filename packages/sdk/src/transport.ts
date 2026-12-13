@@ -6,21 +6,21 @@ import type { Engine, Sql, Store } from './ports';
 import type { AppService } from './session';
 
 /**
- * Where the RPC requests go (Canon's `src/core/transport.ts`). In `nox` mode, every ethers request
- * of the SDK goes to the engine document (`rpcFetch`), which sends it through Nox, the Anon-RPC
- * mixnet worker, as it sends RAILGUN's own: the RPC provider sees that someone asked, not who. In
- * `direct` mode both go straight to the RPC.
+ * Where the RPC requests go (Canon's `src/core/transport.ts`). In a mixnet mode (`nox`, `nym`),
+ * every ethers request of the SDK goes to the engine document (`rpcFetch`), which sends it through
+ * that mixnet's Anon-RPC worker, as it sends RAILGUN's own: the RPC provider sees that someone
+ * asked, not who. In `direct` mode both go straight to the RPC.
  *
  * Fails closed: until the app database gives the user's choice the mode is `nox`, and when the
  * worker cannot start the requests fail. They never go direct on their own.
  */
 export type TransportState = {
   mode: RpcMode;
-  /** The engine document's worker, as it reported last. */
+  /** The engine document's worker (Nym's in `nym` mode, else Nox's), as it reported last. */
   nox: NoxStatus['state'];
   error: string | null;
   bootMs: number | null;
-  /** This realm's requests (the SDK's), through Nox and direct. */
+  /** This realm's requests (the SDK's), through a mixnet and direct. */
   mixed: number;
   clear: number;
   /** The engine document's own requests (RAILGUN's, and the proof-of-innocence node's). */
@@ -33,11 +33,11 @@ export type TransportService = Store<TransportState> &
     setMode(mode: RpcMode): Promise<void>;
     /**
      * An HTTP request of the SDK's that is not an ethers request (Ender's sponsor), sent as the RPC
-     * requests are: through Nox in `nox` mode. Text bodies.
+     * requests are: through the mixnet in a mixnet mode. Text bodies.
      */
     fetch: HttpFetch;
     /**
-     * A GET for bytes (an image) of a site's choice: always through Nox (in `direct` mode too), with no
+     * A GET for bytes (an image) of a site's choice: always through a mixnet (Nox in `direct` mode), with no
      * redirect; a local address is refused, and a body above `maxBytes`.
      */
     fetchBytes(url: string, maxBytes: number): Promise<{ status: number; type: string; bytes: Uint8Array }>;
@@ -108,7 +108,7 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
         db = d;
         // A setting that cannot be read leaves `nox`: closed, not open.
         const saved = await readSetting(d, SETTING.rpcMode).catch(() => null);
-        set({ mode: saved === 'direct' ? 'direct' : 'nox' });
+        set({ mode: saved === 'direct' || saved === 'nym' ? saved : 'nox' });
         await tell();
       }),
     close: () => {
@@ -125,7 +125,7 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
       const noBody = [101, 103, 204, 205, 304].includes(res.status);
       return new Response(noBody ? null : res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
     },
-    // Through Nox in both modes: the URL is a site's, and React Native's fetch follows a redirect
+    // Through a mixnet in every mode: the URL is a site's, and React Native's fetch follows a redirect
     // (to a local address too) whatever `redirect` says. The engine refuses redirects and local hosts.
     fetchBytes: async (url, maxBytes) => {
       set({ mixed: state.mixed + 1 });
