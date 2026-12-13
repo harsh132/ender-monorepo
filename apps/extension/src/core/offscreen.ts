@@ -171,7 +171,9 @@ const wallet = createWallet({
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
 const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, shield, spend, publicSwap, nfts, nftImages, icons, transport } = wallet;
-vault.load().catch(() => {});
+/** The vault's first load. The web page waits for it, and shows that the wallet did not start when it fails. */
+export const started = vault.load();
+started.catch(() => {});
 
 /**
  * The address book starts empty, and the vault's own address (index 0) is the one that the public

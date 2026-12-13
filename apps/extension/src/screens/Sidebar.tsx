@@ -3,7 +3,7 @@
  * its total and its three actions, the places of the wallet, the search, and where the RPC requests
  * go. On a narrow screen the dock and the search circle do this.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { IconName } from '@ender/design';
 import { usd } from '@ender/design';
@@ -11,9 +11,9 @@ import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import type { Route, View } from '../nav';
-import { Amount, Button, Eye, Icon, Sigil, Veiled } from '../ui';
+import { Amount, Button, Eye, Help, Icon, Sigil, Veiled } from '../ui';
 import { useWallet } from '../wallet';
-import { worthOf } from '../wallet/holdings';
+import { notCounted, unpriced, worthOf, worthText } from '../wallet/holdings';
 import { NO_NAME } from './Settings';
 import type { HomeTab } from './Home';
 
@@ -26,11 +26,26 @@ const widthOf = (px: number): number => Math.round(Math.min(WIDTH.max, Math.max(
 
 /** The edge between the sidebar and the panel: a drag, the arrow keys, or a double-click (the start width). */
 const Grip = () => {
-  const [width, setWidth] = useState(() => widthOf(Number(localStorage.getItem(WIDTH.key)) || WIDTH.start));
+  // The browser's storage can refuse (blocked, or full): the width then holds for this page only.
+  const [width, setWidth] = useState(() => {
+    try {
+      return widthOf(Number(localStorage.getItem(WIDTH.key)) || WIDTH.start);
+    } catch {
+      return WIDTH.start;
+    }
+  });
   useEffect(() => {
     document.documentElement.style.setProperty('--side', `${width}px`);
-    localStorage.setItem(WIDTH.key, String(width));
   }, [width]);
+  // A drag ends where the pointer goes up: the browser can join its last moves into that event.
+  const dragged = useRef(false);
+  const keep = (px: number): void => {
+    try {
+      localStorage.setItem(WIDTH.key, String(px));
+    } catch {
+      // Not kept.
+    }
+  };
   return (
     <div
       className="side-grip"
@@ -42,19 +57,33 @@ const Grip = () => {
       aria-valuenow={width}
       tabIndex={0}
       onPointerDown={(e) => {
+        dragged.current = false;
         e.currentTarget.setPointerCapture(e.pointerId);
         document.documentElement.classList.add('resizing');
       }}
       onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(widthOf(e.clientX));
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        dragged.current = true;
+        setWidth(widthOf(e.clientX));
+      }}
+      onPointerUp={(e) => {
+        if (!dragged.current) return;
+        const end = widthOf(e.clientX);
+        setWidth(end);
+        keep(end);
       }}
       onLostPointerCapture={() => document.documentElement.classList.remove('resizing')}
-      onDoubleClick={() => setWidth(WIDTH.start)}
+      onDoubleClick={() => {
+        setWidth(WIDTH.start);
+        keep(WIDTH.start);
+      }}
       onKeyDown={(e) => {
         const by = e.key === 'ArrowLeft' ? -WIDTH.step : e.key === 'ArrowRight' ? WIDTH.step : 0;
         if (!by) return;
         e.preventDefault();
-        setWidth((w) => widthOf(w + by));
+        const next = widthOf(width + by);
+        setWidth(next);
+        keep(next);
       }}
     />
   );
@@ -70,6 +99,7 @@ export const Sidebar = ({
   onSearch,
   hidden,
   onHide,
+  inert,
 }: {
   view: View;
   tab: HomeTab;
@@ -80,17 +110,24 @@ export const Sidebar = ({
   onSearch: () => void;
   hidden: boolean;
   onHide: () => void;
+  /** The search is open over the wallet: the sidebar takes no focus and no click. */
+  inert: boolean;
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { holdings, tokens } = useStore(wallet.portfolio);
+  const { holdings, tokens, scans } = useStore(wallet.portfolio);
   const name = useStore(wallet.walletName).name;
   const { privateAddress } = useStore(wallet.accounts);
   const { networks } = useStore(wallet.networks);
   const { mode, worker } = useStore(wallet.rpc);
   const total = worthOf(holdings, tokens);
   const open = worthOf(holdings, tokens, { side: 'public' });
-  const shut = worthOf(holdings, tokens, { side: 'private' });
+  // As home: a token with no price is not "$0.00", and the total says what it does not count.
+  const missing = notCounted(unpriced(holdings, tokens));
+  const shutText = worthText(holdings, tokens, { side: 'private' }) ?? 'no price';
+  const openText = worthText(holdings, tokens, { side: 'public' }) ?? 'no price';
+  // The private part is not yet known while a network's read runs, and not known after it failed.
+  const unread = scans.some((s) => s.status === 'failed') ? 'not read' : scans.some((s) => s.status !== 'done') ? 'reading' : null;
 
   const go = (to: Link['to']): void => ('view' in to ? onView(to.view, to.tab) : nav.home(to.screen));
   const current = (to: Link['to']): boolean => based && 'view' in to && to.view === view && (to.tab === undefined || to.tab === tab);
@@ -110,7 +147,7 @@ export const Sidebar = ({
 
   return (
     <>
-      <aside className="side" aria-label="Wallet">
+      <aside className="side" aria-label="Wallet" inert={inert}>
         <div className="side-brand">
           <Eye size={32} still label="Ender" />
           <span>Ender</span>
@@ -128,6 +165,7 @@ export const Sidebar = ({
           </div>
           <div className="side-total">
             <Amount>{usd(total, 'down')}</Amount>
+            {missing && <Help name="Not in the total">{missing}</Help>}
             <button type="button" className="icon-btn" aria-pressed={hidden} aria-label={hidden ? 'Show the balances' : 'Hide the balances'} title={hidden ? 'Show the balances' : 'Hide the balances'} onClick={onHide}>
               <Icon name="show" size={17} />
             </button>
@@ -135,11 +173,12 @@ export const Sidebar = ({
           <p className="side-split">
             <span>
               <i className="dot-private" />
-              Private <Veiled>{usd(shut, 'down')}</Veiled>
+              Private <Veiled>{shutText}</Veiled>
+              {unread && <em> {unread}</em>}
             </span>
             <span>
               <i className="dot-public" />
-              Public <Veiled>{usd(open, 'down')}</Veiled>
+              Public <Veiled>{openText}</Veiled>
             </span>
           </p>
           <div className="side-acts">
@@ -181,7 +220,7 @@ export const Sidebar = ({
           ])}
         </div>
       </aside>
-      <Grip />
+      {!inert && <Grip />}
     </>
   );
 };

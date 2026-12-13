@@ -33,8 +33,14 @@ const start = async (): Promise<void> => {
   // browser decides, and the recovery phrase is the backup.
   void navigator.storage?.persist?.().catch(() => {});
   // The core starts only in the tab that holds the lock. The mock build has no core.
-  if (!__MOCK__) await import('./core/offscreen');
+  if (!__MOCK__) await (await import('./core/offscreen')).started;
   const wallet = __MOCK__ ? createMockWallet() : createRemoteWallet();
+  // The core is this tab: a close during a proof or a send stops the transaction. The browser asks
+  // first. After `sending`, the network has it.
+  addEventListener('beforeunload', (e) => {
+    const { phase } = wallet.transfers.getState();
+    if (phase === 'proving' || phase === 'sending') e.preventDefault();
+  });
   render(
     <WalletProvider value={wallet}>
       <App />

@@ -93,6 +93,8 @@ try {
     check((await left()) === 272, `${theme}: a double-click on the edge gives ${await left()}`);
     await page.mouse.move(100, 900);
 
+    check(!!(await page.$('.side-total .help-btn')), `${theme}: the sidebar's total does not say what it does not count`);
+
     // The search: Ctrl+K, a field at the top, the list down from it, and the arrow keys in that order.
     await page.keyboard.down('Control');
     await page.keyboard.press('k');
@@ -102,6 +104,7 @@ try {
     const bar = await page.$eval('.search-bar', (el) => el.getBoundingClientRect().toJSON());
     check(bar.top < 160 && Math.abs(bar.x + bar.width / 2 - 720) < 4 && bar.width === 600, `${theme}: the search field is at ${JSON.stringify(bar)}`);
     check(!(await page.$$eval('.search-grid button', (els) => els.some((b) => b.textContent.includes('Connected sites')))), `${theme}: the search offers the connected sites`);
+    check(await page.$eval('.side', (el) => el.inert), `${theme}: the sidebar takes the focus under the search`);
     await shoot('search');
     await page.keyboard.type('us');
     await wait(400);
@@ -128,11 +131,21 @@ try {
     await click('Send', '.side-acts button');
     await screen('send');
     await shoot('send');
+    // Ctrl+K from a screen: the search opens over home. Escape gives the focus back to what had it.
+    await page.focus('.side-find');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await page.waitForSelector('.search-open', { timeout: 5_000 });
+    check(!(await visible('[data-screen="send"]')), `${theme}: Ctrl+K did not leave the send screen`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.search-open', { hidden: true, timeout: 5_000 });
+    await wait(100);
+    check(await page.evaluate(() => document.activeElement?.classList.contains('side-find')), `${theme}: the focus is not back on the sidebar's search`);
     await click('Settings', '.side-nav button');
     await screen('settings');
     const settings = await page.$eval('[data-screen="settings"]', (el) => el.textContent);
     check(!/Connected sites|toolbar icon/.test(settings), `${theme}: the settings have a part of the extension`);
-    check(!(await visible('[data-screen="send"]')), `${theme}: the send screen is still open`);
     await shoot('settings');
 
     // A narrow window: the phone's layout.

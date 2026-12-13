@@ -26,7 +26,7 @@ import { Swap } from './screens/Swap';
 import { TokenSheet } from './screens/TokenSheet';
 import { Transfer } from './screens/Transfer';
 import { Unlock } from './screens/Unlock';
-import { Button, Eye, HiddenProvider, Icon, IconButton, Notice, Sheet, Sigil, ToastProvider, useSlide } from './ui';
+import { Button, Eye, HiddenProvider, Icon, IconButton, Notice, Sheet, Sigil, ToastProvider, useSlide, wide } from './ui';
 import { useWallet } from './wallet';
 
 const screenOf = (route: Route) => {
@@ -172,6 +172,11 @@ const Wallet = () => {
   const name = useStore(wallet.walletName).name;
   const { privateAddress } = useStore(wallet.accounts);
   // A site's request comes over the screen, whatever it is, and the screen keeps its state below.
+  // On a wide screen the search opens from a screen too: home comes under it.
+  const openSearch = (open: boolean): void => {
+    if (open && wide()) setStack([]);
+    setSearch(open);
+  };
   const question = useQuestion();
   const { request } = question;
   const side = { '--dir': dir } as CSSProperties;
@@ -184,12 +189,10 @@ const Wallet = () => {
             tab={tab}
             based={based}
             onView={toView}
-            onSearch={() => {
-              setStack([]);
-              setSearch(true);
-            }}
+            onSearch={() => openSearch(true)}
             hidden={hidden}
             onHide={hide}
+            inert={search}
           />
         )}
         {/* The top screen is first in the document, so a search of the page finds it before a hidden one. */}
@@ -234,7 +237,8 @@ const Wallet = () => {
               ))}
             </div>
           </nav>
-          <Search open={search} ready={based} onOpen={setSearch} />
+          {/* On a wide screen the search opens from a screen too, as the sidebar's search does: home under it. */}
+          <Search open={search} ready={based || wide()} onOpen={openSearch} />
         </div>
         <TokenSheet asset={token} onClose={() => setToken(null)} />
         <ActivitySheet id={activity} onClose={() => setActivity(null)} />
