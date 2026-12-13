@@ -16,6 +16,7 @@ import {
   type NetworkInfo,
   type NetworksState,
   type OpenSql,
+  type SharedSql,
   type Sql,
   type Store,
   type TokensState,
@@ -124,14 +125,14 @@ it(
     const requests = createSiteRequests({ sites, networks, send });
     await requests.open(db, words);
     const lines: string[] = [];
+    const prefix = `wallet-${Math.random()}`;
     const wallet = createWalletConnect({
       projectId: PROJECT,
       metadata: { name: 'Ender test', description: 'test', url: 'https://ender.money', icons: [] },
       sites,
       siteRequests: requests,
       networks,
-      storage: memoryStore() as never,
-      storagePrefix: `wallet-${Math.random()}`,
+      storagePrefix: prefix,
       log: (l) => lines.push(l),
     });
     await wallet.open(db, words);
@@ -187,11 +188,37 @@ it(
       requests.reject(requests.getState().requests[0]!.id);
       expect(((await refused) as { code?: number }).code).toBe(4001);
 
+      // A request that waited for the user at a lock comes again at the next start, and is refused:
+      // Ender cannot know whether it ran, and must not send a payment two times.
+      const waited = call('personal_sign', ['0x6c6f636b', address]).catch((e: { code?: number }) => e);
+      await until(() => requests.getState().requests.length === 1);
+      await wallet.close();
+      requests.close();
+      await requests.open(db, words);
+      await wallet.open(db, words);
+      expect(((await waited) as { code?: number }).code).toBe(4001);
+      expect(requests.getState().requests).toEqual([]);
+
       // A request while Ender is locked waits for the next unlock, and for the services that it needs:
       // the session opens them together, so here WalletConnect opens first and the sites last.
       await chain.send('anvil_setBalance', [address, `0x${parseEther('1').toString(16)}`]);
       const to = Wallet.createRandom().address;
-      wallet.close();
+      // Its store is in the wallet database, and a lock ends its relay connection and empties the state.
+      const rows = await db.all<{ n: number }>('SELECT count(*) AS n FROM walletconnect');
+      expect(rows[0]!.n).toBeGreaterThan(0);
+      const key = `_walletConnectCore_${prefix}`;
+      type Client = { relayer: { connected: boolean; transportOpen(): Promise<void> } };
+      const client = (globalThis as Record<string, unknown>)[key] as Client;
+      expect(client.relayer.connected).toBe(true);
+      await wallet.close();
+      expect(wallet.getState()).toEqual({ phase: 'off', error: null, sessions: [] });
+      expect(client.relayer.connected).toBe(false);
+      // It cannot connect again by itself (a network change calls this), and nothing names it.
+      await client.relayer.transportOpen();
+      expect(client.relayer.connected).toBe(false);
+      expect((globalThis as Record<string, unknown>)[key]).toBeUndefined();
+      await expect(wallet.disconnect(session.topic)).rejects.toThrow('Unlock the wallet first.');
+      await expect(wallet.pair('wc:abc@2?relay-protocol=irn&symKey=00')).rejects.toThrow('Unlock the wallet first.');
       requests.close();
       sites.close();
       setNetPhase('opening');
@@ -199,6 +226,9 @@ it(
       await Bun.sleep(3_000);
       expect(requests.getState().requests).toEqual([]);
       await wallet.open(db, words);
+      // The client of this unlock reads the session from the database.
+      await until(() => wallet.getState().sessions.length === 1);
+      expect(wallet.getState().sessions[0]!.topic).toBe(session.topic);
       await requests.open(db, words);
       await Bun.sleep(1_000);
       expect(requests.getState().requests).toEqual([]);
@@ -217,6 +247,63 @@ it(
       await wallet.disconnect(session.topic);
       expect(wallet.getState().sessions).toEqual([]);
       expect(sites.preview('https://app.example.org')!.address).toBe(address);
+
+      // A lock during a start stops the client of that start, also when it is on the relay already
+      // and its kit still reads the session store.
+      await wallet.close();
+      let release = (): void => {};
+      const gate = new Promise<void>((r) => (release = r));
+      const slow: SharedSql = {
+        ...db,
+        all: async <T>(sql: string, params?: Parameters<SharedSql['all']>[1]) => {
+          if (String(params?.[0] ?? '').endsWith('//session')) await gate;
+          return db.all<T>(sql, params);
+        },
+      };
+      await wallet.open(slow, words);
+      const next = (globalThis as Record<string, unknown>)[key] as Client;
+      expect(next).not.toBe(client);
+      await until(() => next.relayer.connected);
+      await wallet.close();
+      expect(next.relayer.connected).toBe(false);
+      release();
+      await Bun.sleep(2_000);
+      expect(next.relayer.connected).toBe(false);
+      expect(wallet.getState()).toEqual({ phase: 'off', error: null, sessions: [] });
+
+      // A lock while a connect waits in `createProvider` (it signs the relay's token): that connect
+      // makes no socket when it goes on.
+      await wallet.open(db, words);
+      type Signer = Client & { crypto: { signJWT(...a: unknown[]): Promise<string> } };
+      const third = (globalThis as Record<string, unknown>)[key] as Signer;
+      expect(third).not.toBe(next);
+      let jwt = false;
+      let resume = (): void => {};
+      const paused = new Promise<void>((r) => (resume = r));
+      const sign = third.crypto.signJWT.bind(third.crypto);
+      third.crypto.signJWT = async (...a: unknown[]) => {
+        jwt = true;
+        await paused;
+        return sign(...a);
+      };
+      await until(() => jwt);
+      await wallet.close();
+      resume();
+      await Bun.sleep(3_000);
+      expect(third.relayer.connected).toBe(false);
+      expect(wallet.getState()).toEqual({ phase: 'off', error: null, sessions: [] });
+
+      // A lock at the "starting" change (a page locks then): the next unlock still starts.
+      const off = wallet.subscribe(() => {
+        if (wallet.getState().phase !== 'starting') return;
+        off();
+        void wallet.close();
+      });
+      await wallet.open(db, words);
+      expect(wallet.getState()).toEqual({ phase: 'off', error: null, sessions: [] });
+      await wallet.open(db, words);
+      await until(() => wallet.getState().phase === 'ready');
+      await wallet.close();
     } finally {
       await dapp.core.relayer.transportClose().catch(() => {});
     }

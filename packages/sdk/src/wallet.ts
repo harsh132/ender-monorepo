@@ -50,7 +50,7 @@ export type WalletOptions = {
   /** Canon's sponsor for a private spend's gas; none: an address or a RAILGUN broadcaster pays it. */
   sponsor?: SponsorOptions;
   /** WalletConnect, with the host's project ID, what sites see, its store and its log; none: no WalletConnect. */
-  walletConnect?: Pick<WalletConnectOptions, 'projectId' | 'metadata' | 'storage' | 'log'>;
+  walletConnect?: Pick<WalletConnectOptions, 'projectId' | 'metadata' | 'log'>;
   /** The engine's log lines. */
   engineLog?: (level: 'log' | 'error', message: string) => void;
   /** Where NFTs' `ipfs://` metadata and images are read (a URL that ends in `/ipfs/`); none: ipfs.io. */

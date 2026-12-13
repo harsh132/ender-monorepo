@@ -44,6 +44,8 @@ test('a new wallet database gets every table, at the latest version', async () =
     'tokens',
     'transaction_assets',
     'transactions',
+    'walletconnect',
+    'walletconnect_requests',
     'wallets',
   ]);
   expect(await version(db)).toBe(WALLET_MIGRATIONS.at(-1)!.to);
@@ -57,10 +59,11 @@ test('a proof-of-concept database (version 1) moves to the latest version and ke
   await db.run("INSERT INTO private_balances VALUES ('abc', 11155111, 'Spendable', '0xfff9', '5', 1)");
   expect(await version(db)).toBe(1);
   await migrate(db, WALLET_MIGRATIONS);
-  expect(await version(db)).toBe(2);
+  expect(await version(db)).toBe(WALLET_MIGRATIONS.at(-1)!.to);
   expect(await db.all('SELECT value FROM meta')).toEqual([{ value: 'abc' }]);
   expect(await db.all('SELECT raw FROM private_balances')).toEqual([{ raw: '5' }]);
   expect(await tables(db)).toContain('transactions');
+  expect(await tables(db)).toContain('walletconnect');
 });
 
 test('foreign keys are on: references hold, and deletes cascade', async () => {

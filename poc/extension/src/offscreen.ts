@@ -210,6 +210,10 @@ const wallet = createWallet({
 });
 const { vault, session, transport, accounts, sites, networks, tokens, balances, privateHistory, publicBalances, tokenDiscovery, send, siteRequests, icons, walletConnect, shield, spend, walletName } = wallet;
 vault.load().catch(() => {});
+// WalletConnect's store of earlier builds (IndexedDB, its default in a page) kept the sessions in the
+// clear: it goes, once.
+indexedDB.deleteDatabase('WALLET_CONNECT_V2_INDEXED_DB');
+for (const k of Object.keys(localStorage)) if (k.startsWith('wc@2')) localStorage.removeItem(k);
 // Sites' icons, fetched through the transport (Nox): the side panel shows them as data: URLs.
 siteRequests.subscribe(() => {
   for (const r of siteRequests.getState().requests) if (r.kind === 'connect') icons.icon(r.iconUri);
