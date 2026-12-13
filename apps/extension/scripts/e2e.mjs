@@ -423,14 +423,23 @@ try {
   await screen('home');
   log('passkey');
 
-  // The choice of direct RPC is kept: the unlock read it from the wallet's database. Then Nox again, for the rest of the check.
-  await view('Settings', 'settings');
-  await page.waitForSelector('[data-rpc]', { timeout: 10_000 });
-  check(!!(await page.$('[data-rpc="direct"]')), 'the choice of direct RPC is gone after a lock and an unlock');
-  await click('Nox', 'label');
-  await page.waitForSelector('[data-rpc="nox"]', { timeout: 10_000 });
-  check((await text('[data-rpc] .caption')) === 'The RPC does not see your IP address.', `Nox says "${await text('[data-rpc] .caption')}"`);
-  log('rpc mode');
+  // While the wallet is locked, a page cannot change the RPC mode: the choice would not be saved.
+  await lock();
+  const lockedMode = await page.evaluate(
+    () =>
+      new Promise((done) => {
+        const port = chrome.runtime.connect({ name: 'ender-core' });
+        port.onMessage.addListener((msg) => {
+          if (msg.type !== 'result') return;
+          port.disconnect();
+          done(msg.error ?? 'no error');
+        });
+        port.postMessage({ type: 'call', id: 1, service: 'transport', action: 'setMode', args: ['nox'] });
+      }),
+  );
+  check(lockedMode === 'Unlock the wallet first.', `a change of the RPC mode while locked gave "${lockedMode}"`);
+  await click('Unlock with a passkey');
+  await screen('home');
 
   // A restart of the browser with the same profile: the wallet is there, locked, with its name.
   await browser.close();
@@ -441,6 +450,15 @@ try {
   await screen('home');
   check((await text('.wname')) === NAME, `after the restart the bar shows the name "${await text('.wname')}"`);
   log('restarted');
+
+  // The choice of direct RPC is kept: a new browser's core read it from the wallet's database. Then Nox again, for the rest of the check.
+  await view('Settings', 'settings');
+  check(!!(await page.waitForSelector('[data-rpc="direct"]', { timeout: 15_000 }).catch(() => null)), 'the choice of direct RPC is gone after a restart and an unlock');
+  await click('Nox', 'label');
+  await page.waitForSelector('[data-rpc="nox"]', { timeout: 10_000 });
+  check((await text('[data-rpc] .caption')) === 'The RPC does not see your IP address.', `Nox says "${await text('[data-rpc] .caption')}"`);
+  await view('Home', 'home');
+  log('rpc mode');
 
   // Neither the password nor the phrase is on the disk. Chrome's code cache holds scripts, not these.
   const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));

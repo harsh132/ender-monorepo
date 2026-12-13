@@ -133,13 +133,16 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
       const type = Object.entries(res.headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
       return { status: res.status, type, bytes: decodeBase64(res.body) };
     },
-    // The new mode at once, here and in the engine document; then it is saved. A failed save rejects:
-    // the mode holds for this session, and the next one starts from the saved one.
-    setMode: (mode) =>
-      serial(async () => {
+    // The new mode at once, here and in the engine document, and its save in the database of the
+    // call: a lock while the engine answers closes the database, and must not drop the save (the next
+    // unlock would read the old mode). A failed save rejects: the mode holds for this session, and
+    // the next one starts from the saved one.
+    setMode: (mode) => {
+      const d = db;
+      return serial(async () => {
         set({ mode });
-        await tell();
-        if (db) await writeSetting(db, SETTING.rpcMode, mode);
-      }),
+        await Promise.all([tell(), d ? writeSetting(d, SETTING.rpcMode, mode) : null]);
+      });
+    },
   };
 };

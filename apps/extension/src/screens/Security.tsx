@@ -95,7 +95,7 @@ const ChangePassword = ({ onDone }: { onDone: (here: boolean) => void }) => {
 
 /**
  * The recovery phrase, after the password. The phrase is this component's state only: the sheet
- * takes the component off the page when it closes, and a lookup that ends later finds nothing to
+ * (`secret`) takes the component off the page at once when it closes, and a lookup that ends later finds nothing to
  * give the phrase to.
  */
 const RevealPhrase = ({ onDone }: { onDone: () => void }) => {
@@ -193,7 +193,7 @@ export const Security = () => {
         />
       </Sheet>
 
-      <Sheet title="Recovery phrase" open={sheet === 'phrase'} onClose={close}>
+      <Sheet title="Recovery phrase" open={sheet === 'phrase'} onClose={close} secret>
         <RevealPhrase onDone={close} />
       </Sheet>
 

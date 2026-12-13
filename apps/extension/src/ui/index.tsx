@@ -111,12 +111,21 @@ export const useSlide = <E extends HTMLElement>(count: number, chosen: number, p
     /** The place of the thumb, in choices, with its middle at `x`. */
     const at = (x: number): number => Math.min(live.current.count - 1, Math.max(0, (x - el.getBoundingClientRect().left - el.clientLeft - thumb.offsetLeft) / thumb.offsetWidth - 0.5));
     let start: number | null = null;
+    /** The pointer of the press: a second finger or pen does not carry the thumb. */
+    let pointer = -1;
     let last = { x: 0, time: 0 };
     const down = (e: PointerEvent): void => {
-      if (e.button === 0) start = e.clientX;
+      if (e.button !== 0) return;
+      start = e.clientX;
+      pointer = e.pointerId;
     };
     const move = (e: PointerEvent): void => {
-      if (start === null) return;
+      if (start === null || e.pointerId !== pointer) return;
+      // A press that left the control before it moved, and ended outside, sent no `pointerup` here: it is over.
+      if (!(e.buttons & 1)) {
+        start = null;
+        return;
+      }
       if (!el.classList.contains('carried')) {
         // A press that stays in its place is a click on a choice.
         if (Math.abs(e.clientX - start) < 6) return;
@@ -131,6 +140,7 @@ export const useSlide = <E extends HTMLElement>(count: number, chosen: number, p
       el.style.setProperty('--pull', String(1 + Math.min(0.16, speed * 0.1)));
     };
     const up = (e: PointerEvent): void => {
+      if (e.pointerId !== pointer) return;
       start = null;
       if (!el.classList.contains('carried')) return;
       el.classList.remove('carried');
@@ -796,8 +806,10 @@ export const Checkbox = ({ checked, onChange, children }: { checked: boolean; on
  * sheet is open and while it goes down, so what it holds is gone when it closes.
  *
  * `head` takes the place of the line with the title: a `SheetTop`, for a sheet about one thing.
+ * `secret`: the content leaves the page at the close, not after the way down. An answer that comes
+ * later (a phrase after its password) then finds no component to show it in.
  */
-export const Sheet = ({ title, head, open, onClose, children }: { title: string; head?: ReactNode; open: boolean; onClose: () => void; children: ReactNode }) => {
+export const Sheet = ({ title, head, open, onClose, secret, children }: { title: string; head?: ReactNode; open: boolean; onClose: () => void; secret?: boolean; children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null);
   // The content of the last time that it was open stays while the sheet goes down: its owner has no content for it then.
   const last = useRef({ title, head, children });
@@ -840,7 +852,7 @@ export const Sheet = ({ title, head, open, onClose, children }: { title: string;
       }}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      {(open || kept) && (
+      {(open || (kept && !secret)) && (
         <div key={opens.current} className="sheet-body">
           {shown.head || (
             <div className="sheet-head">

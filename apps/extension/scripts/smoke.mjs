@@ -873,6 +873,15 @@ try {
   });
   if (!/^380 wide, from 0 to (\d+) of \1$/.test(fills)) errors.push(`the wallet in the pop-up is ${fills}`);
   await shoot('popup', iconPopup);
+  // Escape in the search closes the search only. Chrome closes the pop-up on an Escape that the page did not use, so the
+  // search must mark it as used. (Headless Chrome does not close a pop-up on Escape: the mark is what can be checked.)
+  await iconPopup.keyboard.press('/');
+  await iconPopup.waitForSelector('.search-open', { timeout: 5_000 });
+  await iconPopup.keyboard.type('usdc');
+  await iconPopup.evaluate(() => addEventListener('keydown', (e) => e.key === 'Escape' && (window.escapeUsed = e.defaultPrevented)));
+  await iconPopup.keyboard.press('Escape');
+  await iconPopup.waitForFunction(() => !document.querySelector('.search-open'), { timeout: 5_000 }).catch(() => errors.push('Escape does not close the search in the pop-up'));
+  if ((await iconPopup.evaluate(() => window.escapeUsed)) !== true) errors.push('the search does not mark its Escape as used: Chrome would close the pop-up too');
   await iconPopup.close();
   await click('Side panel', 'label');
   await page.waitForSelector('[data-opens="panel"]', { timeout: 5_000 });

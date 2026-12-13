@@ -211,6 +211,38 @@ it('transport: a change of mode reaches the engine before the save; a failed sav
   provider.destroy();
 });
 
+it('transport: a lock while the engine answers a change of mode does not drop its save', async () => {
+  const e = fakeEngine();
+  let answer = () => {};
+  let held = false;
+  // The engine answers a change of mode only on `answer()` while `held`.
+  const engine: Engine = {
+    ...e.engine,
+    send: async <T>(c: EngineCommand): Promise<T> => {
+      if (c.type === 'transport' && held) await new Promise<void>((r) => (answer = r));
+      return e.engine.send<T>(c);
+    },
+  };
+  const transport = createTransport({ engine });
+  const db = await openAppDb(memorySql(), 'k');
+  await transport.open(db);
+  await transport.setMode('direct');
+
+  // Nox, then a lock before the engine answers.
+  held = true;
+  const switching = transport.setMode('nox');
+  await Bun.sleep(5);
+  transport.close();
+  answer();
+  await switching;
+  held = false;
+
+  // The next unlock reads Nox, not Direct.
+  const again = createTransport({ engine: fakeEngine().engine });
+  await again.open(db);
+  expect(again.getState().mode).toBe('nox');
+});
+
 it("transport: the SDK's own HTTP requests (the sponsor's) go through Nox too, and straight in direct mode", async () => {
   const e = fakeEngine();
   const transport = createTransport({ engine: e.engine });
