@@ -270,6 +270,28 @@ it(
       await Bun.sleep(2_000);
       expect(next.relayer.connected).toBe(false);
       expect(wallet.getState()).toEqual({ phase: 'off', error: null, sessions: [] });
+
+      // A lock while a connect waits in `createProvider` (it signs the relay's token): that connect
+      // makes no socket when it goes on.
+      await wallet.open(db, words);
+      type Signer = Client & { crypto: { signJWT(...a: unknown[]): Promise<string> } };
+      const third = (globalThis as Record<string, unknown>)[key] as Signer;
+      expect(third).not.toBe(next);
+      let jwt = false;
+      let resume = (): void => {};
+      const paused = new Promise<void>((r) => (resume = r));
+      const sign = third.crypto.signJWT.bind(third.crypto);
+      third.crypto.signJWT = async (...a: unknown[]) => {
+        jwt = true;
+        await paused;
+        return sign(...a);
+      };
+      await until(() => jwt);
+      await wallet.close();
+      resume();
+      await Bun.sleep(3_000);
+      expect(third.relayer.connected).toBe(false);
+      expect(wallet.getState()).toEqual({ phase: 'off', error: null, sessions: [] });
     } finally {
       await dapp.core.relayer.transportClose().catch(() => {});
     }

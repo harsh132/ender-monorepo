@@ -97,18 +97,45 @@ const kvStore = (db: SharedSql, live: () => boolean): NonNullable<CoreOptions['s
   };
 };
 
+const STOPPED = 'WalletConnect is stopped: the wallet is locked.';
+
+/** The relayer's provider, as `stop` sees it: its socket connection (`WsConnection`). */
+type Provider = { connection?: { socket?: { close(): void }; events?: { on(event: string, l: () => void): void }; register?: unknown } };
+
+/** A provider whose connection makes no socket again (an open, a send), and whose socket that is opening closes at its open. */
+const seal = (p: Provider | undefined): void => {
+  const c = p?.connection;
+  if (!c) return;
+  c.register = () => Promise.reject(new Error(STOPPED));
+  c.events?.on('open', () => c.socket?.close());
+};
+
 /**
  * Stops a client for good: its heartbeat (the expiries), its relay connection, and the relayer's ways
  * to open that connection again by itself (a network change, whose listener cannot be removed; a send;
- * a subscription). Then the global client goes, so that nothing names the stopped one.
+ * a subscription; a connect that was running at the lock). Then the global client goes, so that
+ * nothing names the stopped one.
  */
 const stop = async (core: WcCore, globalKey: string): Promise<void> => {
   const relayer = core.relayer as unknown as Record<string, unknown>;
   core.heartbeat.stop();
+  // Each way back checks this flag (a connect checks it before each try), and a connect sets it to false.
+  Object.defineProperty(relayer, 'transportExplicitlyClosed', { configurable: true, get: () => true, set: () => {} });
+  // A connect that was running at the lock (it waited in `createProvider`, or for its socket) gets no socket.
+  let provider = relayer.provider as Provider;
+  seal(provider);
+  Object.defineProperty(relayer, 'provider', {
+    configurable: true,
+    get: () => provider,
+    set: (p: Provider) => {
+      seal(p);
+      provider = p;
+    },
+  });
   relayer.transportOpen = async () => {};
   relayer.restartTransport = async () => {};
   relayer.toEstablishConnection = async () => {
-    throw new Error('WalletConnect is stopped: the wallet is locked.');
+    throw new Error(STOPPED);
   };
   await core.relayer.transportClose().catch(() => {});
   // After the close, which uses it: the network listener's "offline" calls it too.
@@ -246,7 +273,8 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
     } catch (e) {
       // An expired proposal, or a relay that does not answer.
       log(`walletconnect: approve failed: ${e instanceof Error ? e.message : String(e)}`);
-      set({ error: `The connection to ${origin} failed. Ask the site for a new code.` });
+      // After a lock the state stays empty: it does not name the site.
+      if (kit === k) set({ error: `The connection to ${origin} failed. Ask the site for a new code.` });
     }
     refresh();
   };
