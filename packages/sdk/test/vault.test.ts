@@ -59,20 +59,21 @@ test(
     await expect(vault.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD)).rejects.toThrow(/already has a wallet/);
 
     vault.lock();
-    expect(vault.getState().status).toBe('locked');
+    // A locked vault gives no address: the lock screen names no wallet.
+    expect(vault.getState()).toMatchObject({ status: 'locked', address: null });
     expect(() => vault.phrase()).toThrow(/locked/);
 
     await expect(vault.unlock('wrong password 1')).rejects.toBeInstanceOf(IncorrectPasswordError);
-    expect(vault.getState()).toMatchObject({ status: 'locked', error: 'Incorrect password.' });
+    expect(vault.getState()).toMatchObject({ status: 'locked', address: null, error: 'Incorrect password.' });
     await vault.unlock(PASSWORD);
     expect(vault.getState()).toMatchObject({ status: 'unlocked', error: null });
     expect(vault.phrase()).toBe(phrase);
 
     // After a restart (a new process, so a new store object over the same data) the vault starts
-    // locked, with the address known.
+    // locked, with no address.
     const again = createVault({ secrets: { ...store } });
     await again.load();
-    expect(again.getState()).toMatchObject({ status: 'locked', address: deriveAccount(phrase).address });
+    expect(again.getState()).toMatchObject({ status: 'locked', address: null });
   },
   LONG,
 );

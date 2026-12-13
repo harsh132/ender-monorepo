@@ -932,11 +932,9 @@ try {
   await sheetGone();
   log('public payments');
 
-  // A lock: no state of the page has an address or a balance. The vault keeps the keystore's
-  // address while locked (the keystore holds it in the clear), but the lock screen does not show it.
+  // A lock: no state of the page has an address or a balance, the vault's included.
   await lock();
   const locked = (await fromCore([], 1_000)).states;
-  delete locked.vault?.address;
   const leak = JSON.stringify(locked).toLowerCase();
   check(!leak.includes(ANVIL_ADDRESS) && !leak.includes('0zk'), `a state of the page has an address after the lock: ${leak.slice(0, 400)}`);
   check(locked.transfer?.phase === 'idle' && locked.transfer?.draft === null, `the transaction of the page stays after the lock: ${JSON.stringify(locked.transfer)}`);
