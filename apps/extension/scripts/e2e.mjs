@@ -933,7 +933,7 @@ try {
   log('public payments');
 
   // A lock: no state of the page has an address or a balance. The vault keeps the keystore's
-  // address while locked, as before this step: the lock screen can name the wallet.
+  // address while locked (the keystore holds it in the clear), but the lock screen does not show it.
   await lock();
   const locked = (await fromCore([], 1_000)).states;
   delete locked.vault?.address;

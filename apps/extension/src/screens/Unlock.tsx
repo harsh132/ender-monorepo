@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { Button, Eye, Field, IconButton } from '../ui';
@@ -33,7 +32,6 @@ export const Unlock = () => {
         <Eye fluid shut label="Ender" />
       </div>
       <h1 className="center">Welcome back</h1>
-      {vault.address && <p className="lead center mono">{short(vault.address)}</p>}
       <form className="page-actions" onSubmit={unlock}>
         <Field
           label="Password"
