@@ -611,10 +611,13 @@ test(
     // A write that fails does not stop the load: the keystore stays, and the next load tries again.
     const { store, map } = memoryStore();
     map.set(VAULT_KEY, old);
-    const failing = createVault({ secrets: { ...store, set: async () => Promise.reject(new Error('disk full')) } });
-    await failing.load();
-    expect(failing.getState()).toMatchObject({ status: 'locked', address: null, error: null });
-    expect(map.get(VAULT_KEY)).toBe(old);
+    // A store can fail in a promise or throw at once.
+    for (const set of [async () => Promise.reject(new Error('disk full')), () => { throw new Error('disk full'); }]) {
+      const failing = createVault({ secrets: { ...store, set } });
+      await failing.load();
+      expect(failing.getState()).toMatchObject({ status: 'locked', address: null, error: null });
+      expect(map.get(VAULT_KEY)).toBe(old);
+    }
 
     const vault = createVault({ secrets: store });
     await vault.load();

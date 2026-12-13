@@ -311,7 +311,13 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
           // A keystore that is not JSON fails here. One with an address (an earlier build's, or
           // Ender's) is written again without it; if that write fails, the next load tries again.
           const without = bare(json);
-          if (without !== json) await secrets.set(VAULT_KEY, without).catch(() => {});
+          if (without !== json) {
+            try {
+              await secrets.set(VAULT_KEY, without);
+            } catch {
+              // A store can also throw at once: the load goes on all the same.
+            }
+          }
         }
         set({ status: json ? 'locked' : 'none', address: null, quickUnlock: quick });
       }),
