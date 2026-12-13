@@ -1,0 +1,26 @@
+# The headers of app.ender.money (Cloudflare's static assets). The wallet's page runs only its own
+# files: no script of another host, and no inline script. Requests go to any HTTPS host (the RPCs of
+# the networks that the user adds, the mixnets' gateways, QuickSync and the prices), to a node on the
+# user's own computer (the SDK takes `http` only there), and to the blobs that the engine and Nox
+# make of their own files.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https: wss: blob: data: http://localhost:* http://127.0.0.1:*; frame-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
+  Cross-Origin-Opener-Policy: same-origin
+
+# Nox's sandbox page: a frame with no origin of its own, as the extension's manifest sandbox page.
+# Its worker comes from a blob, and the harness needs eval. It reaches no part of the wallet.
+# Cloudflare sends /nox-frame.html to /nox-frame (its HTML handling), and the headers are those of the
+# final path: both paths have the rule.
+/nox-frame
+  ! Content-Security-Policy
+  Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; child-src 'self' blob:; worker-src 'self' blob:; connect-src * blob: data:; frame-ancestors 'self'
+
+/nox-frame.html
+  ! Content-Security-Policy
+  Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; child-src 'self' blob:; worker-src 'self' blob:; connect-src * blob: data:; frame-ancestors 'self'
+
+https://app-preview.ender.money/*
+  X-Robots-Tag: noindex, nofollow

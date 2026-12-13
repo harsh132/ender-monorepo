@@ -10,9 +10,14 @@ export type ThemeChoice = 'system' | ThemeName;
 const KEY = 'ender.theme';
 const listeners = new Set<() => void>();
 
+// The browser's storage can refuse (a site's storage blocked): the theme is then the system's.
 const read = (): ThemeChoice => {
-  const stored = localStorage.getItem(KEY);
-  return stored === 'light' || stored === 'dark' ? stored : 'system';
+  try {
+    const stored = localStorage.getItem(KEY);
+    return stored === 'light' || stored === 'dark' ? stored : 'system';
+  } catch {
+    return 'system';
+  }
 };
 /** `data-theme` on the page forces a theme; without it, the CSS follows the system. */
 const apply = (): void => {
@@ -23,8 +28,15 @@ const apply = (): void => {
 };
 
 export const setTheme = (choice: ThemeChoice): void => {
-  if (choice === 'system') localStorage.removeItem(KEY);
-  else localStorage.setItem(KEY, choice);
+  try {
+    if (choice === 'system') localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, choice);
+  } catch {
+    // Not kept: the choice holds for this page only.
+    if (choice === 'system') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = choice;
+    return;
+  }
   apply();
 };
 

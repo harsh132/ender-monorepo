@@ -7,6 +7,10 @@ import { decode, encode, type EngineMessage, type EngineRequest } from '@ender/s
 import { createEngineHost, describeError } from '@ender/engine';
 import { createWebSqlite } from '@ender/web-sqlite';
 
+// Only as the core's frame. A tab that opens this page alone (on the web, `/engine`) would hold the
+// engine's database files, and the wallet's tab, with the lock, could not open them.
+if (window.parent === window) throw new Error('The engine runs only inside the wallet.');
+
 // Its own worker and pool: the core's worker holds the pool `ender`. A new document gives a new
 // worker, which closes the store's file with the old one.
 const sql = createWebSqlite(

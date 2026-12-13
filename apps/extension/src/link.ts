@@ -9,11 +9,43 @@
  *
  * The core can also ask the page a question that only a page that the user sees can answer (the
  * passkey prompt): `ask` on the core, `onAsk` on the page.
+ *
+ * The web build has the core in the wallet's own page: the same link, over a `MessageChannel` in
+ * place of a Chrome port.
  */
 import type { Store } from '@ender/sdk';
 
 /** The port's name. */
 const PORT = 'ender-core';
+
+/** One end of the link: a Chrome port, or an end of the web build's channel. */
+export type Port = {
+  postMessage(message: unknown): void;
+  // `any`, as Chrome's: each side narrows what it gets.
+  onMessage: { addListener(listener: (message: any) => void): void };
+  onDisconnect: { addListener(listener: () => void): void };
+};
+
+/**
+ * An end of a `MessageChannel`, as a port. Each message goes as JSON, as through a Chrome port: the
+ * page gets a copy, never an object of the core. The page and the core close together, so it has no
+ * disconnect.
+ */
+const local = (end: MessagePort): Port => {
+  const listeners = new Set<(message: never) => void>();
+  end.onmessage = (e: MessageEvent<string>) => {
+    const message = JSON.parse(e.data) as never;
+    for (const l of listeners) l(message);
+  };
+  return {
+    postMessage: (message) => end.postMessage(JSON.stringify(message)),
+    onMessage: { addListener: (l) => void listeners.add(l) },
+    onDisconnect: { addListener: () => {} },
+  };
+};
+/** The web build's core takes each page's end here (`serve`); the ends that come before it wait. */
+let accept: ((port: Port) => void) | null = null;
+const waiting: Port[] = [];
 
 type Action = (...args: never[]) => unknown;
 /** A service as the core gives it to a page. */
@@ -29,14 +61,14 @@ type ToPage = { type: 'state'; service: string; state: unknown } | { type: 'resu
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** The core's questions that wait for a page's answer. */
-const asks = new Map<number, { port: chrome.runtime.Port; resolve: (value: unknown) => void; reject: (e: Error) => void }>();
+const asks = new Map<number, { port: Port; resolve: (value: unknown) => void; reject: (e: Error) => void }>();
 let asked = 0;
 
 /**
  * Asks one page a question, and waits for its answer. Null when the page closes first: for a prompt,
  * the same as a cancel.
  */
-export const ask = <T>(port: chrome.runtime.Port, question: unknown): Promise<T | null> =>
+export const ask = <T>(port: Port, question: unknown): Promise<T | null> =>
   new Promise((resolve, reject) => {
     const id = ++asked;
     asks.set(id, { port, resolve: resolve as (value: unknown) => void, reject });
@@ -52,11 +84,8 @@ export const ask = <T>(port: chrome.runtime.Port, question: unknown): Promise<T 
  * The core's side. `servicesFor` gives the registry for one page; it gets the page's port, for an
  * action that must ask that page.
  */
-export const serve = (servicesFor: (page: chrome.runtime.Port) => Registry): void => {
-  chrome.runtime.onConnect.addListener((port) => {
-    // The extension's own pages only. A content script reaches `onConnect` too, with the URL of its
-    // web page as the sender.
-    if (port.name !== PORT || !port.sender?.url?.startsWith(chrome.runtime.getURL(''))) return;
+export const serve = (servicesFor: (page: Port) => Registry): void => {
+  const take = (port: Port): void => {
     const post = (msg: ToPage): void => {
       try {
         port.postMessage(msg);
@@ -100,6 +129,16 @@ export const serve = (servicesFor: (page: chrome.runtime.Port) => Registry): voi
         post({ type: 'result', id: msg.id, error: message(e) });
       }
     });
+  };
+  if (__WEB__) {
+    accept = take;
+    for (const port of waiting.splice(0)) take(port);
+    return;
+  }
+  chrome.runtime.onConnect.addListener((port) => {
+    // The extension's own pages only. A content script reaches `onConnect` too, with the URL of its
+    // web page as the sender.
+    if (port.name === PORT && port.sender?.url?.startsWith(chrome.runtime.getURL(''))) take(port);
   });
 };
 
@@ -140,7 +179,7 @@ export type Remote<E> = Store<StateOf<E> | null> & {
  * throws for an error.
  */
 export const connect = <R extends Registry>(onAsk: (question: unknown) => Promise<unknown>) => {
-  let port: chrome.runtime.Port | null = null;
+  let port: Port | null = null;
   const states = new Map<string, unknown>();
   const listeners = new Map<string, Set<() => void>>();
   const calls = new Map<number, { resolve: (value: unknown) => void; reject: (e: Error) => void }>();
@@ -149,9 +188,20 @@ export const connect = <R extends Registry>(onAsk: (question: unknown) => Promis
     for (const l of listeners.get(service) ?? []) l();
   };
 
-  const start = async (): Promise<void> => {
+  /** The core's end of the web build's channel goes to the core; the page keeps the other. */
+  const open = async (): Promise<Port> => {
+    if (__WEB__) {
+      const channel = new MessageChannel();
+      const theirs = local(channel.port1);
+      if (accept) accept(theirs);
+      else waiting.push(theirs);
+      return local(channel.port2);
+    }
     await chrome.runtime.sendMessage('ensure-core').catch(() => {});
-    const own = chrome.runtime.connect({ name: PORT });
+    return chrome.runtime.connect({ name: PORT });
+  };
+  const start = async (): Promise<void> => {
+    const own = await open();
     port = own;
     own.onMessage.addListener((msg: ToPage) => {
       if (msg.type === 'state') {

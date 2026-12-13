@@ -63,7 +63,9 @@ export const Settings = () => {
 
   // The service worker sends the request after some seconds: time to close the side panel and see the request's own window.
   const ask = (kind: MockRequest['kind']): void => {
-    void chrome.runtime.sendMessage({ type: 'mock-request', kind } satisfies MockRequest);
+    // The web build has no service worker: the page waits as the worker does.
+    if (__WEB__) setTimeout(() => wallet.mock?.request(kind), 5000);
+    else void chrome.runtime.sendMessage({ type: 'mock-request', kind } satisfies MockRequest);
     setNote("The site's request comes in 5 seconds.");
   };
 
@@ -74,7 +76,8 @@ export const Settings = () => {
       <Row title="Wallet name" end={opens(name ?? NO_NAME)} onClick={() => setNaming(true)} />
       <Row title="Networks" end={opens(String(networks.length))} onClick={() => nav.go({ name: 'networks' })} />
       <Row title="Tokens" meta="The ones that you added" end={opens(String(tokens.filter((t) => !t.builtIn && t.address !== null).length))} onClick={() => nav.go({ name: 'tokens' })} />
-      <Row title="Connected sites" end={opens(String(sites.length))} onClick={() => nav.go({ name: 'sites' })} />
+      {/* The web build connects to no site. */}
+      {!__WEB__ && <Row title="Connected sites" end={opens(String(sites.length))} onClick={() => nav.go({ name: 'sites' })} />}
       <Row title="Security" meta="Passkey, password, recovery phrase" end={opens(vault.quickUnlock ? 'Passkey on' : undefined)} onClick={() => nav.go({ name: 'security' })} />
 
       <SectionHeader title="Privacy" />
@@ -84,7 +87,8 @@ export const Settings = () => {
       <div className="setting">
         <Segmented label="Theme" options={THEMES} value={theme} onChange={setTheme} />
       </div>
-      <WhereOpens />
+      {/* A page of a site has no toolbar icon. */}
+      {!__WEB__ && <WhereOpens />}
 
       {wallet.mock && (
         <>
@@ -108,7 +112,7 @@ export const Settings = () => {
       )}
 
       <SectionHeader title="About" />
-      <Row title="Ender Wallet" end={<span className="dim">{chrome.runtime.getManifest().version}</span>} />
+      <Row title="Ender Wallet" end={<span className="dim">{__VERSION__}</span>} />
       <div className="tail" />
 
       <Sheet title="Wallet name" open={naming} onClose={() => setNaming(false)}>

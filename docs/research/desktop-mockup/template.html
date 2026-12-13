@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ender — desktop mock-up</title>
+<style>
+/*TOKENS*/
+*,*::before,*::after{box-sizing:border-box}
+
+body{margin:0;background:var(--bg);color:var(--fg);font:500 14px/20px var(--font-ui);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p{margin:0}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+.icon{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.dim{color:var(--fg-2)}
+.mono{font-family:var(--font-mono);font-weight:400;font-size:12.5px}
+.amount{font-family:var(--font-dot);font-weight:400;letter-spacing:-.02em;white-space:nowrap}
+.cents{color:var(--fg-3)}
+kbd{font:500 11px/16px var(--font-ui);color:var(--fg-3);border:1px solid var(--line-2);border-radius:6px;padding:0 5px;background:var(--surface)}
+
+/* ---------- frame ---------- */
+.app{display:grid;grid-template-columns:272px 1fr;height:900px;padding:8px 8px 8px 0}
+.side{min-width:0;display:flex;flex-direction:column;gap:14px;padding:12px 14px 10px 16px;min-height:0;overflow:auto}
+.main{position:relative;border-radius:24px;background:var(--sheet);border:1px solid var(--line);box-shadow:var(--shadow-edge);overflow:auto}
+
+/* ---------- sidebar ---------- */
+.brand{display:flex;align-items:center;gap:10px;height:36px;padding:0 6px;font:650 17px/20px var(--font-ui);letter-spacing:-.01em}
+.find{display:flex;align-items:center;gap:9px;height:38px;padding:0 8px 0 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line);color:var(--fg-3);text-align:left;transition:border-color var(--time-quick)}
+.find:hover{border-color:var(--line-2);color:var(--fg-2)}
+.find span{flex:1}
+.wallet{border-radius:var(--radius-card);background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow-edge);padding:12px 12px 12px}
+.who{display:flex;align-items:center;gap:9px;width:100%;padding:4px;margin:-4px;border:0;background:none;border-radius:12px;text-align:left}
+.who:hover{background:color-mix(in srgb,var(--fg) 5%,transparent)}
+.who b{flex:1;font:600 13.5px/18px var(--font-ui)}
+.sig{display:inline-grid;place-items:center;border-radius:50%;background:var(--surface-2);border:1px solid var(--line);color:var(--fg);flex:none}
+.sig svg{display:block}
+.bal{display:flex;align-items:center;gap:6px;margin:16px 0 2px}
+.bal .amount{font-size:23px;line-height:30px}
+.peek{width:28px;height:28px;border-radius:50%;border:0;background:none;color:var(--fg-3);display:inline-grid;place-items:center;margin-left:auto}
+.peek:hover{background:var(--surface-2);color:var(--fg)}
+.split{display:flex;gap:12px;font:500 12px/16px var(--font-ui);color:var(--fg-3);margin-bottom:14px}
+.split i{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid transparent;border-radius:var(--radius-pill);font-weight:600;white-space:nowrap;transition:background-color var(--time-quick),transform var(--time-state) var(--ease)}
+.btn:active{transform:scale(.97)}
+.btn-sm{height:34px;padding:0 4px;gap:4px;font-size:12px;min-width:0}
+.btn-md{height:40px;padding:0 16px;font-size:13.5px}
+.btn-primary{background:var(--accent);color:var(--accent-ink);box-shadow:var(--shadow-accent-edge)}
+.btn-primary:hover{background:var(--accent-hover)}
+.btn-secondary{background:var(--surface-2);border-color:var(--line);color:var(--fg)}
+.btn-secondary:hover{border-color:var(--line-2)}
+.nav{display:grid;gap:2px}
+.nav a{display:flex;align-items:center;gap:11px;height:38px;padding:0 10px;border-radius:12px;color:var(--fg-2);text-decoration:none;font:550 13.5px/18px var(--font-ui);transition:background-color var(--time-quick),color var(--time-quick)}
+.nav a:hover{background:color-mix(in srgb,var(--fg) 5%,transparent);color:var(--fg)}
+.nav a[aria-current]{background:var(--surface-2);color:var(--fg);box-shadow:var(--shadow-edge)}
+.nav a span{flex:1}
+.nav a em{font:500 12px/16px var(--font-ui);font-style:normal;color:var(--fg-3)}
+.nav a em.acc{color:var(--accent)}
+.rule{height:1px;background:var(--line);margin:6px 10px}
+.foot{margin-top:auto;display:grid;gap:8px}
+.rpc{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;border:1px solid var(--line);font:500 12px/16px var(--font-ui);color:var(--fg-2)}
+.rpc b{color:var(--fg);font-weight:600}
+.live{width:6px;height:6px;border-radius:50%;background:var(--accent);animation:pulse 1.6s ease-in-out infinite;flex:none}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 45%,transparent)}60%{box-shadow:0 0 0 6px color-mix(in srgb,var(--accent) 0%,transparent)}}
+.lockrow{display:flex;gap:6px}
+.lockrow .nav{flex:1}
+
+/* ---------- home ---------- */
+.col{width:min(760px,100% - 64px);margin:0 auto;padding:28px 0 64px}
+.top{display:flex;align-items:center;justify-content:space-between;height:40px}
+.top h1{font:600 15px/20px var(--font-ui);color:var(--fg-2)}
+.icon-btn{width:36px;height:36px;border-radius:50%;border:0;background:none;color:var(--fg-2);display:inline-grid;place-items:center}
+.icon-btn:hover{background:var(--surface-2);color:var(--fg)}
+.stage{position:relative;display:grid;justify-items:center;padding:30px 0 34px;margin:8px 0 22px;border-radius:28px;overflow:hidden;isolation:isolate}
+.stage::before{content:'';position:absolute;inset:0;z-index:-1;background-image:radial-gradient(var(--grid-dot) 1px,transparent 1.3px);background-size:16px 16px;mask-image:radial-gradient(ellipse 60% 75% at 50% 42%,#000 25%,transparent 75%)}
+.stage::after{content:'';position:absolute;left:50%;top:22%;width:420px;height:260px;translate:-50% 0;z-index:-1;background:radial-gradient(closest-side,var(--wash),transparent)}
+.eye{display:block;image-rendering:pixelated;shape-rendering:crispEdges}
+.floor{width:84px;height:12px;margin-top:-2px;border-radius:50%;background:radial-gradient(closest-side,var(--floor),transparent)}
+.total{font-size:64px;line-height:68px;margin-top:18px}
+.total .pt{margin-inline:-.17em}
+.sub{margin-top:10px;display:flex;gap:18px;font:500 13px/18px var(--font-ui);color:var(--fg-2)}
+.sub i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;vertical-align:1px}
+.cardx{display:flex;align-items:center;gap:16px;padding:18px 18px 18px 20px;border-radius:var(--radius-card);background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow-edge);margin-bottom:12px}
+.cardx .txt{flex:1;display:grid;gap:3px}
+.cardx h2{font:600 15px/20px var(--font-ui)}
+.cardx p{font:400 13px/18px var(--font-ui);color:var(--fg-2)}
+.badge{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);flex:none}
+.tabrow{display:flex;align-items:center;gap:10px;margin:30px 0 10px}
+.seg{position:relative;display:flex;height:36px;padding:3px;border-radius:18px;background:var(--track);border:1px solid var(--line)}
+.seg button{border:0;background:none;padding:0 16px;border-radius:15px;font:600 13px/18px var(--font-ui);color:var(--fg-2)}
+.seg button[aria-pressed=true]{background:var(--thumb);color:var(--fg);box-shadow:var(--shadow-thumb)}
+.menu{margin-left:auto;display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 10px 0 14px;border-radius:18px;border:1px solid var(--line);background:var(--surface);font:600 13px/18px var(--font-ui);color:var(--fg-2)}
+.list{border-radius:var(--radius-card);background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow-edge);padding:6px 0}
+.row{display:flex;align-items:center;gap:12px;width:calc(100% - 12px);min-height:62px;margin:0 6px;padding:0 14px;border-radius:16px;border:0;background:none;text-align:left}
+.row:hover{background:color-mix(in srgb,var(--fg) 5%,transparent)}
+.row-main{flex:1;min-width:0;display:grid}
+.row-end{display:grid;justify-items:end}
+.row-title{font:600 14.5px/19px var(--font-ui)}
+.row-meta{font:400 12.5px/17px var(--font-ui);color:var(--fg-2)}
+.tok{position:relative;display:grid;place-items:center;border-radius:50%;color:#fff;font:700 13px/1 var(--font-ui);flex:none}
+.tok .net{position:absolute;right:-2px;bottom:-2px;width:13px;height:13px;border-radius:50%;border:2.5px solid var(--surface)}
+.priv{display:inline-flex;align-items:center;gap:4px;color:var(--accent)}
+.split2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.mini{padding:16px 18px;border-radius:var(--radius-card);background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow-edge);display:grid;gap:10px}
+.mini h3{font:600 13px/18px var(--font-ui);color:var(--fg-2);display:flex;align-items:center;gap:8px}
+.act{display:flex;align-items:center;gap:10px;font:500 13px/18px var(--font-ui)}
+.act .grow{flex:1;min-width:0}
+.act small{display:block;color:var(--fg-3);font-size:12px;font-weight:400}
+.in{color:var(--accent)}
+.hidden-amounts .amount .v,.hidden-amounts .v{display:none}
+.dots{display:none}
+.hidden-amounts .dots{display:inline-flex;gap:.3em;align-items:center}
+.dots i{width:.2em;height:.2em;border-radius:50%;background:currentColor;opacity:.75}
+.amount .dots i{width:.13em;height:.13em;opacity:1}
+
+/* ---------- the search dialog (Ctrl K) ---------- */
+.shade{position:fixed;inset:0;z-index:10;background:var(--shade);backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity var(--time-state) var(--ease)}
+.open .shade{opacity:1;pointer-events:auto}
+.dlg{position:fixed;z-index:11;left:50%;top:110px;width:min(600px,100vw - 48px);translate:-50% 0;scale:.97;opacity:0;pointer-events:none;border-radius:22px;background:var(--tile);backdrop-filter:blur(22px) saturate(1.2);border:1px solid var(--line-2);box-shadow:var(--shadow-pop),var(--shadow-edge);overflow:hidden;transition:opacity var(--time-state) var(--ease),scale var(--time-move) var(--ease)}
+.open .dlg{opacity:1;scale:1;pointer-events:auto}
+.q{display:flex;align-items:center;gap:10px;height:56px;padding:0 14px 0 18px;border-bottom:1px solid var(--line);color:var(--fg-2)}
+.q input{flex:1;height:100%;border:0;outline:0;background:none;font:500 15.5px/20px var(--font-ui);color:var(--fg)}
+.q input::placeholder{color:var(--fg-3)}
+.chips{display:flex;gap:6px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.chips button{height:28px;padding:0 12px;border-radius:14px;border:1px solid transparent;background:none;font:600 12.5px/16px var(--font-ui);color:var(--fg-2)}
+.chips button:hover{color:var(--fg)}
+.chips button[aria-pressed=true]{background:var(--surface-2);border-color:var(--line);color:var(--fg)}
+.res{max-height:470px;overflow:auto;padding:6px 0 8px}
+.lbl{padding:12px 20px 6px;font:600 11.5px/16px var(--font-ui);letter-spacing:.04em;text-transform:uppercase;color:var(--fg-3)}
+.hit{display:flex;align-items:center;gap:12px;width:calc(100% - 12px);min-height:52px;margin:0 6px;padding:0 14px;border:0;border-radius:14px;background:none;text-align:left}
+.hit[aria-selected=true]{background:color-mix(in srgb,var(--fg) 7%,transparent)}
+.hit .row-title{font-size:14px}
+.kind{font:500 11.5px/16px var(--font-ui);color:var(--fg-3)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:4px 14px 6px}
+.tile{display:flex;align-items:center;gap:10px;height:52px;padding:0 12px;border-radius:14px;border:1px solid var(--line);background:var(--surface);font:600 13px/17px var(--font-ui);text-align:left}
+.tile:hover,.tile[aria-selected=true]{border-color:var(--line-2);background:var(--surface-2)}
+.tile .ic{width:30px;height:30px;border-radius:10px;display:grid;place-items:center;background:var(--surface-2);color:var(--accent);flex:none}
+.keys{display:flex;gap:16px;padding:10px 18px;border-top:1px solid var(--line);font:500 12px/16px var(--font-ui);color:var(--fg-3)}
+.keys span{display:inline-flex;gap:6px;align-items:center}
+.none{padding:36px 20px;text-align:center;color:var(--fg-2)}
+
+/* The mock-up's own switch for the theme. Not part of the design. */
+.mock{position:fixed;right:18px;bottom:16px;z-index:5;display:flex;gap:6px}
+.mock button{height:30px;padding:0 12px;border-radius:15px;border:1px solid var(--line-2);background:var(--surface);color:var(--fg-2);font:600 12px/16px var(--font-ui)}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="side">
+    <div class="brand"><svg class="eye" data-eye="16" width="32" height="32"></svg>Ender</div>
+    <button class="find" id="find" type="button"><i data-i="search" data-s="17"></i><span>Search Ender</span><kbd>Ctrl K</kbd></button>
+
+    <div class="wallet">
+      <button class="who" type="button"><span class="sig" style="width:30px;height:30px" data-sig="wallet"></span><b>My wallet</b><i data-i="chevronDown" data-s="16" class="dim"></i></button>
+      <div class="bal"><span class="amount" data-usd="12480.52"></span><button class="peek" id="peek" type="button" title="Hide the balances"><i data-i="show" data-s="17"></i></button></div>
+      <div class="split"><span><i style="background:var(--accent)"></i>Private <span class="v">$9,210</span><span class="dots"><i></i><i></i><i></i></span></span><span><i style="background:var(--fg-3)"></i>Public <span class="v">$3,270</span><span class="dots"><i></i><i></i><i></i></span></span></div>
+      <div class="acts">
+        <button class="btn btn-sm btn-secondary" type="button"><i data-i="send" data-s="15"></i>Send</button>
+        <button class="btn btn-sm btn-primary" type="button"><i data-i="receive" data-s="15"></i>Receive</button>
+        <button class="btn btn-sm btn-secondary" type="button"><i data-i="swap" data-s="15"></i>Swap</button>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <a href="#" aria-current="page"><i data-i="home" data-s="18"></i><span>Home</span></a>
+      <a href="#"><i data-i="portfolio" data-s="18"></i><span>Tokens</span><em class="v">$12,480</em><em class="dots"><i></i><i></i><i></i></em></a>
+      <a href="#"><i data-i="archive" data-s="18"></i><span>NFTs</span><em>4</em></a>
+      <a href="#"><i data-i="sync" data-s="18"></i><span>Activity</span></a>
+      <div class="rule"></div>
+      <a href="#"><i data-i="shield" data-s="18"></i><span>Make private</span><em class="acc v">$3,270</em><em class="acc dots"><i></i><i></i><i></i></em></a>
+      <a href="#"><i data-i="link" data-s="18"></i><span>Connected sites</span><em>2</em></a>
+      <a href="#"><i data-i="nodes" data-s="18"></i><span>Networks</span><em>4</em></a>
+    </nav>
+
+    <div class="foot">
+      <div class="rpc"><i class="live"></i><span>RPC through <b>Nox</b></span></div>
+      <nav class="nav">
+        <a href="#"><i data-i="lock" data-s="18"></i><span>Security</span></a>
+        <a href="#"><i data-i="settings" data-s="18"></i><span>Settings</span></a>
+      </nav>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="col">
+      <div class="top"><h1>Home</h1><span style="display:flex;gap:2px"><button class="icon-btn" type="button" title="Notifications"><i data-i="bell" data-s="19"></i></button><button class="icon-btn" type="button" title="Lock"><i data-i="lock" data-s="19"></i></button></span></div>
+
+      <section class="stage">
+        <svg class="eye" data-eye="32" width="96" height="96"></svg>
+        <i class="floor"></i>
+        <p class="amount total" data-usd="12480.52"></p>
+        <div class="sub"><span><i style="background:var(--accent)"></i>Private <span class="v">$9,210.40</span><span class="dots"><i></i><i></i><i></i></span></span><span><i style="background:var(--fg-3)"></i>Public <span class="v">$3,270.12</span><span class="dots"><i></i><i></i><i></i></span></span></div>
+      </section>
+
+      <div class="cardx">
+        <span class="badge"><i data-i="shield" data-s="20"></i></span>
+        <div class="txt"><h2>$3,270.12 is public</h2><p>Anyone can see a public balance. Make it private, and only you see it.</p></div>
+        <button class="btn btn-md btn-primary" type="button">Make private</button>
+      </div>
+
+      <div class="tabrow">
+        <div class="seg"><button type="button" aria-pressed="true">Tokens</button><button type="button" aria-pressed="false">NFTs</button><button type="button" aria-pressed="false">Activity</button></div>
+        <button class="menu" type="button">All networks<i data-i="chevronDown" data-s="15"></i></button>
+      </div>
+      <div class="list" id="tokens"></div>
+
+      <div class="split2">
+        <div class="mini">
+          <h3><i data-i="sync" data-s="16"></i>Recent activity</h3>
+          <div class="act"><span class="sig" style="width:30px;height:30px" data-sig="friend"></span><span class="grow">Received USDC<small>From 0x71c7…9a3f · 2 h ago</small></span><span class="in">+<span class="v">250.00</span><span class="dots"><i></i><i></i><i></i></span></span></div>
+          <div class="act"><span class="sig" style="width:30px;height:30px" data-sig="shop"></span><span class="grow">Sent ETH, private<small>To 0zk1qy8f…zgq0 · Yesterday</small></span><span>−<span class="v">0.12</span><span class="dots"><i></i><i></i><i></i></span></span></div>
+          <div class="act"><span class="sig" style="width:30px;height:30px" data-sig="acc1"></span><span class="grow">Made USDC private<small>Account 1 · 3 days ago</small></span><span class="dim"><span class="v">1,000.00</span><span class="dots"><i></i><i></i><i></i></span></span></div>
+        </div>
+        <div class="mini">
+          <h3><i data-i="at" data-s="16"></i>Accounts</h3>
+          <div class="act"><span class="sig" style="width:30px;height:30px" data-sig="wallet"></span><span class="grow">Private balance<small class="mono">0zk1qypt…p04vlh</small></span><span class="v">$9,210.40</span><span class="dots"><i></i><i></i><i></i></span></div>
+          <div class="act"><span class="sig" style="width:30px;height:30px" data-sig="acc1"></span><span class="grow">Account 1<small class="mono">0x4f2a…c81e</small></span><span class="v">$2,940.00</span><span class="dots"><i></i><i></i><i></i></span></div>
+          <div class="act"><span class="sig" style="width:30px;height:30px" data-sig="trading"></span><span class="grow">Trading<small class="mono">0x5ad8…1201</small></span><span class="v">$330.12</span><span class="dots"><i></i><i></i><i></i></span></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="shade" id="shade"></div>
+<div class="dlg" role="dialog" aria-label="Search Ender">
+  <div class="q"><i data-i="search" data-s="19"></i><input id="q" placeholder="Search tokens, addresses, actions and networks" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>
+  <div class="chips" id="chips"></div>
+  <div class="res" id="res"></div>
+  <div class="keys"><span><kbd>↑</kbd><kbd>↓</kbd>Move</span><span><kbd>Enter</kbd>Open</span><span><kbd>Esc</kbd>Close</span></div>
+</div>
+
+<div class="mock"><button type="button" id="theme">Light theme</button><button type="button" id="ks">Ctrl K</button></div>
+
+<script>
+const D = __DATA__;
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const NS = 'http://www.w3.org/2000/svg';
+
+const icon = (name, size) => {
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'icon'); svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', size); svg.setAttribute('height', size); svg.setAttribute('aria-hidden', 'true');
+  for (const [tag, ...a] of D.icons[name]) {
+    const el = document.createElementNS(NS, tag);
+    if (tag === 'path') el.setAttribute('d', a[0]);
+    if (tag === 'circle') { el.setAttribute('cx', a[0]); el.setAttribute('cy', a[1]); el.setAttribute('r', a[2]); }
+    if (tag === 'rect') { el.setAttribute('x', a[0]); el.setAttribute('y', a[1]); el.setAttribute('width', a[2]); el.setAttribute('height', a[3]); el.setAttribute('rx', a[4]); }
+    svg.append(el);
+  }
+  return svg;
+};
+const fillIcons = (root = document) => $$('i[data-i]', root).forEach((i) => { const s = icon(i.dataset.i, +i.dataset.s); if (i.className) s.classList.add(...i.classList); i.replaceWith(s); });
+
+// The eye: runs of one colour in each row, drawn as rectangles on the art's own grid.
+const drawEye = (svg, art) => {
+  svg.setAttribute('viewBox', `0 0 ${art.size} ${art.size}`);
+  art.rows.forEach((row, y) => {
+    let x = 0;
+    while (x < row.length) {
+      const c = row[x]; let w = 1;
+      while (row[x + w] === c) w++;
+      if (c !== '.') { const r = document.createElementNS(NS, 'rect'); r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', w); r.setAttribute('height', 1); r.setAttribute('fill', D.colors[c]); svg.append(r); }
+      x += w;
+    }
+  });
+};
+
+const dots = '<span class="dots"><i></i><i></i><i></i></span>';
+const usdParts = (n) => { const [w, c] = n.toFixed(2).split('.'); return `$${(+w).toLocaleString('en-US')}<span class="pt">.</span><span class="cents">${c}</span>`; };
+const usd = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const NETS = { ethereum: ['Ethereum', '#627eea'], arbitrum: ['Arbitrum', '#28a0f0'], base: ['Base', '#3b6cf6'], polygon: ['Polygon', '#8247e5'] };
+const TOKENS = [
+  { sym: 'ETH', name: 'Ether', color: '#627eea', net: 'ethereum', amt: '2.4180', usd: 7412.30, priv: true },
+  { sym: 'USDC', name: 'USD Coin', color: '#2775ca', net: 'arbitrum', amt: '3,120.50', usd: 3120.5, priv: true },
+  { sym: 'WBTC', name: 'Wrapped Bitcoin', color: '#f09242', net: 'ethereum', amt: '0.0151', usd: 1432.6, priv: false },
+  { sym: 'ARB', name: 'Arbitrum', color: '#28a0f0', net: 'arbitrum', amt: '612.00', usd: 343.6, priv: false },
+  { sym: 'DAI', name: 'Dai', color: '#e8a33a', net: 'base', amt: '171.52', usd: 171.52, priv: false },
+];
+const tokMark = (t, size = 38) => `<span class="tok" style="width:${size}px;height:${size}px;background:${t.color};font-size:${Math.round(size * .3)}px">${t.sym.slice(0, 1)}<i class="net" style="background:${NETS[t.net][1]}"></i></span>`;
+
+$('#tokens').innerHTML = TOKENS.map((t) => `
+  <button class="row" type="button">${tokMark(t)}
+    <span class="row-main"><span class="row-title">${t.name}</span><span class="row-meta">${t.priv ? `<span class="priv">Private</span> · ` : 'Public · '}${NETS[t.net][0]}</span></span>
+    <span class="row-end"><span class="row-title"><span class="v">${usd(t.usd)}</span>${dots}</span><span class="row-meta"><span class="v">${t.amt} ${t.sym}</span>${dots}</span></span>
+  </button>`).join('');
+
+$$('[data-usd]').forEach((el) => { el.innerHTML = `<span class="v">${usdParts(+el.dataset.usd)}</span>${dots}`; });
+$$('[data-sig]').forEach((el) => { el.innerHTML = D.sigils[el.dataset.sig]; const s = $('svg', el); const px = parseInt(el.style.width) * .62; s.setAttribute('width', px); s.setAttribute('height', px); });
+$$('svg[data-eye]').forEach((s) => drawEye(s, s.dataset.eye === '16' ? D.eye16 : D.eye32));
+fillIcons();
+
+$('#peek').onclick = () => { const h = document.body.classList.toggle('hidden-amounts'); $('#peek').title = h ? 'Show the balances' : 'Hide the balances'; };
+
+// ---------- the search ----------
+const HITS = [
+  ...TOKENS.map((t) => ({ kind: 'Tokens', title: t.name, sub: `${t.sym} · ${NETS[t.net][0]} · ${t.priv ? 'Private' : 'Public'}`, lead: tokMark(t, 32), end: `<span class="row-title" style="font-size:13.5px"><span class="v">${usd(t.usd)}</span>${dots}</span><span class="kind"><span class="v">${t.amt}</span>${dots}</span>` })),
+  { kind: 'Addresses', title: 'Send to 0x71c7…9a3f', sub: 'Last payment 2 h ago', sig: 'friend' },
+  { kind: 'Addresses', title: 'Send to 0zk1qy8f…zgq0', sub: 'Private address · yesterday', sig: 'shop' },
+  { kind: 'Addresses', title: 'Account 1', sub: '0x4f2a…c81e', sig: 'acc1' },
+  { kind: 'Addresses', title: 'Trading', sub: '0x5ad8…1201', sig: 'trading' },
+  { kind: 'Actions', title: 'Make private', sub: 'Move a public balance into the private one', icon: 'shield' },
+  { kind: 'Actions', title: 'Make public', sub: 'Move a private balance to a public address', icon: 'show' },
+  { kind: 'Actions', title: 'Receive', sub: 'Show an address and its QR code', icon: 'receive' },
+  { kind: 'Actions', title: 'Send', sub: 'Pay an address or a name', icon: 'send' },
+  { kind: 'Actions', title: 'Swap', sub: 'Change one token for another', icon: 'swap' },
+  { kind: 'Actions', title: 'Connected sites', sub: '2 sites', icon: 'link' },
+  { kind: 'Actions', title: 'Security', sub: 'Recovery phrase, passkey, password', icon: 'lock' },
+  ...Object.values(NETS).map(([name, color]) => ({ kind: 'Networks', title: name, sub: 'Network', dot: color })),
+];
+const KINDS = ['All', 'Tokens', 'Addresses', 'Actions', 'Networks'];
+const TILES = ['Make private', 'Make public', 'Receive', 'Connected sites', 'Networks', 'Security'];
+const TILE_ICON = { 'Make private': 'shield', 'Make public': 'show', Receive: 'receive', 'Connected sites': 'link', Networks: 'nodes', Security: 'lock' };
+let kind = 'All', at = 0, shown = [];
+
+const lead = (h) => h.lead ?? (h.sig ? `<span class="sig" style="width:32px;height:32px">${D.sigils[h.sig].replace(/width="24" height="24"/, 'width="20" height="20"')}</span>`
+  : h.dot ? `<span class="sig" style="width:32px;height:32px"><i style="width:10px;height:10px;border-radius:50%;background:${h.dot}"></i></span>`
+  : `<span class="sig" style="width:32px;height:32px;color:var(--accent)"><i data-i="${h.icon}" data-s="16"></i></span>`);
+const hitRow = (h, i) => `<button class="hit" type="button" role="option" data-n="${i}" aria-selected="${i === at}">${lead(h)}<span class="row-main"><span class="row-title">${h.title}</span><span class="row-meta">${h.sub}</span></span>${h.end ? `<span class="row-end">${h.end}</span>` : `<span class="kind">${h.kind.replace(/s$/, '').replace('Addresse', 'Address')}</span>`}</button>`;
+
+const render = () => {
+  $('#chips').innerHTML = KINDS.map((k) => `<button type="button" aria-pressed="${k === kind}">${k}</button>`).join('');
+  const q = $('#q').value.trim().toLowerCase();
+  const pool = HITS.filter((h) => kind === 'All' || h.kind === kind);
+  let html = '';
+  if (!q && kind === 'All') {
+    shown = [HITS.find((h) => h.title === 'Send to 0x71c7…9a3f'), HITS[1], HITS[0]];
+    html += `<div class="lbl">Recent</div>` + shown.map(hitRow).join('');
+    html += `<div class="lbl">Go to</div><div class="tiles">` + TILES.map((t, j) => `<button class="tile" type="button" data-n="${shown.length + j}" aria-selected="${shown.length + j === at}"><span class="ic"><i data-i="${TILE_ICON[t]}" data-s="16"></i></span>${t}</button>`).join('') + `</div>`;
+    shown = [...shown, ...TILES.map((t) => HITS.find((h) => h.title === t) ?? { title: t })];
+  } else {
+    shown = pool.filter((h) => !q || (h.title + ' ' + h.sub).toLowerCase().includes(q));
+    if (!shown.length) html = `<p class="none">Nothing in this wallet matches.</p>`;
+    for (const k of KINDS.slice(1)) {
+      const group = shown.filter((h) => h.kind === k);
+      if (group.length) html += `<div class="lbl">${k}</div>` + group.map((h) => hitRow(h, shown.indexOf(h))).join('');
+    }
+  }
+  $('#res').innerHTML = html;
+  fillIcons($('#res'));
+  $('[aria-selected=true]', $('#res'))?.scrollIntoView({ block: 'nearest' });
+};
+
+const open = () => { document.body.classList.add('open'); at = 0; render(); setTimeout(() => $('#q').focus(), 30); };
+const close = () => { document.body.classList.remove('open'); $('#q').value = ''; kind = 'All'; $('#find').focus(); };
+$('#find').onclick = open; $('#ks').onclick = open; $('#shade').onclick = close;
+$('#q').oninput = () => { at = 0; render(); };
+$('#chips').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; kind = b.textContent; at = 0; render(); $('#q').focus(); };
+$('#res').onclick = (e) => { if (e.target.closest('[data-n]')) close(); };
+addEventListener('keydown', (e) => {
+  const isOpen = document.body.classList.contains('open');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); isOpen ? close() : open(); return; }
+  if (!isOpen) { if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); open(); } return; }
+  if (e.key === 'Escape') { e.preventDefault(); close(); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length; render(); }
+  if (e.key === 'Enter' && shown[at]) { e.preventDefault(); close(); }
+  if (e.key === 'Tab' && !e.target.closest('.dlg')) { e.preventDefault(); $('#q').focus(); }
+});
+
+$('#theme').onclick = () => { const r = document.documentElement; const light = r.dataset.theme !== 'light'; r.dataset.theme = light ? 'light' : 'dark'; $('#theme').textContent = light ? 'Dark theme' : 'Light theme'; };
+const p = new URLSearchParams(location.search);
+if (p.get('theme') === 'light') $('#theme').click();
+if (p.has('search')) open();
+</script>
+</body>
+</html>

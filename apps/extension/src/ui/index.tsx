@@ -28,6 +28,9 @@ export const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => 
 );
 
 /** The system asks for less motion. Read at each use: the user can change it while the wallet is open. */
+/** The web build on a wide screen: the sidebar in place of the dock, dialogs in place of sheets (`ui.css`, the same width). */
+export const wide = (): boolean => __WEB__ && matchMedia('(min-width: 1024px)').matches;
+
 export const lessMotion = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** With less motion nothing moves, and a change still fades for this long, in milliseconds. `ui.css` has the same time. */

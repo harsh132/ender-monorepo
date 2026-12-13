@@ -10,7 +10,7 @@ import { useStore } from '@ender/react';
 import { TILES, find, recentOf, searchIndex } from '../search';
 import { useNav } from '../nav';
 import type { Hit, Lead } from '../search';
-import { Disc, Icon, IconButton, Num, Sigil, TokenMark, Veiled } from '../ui';
+import { Disc, Icon, IconButton, Num, Sigil, TokenMark, Veiled, wide } from '../ui';
 import { useWallet } from '../wallet';
 import { listedAddresses } from '../wallet/addresses';
 
@@ -68,21 +68,33 @@ export const Search = ({
   // The wallet's data can change while the results show.
   const at = Math.min(chosen, hits.length - 1);
 
-  const close = (): void => {
+  // What had the focus when the search opened. A close with Escape or the veil gives it back, if it is
+  // still in view (on a wide screen, the sidebar's button). A pick does not: what it opens comes next.
+  const opener = useRef<HTMLElement | null>(null);
+  const close = (restore = true): void => {
     setText('');
     setChosen(0);
     onOpen(false);
+    if (!restore) opener.current = null;
+    // At once, in the key's own event: the field leaves the focus before the next screen comes.
     button.current?.focus({ preventScroll: true });
   };
   const pick = (hit: Hit): void => {
     // The search is closed, and the wallet opens what the user chose.
-    close();
+    close(false);
     nav.open(hit.open);
   };
 
   // The field is in view only after the page has the open state: then it can take the focus.
   useEffect(() => {
-    if (open) input.current?.focus({ preventScroll: true });
+    if (open) {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      input.current?.focus({ preventScroll: true });
+    } else if (opener.current) {
+      const back = opener.current;
+      opener.current = null;
+      (back !== document.body && back.isConnected && back.getClientRects().length > 0 ? back : button.current)?.focus({ preventScroll: true });
+    }
   }, [open]);
   // The keys of the search: "/" or Ctrl+K opens it from a view, and Escape closes it.
   useEffect(() => {
@@ -113,7 +125,9 @@ export const Search = ({
     // The results stand on the field, the best one next to it: "up" goes into them.
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
-      setChosen((at + (e.key === 'ArrowUp' ? 1 : -1) + hits.length) % hits.length);
+      // The list reads up from the field at the bottom. On a wide screen of the web build, the field is at the top and the list reads down.
+      const down = wide() ? 1 : -1;
+      setChosen((at + (e.key === 'ArrowUp' ? -down : down) + hits.length) % hits.length);
     }
     if (e.key === 'Enter') {
       // Without this, the key goes on to the search's button, which has the focus after the search closes, and opens the search again.
@@ -125,7 +139,7 @@ export const Search = ({
   return (
     <>
       {/* A click on the view behind the search closes the search. Escape and the field's own button do the same. */}
-      <div className="veil" onClick={close} />
+      <div className="veil" onClick={() => close()} />
       <button ref={button} type="button" className="search-btn" aria-label="Search" title="Search ( / )" aria-expanded={open} tabIndex={open ? -1 : 0} onClick={() => onOpen(true)}>
         <Icon name="search" size={22} />
       </button>
@@ -151,7 +165,7 @@ export const Search = ({
           }}
           onKeyDown={onKeys}
         />
-        <IconButton icon="close" label="Close the search" onClick={close} />
+        <IconButton icon="close" label="Close the search" onClick={() => close()} />
       </div>
       {/* After the field in the page: Tab goes from the field into what it shows. */}
       <div className="search-panel" inert={!open}>

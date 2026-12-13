@@ -114,7 +114,8 @@ export const Transfer = () => {
       <div className="actions">
         {running && (
           <>
-            <p className="caption center">You can leave: it goes on.</p>
+            {/* On the web the core is this tab: it stops when the tab closes. */}
+            <p className="caption center">{__WEB__ ? 'You can go back to the wallet. Keep this tab open until it is sent.' : 'You can leave: it goes on.'}</p>
             <Button size="lg" variant="secondary" block onClick={() => nav.home()}>
               Back to the wallet
             </Button>

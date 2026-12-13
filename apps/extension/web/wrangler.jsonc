@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+
+  // The wallet in a page (the web build of this app, `bun scripts/build.mjs --web`). Static files
+  // only: no Worker code. Two Workers have it:
+  //   no environment   "ender-app-preview" at app-preview.ender.money. A look at a change before it is public.
+  //   --env live       "ender-app" at app.ender.money. The public wallet.
+  //
+  //   bun run deploy:web-preview   (the preview address; only when the owner says so)
+  //   bun run deploy:web-live      (the public wallet; only when the owner says so)
+  //
+  // Who can deploy here can change the code that holds the users' keys: the account needs two-factor sign-in.
+  "name": "ender-app-preview",
+  "compatibility_date": "2026-10-06",
+  "assets": { "directory": "../dist-web" },
+
+  // The workers.dev address shows the account's name, so it is off.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "app-preview.ender.money", "custom_domain": true }],
+
+  "env": {
+    "live": {
+      "name": "ender-app",
+      "routes": [{ "pattern": "app.ender.money", "custom_domain": true }]
+    }
+  }
+}
