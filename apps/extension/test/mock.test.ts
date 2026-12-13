@@ -417,7 +417,8 @@ test("a network that the user adds: the SDK's refusals, its native currency with
   await expect(wallet.networks.add({ ...form, rpcUrl: 'http://rpc.example.com/a-key' })).rejects.toThrow('Not an HTTPS URL: rpc.example.com');
   await expect(wallet.networks.add({ ...form, rpcUrl: 'https://dead.example.com/a-key' })).rejects.toThrow('dead.example.com did not answer');
   await expect(wallet.networks.add({ ...form, rpcUrl: 'https://other.example.com/a-key' })).rejects.toThrow('is an RPC of chain ID 1, not 31337.');
-  expect(wallet.networks.getState().networks.length).toBe(4);
+  // The three mainnets: the test networks are off in a new wallet.
+  expect(wallet.networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon']);
   expect(await wallet.networks.add(form)).toBe('custom-31337');
   // The page has the host only: never the URL, with its key.
   const local = wallet.networks.getState().networks.find((n) => n.key === 'custom-31337')!;
@@ -430,6 +431,18 @@ test("a network that the user adds: the SDK's refusals, its native currency with
   await wallet.networks.remove('custom-31337');
   const { tokens, holdings } = wallet.portfolio.getState();
   expect([...tokens, ...holdings, ...wallet.activity.getState()].some((x) => x.network === 'custom-31337')).toBe(false);
+});
+
+test('"Enable test networks": off in a new wallet, Sepolia with it on, and the page that opens again has the choice', async () => {
+  const { wallet } = await openWallet();
+  expect(wallet.networks.getState()).toMatchObject({ showTestnets: false });
+  expect(wallet.networks.getState().networks.some((n) => n.isTestnet)).toBe(false);
+  await wallet.networks.setShowTestnets(true);
+  expect(wallet.networks.getState().showTestnets).toBe(true);
+  expect(wallet.networks.getState().networks.filter((n) => n.isTestnet).map((n) => n.key)).toEqual(['sepolia']);
+  expect(createMockWallet(0).networks.getState()).toMatchObject({ showTestnets: true });
+  await wallet.networks.setShowTestnets(false);
+  expect(wallet.networks.getState().networks.some((n) => n.isTestnet)).toBe(false);
 });
 
 test('a token that the user adds: what the wallet read, the refusals, and its removal', async () => {
@@ -596,6 +609,7 @@ test('the two balances of the old screens are those of the active network and th
   // NFT drops has the USDC that is not built in, and none of the real one.
   expect(held('USDC')).toMatchObject({ private: '544.21', public: '0' });
   expect(held(`arbitrum:${UNLISTED_USDC}`)).toMatchObject({ private: '0', public: '500' });
+  await wallet.networks.setShowTestnets(true);
   use('sepolia');
   for (const t of wallet.portfolio.getState().tokens) expect(held(assetKey(t))).toEqual({ private: '0', public: '0' });
   // The holdings do not change with the choice.

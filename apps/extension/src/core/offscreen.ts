@@ -165,8 +165,7 @@ const wallet = createWallet({
   deleteSql,
   appKey: appDbKeyFromPhrase,
   rpcOverrides,
-  // Every RAILGUN network shows, Sepolia too, while Ender is tested on it.
-  showTestnets: true,
+  // The test networks (Sepolia) show only after "Enable test networks" in the settings (the SDK keeps it for each wallet).
   sponsor: SPONSOR,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
@@ -638,6 +637,7 @@ const registry = (page: Port) => ({
         (e: unknown) => Promise.reject(draftError(e, [...(Array.isArray(draft?.rpcUrls) ? draft.rpcUrls : []), draft?.blockExplorer])),
       ),
     remove: (key: string) => hidden(networks.remove(key)),
+    setShowTestnets: (on: boolean) => networks.setShowTestnets(on === true),
   }),
   // A token by its contract: the SDK reads its words on its chain. The page gets them, to show what was read.
   tokens: expose(tokens, {

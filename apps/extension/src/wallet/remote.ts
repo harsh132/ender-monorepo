@@ -158,6 +158,7 @@ export const createRemoteWallet = (): Wallet => {
     ...derive([nets], () => networksOf(nets.getState())),
     add: (form) => nets.call('add', networkDraftOf(form)),
     remove: (key) => nets.call('remove', key),
+    setShowTestnets: (on) => nets.call('setShowTestnets', on),
   };
   /** The chain ID of a network of the list, for the SDK's token actions. */
   const chainOf = (network: string): number => {

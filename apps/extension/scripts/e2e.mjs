@@ -287,8 +287,18 @@ try {
   await view('Settings', 'settings');
   check(!(await page.$$eval('button', (els) => els.some((b) => /A site asks|Reset the balances/.test(b.textContent)))), "the settings have the mock's developer part");
   await shoot('settings');
+  // "Enable test networks": off in a new wallet, with no Sepolia in the list. The rest of the check uses Sepolia: on.
+  const testnets = '[role="switch"][aria-label="Enable test networks"]';
+  check((await page.$eval(testnets, (el) => el.getAttribute('aria-checked'))) === 'false', 'a new wallet has the test networks on');
   await click('Networks');
   await screen('networks');
+  check(!(await text('[data-screen="networks"]'))?.includes('Sepolia'), 'a new wallet shows Sepolia');
+  await back();
+  await page.locator(testnets).click();
+  await page.waitForSelector(`${testnets}[aria-checked="true"]`);
+  await click('Networks');
+  await screen('networks');
+  check(!!(await text('[data-screen="networks"]'))?.includes('Sepolia'), 'Sepolia does not show with the test networks on');
   await back();
   await click('Connected sites');
   await screen('sites');
@@ -409,10 +419,10 @@ try {
 
   // Quick unlock with a passkey, on the page's virtual authenticator.
   await security();
-  await page.locator('button[role="switch"]').click();
+  await page.locator('button[role="switch"][aria-label="Unlock with a passkey"]').click();
   await page.type(`${sheet} input[type="password"]`, NEW_PASSWORD);
   await click('Turn on the passkey', 'button', sheet);
-  await page.waitForSelector('button[role="switch"][aria-checked="true"]', { timeout: 30_000 });
+  await page.waitForSelector('button[role="switch"][aria-label="Unlock with a passkey"][aria-checked="true"]', { timeout: 30_000 });
   check((await passkeys()) === 1, 'the passkey was not made');
   const sealed = await core.evaluate(() => localStorage.getItem('wallet.passkey.v1'));
   check(!!sealed && !sealed.includes(NEW_PASSWORD), 'the sealed record is missing, or holds the password');
@@ -454,6 +464,7 @@ try {
   // The choice of direct RPC is kept: a new browser's core read it from the app database. Then Nox again, for the rest of the check.
   await view('Settings', 'settings');
   check(!!(await page.waitForSelector('[data-rpc="direct"]', { timeout: 15_000 }).catch(() => null)), 'the choice of direct RPC is gone after a restart and an unlock');
+  check(!!(await page.$('[role="switch"][aria-label="Enable test networks"][aria-checked="true"]')), 'the test networks are off after a restart and an unlock');
   await click('Nox', 'label');
   await page.waitForSelector('[data-rpc="nox"]', { timeout: 10_000 });
   check((await text('[data-rpc] .caption')) === 'The RPC does not see your IP address.', `Nox says "${await text('[data-rpc] .caption')}"`);

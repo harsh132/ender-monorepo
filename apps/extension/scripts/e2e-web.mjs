@@ -238,10 +238,10 @@ try {
   // Quick unlock with a passkey of this site.
   await side('Security');
   await screen('security');
-  await page.locator('button[role="switch"]').click();
+  await page.locator('button[role="switch"][aria-label="Unlock with a passkey"]').click();
   await page.type(`${sheet} input[type="password"]`, PASSWORD);
   await click('Turn on the passkey', 'button', sheet);
-  await page.waitForSelector('button[role="switch"][aria-checked="true"]', { timeout: 30_000 });
+  await page.waitForSelector('button[role="switch"][aria-label="Unlock with a passkey"][aria-checked="true"]', { timeout: 30_000 });
   check((await passkeys()) === 1, 'the passkey was not made');
   await side('Home');
   await page.locator('button[aria-label="Lock the wallet"]').click();
