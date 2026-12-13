@@ -256,9 +256,11 @@ button { cursor: pointer; }
 .search-btn:active { transform: scale(0.92); }
 .search-open .search-btn { opacity: 0; pointer-events: none; }
 /* Open, it is a field across the dock. The field is there from the start, cut down to the circle's
-   place, and the cut opens: no size changes, so the page does no new layout while it moves. */
+   place, and the cut opens: no size changes, so the page does no new layout while it moves.
+   Open, the cut is 1px outside the field. Chrome puts the field on whole pixels of the display and
+   does not do that for the cut: at a display scale of 125 %, a cut on the border took a part of it away. */
 .search-bar { position: absolute; z-index: 9; left: 16px; right: 16px; bottom: 16px; height: 60px; animation: none; display: flex; align-items: center; padding-left: 20px; border-radius: 30px; border: 1px solid var(--line-2); background: var(--field); backdrop-filter: blur(22px); clip-path: inset(0 0 0 calc(100% - 60px) round 30px); opacity: 0; visibility: hidden; transition: clip-path var(--time-enter) var(--ease), opacity var(--time-state) 0.1s, visibility 0s var(--time-enter), border-color var(--time-move); }
-.search-open .search-bar { clip-path: inset(0 0 0 0 round 30px); opacity: 1; visibility: visible; transition: clip-path var(--time-enter) var(--ease), opacity 0.12s, border-color var(--time-move); }
+.search-open .search-bar { clip-path: inset(-1px -1px -1px -1px round 31px); opacity: 1; visibility: visible; transition: clip-path var(--time-enter) var(--ease), opacity 0.12s, border-color var(--time-move); }
 .search-open .search-bar:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .search-bar > .icon { flex: none; margin-right: 12px; color: var(--fg-2); }
 .search-bar input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; font: 500 16px/22px var(--font-ui); opacity: 0; transition: opacity var(--time-state); }
