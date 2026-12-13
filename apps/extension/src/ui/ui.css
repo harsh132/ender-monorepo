@@ -101,9 +101,10 @@ button { cursor: pointer; }
 .net-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .row > .net-dot { width: 10px; height: 10px; margin: 0 15px; }
 
-/* One choice from a few: a track, and a thumb that goes to the choice. `--n` choices, `--i` is the chosen one. */
+/* One choice from a few: a track, and a thumb that goes to the choice. `--n` choices, `--i` is the chosen one.
+   The place is in `translate`, not in `transform`: `scale` comes before `transform`, and thus it would also make the way to the place longer. */
 .seg { position: relative; display: flex; touch-action: pan-y; user-select: none; height: 36px; margin: 0; padding: 3px; min-width: 0; border-radius: 18px; background: var(--track); border: 1px solid var(--line); }
-.seg .thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--n)); border-radius: 15px; background: var(--thumb); box-shadow: var(--shadow-thumb); transform: translateX(calc(var(--i) * 100%)); scale: var(--pull, 1) 1; transition: transform 0.45s var(--ease), scale var(--time-state) var(--ease); }
+.seg .thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--n)); border-radius: 15px; background: var(--thumb); box-shadow: var(--shadow-thumb); translate: calc(var(--i) * 100%); scale: var(--pull, 1) 1; transition: translate 0.45s var(--ease), scale var(--time-state) var(--ease); }
 /* The light that a thumb takes as it lands. `land` in `index.tsx` shows it for a short time. */
 .seg .thumb::after, .lens::after { content: ''; position: absolute; inset: 0; border-radius: inherit; opacity: 0; pointer-events: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 26%, transparent), inset 0 0 14px color-mix(in srgb, var(--fg) 14%, transparent); }
 /* While the pointer carries a thumb, the thumb is at the pointer with no delay. */
@@ -244,7 +245,7 @@ button { cursor: pointer; }
 .dock { position: absolute; z-index: 9; left: 16px; right: 16px; bottom: 16px; height: 60px; animation-name: fade; }
 @keyframes fade { from { opacity: 0; } }
 .capsule { position: absolute; left: 0; right: 70px; top: 0; display: flex; touch-action: pan-y; height: 60px; padding: 5px; border-radius: 30px; border: 1px solid var(--glass-line); background: var(--glass); backdrop-filter: blur(22px) saturate(1.4); box-shadow: var(--shadow-glass); transition: opacity 0.25s, transform var(--time-enter) var(--ease); }
-.lens { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); border-radius: 25px; background: var(--lens); box-shadow: var(--shadow-lens); transform: translateX(calc(var(--i) * 100%)); scale: var(--pull, 1) 1; transition: transform var(--time-enter) var(--ease), scale var(--time-state) var(--ease); }
+.lens { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); border-radius: 25px; background: var(--lens); box-shadow: var(--shadow-lens); translate: calc(var(--i) * 100%); scale: var(--pull, 1) 1; transition: translate var(--time-enter) var(--ease), scale var(--time-state) var(--ease); }
 .capsule button { position: relative; flex: 1; min-width: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: 25px; background: none; color: var(--fg-3); transition: color 0.25s, transform var(--time-state) var(--ease); }
 .capsule button:hover { color: var(--fg-2); }
 .capsule button:active { transform: scale(0.9); }

@@ -609,6 +609,38 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('[data-screen="home"] .mdots').length === 10, { timeout: 2_000 }).catch(() => errors.push('the eye did not hide each balance of home'));
   await page.locator('.stage-eye').click();
   await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .mdots'), { timeout: 2_000 }).catch(() => errors.push('the eye did not show each balance of home again'));
+  // A thumb goes to its place and not past it: the stretch of its landing does not move its middle. `to` is the choice that gets the click.
+  const past = (thumb, to) =>
+    page.evaluate(
+      async (thumb, to) => {
+        const middle = (el) => el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2;
+        const [moves, goal] = [document.querySelector(thumb), document.querySelector(to)];
+        let most = -Infinity;
+        goal.click();
+        const end = performance.now() + 700;
+        await new Promise((done) => {
+          const tick = (now) => {
+            most = Math.max(most, middle(moves) - middle(goal));
+            if (now < end) requestAnimationFrame(tick);
+            else done();
+          };
+          requestAnimationFrame(tick);
+        });
+        return most;
+      },
+      thumb,
+      to,
+    );
+  const tabPast = await past('[data-screen="home"] .seg .thumb', '[data-screen="home"] .seg label:last-of-type');
+  if (tabPast > 0.5) errors.push(`the thumb of home's tabs goes ${tabPast.toFixed(1)} px past the last tab`);
+  await page.locator('[data-screen="home"] .seg label:nth-of-type(1)').click();
+  await list('tokens');
+  const lensPast = await past('.capsule .lens', '.dock button[aria-label="Settings"]');
+  if (lensPast > 0.5) errors.push(`the lens of the dock goes ${lensPast.toFixed(1)} px past the last view`);
+  await screen('settings');
+  await view('Home', 'home');
+  await page.waitForSelector('.home.settled');
+  await total();
   // Less motion: nothing moves. The eye hides each balance at once (the last one of the usual motion comes after 150 ms).
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
   await page.locator('.stage-eye').click();
