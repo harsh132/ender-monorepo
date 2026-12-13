@@ -10,6 +10,7 @@ import { scrypt, scryptSync } from 'ethers';
 
 import { ask, expose, serve } from '../link';
 import type { PageNfts } from '../wallet/adapt';
+import type { RpcMode, RpcState } from '../wallet/index';
 import { nftImageSrc } from '../wallet/nfts';
 import { draftError, hideQuestions, hostOf, keyHider, serveSites } from './site';
 import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
@@ -163,7 +164,7 @@ const wallet = createWallet({
   sponsor: SPONSOR,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
-const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, shield, spend, publicSwap, nfts, nftImages, icons } = wallet;
+const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, shield, spend, publicSwap, nfts, nftImages, icons, transport } = wallet;
 vault.load().catch(() => {});
 
 /**
@@ -198,6 +199,32 @@ networks.subscribe(() => {
 const buildKeys = Object.values(keyed).filter(Boolean);
 const hideKeyed = (text: string): string => keyHider([...buildKeys, ...userUrls])(text);
 const hideKeys = (text: string | null): string | null => (text === null ? null : hideKeyed(text));
+
+/**
+ * Where the RPC requests go, for the pages: the user's choice, and how the worker of the chosen
+ * mixnet is. Not the SDK's counts of requests: they change at each request, and no page shows them.
+ * A page hears only of a change of what it gets. An error can quote a URL.
+ */
+const RPC_MODES: readonly RpcMode[] = ['nox', 'nym', 'direct'];
+const rpcOf = (): RpcState => {
+  const s = transport.getState();
+  return { mode: s.mode, worker: s.nox, error: hideKeys(s.error) };
+};
+let rpcShown = rpcOf();
+const rpcListeners = new Set<() => void>();
+transport.subscribe(() => {
+  const next = rpcOf();
+  if (next.mode === rpcShown.mode && next.worker === rpcShown.worker && next.error === rpcShown.error) return;
+  rpcShown = next;
+  for (const l of rpcListeners) l();
+});
+const rpcForPage: Store<RpcState> = {
+  getState: () => rpcShown,
+  subscribe: (l) => {
+    rpcListeners.add(l);
+    return () => rpcListeners.delete(l);
+  },
+};
 
 /** The provider requests of the pages of the web, and the questions that wait for the user (`./site.ts`). */
 const siteQuestions = serveSites({ siteRequests, sites, vault, networks, hideKeys: hideKeyed });
@@ -577,6 +604,16 @@ const registry = (page: chrome.runtime.Port) => ({
   // The reset deletes the wallet, its databases and the engine's store, then the vault.
   session: expose(session, { reset: () => session.reset() }),
   walletName: expose(walletName, { rename: (next: string) => walletName.rename(next) }),
+  // Where the RPC requests go: the user's choice in the settings. Not `fetch` or `fetchBytes`: a page
+  // sends no request through the core. Only with the wallet open: the SDK saves the choice in the
+  // wallet's database, and a choice that is not saved would hold only until the next unlock.
+  transport: expose(rpcForPage, {
+    setMode: (mode: RpcMode) => {
+      if (!RPC_MODES.includes(mode)) return Promise.reject(new Error('That is not an RPC mode.'));
+      if (session.getState().status !== 'open') return Promise.reject(new Error('Unlock the wallet first.'));
+      return hidden(transport.setMode(mode));
+    },
+  }),
   // No `autoShield` here: the SDK cannot make incoming funds private yet, and the page refuses it.
   accounts: expose(accounts, {
     create: (label: string) => accounts.create({ label }),

@@ -13,7 +13,7 @@ import { colorForChainId } from '@ender/sdk';
 import type { Account, SessionState, VaultState } from '@ender/sdk';
 
 import { NotYet, PRIVATE } from './index';
-import type { AccountsState, Activity, Holding, Network, NetworksState, Nft, NftsState, Place, PortfolioState, Review, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, TxPreview, Wallet } from './index';
+import type { AccountsState, Activity, Holding, Network, NetworksState, Nft, NftsState, Place, PortfolioState, Review, RpcState, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, TxPreview, Wallet } from './index';
 import { PRIVATE_NFT, SITE_NFT, nftKey } from './nfts';
 
 const KEY = 'ender.mock.v13';
@@ -325,6 +325,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const sessionOf = (): SessionState => ({ status: saved.status === 'unlocked' ? 'open' : 'locked', error: null });
   const session = cell<SessionState>(sessionOf());
   const walletName = cell<{ name: string | null }>({ name: saved.name ?? null });
+  const rpc = cell<RpcState>({ mode: 'nox', worker: 'ready', error: null });
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
   const allNetworks = (): Network[] => [...NETWORKS, ...saved.networks];
   /** As the real wallet: the native currency of a network that the user added is not built in, and a token shows only while its network is in the list. */
@@ -561,6 +562,16 @@ export const createMockWallet = (pace = 1): Wallet => {
         reread();
         // ponytail: the SDK's `normalizeWalletName` also takes out hidden characters and counts code points.
         save({ name: next.replace(/\s+/g, ' ').trim().slice(0, 24).trim() || null });
+      },
+    },
+    // The mock sends no request: the choice shows, and a mixnet "starts" for a moment, as the real worker does.
+    // ponytail: in this page's memory only. Keep it in `saved` when a sample flow needs it after a reload.
+    rpc: {
+      getState: rpc.getState,
+      subscribe: rpc.subscribe,
+      setMode: async (mode) => {
+        rpc.set({ mode, worker: mode === 'direct' ? 'off' : 'booting', error: null });
+        if (mode !== 'direct') void sleep(1200).then(() => rpc.getState().mode === mode && rpc.set({ mode, worker: 'ready', error: null }));
       },
     },
     // The settings' changes are small and at once. Each reads the storage first, as the vault's do.

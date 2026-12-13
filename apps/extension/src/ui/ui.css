@@ -239,6 +239,9 @@ button { cursor: pointer; }
 .scans { display: grid; gap: 8px; padding: 14px 16px 0; }
 /* The room that the dock takes at the end of a view. */
 .tail { height: 118px; }
+/* A setting that is a choice in view, with what the choice means below it. */
+.setting { display: grid; gap: 8px; padding: 4px 16px 2px; }
+.setting > .caption, .setting > .caution { padding: 0 8px; }
 
 /* The dock: a capsule of glass for the three views, and the circle of the search. */
 .scrim { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; height: 140px; background: linear-gradient(color-mix(in srgb, var(--bg) 0%, transparent), color-mix(in srgb, var(--bg) 94%, transparent) 72%); pointer-events: none; animation-name: fade; }

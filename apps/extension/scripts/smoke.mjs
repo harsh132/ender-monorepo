@@ -828,6 +828,22 @@ try {
   if ((await forced()) !== 'dark') errors.push('the dark theme is not set on the page');
   await click('System', 'label');
   if ((await forced()) !== null) errors.push('the system theme leaves a theme on the page');
+  // The RPC's way: each choice with what it means. A mixnet starts first, with a dot until it has; direct RPC has none.
+  const rpc = (mode, worker) => page.waitForSelector(`[data-rpc="${mode}"]${worker ? `[data-worker="${worker}"]` : ''}`, { timeout: 5_000 });
+  await click('Nym', 'label');
+  await rpc('nym', 'booting');
+  if (!(await page.$('[data-rpc] .seg .live:not(.bad)'))) errors.push('no dot shows that Nym starts');
+  if (!(await text('[data-rpc] .caption')).startsWith('A second mixnet.')) errors.push(`Nym says "${await text('[data-rpc] .caption')}"`);
+  await rpc('nym', 'ready');
+  if (await page.$('[data-rpc] .seg .live')) errors.push('the dot stays after Nym started');
+  await click('Direct', 'label');
+  await rpc('direct');
+  if ((await text('[data-rpc] .caution')) !== 'The RPC sees your IP address.') errors.push(`direct RPC says "${await text('[data-rpc] .caution')}"`);
+  if (await page.$('[data-rpc] .seg .live')) errors.push('a dot shows with direct RPC');
+  await shoot('settings-direct');
+  await click('Nox', 'label');
+  await rpc('nox', 'ready');
+  if ((await text('[data-rpc] .caption')) !== 'The RPC does not see your IP address.') errors.push(`Nox says "${await text('[data-rpc] .caption')}"`);
   // The wallet's name: the bar of the views has it. A name with nothing in it takes the name away.
   await click('Wallet name');
   await sheetIs('wallet-name');
