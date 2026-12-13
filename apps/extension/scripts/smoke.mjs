@@ -844,6 +844,39 @@ try {
   await click('Nox', 'label');
   await rpc('nox', 'ready');
   if ((await text('[data-rpc] .caption')) !== 'The RPC does not see your IP address.') errors.push(`Nox says "${await text('[data-rpc] .caption')}"`);
+  // Where the toolbar icon opens the wallet: the choice is kept, and the service worker tells Chrome a moment later.
+  const iconOpens = async (wanted) => {
+    const read = () =>
+      page.evaluate(async () =>
+        [
+          (await chrome.storage.local.get('ender.opens'))['ender.opens'] ?? 'nothing',
+          (await chrome.action.getPopup({})).replace(location.origin, '') || 'no pop-up',
+          (await chrome.sidePanel.getPanelBehavior()).openPanelOnActionClick ? 'the panel at a click' : 'no panel at a click',
+        ].join(', '),
+      );
+    for (let i = 0; i < 50 && (await read()) !== wanted; i++) await new Promise((done) => setTimeout(done, 100));
+    if ((await read()) !== wanted) errors.push(`the toolbar icon has "${await read()}", not "${wanted}"`);
+  };
+  await iconOpens('nothing, no pop-up, the panel at a click');
+  await click('Pop-up', 'label');
+  await page.waitForSelector('[data-opens="popup"]', { timeout: 5_000 });
+  await iconOpens('popup, /sidepanel.html?popup, no panel at a click');
+  // The pop-up itself, which Chrome opens as at a click on the icon: the wallet fills it, at the width of the request's window.
+  const popupOpens = browser.waitForTarget((t) => t.url().endsWith('/sidepanel.html?popup'), { timeout: 10_000 });
+  await page.evaluate(() => chrome.action.openPopup());
+  const iconPopup = await (await popupOpens).asPage();
+  iconPopup.on('pageerror', (e) => errors.push(`page error in the pop-up: ${e.message}`));
+  await iconPopup.waitForSelector('[data-screen="home"]', { visible: true, timeout: 10_000 });
+  const fills = await iconPopup.evaluate(() => {
+    const box = document.querySelector('.app').getBoundingClientRect();
+    return `${box.width} wide, from ${box.top} to ${box.bottom} of ${innerHeight}`;
+  });
+  if (!/^380 wide, from 0 to (\d+) of \1$/.test(fills)) errors.push(`the wallet in the pop-up is ${fills}`);
+  await shoot('popup', iconPopup);
+  await iconPopup.close();
+  await click('Side panel', 'label');
+  await page.waitForSelector('[data-opens="panel"]', { timeout: 5_000 });
+  await iconOpens('panel, no pop-up, the panel at a click');
   // The wallet's name: the bar of the views has it. A name with nothing in it takes the name away.
   await click('Wallet name');
   await sheetIs('wallet-name');

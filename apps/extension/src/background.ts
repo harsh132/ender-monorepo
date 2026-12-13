@@ -1,9 +1,15 @@
-// The service worker stops when idle, so it holds nothing. The toolbar icon opens the side panel.
-// It keeps the core (the offscreen document: the SDK and the engine) open, and opens the request
-// window for the core, which has no `chrome.windows`.
+// The service worker stops when idle, so it holds nothing. The toolbar icon opens the side panel or
+// the pop-up: the user's choice (`opens.ts`). It keeps the core (the offscreen document: the SDK and
+// the engine) open, and opens the request window for the core, which has no `chrome.windows`.
 import type { OpenRequestWindow } from './core/site';
+import { applyOpens, watchOpens } from './opens';
 
-void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+// Only the wallet's own pages get the extension's storage: a content script runs in a site's process,
+// and Chrome gives it this storage unless told.
+void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+// At each start of this worker, and at each change of the choice. The browser's start starts the worker for it.
+watchOpens((opens) => void applyOpens(opens).catch(() => {}));
+chrome.runtime.onStartup.addListener(() => {});
 
 /**
  * The request's own window: one only. An open one comes to the front. Chrome's list of the

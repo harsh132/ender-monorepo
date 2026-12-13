@@ -5,6 +5,10 @@
  */
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+/* The pop-up of the toolbar icon: Chrome gives it the size that its page asks for (the size of the request's own window), or less
+   in a short browser window. The page asks with `html`, and the wallet takes what the pop-up got: nothing is cut off. */
+html.popup { width: 380px; height: 600px; overflow: hidden; }
+html.popup body { height: 100vh; max-height: 600px; }
 /* The wallet's screen is in the vertical middle of the panel. `safe`: a screen as tall as the panel starts at its top. */
 #root { display: flex; flex-direction: column; justify-content: safe center; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 500 14px/20px var(--font-ui); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
@@ -242,6 +246,7 @@ button { cursor: pointer; }
 /* A setting that is a choice in view, with what the choice means below it. */
 .setting { display: grid; gap: 8px; padding: 4px 16px 2px; }
 .setting > .caption, .setting > .caution { padding: 0 8px; }
+.setting + .setting { margin-top: 12px; }
 
 /* The dock: a capsule of glass for the three views, and the circle of the search. */
 .scrim { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; height: 140px; background: linear-gradient(color-mix(in srgb, var(--bg) 0%, transparent), color-mix(in srgb, var(--bg) 94%, transparent) 72%); pointer-events: none; animation-name: fade; }

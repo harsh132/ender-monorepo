@@ -1,11 +1,12 @@
 /** The settings: the menu, and the screens for the networks and the connected sites. */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import type { MockRequest } from '../background';
 import { useNav } from '../nav';
+import { saveOpens, watchOpens, type Opens } from '../opens';
 import { setTheme, useTheme } from '../theme';
 import { Button, Caution, Eye, Field, Help, Icon, KeyValue, Notice, Row, SectionHeader, Segmented, Sheet, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
@@ -17,6 +18,11 @@ const THEMES = [
   { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
+] as const;
+
+const OPENS = [
+  { value: 'panel', label: 'Side panel' },
+  { value: 'popup', label: 'Pop-up' },
 ] as const;
 
 /** Where the RPC requests go, with what each choice means for the user. */
@@ -75,9 +81,10 @@ export const Settings = () => {
       <RpcMode />
 
       <SectionHeader title="Look" />
-      <div style={{ padding: '4px 16px 2px' }}>
+      <div className="setting">
         <Segmented label="Theme" options={THEMES} value={theme} onChange={setTheme} />
       </div>
+      <WhereOpens />
 
       {wallet.mock && (
         <>
@@ -108,6 +115,19 @@ export const Settings = () => {
         <WalletName name={name} onClose={() => setNaming(false)} />
       </Sheet>
     </>
+  );
+};
+
+/** What a click on the toolbar icon opens. The service worker tells Chrome (`../opens.ts`): the page that is open now stays. */
+const WhereOpens = () => {
+  const fail = useFail();
+  const [opens, setOpens] = useState<Opens>('panel');
+  useEffect(() => watchOpens(setOpens), []);
+  return (
+    <div className="setting" data-opens={opens}>
+      <Segmented label="The toolbar icon opens the wallet in" options={OPENS} value={opens} onChange={(next) => void saveOpens(next).catch(fail)} />
+      <p className="caption">Where the toolbar icon opens the wallet, from the next click.</p>
+    </div>
   );
 };
 
