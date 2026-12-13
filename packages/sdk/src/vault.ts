@@ -20,7 +20,7 @@ import type { PasswordGate, SecretStore, Store } from './ports';
  * Every unlock decrypts the keystore with the password, and checks what it decrypts. Quick unlock
  * (biometrics on mobile, a passkey in the extension) keeps the password behind a `PasswordGate` and
  * opens the keystore with it the same way; the keystore's address alone is plaintext and proves
- * nothing. Quick unlock never opens the password gates: reveal, change password.
+ * nothing. A locked vault does not give that address either: the lock screen names no wallet. Quick unlock never opens the password gates: reveal, change password.
  *
  * Errors: the vault shows and throws only its own fixed messages. Errors from below (ethers, the
  * store) can carry the input, a password too, so they become a message with their code only.
@@ -82,7 +82,7 @@ const wellFormed = (s: string): boolean => {
 
 export type VaultState = {
   status: 'loading' | 'none' | 'locked' | 'unlocked';
-  /** Account 0. The keystore stores it in the clear, so it is known while locked. */
+  /** Account 0, while unlocked only. The keystore stores it in the clear, but a locked vault gives no address. */
   address: string | null;
   /** On: `quickUnlock` can open the vault. */
   quickUnlock: boolean;
@@ -293,13 +293,15 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         // Locked before anything can fail, so that no failure leaves `unlocked` without a phrase.
         generation += 1;
         mnemonic = null;
-        if (state.status === 'unlocked') set({ status: 'locked' });
+        if (state.status === 'unlocked') set({ status: 'locked', address: null });
         const json = await secrets.get(VAULT_KEY);
         const flag = await secrets.get(QUICK_UNLOCK_KEY);
         // A cleanup that fails again must not stop the load.
         if (flag === 'off' && gate) await sweep(gate).catch(() => {});
         const quick = !!json && !!gate && flag === '1';
-        set(json ? { status: 'locked', address: addressOf(json), quickUnlock: quick } : { status: 'none', address: null, quickUnlock: false });
+        // A damaged keystore fails here, as it did when the lock screen read its address.
+        if (json) addressOf(json);
+        set({ status: json ? 'locked' : 'none', address: null, quickUnlock: quick });
       }),
 
     create: (phrase, password) =>
@@ -309,7 +311,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         // state, which another service over the same store may have made stale.
         const existing = await secrets.get(VAULT_KEY);
         if (state.status !== 'none' || existing) {
-          if (existing) set({ status: state.status === 'unlocked' ? 'unlocked' : 'locked', address: addressOf(existing) });
+          if (existing) set(state.status === 'unlocked' ? { address: addressOf(existing) } : { status: 'locked', address: null });
           throw new VaultError('This device already has a wallet. Destroy it first.');
         }
         checkPassword(password);
@@ -319,7 +321,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         const json = await encrypt(phraseNow, password);
         await secrets.set(VAULT_KEY, json);
         // The keystore is written. A lock that came meanwhile leaves it locked.
-        if (generation !== started) set({ status: 'locked', address: addressOf(json) });
+        if (generation !== started) set({ status: 'locked', address: null });
         unlocked(phraseNow, addressOf(json), started);
         reportCopy(swept);
       }),
@@ -380,7 +382,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
     lock: () => {
       generation += 1;
       mnemonic = null;
-      if (state.status === 'unlocked') set({ status: 'locked' });
+      if (state.status === 'unlocked') set({ status: 'locked', address: null });
     },
 
     changePassword: (current, next) =>
@@ -411,7 +413,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         // Locked first: if the delete fails, the keystore is still there, and the state says so.
         generation += 1;
         mnemonic = null;
-        if (state.status === 'unlocked') set({ status: 'locked' });
+        if (state.status === 'unlocked') set({ status: 'locked', address: null });
         const swept = await quickOff();
         await secrets.delete(VAULT_KEY);
         set({ status: 'none', address: null });
