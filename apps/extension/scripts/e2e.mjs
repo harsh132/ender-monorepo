@@ -295,7 +295,37 @@ try {
   await back();
   await view('Home', 'home');
 
-  // A page can call only the actions that the core lists.
+  // A page can call only the actions that the core lists. The RPC mode is in the list: it refuses a mode that is not one.
+  const calls = [
+    ['vault', 'phrase'],
+    ['vault', 'destroy'],
+    ['vault', 'load'],
+    ['vault', 'constructor'],
+    ['vault', '__proto__'],
+    ['accounts', 'signer'],
+    ['accounts', 'setAutoShield'],
+    ['accounts', 'open'],
+    ['networks', 'select'],
+    ['balances', 'open'],
+    ['balances', 'loadNetwork'],
+    ['sites', 'signer'],
+    ['sites', 'connect'],
+    ['sites', 'preview'],
+    ['siteRequests', 'request'],
+    ['siteRequests', 'chainOf'],
+    ['siteRequests', 'open'],
+    ['transport', 'fetch'],
+    ['transport', 'fetchBytes'],
+    ['transport', 'open'],
+    ['transport', 'setMode', 'tor'],
+    ['transport', 'setMode'],
+    ['session', 'open'],
+    ['walletName', 'close'],
+    ['send', 'send'],
+    ['send', 'track'],
+    ['transfer', 'set'],
+    ['toString', 'call'],
+  ];
   const refused = await page.evaluate(
     (calls) =>
       new Promise((done) => {
@@ -309,36 +339,15 @@ try {
             done(answers);
           }
         });
-        calls.forEach(([service, action], i) => port.postMessage({ type: 'call', id: i + 1, service, action, args: [] }));
+        calls.forEach(([service, action, ...args], i) => port.postMessage({ type: 'call', id: i + 1, service, action, args }));
       }),
-    [
-      ['vault', 'phrase'],
-      ['vault', 'destroy'],
-      ['vault', 'load'],
-      ['vault', 'constructor'],
-      ['vault', '__proto__'],
-      ['accounts', 'signer'],
-      ['accounts', 'setAutoShield'],
-      ['accounts', 'open'],
-      ['networks', 'select'],
-      ['balances', 'open'],
-      ['balances', 'loadNetwork'],
-      ['sites', 'signer'],
-      ['sites', 'connect'],
-      ['sites', 'preview'],
-      ['siteRequests', 'request'],
-      ['siteRequests', 'chainOf'],
-      ['siteRequests', 'open'],
-      ['transport', 'setMode'],
-      ['session', 'open'],
-      ['walletName', 'close'],
-      ['send', 'send'],
-      ['send', 'track'],
-      ['transfer', 'set'],
-      ['toString', 'call'],
-    ],
+    calls,
   );
-  for (const [id, answer] of Object.entries(refused)) check(/^The wallet has no action /.test(answer), `call ${id} was not refused: ${answer}`);
+  for (const [id, answer] of Object.entries(refused)) {
+    const [service, action] = calls[id - 1];
+    const wanted = service === 'transport' && action === 'setMode' ? /^That is not an RPC mode\.$/ : /^The wallet has no action /;
+    check(wanted.test(answer), `the call ${calls[id - 1].join('.')} was not refused: ${answer}`);
+  }
 
   // Lock, a wrong password, unlock.
   await lock();
@@ -390,6 +399,14 @@ try {
   await page.waitForFunction((name) => document.querySelector('.wname')?.textContent.trim() === name, { timeout: 10_000 }, NAME).catch(() => {});
   check((await text('.wname')) === NAME, `the bar shows the name "${await text('.wname')}"`);
 
+  // The RPC's way: Nox at first. Direct is the choice at once, with its caution. The local chain's
+  // requests go direct in each mode, and no check chooses Nym: that starts the real Nym network.
+  await page.waitForSelector('[data-rpc="nox"]', { timeout: 10_000 });
+  await click('Direct', 'label');
+  await page.waitForSelector('[data-rpc="direct"]', { timeout: 10_000 });
+  check((await text('[data-rpc] .caution')) === 'The RPC sees your IP address.', `direct RPC says "${await text('[data-rpc] .caution')}"`);
+  await shoot('settings-direct');
+
   // Quick unlock with a passkey, on the page's virtual authenticator.
   await security();
   await page.locator('button[role="switch"]').click();
@@ -406,6 +423,24 @@ try {
   await screen('home');
   log('passkey');
 
+  // While the wallet is locked, a page cannot change the RPC mode: the choice would not be saved.
+  await lock();
+  const lockedMode = await page.evaluate(
+    () =>
+      new Promise((done) => {
+        const port = chrome.runtime.connect({ name: 'ender-core' });
+        port.onMessage.addListener((msg) => {
+          if (msg.type !== 'result') return;
+          port.disconnect();
+          done(msg.error ?? 'no error');
+        });
+        port.postMessage({ type: 'call', id: 1, service: 'transport', action: 'setMode', args: ['nox'] });
+      }),
+  );
+  check(lockedMode === 'Unlock the wallet first.', `a change of the RPC mode while locked gave "${lockedMode}"`);
+  await click('Unlock with a passkey');
+  await screen('home');
+
   // A restart of the browser with the same profile: the wallet is there, locked, with its name.
   await browser.close();
   ({ browser, core, page, passkeys, origin } = await launch());
@@ -415,6 +450,15 @@ try {
   await screen('home');
   check((await text('.wname')) === NAME, `after the restart the bar shows the name "${await text('.wname')}"`);
   log('restarted');
+
+  // The choice of direct RPC is kept: a new browser's core read it from the app database. Then Nox again, for the rest of the check.
+  await view('Settings', 'settings');
+  check(!!(await page.waitForSelector('[data-rpc="direct"]', { timeout: 15_000 }).catch(() => null)), 'the choice of direct RPC is gone after a restart and an unlock');
+  await click('Nox', 'label');
+  await page.waitForSelector('[data-rpc="nox"]', { timeout: 10_000 });
+  check((await text('[data-rpc] .caption')) === 'The RPC does not see your IP address.', `Nox says "${await text('[data-rpc] .caption')}"`);
+  await view('Home', 'home');
+  log('rpc mode');
 
   // Neither the password nor the phrase is on the disk. Chrome's code cache holds scripts, not these.
   const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));

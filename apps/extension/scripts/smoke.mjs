@@ -86,8 +86,14 @@ try {
     await page.locator(`.dock button[aria-label="${label}"]`).click();
     await screen(name);
   };
+  /** The eye's change goes down the screen, in 260 ms at the most: the check reads the balances after it. */
+  const swept = () => new Promise((done) => setTimeout(done, 400));
   /** Home's total: all the networks, the private balance and the public addresses. */
-  const total = () => dollars('.total');
+  const total = async () => {
+    // The total counts to a new value: the check reads it at its end.
+    await page.waitForFunction(() => !document.querySelector('.total-line[data-counts]'), { timeout: 10_000 });
+    return dollars('.total');
+  };
   /** What the public addresses have: their view shows the sum. */
   const publicTotal = async () => {
     await view('Public addresses', 'public');
@@ -575,6 +581,7 @@ try {
   const afterSwap = await total();
   await page.locator('.stage-eye').click();
   await page.waitForFunction(() => !/\d/.test(document.querySelector('.total').textContent));
+  await swept();
   const dots = (await page.$$('[data-screen="home"] [aria-label="Hidden"]')).length;
   // The token that is not built in has no price: one amount, and no dollar value.
   if (dots !== 10) errors.push(`the shut eye hides ${dots} amounts of home, not the total, the two amounts of each of the four built-in tokens and the amount of the other one`);
@@ -587,6 +594,72 @@ try {
   await page.waitForSelector('.home.settled');
   await page.waitForFunction(() => /\d/.test(document.querySelector('.total').textContent));
   if ((await total()) !== afterSwap) errors.push('the total is not the same after the eye opens again');
+  // The motion. A closed sheet goes down: for that time it is on the page with its content, and then the content is gone.
+  const hiddenAmounts = () => page.$$eval('[data-screen="home"] .mdots', (all) => all.length);
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  await page.locator('[data-list="tokens"] .row').click();
+  await page.waitForSelector(`${sheet} .sheet-body`, { visible: true });
+  await page.$eval(sheet, (d) => (d.dataset.check = 'motion'));
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  if (!(await page.$('dialog[data-check="motion"] .sheet-body'))) errors.push('a closed sheet has no content while it goes down');
+  await page.waitForFunction(() => !document.querySelector('dialog[data-check="motion"] .sheet-body'), { timeout: 2_000 }).catch(() => errors.push('the content of a closed sheet stays on the page'));
+  // The eye hides the balances from the top of the screen to the bottom: at the end, each one is hidden.
+  await page.locator('.stage-eye').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="home"] .mdots').length === 10, { timeout: 2_000 }).catch(() => errors.push('the eye did not hide each balance of home'));
+  await page.locator('.stage-eye').click();
+  await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .mdots'), { timeout: 2_000 }).catch(() => errors.push('the eye did not show each balance of home again'));
+  // A thumb goes to its place and not past it: the stretch of its landing does not move its middle. `to` is the choice that gets the click.
+  const past = (thumb, to) =>
+    page.evaluate(
+      async (thumb, to) => {
+        const middle = (el) => el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2;
+        const [moves, goal] = [document.querySelector(thumb), document.querySelector(to)];
+        let most = -Infinity;
+        goal.click();
+        const end = performance.now() + 700;
+        await new Promise((done) => {
+          const tick = (now) => {
+            most = Math.max(most, middle(moves) - middle(goal));
+            if (now < end) requestAnimationFrame(tick);
+            else done();
+          };
+          requestAnimationFrame(tick);
+        });
+        return most;
+      },
+      thumb,
+      to,
+    );
+  const tabPast = await past('[data-screen="home"] .seg .thumb', '[data-screen="home"] .seg label:last-of-type');
+  if (tabPast > 0.5) errors.push(`the thumb of home's tabs goes ${tabPast.toFixed(1)} px past the last tab`);
+  await page.locator('[data-screen="home"] .seg label:nth-of-type(1)').click();
+  await list('tokens');
+  const lensPast = await past('.capsule .lens', '.dock button[aria-label="Settings"]');
+  if (lensPast > 0.5) errors.push(`the lens of the dock goes ${lensPast.toFixed(1)} px past the last view`);
+  await screen('settings');
+  await view('Home', 'home');
+  await page.waitForSelector('.home.settled');
+  await total();
+  // Less motion: nothing moves. The eye hides each balance at once (the last one of the usual motion comes after 150 ms).
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
+  await page.locator('.stage-eye').click();
+  await pause(100);
+  if ((await hiddenAmounts()) !== 10) errors.push('with less motion, the eye does not hide each balance at once');
+  await page.locator('.stage-eye').click();
+  await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .mdots'), { timeout: 2_000 });
+  // A sheet is in its place at once: it only fades. Closed, it is gone at once, with its content.
+  await page.locator('[data-list="tokens"] .row').click();
+  await page.waitForSelector(`${sheet} .sheet-body`, { visible: true });
+  if ((await page.$eval(sheet, (d) => getComputedStyle(d).transform)) !== 'none') errors.push('with less motion, a sheet moves as it opens');
+  await page.$$eval('dialog[data-check]', (all) => all.forEach((d) => delete d.dataset.check));
+  await page.$eval(sheet, (d) => (d.dataset.check = 'motion'));
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await pause(100);
+  if (await page.$('dialog[data-check="motion"] .sheet-body')) errors.push('with less motion, a closed sheet keeps its content on the page');
+  if ((await page.$eval('dialog[data-check="motion"]', (d) => getComputedStyle(d).display)) !== 'none') errors.push('with less motion, a closed sheet stays on the page');
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'no-preference' }]);
   await click('Activity', 'label');
   await list('activity');
   const rows = (await page.$$('[data-list="activity"] .row')).length;
@@ -755,6 +828,64 @@ try {
   if ((await forced()) !== 'dark') errors.push('the dark theme is not set on the page');
   await click('System', 'label');
   if ((await forced()) !== null) errors.push('the system theme leaves a theme on the page');
+  // The RPC's way: each choice with what it means. A mixnet starts first, with a dot until it has; direct RPC has none.
+  const rpc = (mode, worker) => page.waitForSelector(`[data-rpc="${mode}"]${worker ? `[data-worker="${worker}"]` : ''}`, { timeout: 5_000 });
+  await click('Nym', 'label');
+  await rpc('nym', 'booting');
+  if (!(await page.$('[data-rpc] .seg .live:not(.bad)'))) errors.push('no dot shows that Nym starts');
+  if (!(await text('[data-rpc] .caption')).startsWith('A second mixnet.')) errors.push(`Nym says "${await text('[data-rpc] .caption')}"`);
+  await rpc('nym', 'ready');
+  if (await page.$('[data-rpc] .seg .live')) errors.push('the dot stays after Nym started');
+  await click('Direct', 'label');
+  await rpc('direct');
+  if ((await text('[data-rpc] .caution')) !== 'The RPC sees your IP address.') errors.push(`direct RPC says "${await text('[data-rpc] .caution')}"`);
+  if (await page.$('[data-rpc] .seg .live')) errors.push('a dot shows with direct RPC');
+  await shoot('settings-direct');
+  await click('Nox', 'label');
+  await rpc('nox', 'ready');
+  if ((await text('[data-rpc] .caption')) !== 'The RPC does not see your IP address.') errors.push(`Nox says "${await text('[data-rpc] .caption')}"`);
+  // Where the toolbar icon opens the wallet: the choice is kept, and the service worker tells Chrome a moment later.
+  const iconOpens = async (wanted) => {
+    const read = () =>
+      page.evaluate(async () =>
+        [
+          (await chrome.storage.local.get('ender.opens'))['ender.opens'] ?? 'nothing',
+          (await chrome.action.getPopup({})).replace(location.origin, '') || 'no pop-up',
+          (await chrome.sidePanel.getPanelBehavior()).openPanelOnActionClick ? 'the panel at a click' : 'no panel at a click',
+        ].join(', '),
+      );
+    for (let i = 0; i < 50 && (await read()) !== wanted; i++) await new Promise((done) => setTimeout(done, 100));
+    if ((await read()) !== wanted) errors.push(`the toolbar icon has "${await read()}", not "${wanted}"`);
+  };
+  await iconOpens('nothing, no pop-up, the panel at a click');
+  await click('Pop-up', 'label');
+  await page.waitForSelector('[data-opens="popup"]', { timeout: 5_000 });
+  await iconOpens('popup, /sidepanel.html?popup, no panel at a click');
+  // The pop-up itself, which Chrome opens as at a click on the icon: the wallet fills it, at the width of the request's window.
+  const popupOpens = browser.waitForTarget((t) => t.url().endsWith('/sidepanel.html?popup'), { timeout: 10_000 });
+  await page.evaluate(() => chrome.action.openPopup());
+  const iconPopup = await (await popupOpens).asPage();
+  iconPopup.on('pageerror', (e) => errors.push(`page error in the pop-up: ${e.message}`));
+  await iconPopup.waitForSelector('[data-screen="home"]', { visible: true, timeout: 10_000 });
+  const fills = await iconPopup.evaluate(() => {
+    const box = document.querySelector('.app').getBoundingClientRect();
+    return `${box.width} wide, from ${box.top} to ${box.bottom} of ${innerHeight}`;
+  });
+  if (!/^380 wide, from 0 to (\d+) of \1$/.test(fills)) errors.push(`the wallet in the pop-up is ${fills}`);
+  await shoot('popup', iconPopup);
+  // Escape in the search closes the search only. Chrome closes the pop-up on an Escape that the page did not use, so the
+  // search must mark it as used. (Headless Chrome does not close a pop-up on Escape: the mark is what can be checked.)
+  await iconPopup.keyboard.press('/');
+  await iconPopup.waitForSelector('.search-open', { timeout: 5_000 });
+  await iconPopup.keyboard.type('usdc');
+  await iconPopup.evaluate(() => addEventListener('keydown', (e) => e.key === 'Escape' && (window.escapeUsed = e.defaultPrevented)));
+  await iconPopup.keyboard.press('Escape');
+  await iconPopup.waitForFunction(() => !document.querySelector('.search-open'), { timeout: 5_000 }).catch(() => errors.push('Escape does not close the search in the pop-up'));
+  if ((await iconPopup.evaluate(() => window.escapeUsed)) !== true) errors.push('the search does not mark its Escape as used: Chrome would close the pop-up too');
+  await iconPopup.close();
+  await click('Side panel', 'label');
+  await page.waitForSelector('[data-opens="panel"]', { timeout: 5_000 });
+  await iconOpens('panel, no pop-up, the panel at a click');
   // The wallet's name: the bar of the views has it. A name with nothing in it takes the name away.
   await click('Wallet name');
   await sheetIs('wallet-name');
@@ -1344,6 +1475,7 @@ try {
   // The eye hides the pictures and the counts, as it hides an amount.
   await page.locator('.stage-eye').click();
   await page.waitForFunction(() => !document.querySelector('[data-list="nfts"] img'));
+  await swept();
   if ((await text('[data-list="nfts"]')).includes('×5')) errors.push('the shut eye shows how many of the ERC-1155');
   await shoot('nfts-hidden');
   await page.locator('.stage-eye').click();

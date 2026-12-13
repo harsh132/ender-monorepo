@@ -1,11 +1,12 @@
 /** The settings: the menu, and the screens for the networks and the connected sites. */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import type { MockRequest } from '../background';
 import { useNav } from '../nav';
+import { saveOpens, watchOpens, type Opens } from '../opens';
 import { setTheme, useTheme } from '../theme';
 import { Button, Caution, Eye, Field, Help, Icon, KeyValue, Notice, Row, SectionHeader, Segmented, Sheet, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
@@ -17,6 +18,18 @@ const THEMES = [
   { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
+] as const;
+
+const OPENS = [
+  { value: 'panel', label: 'Side panel' },
+  { value: 'popup', label: 'Pop-up' },
+] as const;
+
+/** Where the RPC requests go, with what each choice means for the user. */
+const RPC_MODES = [
+  { value: 'nox', label: 'Nox', note: 'The RPC does not see your IP address.' },
+  { value: 'nym', label: 'Nym', note: 'A second mixnet. Slower: a first request takes 10 to 20 s.' },
+  { value: 'direct', label: 'Direct', note: 'The RPC sees your IP address.' },
 ] as const;
 
 /** The name of a wallet that the user gave no name. */
@@ -64,10 +77,14 @@ export const Settings = () => {
       <Row title="Connected sites" end={opens(String(sites.length))} onClick={() => nav.go({ name: 'sites' })} />
       <Row title="Security" meta="Passkey, password, recovery phrase" end={opens(vault.quickUnlock ? 'Passkey on' : undefined)} onClick={() => nav.go({ name: 'security' })} />
 
+      <SectionHeader title="Privacy" />
+      <RpcMode />
+
       <SectionHeader title="Look" />
-      <div style={{ padding: '4px 16px 2px' }}>
+      <div className="setting">
         <Segmented label="Theme" options={THEMES} value={theme} onChange={setTheme} />
       </div>
+      <WhereOpens />
 
       {wallet.mock && (
         <>
@@ -98,6 +115,47 @@ export const Settings = () => {
         <WalletName name={name} onClose={() => setNaming(false)} />
       </Sheet>
     </>
+  );
+};
+
+/** What a click on the toolbar icon opens. The service worker tells Chrome (`../opens.ts`): the page that is open now stays. */
+const WhereOpens = () => {
+  const fail = useFail();
+  const [opens, setOpens] = useState<Opens>('panel');
+  useEffect(() => watchOpens(setOpens), []);
+  return (
+    <div className="setting" data-opens={opens}>
+      <Segmented label="The toolbar icon opens the wallet in" options={OPENS} value={opens} onChange={(next) => saveOpens(next).catch((e: unknown) => (fail(e), Promise.reject(e)))} />
+      <p className="caption">Where the toolbar icon opens the wallet, from the next click.</p>
+    </div>
+  );
+};
+
+/**
+ * Where the RPC requests go. A mixnet's worker starts at its choice: a dot says so. A worker that did
+ * not start shows in words, because the requests fail until it starts: they never go direct on their own.
+ */
+const RpcMode = () => {
+  const wallet = useWallet();
+  const fail = useFail();
+  const { mode, worker, error } = useStore(wallet.rpc);
+  const chosen = RPC_MODES.find((o) => o.value === mode) ?? RPC_MODES[0];
+  // In `direct` mode the worker says nothing of the requests.
+  const failed = mode !== 'direct' && worker === 'error';
+  const signal = failed ? { label: 'Did not start', bad: true } : mode !== 'direct' && worker === 'booting' ? { label: 'Starting' } : undefined;
+  const options = RPC_MODES.map((o) => (o === chosen && signal ? { ...o, signal } : o));
+  return (
+    <div className="setting" data-rpc={mode} data-worker={worker}>
+      <Segmented label="RPC requests go through" options={options} value={mode} onChange={(next) => wallet.rpc.setMode(next).catch((e: unknown) => (fail(e), Promise.reject(e)))} />
+      {mode === 'direct' ? <Caution>{chosen.note}</Caution> : <p className="caption">{chosen.note}</p>}
+      {failed && (
+        <Notice tone="negative">
+          <span data-problem>
+            {chosen.label} did not start. {error}
+          </span>
+        </Notice>
+      )}
+    </div>
   );
 };
 

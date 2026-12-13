@@ -6,7 +6,7 @@ import { useStore } from '@ender/react';
 import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
-import { Amount, Button, Disc, Eye, Help, Icon, Menu, Notice, Num, Row, Segmented, Stages, TokenMark, Usd, Veiled, lessMotion, useFail } from '../ui';
+import { Amount, Button, Disc, Eye, FADE, Help, Icon, Menu, Notice, Num, Row, Segmented, Stages, TokenMark, Trace, Usd, Veiled, lessMotion, useCount, useFail } from '../ui';
 import { useWallet } from '../wallet';
 import type { Activity, Holding, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
@@ -32,6 +32,8 @@ const EYE_OPENS = 280;
 const REST_COMES = 500;
 const SETTLED = 2000;
 const COUNT = 1150;
+/** The time of the count when the total changes after the first show. */
+const CHANGE = 700;
 
 /** The place of a part in the order of the first show. */
 const nth = (i: number): CSSProperties => ({ '--i': i }) as CSSProperties;
@@ -118,30 +120,15 @@ export const Home = ({
 
   // 0: the eye is shut and the rest is not in view. 1: the eye opens. 2: the rest comes. 3: over.
   const [step, setStep] = useState(() => (lessMotion() ? 3 : 0));
-  // The total while it counts up.
-  const [counted, setCounted] = useState(0);
   const total = worthOf(holdings, tokens);
-  const target = useRef(total);
-  target.current = total;
+  // The total in view: it counts up from 0 at the first show, and from the old total at each change after it.
+  const counted = useCount(step < 2 ? 0 : total, step === 3 ? CHANGE : COUNT);
   useEffect(() => {
     if (step === 3) return;
     const timers = [setTimeout(() => setStep(1), EYE_OPENS), setTimeout(() => setStep(2), REST_COMES), setTimeout(() => setStep(3), SETTLED)];
     return () => timers.forEach(clearTimeout);
     // Once, at the first show.
   }, []);
-  useEffect(() => {
-    if (step !== 2) return;
-    let frame = 0;
-    const start = performance.now();
-    const tick = (now: number): void => {
-      const k = Math.min(1, (now - start) / COUNT);
-      // Fast at the start, and slow to its end.
-      setCounted(target.current * (k === 1 ? 1 : 1 - 2 ** (-10 * k)));
-      if (k < 1) frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [step]);
 
   // The list of a tab comes in from the side of its tab.
   const list = useRef<HTMLDivElement>(null);
@@ -150,7 +137,8 @@ export const Home = ({
     if (shown.current === tab) return;
     const from = TABS.findIndex((t) => t.value === tab) > TABS.findIndex((t) => t.value === shown.current) ? 20 : -20;
     shown.current = tab;
-    if (!lessMotion()) list.current?.animate([{ opacity: 0, transform: `translateX(${from}px)` }, {}], { duration: 450, easing: `cubic-bezier(${motion.ease.join(',')})` });
+    if (lessMotion()) list.current?.animate([{ opacity: 0 }, {}], { duration: FADE });
+    else list.current?.animate([{ opacity: 0, transform: `translateX(${from}px)` }, {}], { duration: 450, easing: `cubic-bezier(${motion.ease.join(',')})` });
   }, [tab]);
 
   // The selector has each network that the wallet has something on. It is a filter on the lists, not on the total.
@@ -226,7 +214,7 @@ export const Home = ({
     ) : (
       <>
         {held.map(({ key, token, held, worth, old }, i) => (
-          <div key={key} style={nth(i + 4)}>
+          <Trace key={key} of={held} style={nth(i + 4)}>
             <Row
               leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
               title={token.name}
@@ -255,7 +243,7 @@ export const Home = ({
               }
               onClick={() => nav.open({ token: key })}
             />
-          </div>
+          </Trace>
         ))}
         {waiting.length > 0 && (
           <section aria-label="Not spendable yet" data-pending>
@@ -383,9 +371,10 @@ export const Home = ({
         <i className="floor" aria-hidden="true" />
       </div>
       {/* What the user has: rounded down. A total of a million or more has all its digits on hover. */}
-      <p className="total-line">
+      {/* `data-counts`: the total in view is not yet the total, because it counts. */}
+      <p className="total-line" data-counts={counted !== total || undefined}>
         <span className="total-wrap" title={total >= 1_000_000 ? usd(total, 'down', true) : undefined}>
-          <Amount className="total">{usd(step < 2 ? 0 : step === 2 ? counted : total, 'down')}</Amount>
+          <Amount className="total">{usd(counted, 'down')}</Amount>
           {/* What the total does not count: information, behind the "?" at its end. */}
           {notCounted(unpriced(holdings, tokens)) && (
             <span className="total-note">

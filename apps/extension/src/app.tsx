@@ -25,7 +25,7 @@ import { Swap } from './screens/Swap';
 import { TokenSheet } from './screens/TokenSheet';
 import { Transfer } from './screens/Transfer';
 import { Unlock } from './screens/Unlock';
-import { Button, Eye, HiddenProvider, Icon, IconButton, Notice, Sheet, Sigil, ToastProvider } from './ui';
+import { Button, Eye, HiddenProvider, Icon, IconButton, Notice, Sheet, Sigil, ToastProvider, useSlide } from './ui';
 import { useWallet } from './wallet';
 
 const screenOf = (route: Route) => {
@@ -114,6 +114,8 @@ const Wallet = () => {
     setView(to);
     scroller.current?.scrollTo(0, 0);
   };
+  // The pointer can carry the lens of the dock to a view.
+  const dock = useSlide<HTMLDivElement>(VIEWS.length, place(view), (to) => show(VIEWS[to]!.name));
   const nav = useMemo<Nav>(
     () => ({
       go: (route) => {
@@ -201,7 +203,7 @@ const Wallet = () => {
           </main>
           <div className="scrim" />
           <nav className="dock" aria-label="Wallet">
-            <div className="capsule" style={{ '--i': place(view) } as CSSProperties} inert={search}>
+            <div ref={dock} className="capsule" style={{ '--i': place(view) } as CSSProperties} inert={search}>
               <i className="lens" />
               {VIEWS.map((v) => (
                 <button key={v.name} type="button" aria-label={v.label} title={v.label} aria-current={v.name === view ? 'page' : undefined} onClick={() => show(v.name)}>

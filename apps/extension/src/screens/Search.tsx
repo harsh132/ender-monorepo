@@ -90,7 +90,11 @@ export const Search = ({
       const above = document.querySelector('dialog[open], :popover-open');
       if (e.key === 'Escape') {
         // Escape closes the thing on top, one at a time: a site's request can come over the search.
-        if (open && !above) close();
+        // The key is used then: Chrome closes the toolbar icon's pop-up on an Escape that the page did not use.
+        if (open && !above) {
+          e.preventDefault();
+          close();
+        }
         return;
       }
       const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '');

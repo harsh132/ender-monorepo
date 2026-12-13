@@ -211,6 +211,124 @@ it('transport: a change of mode reaches the engine before the save; a failed sav
   provider.destroy();
 });
 
+it('transport: a lock while the engine answers a change of mode does not drop its save', async () => {
+  const e = fakeEngine();
+  let answer = () => {};
+  let held = false;
+  // The engine answers a change of mode only on `answer()` while `held`.
+  const engine: Engine = {
+    ...e.engine,
+    send: async <T>(c: EngineCommand): Promise<T> => {
+      if (c.type === 'transport' && held) await new Promise<void>((r) => (answer = r));
+      return e.engine.send<T>(c);
+    },
+  };
+  const transport = createTransport({ engine });
+  const db = await openAppDb(memorySql(), 'k');
+  await transport.open(db);
+  await transport.setMode('direct');
+
+  // Nox, then a lock before the engine answers.
+  held = true;
+  const switching = transport.setMode('nox');
+  await Bun.sleep(5);
+  transport.close();
+  answer();
+  await switching;
+  held = false;
+
+  // The next unlock reads Nox, not Direct.
+  const again = createTransport({ engine: fakeEngine().engine });
+  await again.open(db);
+  expect(again.getState().mode).toBe('nox');
+});
+
+it('transport: a change that waits behind another one is saved before a lock closes the database; an open and a change in one turn save in the new database', async () => {
+  const e = fakeEngine();
+  let answer = () => {};
+  let held = false;
+  const engine: Engine = {
+    ...e.engine,
+    send: async <T>(c: EngineCommand): Promise<T> => {
+      if (c.type === 'transport' && held) await new Promise<void>((r) => (answer = r));
+      return e.engine.send<T>(c);
+    },
+  };
+  const transport = createTransport({ engine });
+  const base = await openAppDb(memorySql(), 'k');
+  // The database refuses all after it is closed, as a real one does.
+  let closed = false;
+  const db = {
+    ...base,
+    run: async (sql: string, params?: unknown[]) => {
+      if (closed) throw new Error('This database connection is closed.');
+      return base.run(sql, params as never);
+    },
+    all: async <T>(sql: string, params?: unknown[]) => {
+      if (closed) throw new Error('This database connection is closed.');
+      return base.all<T>(sql, params as never);
+    },
+  } as typeof base;
+  await transport.open(db);
+
+  // Direct waits for the engine; Nox waits behind it. Then a lock: the session closes the database after `close()`.
+  held = true;
+  const direct = transport.setMode('direct');
+  const nox = transport.setMode('nox');
+  await transport.close();
+  closed = true;
+  answer();
+  await Bun.sleep(5);
+  answer();
+  held = false;
+  await Promise.all([direct, nox]);
+  closed = false;
+  const after = createTransport({ engine: fakeEngine().engine });
+  await after.open(db);
+  expect(after.getState().mode).toBe('nox');
+
+  // An open, and a change in the same turn: the change is in the database of that open.
+  const other = await openAppDb(memorySql(), 'other');
+  const opening = after.open(other);
+  const change = after.setMode('direct');
+  await Promise.all([opening, change]);
+  const reader = createTransport({ engine: fakeEngine().engine });
+  await reader.open(other);
+  expect(reader.getState().mode).toBe('direct');
+});
+
+it('transport: an open reads the mode after the saves of the changes before it', async () => {
+  const transport = createTransport({ engine: fakeEngine().engine });
+  const base = await openAppDb(memorySql(), 'k');
+  let hold: Promise<void> = Promise.resolve();
+  const db = {
+    ...base,
+    run: async (sql: string, params?: unknown[]) => {
+      if (/INSERT INTO settings/.test(sql)) await hold;
+      return base.run(sql, params as never);
+    },
+  } as typeof base;
+  await transport.open(db);
+  // Two changes and an open in one turn. The second save waits: a read that does not wait for it reads Direct.
+  let release = () => {};
+  let writes = 0;
+  hold = Promise.resolve();
+  const second = new Promise<void>((r) => (release = r));
+  const run = db.run;
+  db.run = async (sql: string, params?: unknown[]) => {
+    if (/INSERT INTO settings/.test(sql) && ++writes === 2) await second;
+    return run(sql, params);
+  };
+  const calls = [transport.setMode('direct'), transport.setMode('nox'), transport.open(db)];
+  await Bun.sleep(20);
+  release();
+  await Promise.all(calls);
+  expect(transport.getState().mode).toBe('nox');
+  const reader = createTransport({ engine: fakeEngine().engine });
+  await reader.open(db);
+  expect(reader.getState().mode).toBe('nox');
+});
+
 it("transport: the SDK's own HTTP requests (the sponsor's) go through Nox too, and straight in direct mode", async () => {
   const e = fakeEngine();
   const transport = createTransport({ engine: e.engine });

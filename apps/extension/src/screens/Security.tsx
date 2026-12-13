@@ -95,7 +95,7 @@ const ChangePassword = ({ onDone }: { onDone: (here: boolean) => void }) => {
 
 /**
  * The recovery phrase, after the password. The phrase is this component's state only: the sheet
- * takes the component off the page when it closes, and a lookup that ends later finds nothing to
+ * (`secret`) takes the component off the page at once when it closes, and a lookup that ends later finds nothing to
  * give the phrase to.
  */
 const RevealPhrase = ({ onDone }: { onDone: () => void }) => {
@@ -178,7 +178,8 @@ export const Security = () => {
         </Button>
       </div>
 
-      <Sheet title="Turn on the passkey" open={sheet === 'passkey'} onClose={close}>
+      {/* `secret`: a password is in these forms, and an operation that ends after a close must find its form gone (`here`). */}
+      <Sheet title="Turn on the passkey" open={sheet === 'passkey'} onClose={close} secret>
         <PasswordForm
           submit="Turn on the passkey"
           action={(password) => wallet.vault.enableQuickUnlock(password)}
@@ -187,13 +188,13 @@ export const Security = () => {
         />
       </Sheet>
 
-      <Sheet title="Change the password" open={sheet === 'password'} onClose={close}>
+      <Sheet title="Change the password" open={sheet === 'password'} onClose={close} secret>
         <ChangePassword
           onDone={(here) => finish(here, 'Password changed. The passkey is off: turn it on again.')}
         />
       </Sheet>
 
-      <Sheet title="Recovery phrase" open={sheet === 'phrase'} onClose={close}>
+      <Sheet title="Recovery phrase" open={sheet === 'phrase'} onClose={close} secret>
         <RevealPhrase onDone={close} />
       </Sheet>
 

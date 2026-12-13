@@ -18,13 +18,15 @@ import { IDLE } from '../core/payment';
 import { connect } from '../link';
 import { PRIVATE_RECEIVER, accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, nftDraftOf, nftsOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf, swapAskOf, tokenInfoOf } from './adapt';
 import { NotYet } from './index';
-import type { Accounts, Networks, Nfts, Portfolio, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
+import type { Accounts, Networks, Nfts, Portfolio, RpcState, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
 import { PRIVATE_NFT, nftImageSrc, nftKey } from './nfts';
 import { answerPasskey } from './passkey';
 
 const LOADING: VaultState = { status: 'loading', address: null, quickUnlock: false, busy: null, progress: null, error: null };
 const LOCKED: SessionState = { status: 'locked', error: null };
 const NO_NAME = { name: null };
+/** The SDK's mode until it reads the user's choice. */
+const NOX: RpcState = { mode: 'nox', worker: 'off', error: null };
 
 /** A store whose state does not change. */
 const fixed = <S>(state: S): Store<S> => ({ getState: () => state, subscribe: () => () => {} });
@@ -60,6 +62,7 @@ export const createRemoteWallet = (): Wallet => {
   const vault = core.service('vault');
   const session = core.service('session');
   const walletName = core.service('walletName');
+  const transport = core.service('transport');
   const book = core.service('accounts');
   const nets = core.service('networks');
   const tokens = core.service('tokens');
@@ -240,6 +243,7 @@ export const createRemoteWallet = (): Wallet => {
     // In this page: the phrase leaves it only for `vault.create`.
     newPhrase: async () => generateMnemonic(),
     walletName: name,
+    rpc: { getState: () => transport.getState() ?? NOX, subscribe: transport.subscribe, setMode: (mode) => transport.call('setMode', mode) },
     accounts,
     networks,
     portfolio,

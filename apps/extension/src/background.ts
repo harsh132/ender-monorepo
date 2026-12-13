@@ -1,9 +1,15 @@
-// The service worker stops when idle, so it holds nothing. The toolbar icon opens the side panel.
-// It keeps the core (the offscreen document: the SDK and the engine) open, and opens the request
-// window for the core, which has no `chrome.windows`.
+// The service worker stops when idle, so it holds nothing. The toolbar icon opens the side panel or
+// the pop-up: the user's choice (`opens.ts`). It keeps the core (the offscreen document: the SDK and
+// the engine) open, and opens the request window for the core, which has no `chrome.windows`.
 import type { OpenRequestWindow } from './core/site';
+import { applyOpens, watchOpens } from './opens';
 
-void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+// Only the wallet's own pages get the extension's storage: a content script runs in a site's process,
+// and Chrome gives it this storage unless told. A failure is logged: the storage has only that choice.
+chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch((e: unknown) => console.error('The storage is not limited to the wallet pages:', e));
+// At each start of this worker, and at each change of the choice. The browser's start starts the worker for it.
+watchOpens((opens) => void applyOpens(opens).catch(() => {}));
+chrome.runtime.onStartup.addListener(() => {});
 
 /**
  * The request's own window: one only. An open one comes to the front. Chrome's list of the
@@ -28,8 +34,8 @@ export type MockRequestArrived = { type: 'mock-request-arrived'; kind: MockReque
 if (__MOCK__) {
   const WAIT = 5000;
   /**
-   * Where a request shows. With the side panel open, in it. Chrome opens the side panel only after a
-   * user action, so with the panel closed the request gets a small window of its own.
+   * Where a request shows. With the side panel or the toolbar icon's pop-up open, in it. Chrome opens
+   * them only after a user action, so with both closed the request gets a small window of its own.
    *
    * The mock's stand-in for the core. In the real build, the core makes the same choice
    * (`core/site.ts`), by the side panel's port: a side panel in a tab (the checks) counts too.
@@ -37,7 +43,7 @@ if (__MOCK__) {
   chrome.runtime.onMessage.addListener((message: MockRequest) => {
     if (message?.type !== 'mock-request') return;
     setTimeout(async () => {
-      const panels = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.SIDE_PANEL] });
+      const panels = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.SIDE_PANEL, chrome.runtime.ContextType.POPUP] });
       if (panels.length) void chrome.runtime.sendMessage({ type: 'mock-request-arrived', kind: message.kind } satisfies MockRequestArrived).catch(() => {});
       else void openRequestWindow(`?kind=${message.kind}`);
     }, WAIT);

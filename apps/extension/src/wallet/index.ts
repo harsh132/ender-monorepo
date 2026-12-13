@@ -5,7 +5,7 @@
  */
 import { createContext, useContext } from 'react';
 import type { Side } from '@ender/design';
-import type { Account, NetworkInfo, SessionState, Store, VaultService, VaultState } from '@ender/sdk';
+import type { Account, NetworkInfo, SessionState, Store, TransportState, VaultService, VaultState } from '@ender/sdk';
 
 /** The SDK's vault, without the parts that only the core calls. `destroy` deletes the whole wallet from this browser (the SDK's `session.reset`). */
 export type Vault = Store<VaultState> &
@@ -34,6 +34,20 @@ export type Accounts = Store<AccountsState> & {
 export type WalletName = Store<{ name: string | null }> & {
   /** One line of at most 24 characters. A name with nothing in it removes the name. */
   rename(next: string): Promise<void>;
+};
+
+/** Where the wallet's RPC requests go: through a mixnet (Nox, Nym), or straight to the RPC, which then sees this computer's IP address. */
+export type RpcMode = TransportState['mode'];
+export type RpcState = {
+  mode: RpcMode;
+  /** The worker of the mixnet. It starts at the choice of a mixnet. In `direct` mode it says nothing of the requests. */
+  worker: TransportState['nox'];
+  /** Why the worker did not start. The requests fail then: they never go direct on their own. */
+  error: string | null;
+};
+export type Rpc = Store<RpcState> & {
+  /** The choice, at once, and kept for the next unlock. */
+  setMode(mode: RpcMode): Promise<void>;
 };
 
 /**
@@ -549,6 +563,7 @@ export type Wallet = {
   /** A new recovery phrase for the create flow. The vault keeps it only at `vault.create`. */
   newPhrase(): Promise<string>;
   walletName: WalletName;
+  rpc: Rpc;
   accounts: Accounts;
   networks: Networks;
   portfolio: Portfolio;
