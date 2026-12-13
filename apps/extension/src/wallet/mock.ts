@@ -318,7 +318,8 @@ export const createMockWallet = (pace = 1): Wallet => {
   const sleep = (ms: number): Promise<void> => wait(ms * pace);
   let saved = read();
 
-  const address = (): string | null => (saved.status === 'none' ? null : (saved.accounts[0]?.address ?? null));
+  // As the real vault: a locked vault gives no address.
+  const address = (): string | null => (saved.status === 'unlocked' ? (saved.accounts[0]?.address ?? null) : null);
   const vault = cell<VaultState>({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock, busy: null, progress: null, error: null });
   // The mock's data opens with the vault, at once.
   const sessionOf = (): SessionState => ({ status: saved.status === 'unlocked' ? 'open' : 'locked', error: null });

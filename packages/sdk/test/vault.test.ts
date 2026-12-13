@@ -3,7 +3,7 @@
 import { expect, test } from 'bun:test';
 import { decryptKeystoreJson, encryptKeystoreJson, Mnemonic, Wallet } from 'ethers';
 
-import { createVault, deriveAccount, IncorrectPasswordError, QUICK_UNLOCK_KEY, VAULT_KEY, type PasswordGate, type SecretStore } from '../src';
+import { accountPath, createVault, deriveAccount, IncorrectPasswordError, QUICK_UNLOCK_KEY, VAULT_KEY, type PasswordGate, type SecretStore } from '../src';
 
 const memoryStore = () => {
   const map = new Map<string, string>();
@@ -52,27 +52,30 @@ test(
     expect(kdf?.kdfparams.n).toBe(1 << 17);
     const account = await decryptKeystoreJson(json, PASSWORD);
     expect(Mnemonic.fromEntropy(account.mnemonic!.entropy).phrase).toBe(phrase);
-    // The phrase is not in the stored text.
+    // The phrase is not in the stored text, and the address is not either: neither ethers' `address`
+    // nor its file name, which ends with it.
     expect(json).not.toContain(phrase);
+    expect(json.toLowerCase()).not.toContain(deriveAccount(phrase).address.slice(2).toLowerCase());
 
     // One phrase for each device.
     await expect(vault.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD)).rejects.toThrow(/already has a wallet/);
 
     vault.lock();
-    expect(vault.getState().status).toBe('locked');
+    // A locked vault gives no address: the lock screen names no wallet.
+    expect(vault.getState()).toMatchObject({ status: 'locked', address: null });
     expect(() => vault.phrase()).toThrow(/locked/);
 
     await expect(vault.unlock('wrong password 1')).rejects.toBeInstanceOf(IncorrectPasswordError);
-    expect(vault.getState()).toMatchObject({ status: 'locked', error: 'Incorrect password.' });
+    expect(vault.getState()).toMatchObject({ status: 'locked', address: null, error: 'Incorrect password.' });
     await vault.unlock(PASSWORD);
     expect(vault.getState()).toMatchObject({ status: 'unlocked', error: null });
     expect(vault.phrase()).toBe(phrase);
 
     // After a restart (a new process, so a new store object over the same data) the vault starts
-    // locked, with the address known.
+    // locked, with no address.
     const again = createVault({ secrets: { ...store } });
     await again.load();
-    expect(again.getState()).toMatchObject({ status: 'locked', address: deriveAccount(phrase).address });
+    expect(again.getState()).toMatchObject({ status: 'locked', address: null });
   },
   LONG,
 );
@@ -187,6 +190,8 @@ test(
     await expect(vault.changePassword('wrong password 1', 'New Password 22')).rejects.toBeInstanceOf(IncorrectPasswordError);
     await expect(vault.changePassword(PASSWORD, 'weak')).rejects.toThrow(/stronger password/);
     await vault.changePassword(PASSWORD, 'New Password 22');
+    // The new keystore has no address either.
+    expect(map.get(VAULT_KEY)!.toLowerCase()).not.toContain(deriveAccount(phrase).address.slice(2).toLowerCase());
     expect(await vault.verifyPassword(PASSWORD)).toBe(false);
     expect(await vault.verifyPassword('New Password 22')).toBe(true);
     expect(vault.getState().error).toBeNull();
@@ -585,6 +590,52 @@ test(
     expect(withGate.getState()).toMatchObject({ status: 'locked', quickUnlock: false });
     await expect(withGate.quickUnlock()).rejects.toThrow(/Quick unlock is off/);
     expect(ctl.copy).toBeNull();
+  },
+  LONG,
+);
+
+test(
+  'a load takes the address out of an earlier keystore, with no password, and the unlock still gives it',
+  async () => {
+    // A keystore of an earlier build (or Ender's): ethers' format, with the address in the clear.
+    const phrase = Wallet.createRandom().mnemonic!.phrase;
+    const account = deriveAccount(phrase);
+    const old = await encryptKeystoreJson(
+      { address: account.address, privateKey: account.privateKey, mnemonic: { entropy: Mnemonic.fromPhrase(phrase).entropy, path: accountPath(0), locale: 'en' } },
+      PASSWORD,
+      { scrypt: { N: 1024 } },
+    );
+    const hex = account.address.slice(2).toLowerCase();
+    expect(old.toLowerCase()).toContain(hex);
+
+    // A write that fails does not stop the load: the keystore stays, and the next load tries again.
+    const { store, map } = memoryStore();
+    map.set(VAULT_KEY, old);
+    // A store can fail in a promise or throw at once.
+    for (const set of [async () => Promise.reject(new Error('disk full')), () => { throw new Error('disk full'); }]) {
+      const failing = createVault({ secrets: { ...store, set } });
+      await failing.load();
+      expect(failing.getState()).toMatchObject({ status: 'locked', address: null, error: null });
+      expect(map.get(VAULT_KEY)).toBe(old);
+    }
+
+    const vault = createVault({ secrets: store });
+    await vault.load();
+    expect(vault.getState()).toMatchObject({ status: 'locked', address: null });
+    const stored = map.get(VAULT_KEY)!;
+    expect(stored.toLowerCase()).not.toContain(hex);
+    // Only the address went: the key, the phrase and their MAC are as they were.
+    const expected = JSON.parse(old) as { address?: string; 'x-ethers': { gethFilename?: string } };
+    delete expected.address;
+    delete expected['x-ethers'].gethFilename;
+    expect(JSON.parse(stored)).toEqual(expected);
+
+    await vault.unlock(PASSWORD);
+    expect(vault.getState()).toMatchObject({ status: 'unlocked', address: account.address });
+    expect(vault.phrase()).toBe(phrase);
+    // A later load writes nothing.
+    await vault.load();
+    expect(map.get(VAULT_KEY)).toBe(stored);
   },
   LONG,
 );

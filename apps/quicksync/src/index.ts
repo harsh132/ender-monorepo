@@ -1,11 +1,13 @@
 /**
- * Keeps Ender's R2 copy of RAILGUN's Squid up to date (the files of `scripts/quicksync-export.mjs`,
- * which the engine reads in `packages/engine/src/quick-sync-r2.ts`). Each cron run, for each
- * network: read `head.json`, get the Squid's rows after the cursor and up to the Squid's height
- * minus a finality depth, add them to a new tail file (or seal the tail as a chunk when it is
- * about 5 MB compressed), then write `head.json` only if no other run changed it.
+ * Keeps Ender's R2 copy of RAILGUN's history up to date: the files of `scripts/quicksync-export.mjs`,
+ * which the engine reads in `packages/engine/src/quick-sync-r2.ts`. The source is RAILGUN's Squid, and
+ * for Base the chain (`base.ts`). Each cron run, for each network: read `head.json`, get the source's
+ * rows after the cursor and up to the source's height minus a finality depth, add them to a new tail
+ * file (or seal the tail as a chunk when it is about 5 MB compressed), then write `head.json` only if
+ * no other run changed it.
  */
 import queries from '../queries.json';
+import { finalBlock, logsOf, rowsOf } from './base';
 
 interface Env {
   BUCKET: R2Bucket;
@@ -15,11 +17,18 @@ type Part = { file: string; fromBlock: number; toBlock: number; bytes?: number; 
 type Head = { cursor: number; ratio?: number; chunks: Part[]; tail: Part };
 type Row = { id: string; blockNumber: string };
 
-const NETWORKS = [{ dir: 'eth', squid: 'squid-railgun-ethereum-v2', finality: 64 }];
+// maxBlocks: the most blocks that one run reads (days of rows), so a run after a long stop stays inside 128 MB.
+const NETWORKS = [
+  { dir: 'eth', squid: 'squid-railgun-ethereum-v2', finality: 64, maxBlocks: 50000 },
+  { dir: 'sepolia', squid: 'squid-railgun-eth-sepolia-v2', finality: 64, maxBlocks: 50000 },
+  { dir: 'arb', squid: 'squid-railgun-arbitrum-v2', finality: 1200, maxBlocks: 2000000 },
+  { dir: 'polygon', squid: 'squid-railgun-polygon-v2', finality: 256, maxBlocks: 100000 },
+  // No Squid: from the chain, up to its final block.
+  { dir: 'base', squid: null, finality: 0, maxBlocks: 10000 },
+];
 const KINDS: Kind[] = ['commitments', 'nullifiers', 'unshields', 'transactions'];
 const PAGE = 10000;
 const CHUNK_BYTES = 5 * 1024 * 1024; // compressed
-const MAX_BLOCKS = 50000;
 const OLD_TAIL_MS = 10 * 60 * 1000; // a client's cached head.json (60 s) can still name it
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 // Cloudflare compresses text/plain for the client, not application/x-ndjson; a full tail is about 20 MB.
@@ -66,16 +75,17 @@ const seal = async (lines: string[], fromBlock: number, toBlock: number) => {
 };
 
 const sync = async (env: Env, net: (typeof NETWORKS)[number]) => {
-  const url = `https://rail-squid.squids.live/${net.squid}/graphql`;
+  const url = net.squid && `https://rail-squid.squids.live/${net.squid}/graphql`;
   const headObj = await env.BUCKET.get(`${net.dir}/head.json`);
   if (!headObj) throw new Error(`${net.dir}: no head.json; run scripts/quicksync-export.mjs first`);
   const head = (await headObj.json()) as Head;
-  const { squidStatus } = (await gql(url, '{ squidStatus { height } }')) as { squidStatus: { height: number } };
-  // At most about a week of blocks in one run, so a run after a long stop stays inside 128 MB.
-  const safe = Math.min(squidStatus.height - net.finality, head.cursor + MAX_BLOCKS);
-  if (safe <= head.cursor) return `${net.dir}: at ${head.cursor}, Squid safe block ${safe}`;
+  const height = url ? ((await gql(url, '{ squidStatus { height } }')) as { squidStatus: { height: number } }).squidStatus.height : await finalBlock();
+  const safe = Math.min(height - net.finality, head.cursor + net.maxBlocks);
+  if (safe <= head.cursor) return `${net.dir}: at ${head.cursor}, source safe block ${safe}`;
 
-  const lines = await newLines(url, head.cursor, safe);
+  const lines = url
+    ? await newLines(url, head.cursor, safe)
+    : rowsOf(await logsOf(head.cursor + 1, safe)).map((r) => JSON.stringify([r.k, r.row]));
   // No new rows: the tail stays as it is, and only its end moves.
   const next: Head = { ...head, cursor: safe, tail: { ...head.tail, toBlock: safe } };
   let note = 'no new rows';
