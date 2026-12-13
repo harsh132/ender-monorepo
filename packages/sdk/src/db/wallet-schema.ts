@@ -198,11 +198,17 @@ CREATE INDEX IF NOT EXISTS browser_bookmarks_by_position ON browser_bookmarks (p
 
 // WalletConnect's key-value store (`createWalletConnect`): its keys, pairings and sessions, in the
 // encrypted wallet database, so that none is readable while the wallet is locked. value is its own
-// encoding (safe-json).
+// encoding (safe-json). walletconnect_requests: the ID of each request that a client got, so that a
+// request that comes again after a lock is refused, not run two times (kept 30 days).
 const WALLETCONNECT_TABLE = `
 CREATE TABLE IF NOT EXISTS walletconnect (
   key   TEXT PRIMARY KEY NOT NULL,
   value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS walletconnect_requests (
+  id      INTEGER PRIMARY KEY NOT NULL,
+  seen_at INTEGER NOT NULL
 );
 `;
 

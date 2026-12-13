@@ -20,8 +20,9 @@ import { siteKey, type SitesService, type Verification } from './sites';
  * table of the wallet database, which is encrypted and opens at the unlock. A lock stops the client,
  * ends its relay connection and empties the state: while Ender is locked, no session is in memory, on
  * the relay or readable on the device. A request that a site sends while Ender is locked reaches the
- * client of the next unlock (the relay keeps it). So does a request that waited for the user at the
- * lock (WalletConnect keeps it in its store). A proposal that waited is lost: the site shows a new code.
+ * client of the next unlock (the relay keeps it). A request that waited for the user at the lock comes
+ * again at the next start, and is refused (`firstTime`): Ender cannot know whether it ran. A proposal
+ * that waited is lost: the site shows a new code.
  * A reset deletes the wallet database, so the sessions go with it, and the sites are not told.
  */
 
@@ -96,10 +97,42 @@ const kvStore = (db: SharedSql, live: () => boolean): NonNullable<CoreOptions['s
   };
 };
 
-/** Stops a client: its heartbeat (the expiries) and its relay connection. */
-const stop = async (core: WcCore): Promise<void> => {
+/**
+ * Stops a client for good: its heartbeat (the expiries), its relay connection, and the relayer's ways
+ * to open that connection again by itself (a network change, whose listener cannot be removed; a send;
+ * a subscription). Then the global client goes, so that nothing names the stopped one.
+ */
+const stop = async (core: WcCore, globalKey: string): Promise<void> => {
+  const relayer = core.relayer as unknown as Record<string, unknown>;
   core.heartbeat.stop();
+  relayer.transportOpen = async () => {};
+  relayer.restartTransport = async () => {};
+  relayer.toEstablishConnection = async () => {
+    throw new Error('WalletConnect is stopped: the wallet is locked.');
+  };
   await core.relayer.transportClose().catch(() => {});
+  // After the close, which uses it: the network listener's "offline" calls it too.
+  relayer.transportDisconnect = async () => {};
+  const g = globalThis as Record<string, unknown>;
+  if (g[globalKey] === core) {
+    delete g[globalKey];
+    delete g[`${globalKey}_count`];
+  }
+};
+
+/** Request IDs stay this long in `walletconnect_requests`: longer than WalletConnect lets a request wait (7 days). */
+const REQUEST_IDS_KEPT = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * True the first time that any client of this wallet gets the request. A request that an earlier
+ * client got (it waited for the user at a lock, or the lock came before WalletConnect wrote that it
+ * was answered) comes again at the next start: Ender cannot know whether it ran, so it is refused,
+ * and a payment is never sent two times.
+ */
+const firstTime = async (db: SharedSql, id: number): Promise<boolean> => {
+  if ((await db.all('SELECT 1 FROM walletconnect_requests WHERE id = ?', [id])).length) return false;
+  await db.run('INSERT INTO walletconnect_requests (id, seen_at) VALUES (?, ?)', [id, Date.now()]);
+  return true;
 };
 
 /** The URL of a site's key (`siteKey`): an https site's key has no scheme. */
@@ -276,21 +309,37 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
         delete g[globalKey];
         delete g[`${globalKey}_count`];
         c = new Core({ projectId: o.projectId, telemetryEnabled: false, storage: kvStore(d, current), ...(o.storagePrefix ? { customStoragePrefix: o.storagePrefix } : {}) });
+        // Known at once: a lock during the start stops it (the core can connect before its kit is ready).
+        core = c;
         const k = await WalletKit.init({ core: c, metadata: o.metadata });
-        if (!current()) return stop(c);
+        if (!current()) return stop(c, globalKey);
         // Only the client of this unlock acts: a stopped one can still fire a timer.
         k.on('session_proposal', (p) => kit === k && whenReady(p.id, (signal) => void onProposal(k, p, signal).finally(() => live.delete(p.id))));
-        k.on('session_request', (r) => kit === k && whenReady(r.id, (signal) => void onRequest(k, r, signal).finally(() => live.delete(r.id))));
+        k.on('session_request', (r) => {
+          if (kit !== k) return;
+          void firstTime(d, r.id).then(
+            (first) => {
+              if (kit !== k) return;
+              if (first) whenReady(r.id, (signal) => void onRequest(k, r, signal).finally(() => live.delete(r.id)));
+              else void k.respondSessionRequest({ topic: r.topic, response: { id: r.id, jsonrpc: '2.0', error: { code: 4001, message: 'Ender was locked before it answered. Ask again.' } } as never }).catch(() => {});
+            },
+            // The database closed: a lock came, and this client is stopped.
+            () => {},
+          );
+        });
         // An expired one is not handled, and its question goes (a dapp that has stopped waiting gets no answer).
         k.on('proposal_expire', ({ id }) => kit === k && expire(id));
         k.on('session_request_expire', ({ id }) => kit === k && expire(id));
         k.on('session_delete', () => kit === k && refresh());
         kit = k;
-        core = c;
         set({ phase: 'ready' });
         refresh();
+        void d.run('DELETE FROM walletconnect_requests WHERE seen_at < ?', [Date.now() - REQUEST_IDS_KEPT]).catch(() => {});
       } catch (e) {
-        if (c) await stop(c);
+        if (c) {
+          if (core === c) core = null;
+          await stop(c, globalKey);
+        }
         // A lock cut the start short: the next unlock starts again.
         if (!current()) return;
         // A project ID whose allowlist does not have this origin, or no relay: the next unlock tries again.
@@ -327,10 +376,10 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
       const c = core;
       kit = null;
       core = null;
-      // What waits for the user is not answered: the next unlock's client gets each request again.
+      // What waits for the user is not answered: the next unlock's client refuses each such request.
       for (const id of [...live.keys()]) expire(id);
       set({ phase: 'off', error: null, sessions: [] });
-      return c ? stop(c) : undefined;
+      return c ? stop(c, globalKey) : undefined;
     },
     pair: async (uri) => {
       const text = uri.trim();

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { formatEther, formatUnits } from 'ethers';
 import {
   appDbKeyFrom,
@@ -55,7 +56,7 @@ const wallet = createWallet({
   // A test host: the testnets show until the user hides them.
   showTestnets: true,
   sponsor: SPONSOR,
-  // WalletConnect: its sessions' requests are the site requests. Its store is AsyncStorage (WalletConnect's default on React Native).
+  // WalletConnect: its sessions' requests are the site requests. Its store is in the wallet database.
   walletConnect: {
     projectId: process.env.EXPO_PUBLIC_WC_PROJECT_ID ?? '',
     metadata: { name: 'Ender (test host)', description: 'The SDK in a test app', url: 'https://ender.money', icons: [] },
@@ -64,6 +65,11 @@ const wallet = createWallet({
   engineLog: (level, message) => (level === 'error' ? console.error : console.log)('[engine]', message.slice(0, 400)),
 });
 const { vault, session, transport, accounts, sites, networks, tokens, balances, privateHistory, publicBalances, tokenDiscovery, send, siteRequests, shield, publicSwap, spend, browser, walletName, nfts, nftDiscovery, nftImages } = wallet;
+// WalletConnect's store of earlier builds (AsyncStorage, its default here) kept the sessions in the
+// clear: it goes, once.
+void AsyncStorage.getAllKeys()
+  .then((keys) => AsyncStorage.multiRemove(keys.filter((k) => k.startsWith('wc@2'))))
+  .catch(() => {});
 // Given above, so never null here.
 const walletConnect = wallet.walletConnect!;
 vault.load().catch(() => {});
