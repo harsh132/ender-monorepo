@@ -84,7 +84,7 @@ export type EngineCommand =
   /** Proves a swap (`proof` events), then gives its call (`SpendCall`). */
   | { type: 'proveSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees; gasEstimate: bigint; sponsored?: boolean }
   /**
-   * Where this document's requests go (`NoxStatus`): through Nox, or direct. A new document starts in
+   * Where this document's requests go (`NoxStatus`): through Nox or Nym, or direct. A new document starts in
    * `nox` mode. Any time, also before `start`.
    */
   | { type: 'transport'; mode: RpcMode }
@@ -190,12 +190,17 @@ export type PrivateSwap = {
 };
 
 /**
- * `nox`: requests go through Nox, the Anon-RPC mixnet worker, and fail when it cannot start.
+ * `nox`: requests go through Nox, an Anon-RPC mixnet worker, and fail when it cannot start.
+ * `nym`: the same through Nym's Anon-RPC worker, which the host loads at the first use (18.6 MB);
+ * slower than Nox (`docs/research/nym.md`). A host that has no Nym worker fails the requests.
  * `direct`: straight to the RPC, which then sees the device's IP with each request.
  */
-export type RpcMode = 'nox' | 'direct';
+export type RpcMode = 'nox' | 'nym' | 'direct';
 
-/** The engine document's transport. `mixed` and `clear` count its requests through Nox and direct. */
+/**
+ * The engine document's transport. `state` is the worker's of the mode (Nox's in `direct` mode);
+ * `mixed` and `clear` count its requests through a mixnet and direct.
+ */
 export type NoxStatus = { mode: RpcMode; state: 'off' | 'booting' | 'ready' | 'error'; error: string | null; bootMs: number | null; mixed: number; clear: number };
 
 /** The answer to `rpcFetch`. */

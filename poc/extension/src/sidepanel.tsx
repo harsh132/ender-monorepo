@@ -150,6 +150,7 @@ const App = () => {
   const chain = tokenChain || String(shown[0]?.chainId ?? '');
   const p = draft.preview;
   const custom = networks.networks.find((n) => !n.builtIn);
+  const net = rt.mode === 'nym' ? 'Nym' : 'Nox';
   const asking = (v.status === 'none' || v.status === 'locked') && !v.busy;
   return (
     <main>
@@ -158,11 +159,13 @@ const App = () => {
         Runtime: offscreen document · Poseidon: {s.msPerHash == null ? '…' : `${s.msPerHash.toFixed(2)} ms/hash`}
       </div>
       <div className="dim" id="rpc">
-        RPC: {rt.mode} · Nox {rt.nox}{rt.bootMs != null ? ` (${(rt.bootMs / 1000).toFixed(1)} s)` : ''}{rt.error ? ` · ${rt.error}` : ''} · SDK {rt.mixed} through Nox, {rt.clear} direct · engine {rt.engine.mixed} through Nox, {rt.engine.clear} direct
+        RPC: {rt.mode} · {net} {rt.nox}{rt.bootMs != null ? ` (${(rt.bootMs / 1000).toFixed(1)} s)` : ''}{rt.error ? ` · ${rt.error}` : ''} · SDK {rt.mixed} through {net}, {rt.clear} direct · engine {rt.engine.mixed} through {net}, {rt.engine.clear} direct
       </div>
-      <button id="rpc-mode" onClick={() => core.send({ type: 'rpc-mode', mode: rt.mode === 'nox' ? 'direct' : 'nox' })}>
-        {rt.mode === 'nox' ? 'Use direct RPC' : 'Use Nox'}
-      </button>
+      <select id="rpc-mode" value={rt.mode} onChange={(e) => core.send({ type: 'rpc-mode', mode: e.target.value as 'nox' | 'nym' | 'direct' })}>
+        <option value="nox">RPC through Nox</option>
+        <option value="nym">RPC through Nym (slower)</option>
+        <option value="direct">Direct RPC</option>
+      </select>
       <div className="dim" id="vault">
         Vault: {v.status}
         {v.quickUnlock ? ' · quick unlock on' : ''}
