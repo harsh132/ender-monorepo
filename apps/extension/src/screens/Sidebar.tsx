@@ -3,6 +3,7 @@
  * its total and its three actions, the places of the wallet, the search, and where the RPC requests
  * go. On a narrow screen the dock and the search circle do this.
  */
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { IconName } from '@ender/design';
 import { usd } from '@ender/design';
@@ -18,6 +19,46 @@ import type { HomeTab } from './Home';
 
 /** What the RPC line says: the mode, and the dot of its worker. */
 const RPC_NAMES = { nox: 'Nox', nym: 'Nym', direct: 'no mixnet' } as const;
+
+/** The sidebar's width in px: the user drags its edge. The browser keeps it (`--side` in `ui.css`). */
+const WIDTH = { key: 'ender.side-width', min: 240, max: 420, start: 272, step: 16 };
+const widthOf = (px: number): number => Math.round(Math.min(WIDTH.max, Math.max(WIDTH.min, px)));
+
+/** The edge between the sidebar and the panel: a drag, the arrow keys, or a double-click (the start width). */
+const Grip = () => {
+  const [width, setWidth] = useState(() => widthOf(Number(localStorage.getItem(WIDTH.key)) || WIDTH.start));
+  useEffect(() => {
+    document.documentElement.style.setProperty('--side', `${width}px`);
+    localStorage.setItem(WIDTH.key, String(width));
+  }, [width]);
+  return (
+    <div
+      className="side-grip"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Sidebar width"
+      aria-valuemin={WIDTH.min}
+      aria-valuemax={WIDTH.max}
+      aria-valuenow={width}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        document.documentElement.classList.add('resizing');
+      }}
+      onPointerMove={(e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(widthOf(e.clientX));
+      }}
+      onLostPointerCapture={() => document.documentElement.classList.remove('resizing')}
+      onDoubleClick={() => setWidth(WIDTH.start)}
+      onKeyDown={(e) => {
+        const by = e.key === 'ArrowLeft' ? -WIDTH.step : e.key === 'ArrowRight' ? WIDTH.step : 0;
+        if (!by) return;
+        e.preventDefault();
+        setWidth((w) => widthOf(w + by));
+      }}
+    />
+  );
+};
 
 type Link = { label: string; icon: IconName; to: { view: View; tab?: HomeTab } | { screen: Route }; end?: ReactNode; accent?: boolean };
 
@@ -68,76 +109,79 @@ export const Sidebar = ({
   const failed = mode !== 'direct' && worker === 'error';
 
   return (
-    <aside className="side" aria-label="Wallet">
-      <div className="side-brand">
-        <Eye size={32} still label="Ender" />
-        <span>Ender</span>
-      </div>
-      <button type="button" className="side-find" onClick={onSearch}>
-        <Icon name="search" size={17} />
-        <span>Search Ender</span>
-        <kbd>Ctrl K</kbd>
-      </button>
-
-      <div className="side-wallet">
-        <div className="side-who">
-          <Sigil seed={privateAddress} size={30} />
-          <b>{name ?? NO_NAME}</b>
+    <>
+      <aside className="side" aria-label="Wallet">
+        <div className="side-brand">
+          <Eye size={32} still label="Ender" />
+          <span>Ender</span>
         </div>
-        <div className="side-total">
-          <Amount>{usd(total, 'down')}</Amount>
-          <button type="button" className="icon-btn" aria-pressed={hidden} aria-label={hidden ? 'Show the balances' : 'Hide the balances'} title={hidden ? 'Show the balances' : 'Hide the balances'} onClick={onHide}>
-            <Icon name="show" size={17} />
-          </button>
-        </div>
-        <p className="side-split">
-          <span>
-            <i className="dot-private" />
-            Private <Veiled>{usd(shut, 'down')}</Veiled>
-          </span>
-          <span>
-            <i className="dot-public" />
-            Public <Veiled>{usd(open, 'down')}</Veiled>
-          </span>
-        </p>
-        <div className="side-acts">
-          <Button variant="secondary" icon="send" onClick={() => nav.home({ name: 'send' })}>
-            Send
-          </Button>
-          <Button variant="primary" icon="receive" onClick={() => nav.home({ name: 'receive' })}>
-            Receive
-          </Button>
-          <Button variant="secondary" icon="swap" onClick={() => nav.home({ name: 'swap' })}>
-            Swap
-          </Button>
-        </div>
-      </div>
-
-      {links([
-        { label: 'Home', icon: 'home', to: { view: 'home', tab: 'tokens' } },
-        { label: 'NFTs', icon: 'archive', to: { view: 'home', tab: 'nfts' } },
-        { label: 'Activity', icon: 'sync', to: { view: 'home', tab: 'activity' } },
-        { label: 'Public addresses', icon: 'globe', to: { view: 'public' } },
-      ])}
-      <i className="side-rule" />
-      {links([
-        { label: 'Make private', icon: 'shield', to: { screen: { name: 'move', to: 'private' } }, ...(open > 0 && { end: <Veiled>{usd(open, 'down')}</Veiled>, accent: true }) },
-        { label: 'Networks', icon: 'nodes', to: { screen: { name: 'networks' } }, end: String(networks.length) },
-      ])}
-
-      <div className="side-foot">
-        <button type="button" className="side-rpc" data-worker={mode === 'direct' ? 'off' : worker} onClick={() => onView('settings')}>
-          <i className={failed ? 'live bad' : working || worker === 'ready' ? 'live' : 'live off'} />
-          <span>
-            RPC through <b>{RPC_NAMES[mode]}</b>
-            {failed ? ': did not start' : working ? ': starting' : ''}
-          </span>
+        <button type="button" className="side-find" onClick={onSearch}>
+          <Icon name="search" size={17} />
+          <span>Search Ender</span>
+          <kbd>Ctrl K</kbd>
         </button>
+
+        <div className="side-wallet">
+          <div className="side-who">
+            <Sigil seed={privateAddress} size={30} />
+            <b>{name ?? NO_NAME}</b>
+          </div>
+          <div className="side-total">
+            <Amount>{usd(total, 'down')}</Amount>
+            <button type="button" className="icon-btn" aria-pressed={hidden} aria-label={hidden ? 'Show the balances' : 'Hide the balances'} title={hidden ? 'Show the balances' : 'Hide the balances'} onClick={onHide}>
+              <Icon name="show" size={17} />
+            </button>
+          </div>
+          <p className="side-split">
+            <span>
+              <i className="dot-private" />
+              Private <Veiled>{usd(shut, 'down')}</Veiled>
+            </span>
+            <span>
+              <i className="dot-public" />
+              Public <Veiled>{usd(open, 'down')}</Veiled>
+            </span>
+          </p>
+          <div className="side-acts">
+            <Button variant="secondary" icon="send" onClick={() => nav.home({ name: 'send' })}>
+              Send
+            </Button>
+            <Button variant="primary" icon="receive" onClick={() => nav.home({ name: 'receive' })}>
+              Receive
+            </Button>
+            <Button variant="secondary" icon="swap" onClick={() => nav.home({ name: 'swap' })}>
+              Swap
+            </Button>
+          </div>
+        </div>
+
         {links([
-          { label: 'Security', icon: 'lock', to: { screen: { name: 'security' } } },
-          { label: 'Settings', icon: 'settings', to: { view: 'settings' } },
+          { label: 'Home', icon: 'home', to: { view: 'home', tab: 'tokens' } },
+          { label: 'NFTs', icon: 'archive', to: { view: 'home', tab: 'nfts' } },
+          { label: 'Activity', icon: 'sync', to: { view: 'home', tab: 'activity' } },
+          { label: 'Public addresses', icon: 'globe', to: { view: 'public' } },
         ])}
-      </div>
-    </aside>
+        <i className="side-rule" />
+        {links([
+          { label: 'Make private', icon: 'shield', to: { screen: { name: 'move', to: 'private' } }, ...(open > 0 && { end: <Veiled>{usd(open, 'down')}</Veiled>, accent: true }) },
+          { label: 'Networks', icon: 'nodes', to: { screen: { name: 'networks' } }, end: String(networks.length) },
+        ])}
+
+        <div className="side-foot">
+          <button type="button" className="side-rpc" data-worker={mode === 'direct' ? 'off' : worker} onClick={() => onView('settings')}>
+            <i className={failed ? 'live bad' : working || worker === 'ready' ? 'live' : 'live off'} />
+            <span>
+              RPC through <b>{RPC_NAMES[mode]}</b>
+              {failed ? ': did not start' : working ? ': starting' : ''}
+            </span>
+          </button>
+          {links([
+            { label: 'Security', icon: 'lock', to: { screen: { name: 'security' } } },
+            { label: 'Settings', icon: 'settings', to: { view: 'settings' } },
+          ])}
+        </div>
+      </aside>
+      <Grip />
+    </>
   );
 };

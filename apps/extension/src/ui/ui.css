@@ -629,16 +629,22 @@ button.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 /* From 1024 px wide (`wide()` in `index.tsx`): a sidebar at the left in place of the dock, the
    screens in a column of a panel, the sheets as dialogs in the middle, and the search as a dialog at
    the top. Narrower, the web build is the phone's screen, as the side panel. */
-.side { display: none; }
+.side, .side-grip { display: none; }
 @media (min-width: 1024px) {
-  html.web #root:has(.side) { position: fixed; inset: 8px 8px 8px 272px; height: auto; display: block; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line); box-shadow: var(--shadow-edge); overflow: hidden; }
+  html.web { --side: 272px; }
+  /* The panel's own background is the page's: the sticky bars (the tabs, the top, the actions) blend into it. */
+  html.web #root:has(.side) { --bg: var(--sheet); position: fixed; inset: 8px 8px 8px var(--side); height: auto; display: block; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line); box-shadow: var(--shadow-edge); overflow: hidden; }
   html.web .app:has(.side) { --screen: calc(100vh - 16px); max-width: 720px; height: 100%; min-height: 0; max-height: none; }
   html.web :is(.dock, .scrim, .search-btn) { display: none; }
   html.web .tail { height: 48px; }
   /* The sidebar shows the wallet's name. */
   html.web .app:has(.side) .bar-top .wname { visibility: hidden; }
 
-  .side { position: fixed; z-index: 4; left: 0; top: 0; bottom: 0; width: 272px; display: flex; flex-direction: column; gap: 14px; padding: 14px 12px 12px 16px; overflow-y: auto; scrollbar-width: none; }
+  .side-grip { display: block; position: fixed; z-index: 5; top: 0; bottom: 0; left: calc(var(--side) - 5px); width: 10px; cursor: col-resize; touch-action: none; outline: 0; }
+  .side-grip::after { content: ''; position: absolute; top: 32px; bottom: 32px; left: 4px; width: 2px; border-radius: 1px; background: var(--line-2); opacity: 0; transition: opacity var(--time-quick); }
+  .side-grip:hover::after, .side-grip:focus-visible::after, html.resizing .side-grip::after { opacity: 1; }
+  html.resizing { cursor: col-resize; user-select: none; }
+  .side { position: fixed; z-index: 4; left: 0; top: 0; bottom: 0; width: var(--side); display: flex; flex-direction: column; gap: 14px; padding: 14px 12px 12px 16px; overflow-y: auto; scrollbar-width: none; }
   .side-brand { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 4px; font: 650 17px/20px var(--font-ui); letter-spacing: -0.01em; }
   .side-find { display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 8px 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--fg-3); text-align: left; transition: border-color var(--time-quick), color var(--time-quick); }
   .side-find:hover { border-color: var(--line-2); color: var(--fg-2); }

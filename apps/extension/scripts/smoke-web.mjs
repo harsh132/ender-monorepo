@@ -76,6 +76,23 @@ try {
     check((await page.$eval('.side-nav [aria-current="page"]', (el) => el.textContent.trim()).catch(() => null)) === 'Home', `${theme}: the sidebar does not mark Home`);
     await shoot('home');
 
+    // The sidebar's width: a drag of its edge, the arrow keys, the browser keeps it, a double-click resets it.
+    const left = () => page.$eval('#root', (el) => el.getBoundingClientRect().left);
+    await page.mouse.move(272, 450);
+    await page.mouse.down();
+    await page.mouse.move(300, 450, { steps: 4 });
+    await page.mouse.move(340, 450, { steps: 4 });
+    await page.mouse.up();
+    const sideWidth = await page.$eval('.side', (el) => el.getBoundingClientRect().width);
+    check((await left()) === 340 && sideWidth === 340, `${theme}: after a drag to 340 the panel starts at ${await left()} and the sidebar is ${sideWidth} px`);
+    check((await page.evaluate(() => localStorage.getItem('ender.side-width'))) === '340', `${theme}: the browser does not keep the sidebar's width`);
+    await page.focus('.side-grip');
+    await page.keyboard.press('ArrowLeft');
+    check((await left()) === 324, `${theme}: ArrowLeft on the edge gives ${await left()}`);
+    await page.mouse.click(324, 450, { count: 2 });
+    check((await left()) === 272, `${theme}: a double-click on the edge gives ${await left()}`);
+    await page.mouse.move(100, 900);
+
     // The search: Ctrl+K, a field at the top, the list down from it, and the arrow keys in that order.
     await page.keyboard.down('Control');
     await page.keyboard.press('k');
