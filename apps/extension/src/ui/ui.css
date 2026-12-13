@@ -631,7 +631,7 @@ button.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
    the top. Narrower, the web build is the phone's screen, as the side panel. */
 .side { display: none; }
 @media (min-width: 1024px) {
-  html.web #root:has(.side) { position: fixed; inset: 8px 8px 8px 272px; display: block; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line); box-shadow: var(--shadow-edge); overflow: hidden; }
+  html.web #root:has(.side) { position: fixed; inset: 8px 8px 8px 272px; height: auto; display: block; border-radius: 24px; background: var(--sheet); border: 1px solid var(--line); box-shadow: var(--shadow-edge); overflow: hidden; }
   html.web .app:has(.side) { --screen: calc(100vh - 16px); max-width: 720px; height: 100%; min-height: 0; max-height: none; }
   html.web :is(.dock, .scrim, .search-btn) { display: none; }
   html.web .tail { height: 48px; }

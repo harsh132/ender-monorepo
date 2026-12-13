@@ -1,7 +1,9 @@
 // Serves a web build on this computer, with the headers of `web/_headers`, as Cloudflare serves it.
 //   bun scripts/serve-web.mjs [folder] [port]     (default: dist-web, 4620)
 // The checks start it with `serveWeb`. Only `/*`, exact paths and `! Name` (remove a header) of the
-// headers file: the ones that `web/_headers` uses.
+// headers file: the ones that `web/_headers` uses. HTML as Cloudflare's default (`auto-trailing-slash`)
+// for files: `/a.html` goes to `/a` (307), which serves `a.html`, and `/index.html` goes to `/`. The
+// headers are those of the final path.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,8 +33,10 @@ export const serveWeb = (folder = join(app, 'dist-web'), port = 4620) => {
     port,
     hostname: 'localhost',
     fetch: (req) => {
-      const path = new URL(req.url).pathname;
-      const file = normalize(join(folder, path === '/' ? 'index.html' : path));
+      const url = new URL(req.url);
+      const path = url.pathname;
+      if (path.endsWith('.html')) return Response.redirect(new URL(path.replace(/(index)?\.html$/, '') + url.search, url), 307);
+      const file = normalize(join(folder, path === '/' ? 'index.html' : extname(path) ? path : `${path}.html`));
       if (!file.startsWith(folder) || !existsSync(file) || !statSync(file).isFile() || path.startsWith('/_headers')) return new Response('Not found', { status: 404 });
       const headers = new Headers({ 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
       for (const rule of rules.filter((r) => matches(r.path, path))) {

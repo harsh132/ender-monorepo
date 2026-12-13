@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "build:web": "bun scripts/build.mjs --web",
     "smoke:web": "bun scripts/build.mjs --web --mock && bun scripts/smoke-web.mjs",
-    "e2e:web": "bun scripts/build.mjs --web && bun scripts/e2e-web.mjs",
+    "e2e:web": "bun scripts/e2e-web.mjs",
     "serve:web": "bun scripts/build.mjs --web && bun scripts/serve-web.mjs dist-web",
     "deploy:web-preview": "bun scripts/build.mjs --web && wrangler deploy -c web/wrangler.jsonc --env=\"\"",
     "deploy:web-live": "bun scripts/build.mjs --web && wrangler deploy -c web/wrangler.jsonc --env live"

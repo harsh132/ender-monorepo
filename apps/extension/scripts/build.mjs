@@ -23,6 +23,10 @@ import { SPONSOR } from './sponsor.mjs';
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mock = process.argv.includes('--mock');
 const web = process.argv.includes('--web');
+// The web build goes to its own folder only, which the deploy and the checks read, and never with the
+// fork check's settings (no proof-of-innocence checks): its pages use the real networks.
+if (web && process.env.DIST) throw new Error('The web build does not take DIST: the deploy reads dist-web/.');
+if (web && process.env.ENDER_FORK) throw new Error('The web build does not take ENDER_FORK: it uses the real networks.');
 const dist = process.env.DIST ?? join(app, `dist${web ? '-web' : ''}${mock ? '-mock' : ''}`);
 const require = createRequire(import.meta.url);
 

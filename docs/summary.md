@@ -46,6 +46,10 @@ Steps:
 
 - **The NFTs of a site's address do not show.** The SDK finds and reads NFTs at the accounts' addresses only (`walletAddresses`), not at the address of each site: an NFT that a user mints on a site goes to that site's address, and the wallet does not show it. An add of it by its contract says that no address of the wallet holds it. The wallet cannot send from a site's address yet either.
 
+- **The web wallet's keys share the page with its screens.** In the extension, the core is a document of its own, and a page reaches it only through the allow-list of actions. In the web wallet, the core and the screens are in one page: a script that runs there (a bad dependency, or a bad deploy of `app.ender.money`) can read what the core holds, the recovery phrase included. The CSP lets only the site's own scripts run, but the boundary is the whole site, its dependencies and its Cloudflare account.
+
+- **The web wallet's private balances use public RPCs.** Its build has no keyed RPC, and a RAILGUN scan needs `eth_getLogs` over many blocks, which a free RPC can refuse or limit: a network's private balance can then fail to load. No check reads a real network's private balance in the web build.
+
 - **Memory is released, not erased.** At a lock the vault drops the phrase and the engine's document is replaced, but JavaScript cannot overwrite memory: until the runtime reuses it, a dump of the process memory can still hold the keys.
 
 - **Deleted plaintext can stay on disk for a time.** Builds before 2026-11-11 kept the RAILGUN engine's store in IndexedDB, with the wallet's decrypted notes. The engine host now deletes that database at start, but Chrome keeps the deleted bytes in its IndexedDB LevelDB files until it compacts them, and a page cannot force that. See [research/sdk-poc.md](research/sdk-poc.md).

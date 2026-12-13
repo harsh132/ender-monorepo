@@ -71,7 +71,8 @@ try {
     check(await visible('.side'), `${theme}: a wide window has no sidebar`);
     check(!(await visible('.dock')) && !(await visible('.search-btn')), `${theme}: a wide window shows the dock`);
     const panel = await page.$eval('#root', (el) => el.getBoundingClientRect().toJSON());
-    check(panel.left === 272 && panel.right === 1432, `${theme}: the panel is at ${panel.left} to ${panel.right}`);
+    const height = await page.evaluate(() => innerHeight);
+    check(panel.left === 272 && panel.right === 1432 && panel.top === 8 && panel.bottom === height - 8, `${theme}: the panel is at ${JSON.stringify(panel)} in a window ${height} px high`);
     check((await page.$eval('.side-nav [aria-current="page"]', (el) => el.textContent.trim()).catch(() => null)) === 'Home', `${theme}: the sidebar does not mark Home`);
     await shoot('home');
 

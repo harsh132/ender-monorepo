@@ -12,6 +12,12 @@
 
 # Nox's sandbox page: a frame with no origin of its own, as the extension's manifest sandbox page.
 # Its worker comes from a blob, and the harness needs eval. It reaches no part of the wallet.
+# Cloudflare sends /nox-frame.html to /nox-frame (its HTML handling), and the headers are those of the
+# final path: both paths have the rule.
+/nox-frame
+  ! Content-Security-Policy
+  Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; child-src 'self' blob:; worker-src 'self' blob:; connect-src * blob: data:; frame-ancestors 'self'
+
 /nox-frame.html
   ! Content-Security-Policy
   Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; child-src 'self' blob:; worker-src 'self' blob:; connect-src * blob: data:; frame-ancestors 'self'

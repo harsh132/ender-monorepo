@@ -17,12 +17,13 @@ import { createRemoteWallet } from './wallet/remote';
 const LOCK = 'ender-wallet';
 const root = createRoot(document.getElementById('root')!);
 
-const Waiting = () => (
+/** A screen with the eye, a title and one line: the other tab, or a start that failed. */
+const Notice = ({ screen, title, text }: { screen: string; title: string; text: string }) => (
   <div className="app">
-    <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center', gap: 16 }} data-screen="other-tab">
+    <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center', gap: 16 }} data-screen={screen}>
       <Eye size={64} still label="Ender" />
-      <h1 className="t-title">Ender is open in another tab</h1>
-      <p className="dim">Use the wallet there, or close that tab: the wallet then opens here.</p>
+      <h1 className="t-title">{title}</h1>
+      <p className="dim">{text}</p>
     </main>
   </div>
 );
@@ -43,17 +44,25 @@ const start = async (): Promise<void> => {
 
 const render = (node: ReactNode): void => root.render(node);
 
-// The lock is held while the page is open: its promise never ends.
+const failed = (error: unknown): void => {
+  console.error(error);
+  render(<Notice screen="failed" title="Ender did not start" text="Load the page again. If it fails again, update the browser." />);
+};
+
+// The lock is held while the page is open: its promise never ends. A start that fails keeps it too:
+// a part of that core can still have the database open.
 const hold = (): Promise<never> => new Promise(() => {});
-void navigator.locks.request(LOCK, { ifAvailable: true }, async (lock) => {
-  if (lock) {
-    await start();
-    return hold();
-  }
-  render(<Waiting />);
-  // In the queue: the browser gives the lock when the other tab closes.
-  void navigator.locks.request(LOCK, async () => {
-    await start();
-    return hold();
-  });
-});
+const run = async (): Promise<never> => {
+  await start().catch(failed);
+  return hold();
+};
+if (!navigator.locks) failed(new Error('This browser has no Web Locks.'));
+else
+  navigator.locks
+    .request(LOCK, { ifAvailable: true }, async (lock) => {
+      if (lock) return run();
+      render(<Notice screen="other-tab" title="Ender is open in another tab" text="Use the wallet there, or close that tab: the wallet then opens here." />);
+      // In the queue: the browser gives the lock when the other tab closes.
+      navigator.locks.request(LOCK, run).catch(failed);
+    })
+    .catch(failed);

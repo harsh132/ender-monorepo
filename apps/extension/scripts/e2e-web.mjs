@@ -7,8 +7,9 @@
 // policy, and no page has an error. Every transaction is on the local chain.
 // `anvil` (Foundry) must be on the PATH.
 //   CHROME=<a Chromium or Chrome for Testing binary> bun run e2e:web
-// `bun run e2e:web` builds first. The script uses dist-web/ and a new profile in .cache/e2e-web-profile.
-import { spawn } from 'node:child_process';
+// It builds dist-web/ itself, with a made-up keyed URL for each RPC variable, and uses a new profile in
+// .cache/e2e-web-profile.
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,22 +48,40 @@ const rpc = async (method, params = []) => {
 const balanceOf = async (address) => BigInt(await rpc('eth_getBalance', [address, 'latest']));
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
-// The files of the web build are public: no keyed RPC of `.env` is in them.
+// The files of the web build are public: no keyed RPC is in them. The build gets a made-up keyed URL
+// for each RPC variable (in the environment, which comes before `.env`), and none may be in the files;
+// nor may a keyed RPC of `.env`.
+const RPC_NAMES = ['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'SEPOLIA_RPC'];
+const fake = Object.fromEntries(RPC_NAMES.map((name) => [name, `https://rpc.invalid/ender-key-mark-path-${name}?key=ender-key-mark-query-${name}`]));
+const built = spawnSync('bun', ['scripts/build.mjs', '--web'], { cwd: app, stdio: 'inherit', env: { ...process.env, ...fake } });
+if (built.status !== 0) throw new Error('The web build failed.');
 const env = existsSync(join(app, '.env')) ? readFileSync(join(app, '.env'), 'utf8') : '';
-const keyed = [...env.matchAll(/^\s*(?:ETHEREUM|ARBITRUM|POLYGON|SEPOLIA)_RPC\s*=\s*(\S+)\s*$/gm)].map((m) => m[1]);
-// The URL, and its path and query alone: a key is in one of them.
-const marks = keyed.flatMap((url) => {
-  const u = new URL(url);
-  return [url, u.pathname.slice(1), u.search.slice(1)].filter((part) => part.length >= 8);
-});
+const keyed = [...env.matchAll(/^\s*(?:ETHEREUM|ARBITRUM|POLYGON|SEPOLIA)_RPC\s*=\s*["']?([^"'\s]+)["']?\s*$/gm)].map((m) => m[1]);
+// The URL, and its path and query alone: a key is in one of them. A value that is no URL counts whole
+// (and no error shows it).
+const parts = (url) => {
+  try {
+    const u = new URL(url);
+    return [url, u.pathname.slice(1), u.search.slice(1)];
+  } catch {
+    return [url];
+  }
+};
+const marks = [...keyed.flatMap(parts), 'ender-key-mark'].filter((part) => part.length >= 8);
 for (const file of readdirSync(dist, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())) {
   const text = readFileSync(join(file.parentPath, file.name), 'latin1');
-  check(!marks.some((mark) => text.includes(mark)), `${file.name} holds a keyed RPC of .env`);
+  check(!marks.some((mark) => text.includes(mark)), `${file.name} holds a keyed RPC`);
 }
-log(`no keyed RPC in the files (${keyed.length} in .env)`);
+log(`no keyed RPC in the files (${RPC_NAMES.length} made up, ${keyed.length} in .env)`);
 
 const server = serveWeb(dist, 4622);
 const origin = `http://localhost:${server.port}`;
+// Nox's frame, after the HTML redirect (`/nox-frame.html` to `/nox-frame`), has the sandbox's policy only.
+{
+  const res = await fetch(`${origin}/nox-frame.html`);
+  const csp = res.headers.get('content-security-policy') ?? '';
+  check(res.ok && new URL(res.url).pathname === '/nox-frame' && csp.startsWith('sandbox allow-scripts;') && !csp.includes(','), `Nox's frame: ${res.url} has the policy ${csp}`);
+}
 let browser;
 let anvil;
 try {
