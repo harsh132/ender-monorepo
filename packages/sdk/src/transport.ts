@@ -60,6 +60,12 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
     set({ nox: s.state, error: s.error, bootMs: s.bootMs, engine: { mixed: s.mixed, clear: s.clear } });
 
   let db: Sql | null = null;
+  /**
+   * The saves of the mode, in their order, each in the database that was open at its call. They need
+   * the database only, never the engine: a close waits for them, and the session closes the database
+   * after that. Never rejected: each call gets its own save's error.
+   */
+  let saves: Promise<unknown> = Promise.resolve();
   /** Tells the engine document the mode; a document that is restarting hears it at its `ready`. */
   const tell = (): Promise<void> =>
     engine.send<NoxStatus>({ type: 'transport', mode: state.mode }).then(take, () => {});
@@ -103,16 +109,19 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    open: (d) =>
-      serial(async () => {
-        db = d;
+    open: (d) => {
+      // At once: a change in the same turn saves in this database.
+      db = d;
+      return serial(async () => {
         // A setting that cannot be read leaves `nox`: closed, not open.
         const saved = await readSetting(d, SETTING.rpcMode).catch(() => null);
         set({ mode: saved === 'direct' || saved === 'nym' ? saved : 'nox' });
         await tell();
-      }),
+      });
+    },
     close: () => {
       db = null;
+      return saves.then(() => {});
     },
     fetch: async (url, init) => {
       if (state.mode === 'direct' || LOCAL.test(url)) {
@@ -133,15 +142,20 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
       const type = Object.entries(res.headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
       return { status: res.status, type, bytes: decodeBase64(res.body) };
     },
-    // The new mode at once, here and in the engine document, and its save in the database of the
-    // call: a lock while the engine answers closes the database, and must not drop the save (the next
-    // unlock would read the old mode). A failed save rejects: the mode holds for this session, and
-    // the next one starts from the saved one.
+    // The new mode here and in the engine document, in the order of the calls, and its save at once in
+    // the database of the call: a lock while the engine answers must not drop the save (the next unlock
+    // would read the old mode). A failed save rejects: the mode holds for this session, and the next
+    // one starts from the saved one.
     setMode: (mode) => {
       const d = db;
-      return serial(async () => {
+      const saved = d ? saves.then(() => writeSetting(d, SETTING.rpcMode, mode)) : Promise.resolve();
+      saves = saved.catch(() => {});
+      const applied = serial(async () => {
         set({ mode });
-        await Promise.all([tell(), d ? writeSetting(d, SETTING.rpcMode, mode) : null]);
+        await tell();
+      });
+      return Promise.allSettled([applied, saved]).then((results) => {
+        for (const r of results) if (r.status === 'rejected') throw r.reason;
       });
     },
   };

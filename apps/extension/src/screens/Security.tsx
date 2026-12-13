@@ -178,7 +178,8 @@ export const Security = () => {
         </Button>
       </div>
 
-      <Sheet title="Turn on the passkey" open={sheet === 'passkey'} onClose={close}>
+      {/* `secret`: a password is in these forms, and an operation that ends after a close must find its form gone (`here`). */}
+      <Sheet title="Turn on the passkey" open={sheet === 'passkey'} onClose={close} secret>
         <PasswordForm
           submit="Turn on the passkey"
           action={(password) => wallet.vault.enableQuickUnlock(password)}
@@ -187,7 +188,7 @@ export const Security = () => {
         />
       </Sheet>
 
-      <Sheet title="Change the password" open={sheet === 'password'} onClose={close}>
+      <Sheet title="Change the password" open={sheet === 'password'} onClose={close} secret>
         <ChangePassword
           onDone={(here) => finish(here, 'Password changed. The passkey is off: turn it on again.')}
         />

@@ -115,9 +115,14 @@ export const useSlide = <E extends HTMLElement>(count: number, chosen: number, p
     let pointer = -1;
     let last = { x: 0, time: 0 };
     const down = (e: PointerEvent): void => {
-      if (e.button !== 0) return;
+      // One press at a time: a second finger does not take over the thumb.
+      if (e.button !== 0 || (start !== null && e.pointerId !== pointer)) return;
       start = e.clientX;
       pointer = e.pointerId;
+    };
+    // A press that leaves the control before it carries the thumb is over: its release can be elsewhere.
+    const leave = (e: PointerEvent): void => {
+      if (e.pointerId === pointer && !el.classList.contains('carried')) start = null;
     };
     const move = (e: PointerEvent): void => {
       if (start === null || e.pointerId !== pointer) return;
@@ -152,11 +157,13 @@ export const useSlide = <E extends HTMLElement>(count: number, chosen: number, p
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
+    el.addEventListener('pointerleave', leave);
     el.addEventListener('pointercancel', up);
     return () => {
       el.removeEventListener('pointerdown', down);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointerleave', leave);
       el.removeEventListener('pointercancel', up);
     };
   }, []);
@@ -807,7 +814,7 @@ export const Checkbox = ({ checked, onChange, children }: { checked: boolean; on
  *
  * `head` takes the place of the line with the title: a `SheetTop`, for a sheet about one thing.
  * `secret`: the content leaves the page at the close, not after the way down. An answer that comes
- * later (a phrase after its password) then finds no component to show it in.
+ * later (a phrase after its password) then finds no component to show it in, or to act for.
  */
 export const Sheet = ({ title, head, open, onClose, secret, children }: { title: string; head?: ReactNode; open: boolean; onClose: () => void; secret?: boolean; children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null);

@@ -451,7 +451,7 @@ try {
   check((await text('.wname')) === NAME, `after the restart the bar shows the name "${await text('.wname')}"`);
   log('restarted');
 
-  // The choice of direct RPC is kept: a new browser's core read it from the wallet's database. Then Nox again, for the rest of the check.
+  // The choice of direct RPC is kept: a new browser's core read it from the app database. Then Nox again, for the rest of the check.
   await view('Settings', 'settings');
   check(!!(await page.waitForSelector('[data-rpc="direct"]', { timeout: 15_000 }).catch(() => null)), 'the choice of direct RPC is gone after a restart and an unlock');
   await click('Nox', 'label');

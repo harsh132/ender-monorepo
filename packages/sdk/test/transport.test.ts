@@ -243,6 +243,60 @@ it('transport: a lock while the engine answers a change of mode does not drop it
   expect(again.getState().mode).toBe('nox');
 });
 
+it('transport: a change that waits behind another one is saved before a lock closes the database; an open and a change in one turn save in the new database', async () => {
+  const e = fakeEngine();
+  let answer = () => {};
+  let held = false;
+  const engine: Engine = {
+    ...e.engine,
+    send: async <T>(c: EngineCommand): Promise<T> => {
+      if (c.type === 'transport' && held) await new Promise<void>((r) => (answer = r));
+      return e.engine.send<T>(c);
+    },
+  };
+  const transport = createTransport({ engine });
+  const base = await openAppDb(memorySql(), 'k');
+  // The database refuses all after it is closed, as a real one does.
+  let closed = false;
+  const db = {
+    ...base,
+    run: async (sql: string, params?: unknown[]) => {
+      if (closed) throw new Error('This database connection is closed.');
+      return base.run(sql, params as never);
+    },
+    all: async <T>(sql: string, params?: unknown[]) => {
+      if (closed) throw new Error('This database connection is closed.');
+      return base.all<T>(sql, params as never);
+    },
+  } as typeof base;
+  await transport.open(db);
+
+  // Direct waits for the engine; Nox waits behind it. Then a lock: the session closes the database after `close()`.
+  held = true;
+  const direct = transport.setMode('direct');
+  const nox = transport.setMode('nox');
+  await transport.close();
+  closed = true;
+  answer();
+  await Bun.sleep(5);
+  answer();
+  held = false;
+  await Promise.all([direct, nox]);
+  closed = false;
+  const after = createTransport({ engine: fakeEngine().engine });
+  await after.open(db);
+  expect(after.getState().mode).toBe('nox');
+
+  // An open, and a change in the same turn: the change is in the database of that open.
+  const other = await openAppDb(memorySql(), 'other');
+  const opening = after.open(other);
+  const change = after.setMode('direct');
+  await Promise.all([opening, change]);
+  const reader = createTransport({ engine: fakeEngine().engine });
+  await reader.open(other);
+  expect(reader.getState().mode).toBe('direct');
+});
+
 it("transport: the SDK's own HTTP requests (the sponsor's) go through Nox too, and straight in direct mode", async () => {
   const e = fakeEngine();
   const transport = createTransport({ engine: e.engine });

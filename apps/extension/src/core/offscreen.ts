@@ -606,7 +606,7 @@ const registry = (page: chrome.runtime.Port) => ({
   walletName: expose(walletName, { rename: (next: string) => walletName.rename(next) }),
   // Where the RPC requests go: the user's choice in the settings. Not `fetch` or `fetchBytes`: a page
   // sends no request through the core. Only with the wallet open: the SDK saves the choice in the
-  // wallet's database, and a choice that is not saved would hold only until the next unlock.
+  // app database, and a choice that is not saved would hold only until the next unlock.
   transport: expose(rpcForPage, {
     setMode: (mode: RpcMode) => {
       if (!RPC_MODES.includes(mode)) return Promise.reject(new Error('That is not an RPC mode.'));
