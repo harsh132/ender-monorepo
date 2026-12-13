@@ -1,7 +1,9 @@
 import { WalletKit, type IWalletKit, type WalletKitTypes } from '@reown/walletkit';
 import { Core } from '@walletconnect/core';
+import { safeJsonParse, safeJsonStringify } from '@walletconnect/safe-json';
 import { buildApprovedNamespaces, getSdkError } from '@walletconnect/utils';
 
+import type { SharedSql } from './db';
 import { shownNetworks, type NetworksState } from './networks';
 import type { Store } from './ports';
 import type { WalletService } from './session';
@@ -14,8 +16,13 @@ import { siteKey, type SitesService, type Verification } from './sites';
  * yes is a connect of the site (its own address, `createSites`), and each request of the session goes
  * to `siteRequests` on the site's address and on the network that the request names.
  *
- * The client starts at the first unlock and stays: its sessions live in its own store, and outlast a
- * lock. A proposal or a request that comes while Ender is locked waits for the next unlock.
+ * The client lives from an unlock to the next lock. Its store (its keys, pairings and sessions) is a
+ * table of the wallet database, which is encrypted and opens at the unlock. A lock stops the client,
+ * ends its relay connection and empties the state: while Ender is locked, no session is in memory, on
+ * the relay or readable on the device. A request that a site sends while Ender is locked reaches the
+ * client of the next unlock (the relay keeps it). So does a request that waited for the user at the
+ * lock (WalletConnect keeps it in its store). A proposal that waited is lost: the site shows a new code.
+ * A reset deletes the wallet database, so the sessions go with it, and the sites are not told.
  */
 
 export type WalletConnectSession = {
@@ -45,6 +52,7 @@ export type WalletConnectService = Store<WalletConnectState> &
   };
 
 type CoreOptions = NonNullable<ConstructorParameters<typeof Core>[0]>;
+type WcCore = InstanceType<typeof Core>;
 
 export type WalletConnectOptions = {
   /** A WalletConnect (Reown) project ID: public, as in every wallet's bundle. */
@@ -54,14 +62,45 @@ export type WalletConnectOptions = {
   sites: Pick<SitesService, 'getState' | 'subscribe' | 'preview'>;
   siteRequests: Pick<SiteRequestsService, 'getState' | 'subscribe' | 'request'>;
   networks: Store<NetworksState>;
-  /** WalletConnect's key-value store (its keys and sessions); else its default for the platform (IndexedDB in a page). */
-  storage?: CoreOptions['storage'];
-  /** A prefix for its keys, for two clients on one store (tests). */
+  /** A prefix for its keys: WalletConnect keeps one client for each prefix on `globalThis` (tests have a dapp too). */
   storagePrefix?: string;
   log?: (line: string) => void;
 };
 
 const EVENTS = ['accountsChanged', 'chainChanged'];
+
+/**
+ * WalletConnect's key-value store, as the `walletconnect` table of the wallet database, with the
+ * encoding of its own stores (`safe-json`). `live` is false after the lock of the client's unlock: a
+ * read then fails (a start that a lock cut short fails, and the next unlock starts again), and a write
+ * is dropped (the database is closed, and the client goes too).
+ */
+const kvStore = (db: SharedSql, live: () => boolean): NonNullable<CoreOptions['storage']> => {
+  const open = (): SharedSql => {
+    if (!live()) throw new Error('The wallet is locked.');
+    return db;
+  };
+  return {
+    getKeys: async () => (await open().all<{ key: string }>('SELECT key FROM walletconnect')).map((r) => r.key),
+    getEntries: async <T>() => (await open().all<{ key: string; value: string }>('SELECT key, value FROM walletconnect')).map((r): [string, T] => [r.key, safeJsonParse(r.value) as T]),
+    getItem: async <T>(key: string) => {
+      const [row] = await open().all<{ value: string }>('SELECT value FROM walletconnect WHERE key = ?', [key]);
+      return row ? (safeJsonParse(row.value) as T) : undefined;
+    },
+    setItem: async <T>(key: string, value: T) => {
+      if (live()) await db.run('INSERT INTO walletconnect (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [key, safeJsonStringify(value)]);
+    },
+    removeItem: async (key: string) => {
+      if (live()) await db.run('DELETE FROM walletconnect WHERE key = ?', [key]);
+    },
+  };
+};
+
+/** Stops a client: its heartbeat (the expiries) and its relay connection. */
+const stop = async (core: WcCore): Promise<void> => {
+  core.heartbeat.stop();
+  await core.relayer.transportClose().catch(() => {});
+};
 
 /** The URL of a site's key (`siteKey`): an https site's key has no scheme. */
 const urlOf = (origin: string): string => (origin.includes('://') ? origin : `https://${origin}`);
@@ -76,8 +115,15 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
   const log = o.log ?? (() => {});
 
   let kit: IWalletKit | null = null;
+  let core: WcCore | null = null;
   let starting: Promise<void> | null = null;
   let unlocked = false;
+  /** The wallet database while unlocked. */
+  let db: SharedSql | null = null;
+  /** Moves at each open and close: a client of an earlier unlock stops, and its store is dropped. */
+  let generation = 0;
+  /** The global client of this prefix (WalletConnect's `Core` returns it in place of a new one). */
+  const globalKey = `_walletConnectCore_${o.storagePrefix ?? ''}`;
   /**
    * What came while Ender was locked, or before the services that it needs were open (the session
    * opens its services together): handled in order once they are.
@@ -128,7 +174,8 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
   const onProposal = async (k: IWalletKit, p: WalletKitTypes.SessionProposal, signal: AbortSignal): Promise<void> => {
     const reject = (reason: ReturnType<typeof getSdkError>, why: string) => {
       log(`walletconnect: proposal ${p.id} refused: ${why}`);
-      return k.rejectSession({ id: p.id, reason }).catch(() => {});
+      // A stopped client sends nothing: its relay connection would open again.
+      return kit === k ? k.rejectSession({ id: p.id, reason }).catch(() => {}) : undefined;
     };
     const meta = p.params.proposer.metadata;
     const verified = p.verifyContext?.verified;
@@ -159,6 +206,7 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
     } catch (e) {
       return reject(getSdkError('USER_REJECTED'), e instanceof Error ? e.message : String(e));
     }
+    if (kit !== k) return;
     try {
       await k.approveSession({ id: p.id, namespaces: namespacesFor(address) });
       log(`walletconnect: session for ${origin}`);
@@ -171,8 +219,10 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
   };
 
   const onRequest = async (k: IWalletKit, r: WalletKitTypes.SessionRequest, signal: AbortSignal): Promise<void> => {
-    const answer = (response: { result: unknown } | { error: { code: number; message: string; data?: unknown } }) =>
-      k.respondSessionRequest({ topic: r.topic, response: { id: r.id, jsonrpc: '2.0', ...response } as never }).catch((e: unknown) => log(`walletconnect: answer failed: ${String(e)}`));
+    // A stopped client sends nothing: its relay connection would open again. The next unlock's
+    // client gets the request again from its store.
+    const answer = async (response: { result: unknown } | { error: { code: number; message: string; data?: unknown } }) =>
+      kit !== k ? undefined : k.respondSessionRequest({ topic: r.topic, response: { id: r.id, jsonrpc: '2.0', ...response } as never }).catch((e: unknown) => log(`walletconnect: answer failed: ${String(e)}`));
     const session = k.getActiveSessions()[r.topic];
     const site = session ? siteOf(addressOf(session)) : null;
     if (!session || !site) return answer({ error: { code: 4100, message: 'That site is not connected.' } });
@@ -189,6 +239,7 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
       }
       const chains = new Set((session.namespaces.eip155?.accounts ?? []).map((a) => a.split(':').slice(0, 2).join(':')));
       if (!want || !chains.has(`eip155:${want}`)) return answer({ error: { code: 4902, message: 'That network is not in this connection.' } });
+      if (kit !== k) return;
       try {
         await k.emitSessionEvent({ topic: r.topic, event: { name: 'chainChanged', data: `0x${want.toString(16)}` }, chainId: `eip155:${want}` });
       } catch (e) {
@@ -205,36 +256,53 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
     }
   };
 
-  const start = (): Promise<void> =>
-    (starting ??= (async () => {
-      // With no project ID the client still starts, and only a pairing fails (the relay refuses it): say so now.
-      if (!o.projectId.trim()) {
-        starting = null;
-        set({ phase: 'error', error: 'No WalletConnect project ID: the host gives one (a Reown project).' });
-        return;
-      }
+  const start = (): Promise<void> => {
+    // With no project ID the client still starts, and only a pairing fails (the relay refuses it): say so now.
+    if (!o.projectId.trim()) {
+      set({ phase: 'error', error: 'No WalletConnect project ID: the host gives one (a Reown project).' });
+      return Promise.resolve();
+    }
+    const d = db;
+    if (!d) return Promise.reject(new Error('Unlock the wallet first.'));
+    return (starting ??= (async () => {
+      const mine = generation;
+      const current = (): boolean => generation === mine;
       set({ phase: 'starting', error: null });
+      let c: WcCore | null = null;
       try {
-        const core = new Core({ projectId: o.projectId, telemetryEnabled: false, ...(o.storage ? { storage: o.storage } : {}), ...(o.storagePrefix ? { customStoragePrefix: o.storagePrefix } : {}) });
-        const k = await WalletKit.init({ core, metadata: o.metadata });
-        k.on('session_proposal', (p) => whenReady(p.id, (signal) => void onProposal(k, p, signal).finally(() => live.delete(p.id))));
-        k.on('session_request', (r) => whenReady(r.id, (signal) => void onRequest(k, r, signal).finally(() => live.delete(r.id))));
+        // One client for each unlock, on that unlock's database. WalletConnect keeps the last client of
+        // each prefix on globalThis, and its `Core` returns that one (with the store of an earlier unlock).
+        const g = globalThis as Record<string, unknown>;
+        delete g[globalKey];
+        delete g[`${globalKey}_count`];
+        c = new Core({ projectId: o.projectId, telemetryEnabled: false, storage: kvStore(d, current), ...(o.storagePrefix ? { customStoragePrefix: o.storagePrefix } : {}) });
+        const k = await WalletKit.init({ core: c, metadata: o.metadata });
+        if (!current()) return stop(c);
+        // Only the client of this unlock acts: a stopped one can still fire a timer.
+        k.on('session_proposal', (p) => kit === k && whenReady(p.id, (signal) => void onProposal(k, p, signal).finally(() => live.delete(p.id))));
+        k.on('session_request', (r) => kit === k && whenReady(r.id, (signal) => void onRequest(k, r, signal).finally(() => live.delete(r.id))));
         // An expired one is not handled, and its question goes (a dapp that has stopped waiting gets no answer).
-        k.on('proposal_expire', ({ id }) => expire(id));
-        k.on('session_request_expire', ({ id }) => expire(id));
-        k.on('session_delete', () => refresh());
+        k.on('proposal_expire', ({ id }) => kit === k && expire(id));
+        k.on('session_request_expire', ({ id }) => kit === k && expire(id));
+        k.on('session_delete', () => kit === k && refresh());
         kit = k;
+        core = c;
         set({ phase: 'ready' });
         refresh();
       } catch (e) {
+        if (c) await stop(c);
+        // A lock cut the start short: the next unlock starts again.
+        if (!current()) return;
         // A project ID whose allowlist does not have this origin, or no relay: the next unlock tries again.
         starting = null;
         set({ phase: 'error', error: e instanceof Error ? e.message : String(e) });
       }
     })());
+  };
 
   const needKit = (): IWalletKit => {
-    if (!kit) throw new Error(state.phase === 'error' ? `WalletConnect did not start: ${state.error}` : 'WalletConnect is starting.');
+    // A lock stops the client: no kit while locked.
+    if (!kit) throw new Error(state.phase === 'error' ? `WalletConnect did not start: ${state.error}` : unlocked ? 'WalletConnect is starting.' : 'Unlock the wallet first.');
     return kit;
   };
 
@@ -244,22 +312,25 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    open: async () => {
+    open: async (d) => {
+      db = d;
       unlocked = true;
       drain();
-      // Not awaited: the unlock does not wait for the relay.
-      void start().then(refresh);
+      // Not awaited: the unlock does not wait for the relay. An error is in the state.
+      void start().catch(() => {});
     },
     close: () => {
+      generation += 1;
       unlocked = false;
-      refresh();
-    },
-    reset: async () => {
-      // The sessions are the reset wallet's: each one ends.
-      if (!kit) return;
-      for (const topic of Object.keys(kit.getActiveSessions())) await kit.disconnectSession({ topic, reason: getSdkError('USER_DISCONNECTED') }).catch(() => {});
+      db = null;
+      starting = null;
+      const c = core;
+      kit = null;
+      core = null;
+      // What waits for the user is not answered: the next unlock's client gets each request again.
       for (const id of [...live.keys()]) expire(id);
-      refresh();
+      set({ phase: 'off', error: null, sessions: [] });
+      return c ? stop(c) : undefined;
     },
     pair: async (uri) => {
       const text = uri.trim();

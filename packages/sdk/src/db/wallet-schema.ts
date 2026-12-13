@@ -196,7 +196,18 @@ CREATE TABLE IF NOT EXISTS browser_bookmarks (
 CREATE INDEX IF NOT EXISTS browser_bookmarks_by_position ON browser_bookmarks (position);
 `;
 
+// WalletConnect's key-value store (`createWalletConnect`): its keys, pairings and sessions, in the
+// encrypted wallet database, so that none is readable while the wallet is locked. value is its own
+// encoding (safe-json).
+const WALLETCONNECT_TABLE = `
+CREATE TABLE IF NOT EXISTS walletconnect (
+  key   TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL
+);
+`;
+
 export const WALLET_MIGRATIONS: readonly Migration[] = [
   { to: 1, describe: 'proof of concept: meta and private balances', up: (db) => db.exec(POC_TABLES) },
   { to: 2, describe: 'Ender: address book, tokens, balances, transactions, dApps, NFTs, browser', up: (db) => db.exec(ENDER_TABLES) },
+  { to: 3, describe: "WalletConnect's store", up: (db) => db.exec(WALLETCONNECT_TABLE) },
 ];

@@ -124,14 +124,14 @@ it(
     const requests = createSiteRequests({ sites, networks, send });
     await requests.open(db, words);
     const lines: string[] = [];
+    const prefix = `wallet-${Math.random()}`;
     const wallet = createWalletConnect({
       projectId: PROJECT,
       metadata: { name: 'Ender test', description: 'test', url: 'https://ender.money', icons: [] },
       sites,
       siteRequests: requests,
       networks,
-      storage: memoryStore() as never,
-      storagePrefix: `wallet-${Math.random()}`,
+      storagePrefix: prefix,
       log: (l) => lines.push(l),
     });
     await wallet.open(db, words);
@@ -191,7 +191,16 @@ it(
       // the session opens them together, so here WalletConnect opens first and the sites last.
       await chain.send('anvil_setBalance', [address, `0x${parseEther('1').toString(16)}`]);
       const to = Wallet.createRandom().address;
-      wallet.close();
+      // Its store is in the wallet database, and a lock ends its relay connection and empties the state.
+      const rows = await db.all<{ n: number }>('SELECT count(*) AS n FROM walletconnect');
+      expect(rows[0]!.n).toBeGreaterThan(0);
+      const client = (globalThis as Record<string, unknown>)[`_walletConnectCore_${prefix}`] as { relayer: { connected: boolean } };
+      expect(client.relayer.connected).toBe(true);
+      await wallet.close();
+      expect(wallet.getState()).toEqual({ phase: 'off', error: null, sessions: [] });
+      expect(client.relayer.connected).toBe(false);
+      await expect(wallet.disconnect(session.topic)).rejects.toThrow('Unlock the wallet first.');
+      await expect(wallet.pair('wc:abc@2?relay-protocol=irn&symKey=00')).rejects.toThrow('Unlock the wallet first.');
       requests.close();
       sites.close();
       setNetPhase('opening');
@@ -199,6 +208,9 @@ it(
       await Bun.sleep(3_000);
       expect(requests.getState().requests).toEqual([]);
       await wallet.open(db, words);
+      // The client of this unlock reads the session from the database.
+      await until(() => wallet.getState().sessions.length === 1);
+      expect(wallet.getState().sessions[0]!.topic).toBe(session.topic);
       await requests.open(db, words);
       await Bun.sleep(1_000);
       expect(requests.getState().requests).toEqual([]);
