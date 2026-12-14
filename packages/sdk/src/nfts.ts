@@ -428,7 +428,9 @@ export const createNfts = ({
             }
             let meta: Meta | null = null;
             let tried: number | undefined;
-            if (holdings.length && retry.has(key(x))) {
+            // Turned off during the read: no metadata read.
+            const stillShown = shownNetworks(networks.getState()).some((m) => m.chainId === x.chainId);
+            if (holdings.length && retry.has(key(x)) && stillShown) {
               const uri = await uriOf(p, x.contract, x.standard, BigInt(x.tokenId));
               meta = uri ? await metadataAt(uri) : NONE;
               if (!meta) tried = Date.now();

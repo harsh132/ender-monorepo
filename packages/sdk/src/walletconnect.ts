@@ -60,7 +60,7 @@ export type WalletConnectOptions = {
   projectId: string;
   /** What a site sees of the wallet. */
   metadata: { name: string; description: string; url: string; icons: string[] };
-  sites: Pick<SitesService, 'getState' | 'subscribe' | 'preview'>;
+  sites: Pick<SitesService, 'getState' | 'subscribe' | 'preview' | 'disconnect'>;
   siteRequests: Pick<SiteRequestsService, 'getState' | 'subscribe' | 'request'>;
   networks: Store<NetworksState>;
   /** A prefix for its keys: WalletConnect keeps one client for each prefix on `globalThis` (tests have a dapp too). */
@@ -259,6 +259,7 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
     } catch (e) {
       return reject(getSdkError('UNSUPPORTED_CHAINS'), (e as Error).message);
     }
+    const before = o.sites.getState().sites.some((x) => x.origin === origin && x.connected);
     let address: string;
     try {
       const got = (await o.siteRequests.request(url, { method: 'eth_requestAccounts' }, { name: meta?.name || null, iconUri: meta?.icons?.[0] ?? null, verification, fresh: true, signal })) as string[];
@@ -266,9 +267,18 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
     } catch (e) {
       return reject(getSdkError('USER_REJECTED'), e instanceof Error ? e.message : String(e));
     }
+    // Again after the question: the user can turn test networks off while it waits. The site's
+    // connect is then undone, unless it was connected before.
+    let namespaces: ReturnType<typeof namespacesFor>;
+    try {
+      namespaces = namespacesFor(address);
+    } catch (e) {
+      if (!before) await o.sites.disconnect(origin).catch(() => {});
+      return reject(getSdkError('UNSUPPORTED_CHAINS'), (e as Error).message);
+    }
     if (kit !== k) return;
     try {
-      await k.approveSession({ id: p.id, namespaces: namespacesFor(address) });
+      await k.approveSession({ id: p.id, namespaces });
       log(`walletconnect: session for ${origin}`);
     } catch (e) {
       // An expired proposal, or a relay that does not answer.
