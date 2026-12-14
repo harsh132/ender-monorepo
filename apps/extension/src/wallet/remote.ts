@@ -77,24 +77,30 @@ export const createRemoteWallet = (): Wallet => {
   const nftList = core.service('nfts');
 
   // What the wallet sent, joined with what the chain did in the private balance.
-  const activity = derive([payments, privateHistory, nets, tokens, book, siteList], () =>
+  const allActivity = derive([payments, privateHistory, nets, tokens, book, siteList], () =>
     joinActivity(
       activityOf(payments.getState(), nets.getState(), book.getState(), siteList.getState()),
       historyOf(privateHistory.getState(), nets.getState(), tokens.getState(), book.getState(), siteList.getState()),
     ),
   );
+  // The list shows the networks that show: a hidden testnet's rows have no token to show. The
+  // transaction that runs is found in all of them (`transferState`), so that it does not wait forever.
+  const activity = derive([allActivity, nets], () => {
+    const shown = new Set(networksOf(nets.getState()).networks.map((n) => n.key));
+    return allActivity.getState().filter((a) => shown.has(a.network));
+  });
 
   /**
    * The transaction that runs is the core's: each page shows it, also one that opens while it runs.
    * Until the network has it, the core gives its phase; from its hash, the SDK's record gives the
    * phase: `pending`, then `done` or `failed`.
    */
-  const transferState = derive([running, activity], (): TransferState => {
+  const transferState = derive([running, allActivity], (): TransferState => {
     const own = running.getState() ?? IDLE;
     const base = { draft: own.draft, progress: own.progress, error: own.error, unclear: own.unclear, activity: null, approve: own.approve };
     if (own.phase !== 'sent') return { ...base, phase: own.phase };
     // The record shows after the unlock that reads it: until then the transaction waits.
-    const record = activity.getState().find((a) => a.hash === own.hash) ?? null;
+    const record = allActivity.getState().find((a) => a.hash === own.hash) ?? null;
     if (record?.status === 'confirmed') return { ...base, phase: 'done', activity: record };
     if (record?.status === 'failed') return { ...base, phase: 'failed', activity: record, error: 'The network did not take the transaction: it failed on the chain, or the network dropped it.' };
     return { ...base, phase: 'pending', activity: record };
@@ -158,6 +164,7 @@ export const createRemoteWallet = (): Wallet => {
     ...derive([nets], () => networksOf(nets.getState())),
     add: (form) => nets.call('add', networkDraftOf(form)),
     remove: (key) => nets.call('remove', key),
+    setShowTestnets: (on) => nets.call('setShowTestnets', on),
   };
   /** The chain ID of a network of the list, for the SDK's token actions. */
   const chainOf = (network: string): number => {

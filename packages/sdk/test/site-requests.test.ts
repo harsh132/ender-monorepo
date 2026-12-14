@@ -804,3 +804,29 @@ it('site requests: the approval of a transaction that the network refuses gives 
   expect(await w.requests.approve(w.requests.getState().requests[0]!.id)).toBeNull();
   await signing;
 });
+
+test('site requests: a network that does not show is not a site network', async () => {
+  const words = Wallet.createRandom().mnemonic!.phrase;
+  const db = await openWalletDb(memorySql(), words);
+  const main = { ...OTHER, isTestnet: false };
+  let state: NetworksState = { phase: 'ready', networks: [ANVIL_NET, main], active: ANVIL_NET, showTestnets: true, error: null };
+  const networks: Store<NetworksState> = { getState: () => state, subscribe: () => () => {} };
+  const tokens: Store<TokensState> = { getState: () => ({ phase: 'ready', tokens: [], error: null }), subscribe: () => () => {} };
+  const accounts = createAccounts();
+  await accounts.open(db, words);
+  const sites = createSites();
+  await sites.open(db, words);
+  const send = createSend({ networks, accounts, tokens, pollMs: 50 });
+  await send.open(db, words);
+  const requests = createSiteRequests({ sites, networks, send });
+  await requests.open(db, words);
+  expect(await requests.request(SITE, { method: 'eth_chainId' })).toBe('0x7a69');
+  // The user turns test networks off: the networks service gives a shown network as the active one.
+  state = { ...state, showTestnets: false, active: main };
+  // The site's network is the active one now (the host tells the site `chainChanged`), and it cannot switch back.
+  expect(requests.chainOf(SITE)).toBe(9);
+  expect(await requests.request(SITE, { method: 'eth_chainId' })).toBe('0x9');
+  expect((await refused(requests.request(SITE, { method: 'wallet_switchEthereumChain', params: [{ chainId: '0x7a69' }] })))?.code).toBe(4902);
+  // A request that names the hidden network (a WalletConnect session from before): 4902.
+  expect((await refused(requests.request(SITE, { method: 'eth_chainId' }, { chainId: 31337 })))?.code).toBe(4902);
+});

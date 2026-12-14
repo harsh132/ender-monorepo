@@ -123,9 +123,14 @@ export const createLogDiscovery = ({
   /** The networks that a scan of this generation read (or tried): a network that starts to show is scanned. */
   let scanned = new Set<string>();
   let offs: Array<() => void> = [];
+  /** The user can turn test networks off while a scan runs: each step asks again. */
+  const shows = (n: NetworkInfo): boolean => shownNetworks(networks.getState()).some((m) => m.key === n.key);
   const start = (): void => {
     if (!db || networks.getState().phase !== 'ready' || !spec.ready()) return;
-    if (shownNetworks(networks.getState()).every((n) => scanned.has(n.key))) return;
+    const shown = shownNetworks(networks.getState());
+    // A network that stopped showing is scanned again when it shows again.
+    for (const k of scanned) if (!shown.some((n) => n.key === k)) scanned.delete(k);
+    if (shown.every((n) => scanned.has(n.key))) return;
     // In the background: the unlock does not wait for the networks' logs.
     void scan().catch(() => {});
   };
@@ -150,6 +155,7 @@ export const createLogDiscovery = ({
     const filters = spec.filters(to.map((a) => zeroPadValue(a, 32)));
     let last: unknown = new Error('The network has no RPC.');
     for (const url of n.rpcUrls) {
+      if (!shows(n)) return;
       const provider = new JsonRpcProvider(url, n.chainId, { staticNetwork: true, batchMaxCount: 1 });
       try {
         const latest = await provider.getBlockNumber();
@@ -163,7 +169,7 @@ export const createLogDiscovery = ({
         const start = Math.min(...starts);
         let from = start;
         while (from <= latest) {
-          if (mine !== generation) return;
+          if (mine !== generation || !shows(n)) return;
           const end = Math.min(latest, from + chunkBlocks - 1);
           // One query for each filter, in turn (batches of one), then in the chain's order.
           const logs: Log[] = [];
@@ -216,7 +222,7 @@ export const createLogDiscovery = ({
     const refused: Seen[] = [];
     let tried = 0;
     for (const { a, b } of waiting) {
-      if (mine !== generation) return;
+      if (mine !== generation || !shows(n)) break;
       if (known.has(a)) {
         done.add(a);
         continue;

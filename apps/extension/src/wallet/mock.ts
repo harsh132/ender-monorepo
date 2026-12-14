@@ -97,6 +97,8 @@ type Saved = {
   network: string;
   /** The networks that the user added. */
   networks: Network[];
+  /** "Enable test networks": off (or absent, in an older sample) hides Sepolia. */
+  showTestnets?: boolean;
   /** The tokens that are not built in: added, or found. A network that is not in the list hides its own. */
   tokens: TokenInfo[];
   holdings: Holding[];
@@ -327,7 +329,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const walletName = cell<{ name: string | null }>({ name: saved.name ?? null });
   const rpc = cell<RpcState>({ mode: 'nox', worker: 'ready', error: null });
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
-  const allNetworks = (): Network[] => [...NETWORKS, ...saved.networks];
+  const allNetworks = (): Network[] => [...NETWORKS.filter((n) => saved.showTestnets || !n.isTestnet), ...saved.networks];
   /** As the real wallet: the native currency of a network that the user added is not built in, and a token shows only while its network is in the list. */
   const allTokens = (): TokenInfo[] => [
     ...TOKENS,
@@ -339,7 +341,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   // The mock reads no network: all is read, and nothing waits, but for the reads that the walk stores. What is on a network that is not in the list does not show.
   const shown = <T extends { network: string }>(list: T[]): T[] => list.filter((x) => allNetworks().some((n) => n.key === x.network));
   const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), holdings: shown(saved.holdings), pending: [], blocked: saved.blocked ?? [], loading: false, scans: saved.scans ?? [] });
-  const networks = cell<NetworksState>({ networks: allNetworks(), active: networkOf() });
+  const networks = cell<NetworksState>({ networks: allNetworks(), active: networkOf(), showTestnets: !!saved.showTestnets });
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [] });
   const portfolio = cell<PortfolioState>(portfolioOf());
   const activity = cell<Activity[]>(shown(saved.activity));
@@ -355,7 +357,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     if (session.getState().status !== sessionOf().status) session.set(sessionOf());
     walletName.set({ name: saved.name ?? null });
     accounts.set({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
-    networks.set({ networks: allNetworks(), active: networkOf() });
+    networks.set({ networks: allNetworks(), active: networkOf(), showTestnets: !!saved.showTestnets });
     portfolio.set(portfolioOf());
     activity.set(shown(saved.activity));
     nfts.set(nftsOf());
@@ -612,7 +614,8 @@ export const createMockWallet = (pace = 1): Wallet => {
         if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error('The chain ID must be a whole number above 0.');
         if (!name.trim() || name.trim().length > 64) throw new Error('The name must have 1 to 64 characters.');
         if (!symbol.trim() || symbol.trim().length > 12) throw new Error('The currency symbol must have 1 to 12 characters.');
-        const taken = allNetworks().find((n) => n.chainId === chainId);
+        // Hidden testnets too, as the SDK: Sepolia's chain ID is taken while test networks are off.
+        const taken = [...NETWORKS, ...saved.networks].find((n) => n.chainId === chainId);
         if (taken) throw new Error(`Chain ID ${chainId} is already in the list: ${taken.name}.`);
         const m = /^(https?):\/\/([^/?#\s]+)\S*$/i.exec(rpcUrl.trim());
         if (!m || (m[1]!.toLowerCase() !== 'https' && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(m[2]!))) throw new Error(`Not an HTTPS URL: ${m?.[2] ?? 'that URL'}`);
@@ -645,6 +648,10 @@ export const createMockWallet = (pace = 1): Wallet => {
         if (!n) throw new Error('That network is not in the list.');
         if (n.builtIn) throw new Error('A built-in network cannot be removed.');
         save({ networks: saved.networks.filter((x) => x.key !== key), ...(saved.network === key && { network: ETHEREUM.key }) });
+      },
+      setShowTestnets: async (on) => {
+        reread();
+        save({ showTestnets: on });
       },
     },
     sites: {

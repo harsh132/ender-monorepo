@@ -3,7 +3,7 @@ import { AbiCoder, Interface, decodeBase64, encodeBase64, getAddress, id, isErro
 import type { AccountsService } from './accounts';
 import { getMeta, setMeta, type SharedSql } from './db';
 import { isLocalHost } from './icons';
-import type { NetworkInfo, NetworksState } from './networks';
+import { shownNetworks, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import { SendError, fees, mapError, type SendPreview, type SendState } from './send';
@@ -239,7 +239,8 @@ export const createNfts = ({
 
   /**
    * `refreshed`: the refresh of this unlock ran; `confirmed`: the NFT sends seen confirmed; `sendSeen`:
-   * the send list was read once. By NFT (`chainId:contract:id`): `rev`, its writes and hides so far (a
+   * the send list was read once; `testnets`: the testnet setting at the last look (a change to on
+   * reads the testnets' NFTs). By NFT (`chainId:contract:id`): `rev`, its writes and hides so far (a
    * read that a newer write or a hide passed is not written); `tried`, when its metadata last failed
    * (0: never; in the database as a negative `fetched_at`).
    */
@@ -249,6 +250,7 @@ export const createNfts = ({
     refreshed: boolean;
     confirmed: Set<string>;
     sendSeen: boolean;
+    testnets: boolean | null;
     offs: Array<() => void>;
     rev: Map<string, number>;
     tried: Map<string, number>;
@@ -394,7 +396,9 @@ export const createNfts = ({
     const groups = new Map<string, Nft>();
     for (const x of state.nfts) if (!groups.has(key(x))) groups.set(key(x), x);
     const list = [...groups.values()];
-    const listed = (x: Nft) => networks.getState().networks.some((m) => m.chainId === x.chainId);
+    // A hidden testnet is not read: its NFTs stay as they were until it shows again.
+    const shown = shownNetworks(networks.getState());
+    const listed = (x: Nft) => shown.some((m) => m.chainId === x.chainId);
     // The metadata to read again: the oldest tries first (never tried: first of all), of the networks
     // in the list, so that a server or an RPC that is always down does not hold up the rest, in this
     // unlock or the next. A try that fails on the chain counts too.
@@ -410,7 +414,8 @@ export const createNfts = ({
       if (session !== s) return;
       await Promise.all(
         list.slice(i, i + 5).map(async (x) => {
-          const n = networks.getState().networks.find((m) => m.chainId === x.chainId);
+          // Each time: the user can turn test networks off while the refresh runs.
+          const n = shownNetworks(networks.getState()).find((m) => m.chainId === x.chainId);
           if (!n) return;
           const p = providerFor(n);
           const rev = s.rev.get(key(x)) ?? 0;
@@ -423,7 +428,9 @@ export const createNfts = ({
             }
             let meta: Meta | null = null;
             let tried: number | undefined;
-            if (holdings.length && retry.has(key(x))) {
+            // Turned off during the read: no metadata read.
+            const stillShown = shownNetworks(networks.getState()).some((m) => m.chainId === x.chainId);
+            if (holdings.length && retry.has(key(x)) && stillShown) {
               const uri = await uriOf(p, x.contract, x.standard, BigInt(x.tokenId));
               meta = uri ? await metadataAt(uri) : NONE;
               if (!meta) tried = Date.now();
@@ -465,9 +472,15 @@ export const createNfts = ({
   const follow = (s: Session) => () => {
     if (session !== s || state.phase !== 'ready') return;
     let go = false;
-    if (!s.refreshed && networks.getState().phase === 'ready') {
+    const nets = networks.getState();
+    if (!s.refreshed && nets.phase === 'ready') {
       s.refreshed = true;
       go = true;
+    }
+    if (nets.phase === 'ready') {
+      // Test networks on again: their NFTs were not read while they were off.
+      if (s.testnets === false && nets.showTestnets) go = true;
+      s.testnets = nets.showTestnets;
     }
     if (send.getState().phase === 'ready') {
       const fresh = send.getState().transactions.filter((t) => t.kind === 'nft' && t.status === 'confirmed' && !s.confirmed.has(t.id));
@@ -488,7 +501,7 @@ export const createNfts = ({
       return () => listeners.delete(l);
     },
     open: (db) => {
-      const s: Session = { db, hidden: new Set(), refreshed: false, confirmed: new Set(), sendSeen: false, offs: [], rev: new Map(), tried: new Map() };
+      const s: Session = { db, hidden: new Set(), refreshed: false, confirmed: new Set(), sendSeen: false, testnets: null, offs: [], rev: new Map(), tried: new Map() };
       session = s;
       set({ phase: 'opening', nfts: [], refreshing: false, error: null });
       const done = queue.then(async () => {

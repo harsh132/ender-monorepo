@@ -352,8 +352,17 @@ export const createNetworks = ({
   probe?: (url: string, chainId: number) => Promise<void>;
 } = {}): NetworksService => {
   const builtIns = BUILT_IN_NETWORKS.map((n) => (rpcOverrides[n.key]?.length ? { ...n, rpcUrls: [...rpcOverrides[n.key]!] } : n));
-  const fallback = builtIns.find((n) => n.key === DEFAULT_NETWORK_KEY)!;
-  const closed = (): NetworksState => ({ phase: 'closed', networks: builtIns, active: fallback, showTestnets, error: null });
+  /**
+   * The active network: the user's pick when it shows, else the default when it shows, else the first
+   * that shows. A hidden testnet is never active: a site would see it, and the wallet does not read it.
+   */
+  const activeOf = (networks: NetworkInfo[], key: string, testnets: boolean): NetworkInfo => {
+    const shown = shownNetworks({ networks, showTestnets: testnets });
+    return shown.find((n) => n.key === key) ?? shown.find((n) => n.key === DEFAULT_NETWORK_KEY) ?? shown[0]!;
+  };
+  const closed = (): NetworksState => ({ phase: 'closed', networks: builtIns, active: activeOf(builtIns, DEFAULT_NETWORK_KEY, showTestnets), showTestnets, error: null });
+  /** The user's pick, as stored: it comes back when its network shows again. */
+  let picked = DEFAULT_NETWORK_KEY;
 
   let state = closed();
   const listeners = new Set<() => void>();
@@ -382,7 +391,9 @@ export const createNetworks = ({
 
   /** Writes first, then shows. */
   const show = (s: Session, networks: NetworkInfo[], activeKey: string): void => {
-    if (session === s) set({ networks, active: networks.find((n) => n.key === activeKey) ?? fallback });
+    if (session !== s) return;
+    picked = activeKey;
+    set({ networks, active: activeOf(networks, activeKey, state.showTestnets) });
   };
 
   return {
@@ -408,6 +419,9 @@ export const createNetworks = ({
           const stored = await readSetting(db, SETTING.activeNetwork);
           const testnets = await readSetting(db, SETTING.showTestnets);
           if (session !== s) return;
+          const testnetsOn = testnets === null ? showTestnets : testnets === '1';
+          // A key from an older build that is no longer in the list: the default.
+          picked = stored ?? DEFAULT_NETWORK_KEY;
           // One network for each chain, built-ins first.
           const networks = [...builtIns];
           for (const n of rows.map(toNetwork)) if (n && !networks.some((m) => m.chainId === n.chainId || m.key === n.key)) networks.push(n);
@@ -415,9 +429,8 @@ export const createNetworks = ({
             phase: 'ready',
             error: null,
             networks,
-            // A key from an older build that is no longer in the list: the default.
-            active: networks.find((n) => n.key === stored) ?? fallback,
-            showTestnets: testnets === null ? showTestnets : testnets === '1',
+            active: activeOf(networks, picked, testnetsOn),
+            showTestnets: testnetsOn,
           });
         } catch (e) {
           if (session === s) set({ phase: 'error', error: `The network list did not open: ${e instanceof Error ? e.message : String(e)}` });
@@ -428,20 +441,21 @@ export const createNetworks = ({
     },
     close: () => {
       session = null;
+      picked = DEFAULT_NETWORK_KEY;
       state = closed();
       for (const l of listeners) l();
       return queue.then(() => {});
     },
     select: (key) =>
       change(async (s) => {
-        if (!state.networks.some((n) => n.key === key)) throw new Error('That network is not in the list.');
+        if (!shownNetworks(state).some((n) => n.key === key)) throw new Error('That network is not in the list.');
         await writeSetting(s.db, SETTING.activeNetwork, key);
         show(s, state.networks, key);
       }),
     setShowTestnets: (on) =>
       change(async (s) => {
         await writeSetting(s.db, SETTING.showTestnets, on ? '1' : '0');
-        if (session === s) set({ showTestnets: on });
+        if (session === s) set({ showTestnets: on, active: activeOf(state.networks, picked, on) });
       }),
     add: async (draft) => {
       // The session and the network as they are now: a lock, or a change to the caller's draft,
@@ -476,7 +490,7 @@ export const createNetworks = ({
             Date.now(),
           ],
         );
-        show(s, [...state.networks, n], state.active.key);
+        show(s, [...state.networks, n], picked);
         return n;
       }, at);
     },
@@ -485,7 +499,7 @@ export const createNetworks = ({
         const n = state.networks.find((m) => m.key === key);
         if (!n) throw new Error('That network is not in the list.');
         if (n.builtIn) throw new Error('A built-in network cannot be removed.');
-        const wasActive = state.active.key === key;
+        const wasActive = picked === key;
         // One transaction: the list must not lose the active network and keep its key.
         await s.db.transaction(async (tx) => {
           await tx.run('DELETE FROM networks WHERE key = ?', [key]);
@@ -494,7 +508,7 @@ export const createNetworks = ({
         show(
           s,
           state.networks.filter((m) => m.key !== key),
-          wasActive ? DEFAULT_NETWORK_KEY : state.active.key,
+          wasActive ? DEFAULT_NETWORK_KEY : picked,
         );
       }),
   };

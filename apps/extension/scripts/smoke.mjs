@@ -903,6 +903,17 @@ try {
   await click('Save', 'button', 'dialog[open]');
   await sheetGone();
   if ((await text('.wname')) !== 'My wallet') errors.push('a wallet without a name is not "My wallet"');
+  // "Enable test networks": off in a new wallet, with the three mainnets only. On, Sepolia shows; the rest of the walk has it on.
+  const testnets = '[role="switch"][aria-label="Enable test networks"]';
+  if ((await page.$eval(testnets, (el) => el.getAttribute('aria-checked'))) !== 'false') errors.push('a new wallet has the test networks on');
+  await click('Networks');
+  await screen('networks');
+  const mainnets = await page.$$eval('[data-screen="networks"] .row-title', (titles) => titles.map((el) => el.textContent));
+  if (mainnets.join() !== 'Ethereum Mainnet,Arbitrum One,Polygon') errors.push(`with the test networks off, the networks are ${mainnets}`);
+  await back('settings');
+  await page.locator(testnets).click();
+  await page.waitForSelector(`${testnets}[aria-checked="true"]`);
+  await shoot('settings-testnets');
   // The networks: what the wallet has on each one. No network is "in use": a form chooses the network with the token.
   await click('Networks');
   await screen('networks');
@@ -915,7 +926,7 @@ try {
   // Security: the passkey needs the password; the phrase shows after it.
   await click('Security');
   await screen('security');
-  await page.locator('button[role="switch"]').click();
+  await page.locator('button[role="switch"][aria-label="Unlock with a passkey"]').click();
   await page.type(`${sheet} input[type="password"]`, 'wrong');
   await click('Turn on the passkey', 'button', sheet);
   await page.waitForSelector(`${sheet} [role="alert"]`);
@@ -926,7 +937,7 @@ try {
   // The answer comes after its sheet was closed and another one was opened: that one stays.
   await click('Delete the wallet from this browser');
   await click('I have my recovery phrase', 'label', sheet);
-  await page.waitForSelector('button[role="switch"][aria-checked="true"]');
+  await page.waitForSelector('button[role="switch"][aria-label="Unlock with a passkey"][aria-checked="true"]');
   await new Promise((done) => setTimeout(done, 300));
   if (!(await page.$(`${sheet} input[type="checkbox"]:checked`))) errors.push('a late answer of the passkey closed the sheet that was opened after it');
   await page.keyboard.press('Escape');
@@ -944,15 +955,15 @@ try {
   await sheetGone();
   await click('Change the password');
   await fill(['typed in the new opening']);
-  await page.waitForSelector('button[role="switch"][aria-checked="false"]');
+  await page.waitForSelector('button[role="switch"][aria-label="Unlock with a passkey"][aria-checked="false"]');
   await new Promise((done) => setTimeout(done, 300));
   if ((await page.$eval(fields, (el) => el.value).catch(() => null)) !== 'typed in the new opening') errors.push('a late answer of the password change closed or cleared the sheet that was opened again');
   await page.keyboard.press('Escape');
   await sheetGone();
-  await page.locator('button[role="switch"]').click();
+  await page.locator('button[role="switch"][aria-label="Unlock with a passkey"]').click();
   await page.type(fields, password);
   await click('Turn on the passkey', 'button', sheet);
-  await page.waitForSelector('button[role="switch"][aria-checked="true"]');
+  await page.waitForSelector('button[role="switch"][aria-label="Unlock with a passkey"][aria-checked="true"]');
 
   // A sheet that closes while the phrase is looked up shows no phrase when it opens again.
   await click('Show the recovery phrase');

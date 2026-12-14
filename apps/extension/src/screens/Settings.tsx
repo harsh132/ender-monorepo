@@ -8,7 +8,7 @@ import type { MockRequest } from '../background';
 import { useNav } from '../nav';
 import { saveOpens, watchOpens, type Opens } from '../opens';
 import { setTheme, useTheme } from '../theme';
-import { Button, Caution, Eye, Field, Help, Icon, KeyValue, Notice, Row, SectionHeader, Segmented, Sheet, Veiled, useFail } from '../ui';
+import { Button, Caution, Eye, Field, Help, Icon, KeyValue, Notice, Row, SectionHeader, Segmented, Sheet, Switch, Veiled, useFail } from '../ui';
 import { useWallet } from '../wallet';
 import type { Network } from '../wallet';
 import { worthText } from '../wallet/holdings';
@@ -52,8 +52,9 @@ export const Settings = () => {
   const wallet = useWallet();
   const nav = useNav();
   const { name } = useStore(wallet.walletName);
-  const { networks } = useStore(wallet.networks);
+  const { networks, showTestnets } = useStore(wallet.networks);
   const { tokens } = useStore(wallet.portfolio);
+  const fail = useFail();
   const sites = useStore(wallet.sites).sites.filter((s) => s.connected);
   const vault = useStore(wallet.vault);
   const theme = useTheme();
@@ -75,6 +76,7 @@ export const Settings = () => {
       <SectionHeader title="Wallet" />
       <Row title="Wallet name" end={opens(name ?? NO_NAME)} onClick={() => setNaming(true)} />
       <Row title="Networks" end={opens(String(networks.length))} onClick={() => nav.go({ name: 'networks' })} />
+      <Row title="Enable test networks" meta="Sepolia" end={<Switch label="Enable test networks" checked={showTestnets} onChange={(on) => void wallet.networks.setShowTestnets(on).catch(fail)} />} />
       <Row title="Tokens" meta="The ones that you added" end={opens(String(tokens.filter((t) => !t.builtIn && t.address !== null).length))} onClick={() => nav.go({ name: 'tokens' })} />
       {/* The web build connects to no site. */}
       {!__WEB__ && <Row title="Connected sites" end={opens(String(sites.length))} onClick={() => nav.go({ name: 'sites' })} />}

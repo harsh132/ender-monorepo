@@ -143,7 +143,7 @@ export const Home = ({
 
   // The selector has each network that the wallet has something on. It is a filter on the lists, not on the total.
   const used = networksUsed(holdings, [...activity, ...nftState.nfts]);
-  const network = used.has(chosen) ? chosen : ALL;
+  const network = used.has(chosen) && networks.some((n) => n.key === chosen) ? chosen : ALL;
   const where = network ? { network } : {};
   const networkOptions = [
     { value: ALL, label: 'All networks', short: 'All', leading: <Icon name="globe" size={16} /> },

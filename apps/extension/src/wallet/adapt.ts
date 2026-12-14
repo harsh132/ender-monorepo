@@ -73,7 +73,7 @@ const NO_NETWORK: Network = {
 };
 
 /** The networks that the wallet shows: the testnets only with their setting on. */
-export const networksOf = (s: PageNetworks | null): NetworksState => ({ networks: s ? (shownNetworks(s) as Network[]) : [], active: s?.active ?? NO_NETWORK });
+export const networksOf = (s: PageNetworks | null): NetworksState => ({ networks: s ? (shownNetworks(s) as Network[]) : [], active: s?.active ?? NO_NETWORK, showTestnets: s?.showTestnets ?? false });
 
 /**
  * The form of a new network as the SDK's draft. The form asks for what only the user knows; the

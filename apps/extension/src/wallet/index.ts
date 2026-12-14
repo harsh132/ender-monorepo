@@ -58,7 +58,8 @@ export type Rpc = Store<RpcState> & {
 export type Network = NetworkInfo & { rpcHost: string | null };
 
 /** `active`: the network of a transaction that names none. No screen changes it: a form chooses the network with the token. */
-export type NetworksState = { networks: Network[]; active: Network };
+/** `networks`: the networks that show; the test networks only while `showTestnets` is on. */
+export type NetworksState = { networks: Network[]; active: Network; showTestnets: boolean };
 
 /**
  * What the user gives for a new network. The wallet sets the rest: the currency's name is the
@@ -74,6 +75,8 @@ export type Networks = Store<NetworksState> & {
   add(form: NetworkForm): Promise<string>;
   /** Only a network that the user added. Its tokens, balances and activity do not show any more; the funds stay on the chain. */
   remove(key: string): Promise<void>;
+  /** "Enable test networks": off, the test networks, their balances and their private reads do not show. Kept for each wallet. */
+  setShowTestnets(on: boolean): Promise<void>;
 };
 
 /**
