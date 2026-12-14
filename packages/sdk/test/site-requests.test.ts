@@ -827,4 +827,6 @@ test('site requests: a network that does not show is not a site network', async 
   expect(requests.chainOf(SITE)).toBe(9);
   expect(await requests.request(SITE, { method: 'eth_chainId' })).toBe('0x9');
   expect((await refused(requests.request(SITE, { method: 'wallet_switchEthereumChain', params: [{ chainId: '0x7a69' }] })))?.code).toBe(4902);
+  // A request that names the hidden network (a WalletConnect session from before): 4902.
+  expect((await refused(requests.request(SITE, { method: 'eth_chainId' }, { chainId: 31337 })))?.code).toBe(4902);
 });

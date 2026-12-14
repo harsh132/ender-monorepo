@@ -490,7 +490,7 @@ export const createNetworks = ({
             Date.now(),
           ],
         );
-        show(s, [...state.networks, n], state.active.key);
+        show(s, [...state.networks, n], picked);
         return n;
       }, at);
     },
@@ -508,7 +508,7 @@ export const createNetworks = ({
         show(
           s,
           state.networks.filter((m) => m.key !== key),
-          wasActive ? DEFAULT_NETWORK_KEY : state.active.key,
+          wasActive ? DEFAULT_NETWORK_KEY : picked,
         );
       }),
   };

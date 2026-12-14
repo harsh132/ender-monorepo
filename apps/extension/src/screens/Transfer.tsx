@@ -8,7 +8,7 @@ import { useStore } from '@ender/react';
 import { useNav } from '../nav';
 import type { Route } from '../nav';
 import { Button, Eye, Icon, Notice, Num, Signed, Stages } from '../ui';
-import { useWallet } from '../wallet';
+import { PRIVATE, useWallet } from '../wallet';
 import type { Transfer as Asked } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { tokenAt } from '../wallet/holdings';
@@ -28,7 +28,7 @@ export const Transfer = () => {
   const { draft, phase, progress, error, unclear, activity, approve } = useStore(wallet.transfers);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
-  const { tokens } = useStore(wallet.portfolio);
+  const { tokens, holdings } = useStore(wallet.portfolio);
   const { networks } = useStore(wallet.networks);
   if (!draft || phase === 'idle') return <Screen name="transfer" title="Transaction">{null}</Screen>;
 
@@ -42,11 +42,22 @@ export const Transfer = () => {
   /** After an approve, the make private or the swap goes on: its next transaction has its own review. */
   const next = phase === 'done' && approve !== null;
   /**
-   * Its form again only on a network that shows: with test networks off, the form would take the
-   * same amount on another network's token.
+   * Its form again only on a network that shows, and only when the wallet has what it paid with, on
+   * that network, in that place: else the form takes the same amount of another network's token
+   * with the same symbol (test networks off, or a balance that is not read yet).
    */
   const shown = !draft.network || networks.some((n) => n.key === draft.network);
-  const hidden = <p className="caption center">To go on, turn on "Enable test networks" in Settings.</p>;
+  const paidWith =
+    draft.kind === 'nft'
+      ? null
+      : {
+          token: draft.kind === 'swap' ? draft.from : draft.token,
+          owner: (draft.kind === 'send' ? draft.from === 'private' : draft.kind === 'move' ? draft.to === 'public' : draft.side === 'private') ? PRIVATE : (draft.address ?? '').toLowerCase(),
+        };
+  const held = !paidWith || holdings.some((h) => h.network === draft.network && h.token === paidWith.token && h.owner.toLowerCase() === paidWith.owner);
+  const hidden = (
+    <p className="caption center">{shown ? 'You can try again when the balance that paid shows.' : 'To go on, turn on "Enable test networks" in Settings.'}</p>
+  );
   /** Leaves the result. The wallet forgets it. */
   const leave = (then?: Route): void => {
     wallet.transfers.clear();
@@ -131,7 +142,7 @@ export const Transfer = () => {
         {next && (
           <>
             {/* The review of the same move gives its next transaction. */}
-            {shown ? (
+            {shown && held ? (
               <Button size="lg" block onClick={() => leave(againOf(draft))}>
                 Go to the next step
               </Button>
@@ -148,7 +159,8 @@ export const Transfer = () => {
             <Button size="lg" block onClick={() => leave()}>
               Done
             </Button>
-            {activity && (
+            {/* The activity lists the networks that show only. */}
+            {activity && shown && (
               <Button
                 size="lg"
                 variant="secondary"
@@ -166,7 +178,7 @@ export const Transfer = () => {
         {/* With no clear answer, the transaction can still arrive: no second one at once. */}
         {phase === 'failed' && !unclear && (
           <>
-            {shown ? (
+            {shown && held ? (
               <Button size="lg" block onClick={() => leave(againOf(draft))}>
                 Try again
               </Button>

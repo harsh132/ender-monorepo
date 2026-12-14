@@ -327,6 +327,8 @@ export const createSiteRequests = ({
 
   /** A network that shows: a hidden testnet is not one for a site. */
   const network = (chainId: number): NetworkInfo | undefined => shownNetworks(networks.getState()).find((n) => n.chainId === chainId);
+  /** A network in the list that does not show: a testnet while the setting is off. */
+  const hidden = (chainId: number): boolean => !network(chainId) && networks.getState().networks.some((n) => n.chainId === chainId);
   /**
    * The site's network: the active one when the site first asks, kept when the active one changes.
    * A network that no longer shows (the user turned test networks off): the active one again, and
@@ -440,6 +442,9 @@ export const createSiteRequests = ({
       const params = Array.isArray(call.params) ? call.params : [];
       const since = generation;
       const chainId = meta.chainId ?? chainFor(origin);
+      // A network that the request names (WalletConnect) must show too: a session from before the
+      // user turned test networks off can still name one.
+      if (meta.chainId != null && hidden(meta.chainId)) throw new ProviderError(4902, 'Ender does not have that network.');
       const site = state.phase === 'ready' ? connected(origin) : null;
       const accounts = site ? [site.address] : [];
 
@@ -624,6 +629,8 @@ export const createSiteRequests = ({
           return null;
         }
         live();
+        // The user can turn its network off while the question waits.
+        if (hidden(request.chainId)) throw new ProviderError(4902, 'Ender does not have the site’s network.');
         const signer = sites.signer(request.origin);
         if (signer.address.toLowerCase() !== request.address) throw new ProviderError(4100, 'The site’s address changed. Ask again.');
         if (request.kind === 'sign') {

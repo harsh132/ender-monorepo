@@ -300,6 +300,8 @@ export const createWalletConnect = (o: WalletConnectOptions): WalletConnectServi
       }
       const chains = new Set((session.namespaces.eip155?.accounts ?? []).map((a) => a.split(':').slice(0, 2).join(':')));
       if (!want || !chains.has(`eip155:${want}`)) return answer({ error: { code: 4902, message: 'That network is not in this connection.' } });
+      // A session from before the user turned test networks off can still have a hidden one.
+      if (!shownNetworks(o.networks.getState()).some((n) => n.chainId === want)) return answer({ error: { code: 4902, message: 'Ender does not have that network.' } });
       if (kit !== k) return;
       try {
         await k.emitSessionEvent({ topic: r.topic, event: { name: 'chainChanged', data: `0x${want.toString(16)}` }, chainId: `eip155:${want}` });

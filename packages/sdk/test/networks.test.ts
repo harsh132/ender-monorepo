@@ -312,6 +312,11 @@ test('networks: with test networks off, a hidden network is never active, and th
   expect(networks.getState().active.key).toBe('ethereum');
   await networks.setShowTestnets(true);
   expect(networks.getState().active.key).toBe('sepolia');
+  // An add while the pick is hidden keeps the pick.
+  await networks.setShowTestnets(false);
+  await networks.add(draft({ chainId: 10, isTestnet: false }));
+  await networks.setShowTestnets(true);
+  expect(networks.getState().active.key).toBe('sepolia');
 });
 
 test('app database key: a store that does not keep the key is refused', async () => {
