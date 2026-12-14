@@ -163,7 +163,7 @@ export type SdkStates = {
 /** How many failures in a row of a network's read before the wallet says so: the SDK reads again by itself after each. */
 const LOUD = 3;
 
-const EMPTY: PortfolioState = { tokens: [], holdings: [], pending: [], blocked: [], loading: false, scans: [] };
+const EMPTY: PortfolioState = { tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: false, scans: [] };
 
 /**
  * The private balance holds the native currency as its wrapped token, and the SDK's private flows
@@ -177,10 +177,11 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
   const usd = (chainId: number, address: string | null): number | null => prices?.prices[priceKey(chainId, address)]?.usd ?? null;
   // The native currency of each network, then the token list. A token that is not built in never has
   // a price. The native currency of a network that the user added has the name that the user gave.
-  const list: TokenInfo[] = shown.flatMap((n) => [
+  const allTokens: TokenInfo[] = networks.networks.flatMap((n) => [
     { network: n.key, address: null, ...n.nativeCurrency, builtIn: n.builtIn, price: n.builtIn ? usd(n.chainId, null) : null },
     ...tokens.tokens.filter((t) => t.chainId === n.chainId).map((t) => tokenInfoOf(t, n.key, usd(t.chainId, t.address))),
   ]);
+  const list = allTokens.filter((t) => shown.some((n) => n.key === t.network));
   const decimalsOf = (network: string, token: string | null): number | undefined => list.find((t) => t.network === network && t.address === token)?.decimals;
 
   const holdings: Holding[] = [];
@@ -234,6 +235,7 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
 
   return {
     tokens: list,
+    allTokens,
     holdings,
     pending,
     blocked,

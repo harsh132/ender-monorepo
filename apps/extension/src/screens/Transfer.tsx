@@ -28,7 +28,8 @@ export const Transfer = () => {
   const { draft, phase, progress, error, unclear, activity, approve } = useStore(wallet.transfers);
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
-  const { tokens, holdings } = useStore(wallet.portfolio);
+  // Its token by name also on a network that no longer shows: the user can still follow what they started.
+  const { allTokens: tokens, holdings } = useStore(wallet.portfolio);
   const { networks } = useStore(wallet.networks);
   if (!draft || phase === 'idle') return <Screen name="transfer" title="Transaction">{null}</Screen>;
 
