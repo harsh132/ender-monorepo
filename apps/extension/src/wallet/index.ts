@@ -266,8 +266,13 @@ export type Scan = {
 };
 
 export type PortfolioState = {
-  /** Every token that the wallet knows, also one that it has nothing of. */
+  /** Every token that the wallet knows on the networks that show, also one that it has nothing of. */
   tokens: TokenInfo[];
+  /**
+   * `tokens`, and the tokens of the networks that do not show (test networks off): only for the name
+   * of a transaction that the user started there. Never for a list or a balance.
+   */
+  allTokens: TokenInfo[];
   /** What the user can spend. */
   holdings: Holding[];
   pending: Pending[];

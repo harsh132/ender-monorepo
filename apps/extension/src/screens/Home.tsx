@@ -109,7 +109,7 @@ export const Home = ({
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { tokens, holdings, pending, blocked, loading, scans } = useStore(wallet.portfolio);
+  const { tokens, allTokens, holdings, pending, blocked, loading, scans } = useStore(wallet.portfolio);
   const activity = useStore(wallet.activity);
   const { networks } = useStore(wallet.networks);
   const { accounts } = useStore(wallet.accounts);
@@ -186,7 +186,7 @@ export const Home = ({
   const tabs = TABS.map((t) => (t.value === 'activity' && live ? { ...t, signal: { label: stopped ? 'A transaction did not go through' : 'A transaction runs', bad: stopped } } : t));
   // Every address of the wallet has its name, also one that the list of the public addresses does not show.
   const addresses = publicAddresses(accounts, sites);
-  const running = live && (!network || live.draft.network === network) ? <Running state={live} labelOf={labelIn(addresses)} tokens={tokens} onOpen={() => nav.go({ name: 'transfer' })} /> : null;
+  const running = live && (!network || live.draft.network === network) ? <Running state={live} labelOf={labelIn(addresses)} tokens={allTokens} onOpen={() => nav.go({ name: 'transfer' })} /> : null;
   /** The name of the other side of an activity, when it is one of the wallet's addresses. */
   const ownOf = (other?: string): string | undefined => addresses.find((a) => a.address.toLowerCase() === other?.toLowerCase())?.label;
 

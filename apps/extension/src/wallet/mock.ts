@@ -331,16 +331,17 @@ export const createMockWallet = (pace = 1): Wallet => {
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
   const allNetworks = (): Network[] => [...NETWORKS.filter((n) => saved.showTestnets || !n.isTestnet), ...saved.networks];
   /** As the real wallet: the native currency of a network that the user added is not built in, and a token shows only while its network is in the list. */
-  const allTokens = (): TokenInfo[] => [
+  /** With `every`, also the tokens of the networks that do not show. */
+  const allTokens = (every = false): TokenInfo[] => [
     ...TOKENS,
     ...saved.networks.map((n) => ({ network: n.key, address: null, ...n.nativeCurrency, builtIn: false, price: null })),
-    ...saved.tokens.filter((t) => allNetworks().some((n) => n.key === t.network)),
+    ...saved.tokens.filter((t) => (every ? [...NETWORKS, ...saved.networks] : allNetworks()).some((n) => n.key === t.network)),
   ];
   const networkOf = (): Network => allNetworks().find((n) => n.key === saved.network) ?? ETHEREUM;
   const activeAddress = (): string => (saved.accounts.find((a) => a.index === saved.active) ?? saved.accounts[0])?.address ?? '';
   // The mock reads no network: all is read, and nothing waits, but for the reads that the walk stores. What is on a network that is not in the list does not show.
   const shown = <T extends { network: string }>(list: T[]): T[] => list.filter((x) => allNetworks().some((n) => n.key === x.network));
-  const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), holdings: shown(saved.holdings), pending: [], blocked: saved.blocked ?? [], loading: false, scans: saved.scans ?? [] });
+  const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), allTokens: allTokens(true), holdings: shown(saved.holdings), pending: [], blocked: saved.blocked ?? [], loading: false, scans: saved.scans ?? [] });
   const networks = cell<NetworksState>({ networks: allNetworks(), active: networkOf(), showTestnets: !!saved.showTestnets });
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [] });
   const portfolio = cell<PortfolioState>(portfolioOf());

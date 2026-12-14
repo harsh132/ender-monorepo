@@ -87,6 +87,13 @@ test("the native currency of a network that the user added is not built in, and 
   expect(p.tokens.find((t) => t.network === 'custom-31337')).toMatchObject({ address: null, symbol: 'ETH', builtIn: false, price: null });
 });
 
+test('with test networks off, a Sepolia token is not in the lists, but its name stays for a transaction', () => {
+  const p = portfolioOf({ ...states, networks: { ...networks, showTestnets: false } });
+  expect(p.tokens.some((t) => t.network === 'sepolia')).toBe(false);
+  expect(p.allTokens.find((t) => t.network === 'sepolia' && t.address === null)).toMatchObject({ symbol: 'ETH', name: 'Sepolia Ether' });
+  expect(p.allTokens.find((t) => t.address === USDC)).toMatchObject({ network: 'sepolia', decimals: 6 });
+});
+
 test('a row that was never read is not a holding, and a zero is not one either', () => {
   const p = portfolioOf(states);
   expect(p.holdings.some((h) => h.owner === ME && h.token === WETH)).toBe(false);
@@ -151,7 +158,7 @@ test('a locked wallet gives nothing', () => {
     publicBalances: { phase: 'locked', balances: [] },
     balances: { ...balances, phase: 'locked' },
   });
-  expect(locked).toEqual({ tokens: [], holdings: [], pending: [], blocked: [], loading: false, scans: [] });
+  expect(locked).toEqual({ tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: false, scans: [] });
   // Before the core sends a state.
   expect(portfolioOf({ networks: null, tokens: null, prices: null, publicBalances: null, balances: null }).holdings).toEqual([]);
   const book: AccountsState = { phase: 'locked', accounts: [], next: null, error: null };
