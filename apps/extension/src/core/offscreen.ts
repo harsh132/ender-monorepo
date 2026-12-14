@@ -637,7 +637,10 @@ const registry = (page: Port) => ({
         (e: unknown) => Promise.reject(draftError(e, [...(Array.isArray(draft?.rpcUrls) ? draft.rpcUrls : []), draft?.blockExplorer])),
       ),
     remove: (key: string) => hidden(networks.remove(key)),
-    setShowTestnets: (on: boolean) => networks.setShowTestnets(on === true),
+    setShowTestnets: async (on: unknown) => {
+      if (typeof on !== 'boolean') throw new Error('That is not on or off.');
+      return networks.setShowTestnets(on);
+    },
   }),
   // A token by its contract: the SDK reads its words on its chain. The page gets them, to show what was read.
   tokens: expose(tokens, {

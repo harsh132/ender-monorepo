@@ -29,6 +29,7 @@ export const Transfer = () => {
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
   const { tokens } = useStore(wallet.portfolio);
+  const { networks } = useStore(wallet.networks);
   if (!draft || phase === 'idle') return <Screen name="transfer" title="Transaction">{null}</Screen>;
 
   // Every address of the wallet has its name, also one that the list does not show.
@@ -40,6 +41,12 @@ export const Transfer = () => {
   const count = approve ?? draft.amount;
   /** After an approve, the make private or the swap goes on: its next transaction has its own review. */
   const next = phase === 'done' && approve !== null;
+  /**
+   * Its form again only on a network that shows: with test networks off, the form would take the
+   * same amount on another network's token.
+   */
+  const shown = !draft.network || networks.some((n) => n.key === draft.network);
+  const hidden = <p className="caption center">To go on, turn on "Enable test networks" in Settings.</p>;
   /** Leaves the result. The wallet forgets it. */
   const leave = (then?: Route): void => {
     wallet.transfers.clear();
@@ -124,9 +131,13 @@ export const Transfer = () => {
         {next && (
           <>
             {/* The review of the same move gives its next transaction. */}
-            <Button size="lg" block onClick={() => leave(againOf(draft))}>
-              Go to the next step
-            </Button>
+            {shown ? (
+              <Button size="lg" block onClick={() => leave(againOf(draft))}>
+                Go to the next step
+              </Button>
+            ) : (
+              hidden
+            )}
             <Button size="lg" variant="secondary" block onClick={() => leave()}>
               Later
             </Button>
@@ -155,9 +166,13 @@ export const Transfer = () => {
         {/* With no clear answer, the transaction can still arrive: no second one at once. */}
         {phase === 'failed' && !unclear && (
           <>
-            <Button size="lg" block onClick={() => leave(againOf(draft))}>
-              Try again
-            </Button>
+            {shown ? (
+              <Button size="lg" block onClick={() => leave(againOf(draft))}>
+                Try again
+              </Button>
+            ) : (
+              hidden
+            )}
             <Button size="lg" variant="secondary" block onClick={() => leave()}>
               Close
             </Button>

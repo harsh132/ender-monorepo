@@ -3,7 +3,7 @@ import { AbiCoder, Interface, decodeBase64, encodeBase64, getAddress, id, isErro
 import type { AccountsService } from './accounts';
 import { getMeta, setMeta, type SharedSql } from './db';
 import { isLocalHost } from './icons';
-import type { NetworkInfo, NetworksState } from './networks';
+import { shownNetworks, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import { SendError, fees, mapError, type SendPreview, type SendState } from './send';
@@ -394,7 +394,9 @@ export const createNfts = ({
     const groups = new Map<string, Nft>();
     for (const x of state.nfts) if (!groups.has(key(x))) groups.set(key(x), x);
     const list = [...groups.values()];
-    const listed = (x: Nft) => networks.getState().networks.some((m) => m.chainId === x.chainId);
+    // A hidden testnet is not read: its NFTs stay as they were until it shows again.
+    const shown = shownNetworks(networks.getState());
+    const listed = (x: Nft) => shown.some((m) => m.chainId === x.chainId);
     // The metadata to read again: the oldest tries first (never tried: first of all), of the networks
     // in the list, so that a server or an RPC that is always down does not hold up the rest, in this
     // unlock or the next. A try that fails on the chain counts too.
@@ -410,7 +412,7 @@ export const createNfts = ({
       if (session !== s) return;
       await Promise.all(
         list.slice(i, i + 5).map(async (x) => {
-          const n = networks.getState().networks.find((m) => m.chainId === x.chainId);
+          const n = shown.find((m) => m.chainId === x.chainId);
           if (!n) return;
           const p = providerFor(n);
           const rev = s.rev.get(key(x)) ?? 0;

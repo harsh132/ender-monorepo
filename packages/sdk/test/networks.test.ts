@@ -62,7 +62,7 @@ const draft = (over: Partial<NetworkDraft> = {}): NetworkDraft => ({
 });
 
 test('networks: the built-ins before the open, Sepolia active, and no change until the open', async () => {
-  const networks = createNetworks({ probe: ok });
+  const networks = createNetworks({ showTestnets: true, probe: ok });
   expect(networks.getState().phase).toBe('closed');
   expect(networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'sepolia']);
   expect(networks.getState().active.key).toBe('sepolia');
@@ -71,7 +71,7 @@ test('networks: the built-ins before the open, Sepolia active, and no change unt
 
 test('networks: the choice and the added networks stay after a close; a removed active network gives Sepolia', async () => {
   const openSql = memorySql();
-  const networks = createNetworks({ probe: ok });
+  const networks = createNetworks({ showTestnets: true, probe: ok });
   await networks.open(await openAppDb(openSql, KEY));
   expect(networks.getState()).toMatchObject({ phase: 'ready', error: null });
   await networks.select('arbitrum');
@@ -147,7 +147,7 @@ test('networks: a chain ID that the list has is refused before its RPC is asked'
 
 test('networks: a failed write changes nothing', async () => {
   const ctl = { opened: [] as string[], closes: 0, fail: undefined as RegExp | undefined };
-  const networks = createNetworks({ probe: ok });
+  const networks = createNetworks({ showTestnets: true, probe: ok });
   await networks.open(await openAppDb(memorySql(ctl), KEY));
   await networks.add(draft());
   await networks.select('custom-84532');
@@ -167,7 +167,7 @@ test('networks: host RPCs replace a built-in\'s, and an unknown stored key or a 
     `INSERT INTO networks (key, chain_id, name, native_symbol, native_name, rpc_urls, color, created_at)
      VALUES ('custom-5', 5, 'Broken', 'ETH', 'Ether', 'not json', '#000', 1)`,
   );
-  const networks = createNetworks({ probe: ok, rpcOverrides: { sepolia: ['https://rpc.ankr.com/eth_sepolia/k'] } });
+  const networks = createNetworks({ showTestnets: true, probe: ok, rpcOverrides: { sepolia: ['https://rpc.ankr.com/eth_sepolia/k'] } });
   await networks.open(db);
   expect(networks.getState().active).toMatchObject({ key: 'sepolia', rpcUrls: ['https://rpc.ankr.com/eth_sepolia/k'] });
   expect(networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'sepolia']);
@@ -208,7 +208,7 @@ test('session: the app database opens at each unlock with the key from the phras
   const words = Wallet.createRandom().mnemonic!.phrase;
   const ctl = { opened: [] as string[], closes: 0 };
   const { vault, unlock, lock } = fakeVault(words);
-  const networks = createNetworks({ probe: ok });
+  const networks = createNetworks({ showTestnets: true, probe: ok });
   const seen: unknown[] = [];
   const spy: AppService = { open: async (db) => void seen.push(db), close: () => {} };
   const session = createSession({ vault, deleteSql: async () => {}, openSql: memorySql(ctl), services: [], app: { key: appDbKeyFromPhrase, services: [networks, spy] } });
@@ -246,7 +246,7 @@ test('session: an app database that does not open closes the wallet database and
 
 test('networks: a second open waits for the changes, and the changes after it wait for the read', async () => {
   const openSql = memorySql();
-  const networks = createNetworks({ probe: ok });
+  const networks = createNetworks({ showTestnets: true, probe: ok });
   await networks.open(await openAppDb(openSql, KEY));
   const again = await openAppDb(openSql, KEY);
   const [, added] = await Promise.all([networks.open(again), networks.add(draft())]);
@@ -285,11 +285,32 @@ test('networks: a stored row gets the checks of a new network', async () => {
   await row('ethereum-2', 10, 'https://ok.example');
   await row('custom-11', 11, 'https://ok.example');
   await writeSetting(db, SETTING.activeNetwork, 'custom-7');
-  const networks = createNetworks({ probe: ok });
+  const networks = createNetworks({ showTestnets: true, probe: ok });
   await networks.open(db);
   const added = networks.getState().networks.filter((n) => !n.builtIn);
   expect(added.map((n) => n.key)).toEqual(['custom-11']);
   expect(added[0]!.color).toBe(colorForChainId(11));
+  expect(networks.getState().active.key).toBe('sepolia');
+});
+
+test('networks: with test networks off, a hidden network is never active, and the pick comes back when it shows', async () => {
+  const openSql = memorySql();
+  const networks = createNetworks({ probe: ok });
+  // A new wallet: Sepolia is the default, but it does not show.
+  expect(networks.getState().active.key).toBe('ethereum');
+  await networks.open(await openAppDb(openSql, KEY));
+  expect(networks.getState().active.key).toBe('ethereum');
+  await expect(networks.select('sepolia')).rejects.toThrow('not in the list');
+  await networks.setShowTestnets(true);
+  expect(networks.getState().active.key).toBe('sepolia');
+  await networks.select('sepolia');
+  await networks.setShowTestnets(false);
+  expect(networks.getState().active.key).toBe('ethereum');
+  // The stored pick stays: it shows again with the testnets, also after a close.
+  await networks.close();
+  await networks.open(await openAppDb(openSql, KEY));
+  expect(networks.getState().active.key).toBe('ethereum');
+  await networks.setShowTestnets(true);
   expect(networks.getState().active.key).toBe('sepolia');
 });
 

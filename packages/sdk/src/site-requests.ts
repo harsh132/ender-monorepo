@@ -3,7 +3,7 @@ import { JsonRpcProvider, TypedDataEncoder, VoidSigner, getAddress, getBytes, he
 import { SIMPLE_7702_ACCOUNT, delegationOf, priceBatch, type PricedBatch } from './batch';
 
 import type { SharedSql } from './db';
-import { BUILT_IN_NETWORKS, type NetworkInfo, type NetworksState } from './networks';
+import { BUILT_IN_NETWORKS, shownNetworks, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import { SendError, type SendService } from './send';
@@ -325,11 +325,16 @@ export const createSiteRequests = ({
   // An origin has no space: the first one ends it.
   const bundleKey = (origin: string, id: string): string => `${origin} ${id}`;
 
-  const network = (chainId: number): NetworkInfo | undefined => networks.getState().networks.find((n) => n.chainId === chainId);
-  /** The site's network: the active one when the site first asks, kept when the active one changes. */
+  /** A network that shows: a hidden testnet is not one for a site. */
+  const network = (chainId: number): NetworkInfo | undefined => shownNetworks(networks.getState()).find((n) => n.chainId === chainId);
+  /**
+   * The site's network: the active one when the site first asks, kept when the active one changes.
+   * A network that no longer shows (the user turned test networks off): the active one again, and
+   * the host tells the site `chainChanged`.
+   */
   const chainFor = (origin: string): number => {
     let c = chains.get(origin);
-    if (c == null) chains.set(origin, (c = networks.getState().active.chainId));
+    if (c == null || !network(c)) chains.set(origin, (c = networks.getState().active.chainId));
     return c;
   };
   const connected = (origin: string) => sites.getState().sites.find((x) => x.origin === origin && x.connected) ?? null;

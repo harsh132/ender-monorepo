@@ -614,7 +614,8 @@ export const createMockWallet = (pace = 1): Wallet => {
         if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error('The chain ID must be a whole number above 0.');
         if (!name.trim() || name.trim().length > 64) throw new Error('The name must have 1 to 64 characters.');
         if (!symbol.trim() || symbol.trim().length > 12) throw new Error('The currency symbol must have 1 to 12 characters.');
-        const taken = allNetworks().find((n) => n.chainId === chainId);
+        // Hidden testnets too, as the SDK: Sepolia's chain ID is taken while test networks are off.
+        const taken = [...NETWORKS, ...saved.networks].find((n) => n.chainId === chainId);
         if (taken) throw new Error(`Chain ID ${chainId} is already in the list: ${taken.name}.`);
         const m = /^(https?):\/\/([^/?#\s]+)\S*$/i.exec(rpcUrl.trim());
         if (!m || (m[1]!.toLowerCase() !== 'https' && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(m[2]!))) throw new Error(`Not an HTTPS URL: ${m?.[2] ?? 'that URL'}`);
