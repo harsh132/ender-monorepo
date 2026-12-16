@@ -763,6 +763,62 @@ it('spend: a broadcaster that names a reverted copy of the call does not hide th
   expect(await w.db.all<{ hash: string; block_number: number }>('SELECT hash, block_number FROM transactions')).toEqual([{ hash: first, block_number: blockNumber }]);
 });
 
+it('spend: a look that ended while a copy that reverts was pending is made again', async () => {
+  // As RAILGUN's nullifiers: the first call takes them, and the next one reverts.
+  const once = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [once, '0x600054600c576001600055005b60006000fd']);
+  const tx = { to: once, data: CALL, gasLimit: 100_000n };
+  // The RPC's answer about the transaction that spent the notes comes late.
+  let asked = false;
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const body = await req.text();
+      if (body.includes('eth_getTransactionByHash')) {
+        asked = true;
+        await gate;
+      }
+      return new Response(await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text(), { headers: { 'content-type': 'application/json' } });
+    },
+  });
+  let found: string[] = [];
+  let scan = () => {};
+  let second = '';
+  const sponsor = sponsorServer(async (_body, key) => {
+    found = [(await key.sendTransaction(tx)).hash];
+    scan();
+    await until(() => asked);
+    await chain.send('evm_setAutomine', [false]);
+    second = (await key.sendTransaction(tx)).hash;
+    return Response.json({ hash: second });
+  });
+  try {
+    const w = await setup({
+      sponsor: { url: sponsor.url, chainIds: [11155111] },
+      networks: [{ ...SEPOLIA, rpcUrls: [`http://127.0.0.1:${proxy.port}`] }],
+      found: () => found,
+      proved: async () => ({ to: once, data: CALL, value: 0n, nullifiers: ['0x0a'], commitments: [MADE] }),
+    });
+    scan = w.scanned;
+    const rowNow = () => w.send.getState().transactions[0];
+    expect(await w.spend.send(await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: WETH, amount: '0.25', to: OTHER_ZK }))).toBe(second);
+    release();
+    await Bun.sleep(300);
+    expect(rowNow()).toMatchObject({ hash: second, status: 'pending' });
+    // It reverts. With no other scan, the wallet looks again and finds the one that went through.
+    await chain.send('evm_mine', []);
+    await until(() => rowNow()?.status === 'confirmed');
+    expect(rowNow()).toMatchObject({ hash: found[0] });
+  } finally {
+    release();
+    sponsor.stop();
+    proxy.stop(true);
+    await chain.send('evm_setAutomine', [true]);
+  }
+});
+
 it('spend: an RPC that stalls does not hold the check of a broadcaster\'s hash', async () => {
   const { hash } = await (await chain.getSigner(0)).sendTransaction({ to: PROXY, data: CALL });
   const proxy = Bun.serve({

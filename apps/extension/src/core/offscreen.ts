@@ -17,7 +17,7 @@ import type { RpcMode, RpcState } from '../wallet/index';
 import { nftImageSrc } from '../wallet/nfts';
 import { createLocker } from './lock';
 import { draftError, hideQuestions, hostOf, keyHider, serveSites, words } from './site';
-import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
+import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, recordOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
 
 /**
  * ethers' async scrypt pauses on a timer every few milliseconds to report progress, and Chrome
@@ -540,7 +540,8 @@ const confirm = (id: string): void => {
     .then(({ hash, error, unclear }) => {
       // A lock, or a newer transaction, ended this one's state: its record is in the activity. The
       // proof's progress changes the state, not its draft.
-      if (running.draft === mine.draft) setRunning({ ...running, phase: hash ? 'sent' : 'failed', progress: null, hash, error, unclear });
+      const id = hash ? (recordOf({ id: null, hash }, send.getState().transactions)?.id ?? null) : null;
+      if (running.draft === mine.draft) setRunning({ ...running, phase: hash ? 'sent' : 'failed', progress: null, hash, id, error, unclear });
       // The private balance shows a spend that may have arrived after its next read.
       if (unclear) void balances.refresh().catch(() => {});
     })

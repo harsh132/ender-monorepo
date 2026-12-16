@@ -254,7 +254,7 @@ export const createSpend = ({
       : null;
   };
 
-  /** By row ID: the network's times (`updatedAt`, `checkedAt`) at the last look for a spend that waits for its hash, and the timer of its last scan. */
+  /** By row ID: the network's times (`updatedAt`, `checkedAt`) and the row's state at the last look for a spend, and the timer of its last scan. */
   let looks = new Map<string, { at: string; timer: ReturnType<typeof setTimeout> | null }>();
   let stops: Array<() => void> = [];
 
@@ -299,7 +299,8 @@ export const createSpend = ({
       // No time: the engine did not load the network yet.
       if (!networkName || !scan || (scan.updatedAt ?? scan.checkedAt) == null) continue;
       const last = looks.get(t.id);
-      const at = `${scan.updatedAt} ${scan.checkedAt}`;
+      // The row's state too: a look that ended while another hash was pending changed nothing.
+      const at = `${scan.updatedAt} ${scan.checkedAt} ${t.hash} ${t.status}`;
       if (last?.at === at) continue;
       const due = t.submittedAt + lostMs;
       const left = due - Date.now();
@@ -339,7 +340,8 @@ export const createSpend = ({
     }
     // It is sent: a write that fails leaves the row to the next scan.
     await send.settle(id, { hash }).catch(() => {});
-    return hash;
+    // The row's own: a scan can have found the spend in another transaction before this answer.
+    return send.getState().transactions.find((t) => t.id === id)?.hash ?? hash;
   };
 
   /**
