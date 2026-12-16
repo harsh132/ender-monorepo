@@ -943,11 +943,11 @@ try {
   await payForm(zk, 'Anvil ETH');
   await page.locator(amountField).fill('0.1');
   await click('Review');
-  await page.waitForSelector('.toast[role="alert"]', { timeout: 30_000 });
-  check((await text('.toast')) === 'Payments from a public address to a private address are not available yet.', `the toast says "${await text('.toast')}"`);
+  // The wallet's own private address: the payment is a make private, which this network does not have.
+  await page.waitForSelector('[data-problem]', { timeout: 30_000 });
+  check((await text('[data-problem]')) === 'RAILGUN does not run on that network.', `a payment to the own private address says: ${await text('[data-problem]')}`);
   check(!(await page.$(review)), 'the review opened for a payment to a private address');
-  await shoot('pay-toast');
-  await page.click('.toast');
+  await shoot('pay-own-private');
   await page.locator('button[aria-label="Back"]').click();
   await screen('home');
   check((await sent()) === nonce, 'a refused payment sent a transaction');
