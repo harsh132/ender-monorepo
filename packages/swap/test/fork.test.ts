@@ -46,7 +46,13 @@ beforeAll(async () => {
   for (let i = 0; i < 300; i++) if (await chain.getBlockNumber().then(() => true, () => false)) break;
     else await Bun.sleep(100);
 }, 60_000);
-/** The fork at the newest block: a service gives its route for now, and the fork's prices do not move. */
+/**
+ * A route can need a state of the chain that is newer than the fork, and then it fails here only. On
+ * 2026-12-16, 2 of 28 routes failed on a fork that was some seconds old, and none of them on the live
+ * network, also not 7 minutes later. So a test that fails runs again, on a new fork.
+ */
+const AGAIN = { timeout: 560_000, retry: 3 };
+/** The fork at the newest block. */
 const renew = async () => {
   await chain.send('anvil_reset', [{ forking: { jsonRpcUrl: FORK } }]);
   // The clock stands still: the price of some pools comes from a feed on the chain, which no one writes on a fork, so it is too old in seconds.
@@ -107,7 +113,7 @@ on('a private swap at a one-time address: the approve, the route, the least resu
     expect([await held(WETH, from), await held(USDC, from)]).toEqual([0n, 0n]);
     console.log(`${service}: 0.02 WETH gave ${got} USDC units after RAILGUN's fee (quote ${r.quote}), ${receipt.gasUsed} gas`);
   }
-}, 560_000);
+}, AGAIN);
 
 const store = <S>(state: S): Store<S> => ({ getState: () => state, subscribe: () => () => {} });
 
@@ -182,7 +188,7 @@ on('a public swap: ETH for a token; the token back with an approve of exactly th
     expect(await num(USDC, 'allowance', [me, p.to])).toBe(0n);
     console.log(`${out.by}: ${draft.amount} ${p.symbol} to Ethereum gives ${out.least} or more (quote ${p.swap!.quote}), ${p.swap!.seconds} s, ${receipt.gasUsed} gas`);
   }
-}, 560_000);
+}, AGAIN);
 
 const MAINNET_USDC = BUILT_IN_TOKENS[1]!.find((t) => t.symbol === 'USDC')!.address;
 const MAINNET_WETH = BUILT_IN_TOKENS[1]!.find((t) => t.symbol === 'WETH')!.address;
@@ -239,4 +245,4 @@ on('a private bridge at a one-time address, by each of the two bridges: what its
     expect([await held(sell, from), await num(sell, 'allowance', [from, r.to])]).toEqual([0n, 0n]);
     console.log(`${out.by}, private: ${amount} units to Ethereum give ${out.least} or more (quote ${r.quote}), ${r.seconds} s, ${receipt.gasUsed} gas`);
   }
-}, 560_000);
+}, AGAIN);
