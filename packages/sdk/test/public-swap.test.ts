@@ -81,10 +81,13 @@ const setup = async (fork?: string, swaps?: SwapRouter) => {
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
   const batch = createBatch({ networks, accounts });
-  const swap = createPublicSwap({ networks, tokens, accounts, send, batch, swaps });
+  // RAILGUN's contract here: an address with no code, which takes each call.
+  const shield = { callOf: async (d: { token: string; amount: bigint }) => ({ to: RAILGUN, data: `0x5111${d.token.slice(2)}${d.amount.toString(16).padStart(64, '0')}`, value: 0n, feeBasisPoints: 25 }) };
+  const swap = createPublicSwap({ networks, tokens, accounts, send, batch, swaps, shield });
   return { chain, address, send, swap, noBatch: createPublicSwap({ networks, tokens, accounts, send }) };
 };
 
+const RAILGUN = '0x3333333333333333333333333333333333333333';
 const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.message);
 
 (ANVIL ? test : test.skip)('public swap: the refusals', async () => {
@@ -142,6 +145,21 @@ const REFUSES = '0x5f5ffd';
     [list[0]!.contract, '0xabcd'],
     [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 0n])],
   ]);
+
+  // Into the private balance: one transaction, with exactly the least in RAILGUN's contract, from the address itself.
+  const inside = await w.swap.preview({ ...draft, buy: null, into: 'private' });
+  expect(inside).toMatchObject({ kind: 'public-swap', buy: null, receiver: 'private', swap: { buy: null, minOut: '990000' }, call: { to: w.address, delegateTo: SIMPLE_7702_ACCOUNT } });
+  // The native currency is its wrapped token there: the route buys that.
+  expect(asked.at(-1)!.buy).toEqual({ token: WETH, decimals: 18 });
+  expect(inside.swap!.calls.map((c) => [c.to.toLowerCase(), c.data, c.value])).toEqual([
+    [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 5_000_000n]), '0'],
+    [list[0]!.contract, '0xabcd', '0'],
+    [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 0n]), '0'],
+    [WETH, approves.encodeFunctionData('approve', [RAILGUN, 990_000n]), '0'],
+    [RAILGUN, `0x5111${WETH.slice(2)}${(990_000).toString(16).padStart(64, '0')}`, '0'],
+  ]);
+  expect((await w.swap.preview({ ...draft, sell: null, buy: USDC, amount: '0.1', into: 'private' })).swap!.calls.map((c) => [c.to.toLowerCase(), c.value])).toEqual([[list[0]!.contract, '100000000000000000'], [USDC, '0'], [RAILGUN, '0']]);
+  expect(await refused(w.swap.preview({ ...draft, sell: WETH, buy: null, into: 'private' }))).toBe('A swap needs two different tokens.');
 
   // A's swap fails: B. Both fail: an error for this pair, as Uniswap's pools are of ETH and USDC only.
   await w.chain.send('anvil_setCode', [list[0]!.contract, REFUSES]);

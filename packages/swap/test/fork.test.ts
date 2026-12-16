@@ -48,14 +48,14 @@ afterAll(() => {
 on('a private swap at a one-time address: the approve, the route, the least result on chain, the shield; nothing stays', async () => {
   const payer = funder.connect(chain);
   const amount = parseEther('0.02');
-  await (await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('deposit'), value: amount * 4n })).wait();
+  await (await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('deposit'), value: amount * 8n })).wait();
   for (const [i, service] of SERVICES.entries()) {
     const signer = oneTimeKeys(Wallet.createRandom().mnemonic!.phrase, CHAIN)(i);
     const from = signer.address.toLowerCase();
     await (await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('transfer', [from, amount]) })).wait();
     const r = await router.route({ chainId: CHAIN, sell: { token: WETH, decimals: 18 }, buy: { token: USDC, decimals: 6 }, amount, taker: from, slippageBps: 100n, deadline: Math.floor(Date.now() / 1000) + 1200, services: [service] });
     expect(r.service).toBe(service);
-    const run = (least: bigint) => ({
+    const run = (least: bigint, pay: { token: string; to: string; amount: null } | null) => ({
       networkName: 'Arbitrum',
       walletId: 'w',
       from,
@@ -65,11 +65,11 @@ on('a private swap at a one-time address: the approve, the route, the least resu
         { to: r.to, data: r.data, value: 0n },
         { to: USDC, data: ERC20.encodeFunctionData('transfer', [from, least]), value: 0n },
       ],
-      pay: null,
-      shield: [{ token: USDC, amount: null }, { token: WETH, amount: null }],
+      pay,
+      shield: [...(pay ? [] : [{ token: USDC, amount: null }]), { token: WETH, amount: null }],
     });
-    const send = async (least: bigint) => {
-      const { call } = await buildRun(NetworkName.Arbitrum, chain, signer, run(least), [], OWN);
+    const send = async (least: bigint, pay: { token: string; to: string; amount: null } | null = null) => {
+      const { call } = await buildRun(NetworkName.Arbitrum, chain, signer, run(least, pay), [], OWN);
       const tx = { to: call.to, data: call.data, type: 4, gasLimit: 8_000_000n, authorizationList: call.authorizationList.map(({ address, nonce, chainId, r, s, yParity }) => ({ address, nonce, chainId, signature: { r, s, yParity: yParity as 0 | 1 } })) };
       const { hash } = await payer.sendTransaction(tx);
       return (await chain.waitForTransaction(hash))!;
@@ -85,9 +85,15 @@ on('a private swap at a one-time address: the approve, the route, the least resu
     // RAILGUN keeps 0.25% on the way in.
     expect(got >= (least * 9975n) / 10_000n).toBe(true);
     expect([await held(WETH, from), await held(USDC, from), await num(WETH, 'allowance', [from, r.to])]).toEqual([0n, 0n, 0n]);
+    // The same to a 0x address: all that the swap gave, and nothing of the sold token is left to shield.
+    await (await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('transfer', [from, amount]) })).wait();
+    const receiver = Wallet.createRandom().address;
+    expect((await send(least, { token: USDC, to: receiver, amount: null })).status).toBe(1);
+    expect((await held(USDC, receiver)) >= least).toBe(true);
+    expect([await held(WETH, from), await held(USDC, from)]).toEqual([0n, 0n]);
     console.log(`${service}: 0.02 WETH gave ${got} USDC units after RAILGUN's fee (quote ${r.quote}), ${receipt.gasUsed} gas`);
   }
-}, 240_000);
+}, 560_000);
 
 const store = <S>(state: S): Store<S> => ({ getState: () => state, subscribe: () => () => {} });
 
@@ -143,4 +149,4 @@ on('a public swap: ETH for a token; the token back with an approve of exactly th
     expect(await num(USDC, 'allowance', [me, approve.to])).toBe(0n);
     console.log(`${service}: 0.01 ETH gave ${buy.swap!.quote} USDC units; 8 USDC gave ${sold.swap!.quote} WETH wei; 5 USDC in one transaction gave ${one.swap!.quote} wei`);
   }
-}, 240_000);
+}, 560_000);

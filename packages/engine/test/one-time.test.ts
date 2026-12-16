@@ -88,6 +88,11 @@ test('a run: a token payment has no unwrap; a shield goes to the wallet itself, 
   expect(action.calls.map((c: { to: string; data: string }) => [c.to, RELAY.parseTransaction({ data: c.data })?.name ?? c.data])).toEqual([[getAddress(WETH), '0x1234'], [signer.address, 'transfer'], [signer.address, 'shield']]);
   expect(RELAY.decodeFunctionData('transfer', action.calls[1].data)[0][0].token.tokenAddress).toBe(getAddress(getTokenDataERC20(WETH).tokenAddress.slice(-40).padStart(42, '0x')));
   expect(RELAY.decodeFunctionData('shield', action.calls[2].data)[0][0].preimage.value).toBe(0n);
+  // What a swap gave: the whole balance, which is 0 in the contract. An amount of 0 would be that too, so it is refused.
+  const whole = RELAY.decodeFunctionData('execute', (await buildRun(NetworkName.EthereumSepolia, chain(0, null), signer, { ...base, pay: { token: null, to, amount: null } }, [], OWN)).call.data)[1];
+  expect(RELAY.decodeFunctionData('unwrapBase', whole.calls[1].data)[0]).toBe(0n);
+  expect(RELAY.decodeFunctionData('transfer', whole.calls[2].data)[0][0].value).toBe(0n);
+  await expect(buildRun(NetworkName.EthereumSepolia, chain(0, null), signer, { ...base, pay: { token: WETH, to, amount: 0n } }, [], OWN)).rejects.toThrow('A payment of nothing.');
   // Tornado Cash's router: on RAILGUN's list of sanctioned addresses.
   const blocked = '0xd90e2f925da726b50c4ed8d0fb90ad053324f31b';
   expect(await buildRun(NetworkName.EthereumSepolia, chain(0, null), signer, { ...base, pay: { token: null, to: blocked, amount: 9n } }, [], OWN).catch((e: Error) => e.message)).toBe('Blocked address');

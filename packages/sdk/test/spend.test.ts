@@ -492,6 +492,25 @@ it('swap: any two tokens by a swap service: an approve of exactly what arrives t
   expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'swap', token: WETH, buy: USDC });
 });
 
+it('swap: to a 0x address: all that the swap gives goes there, after the check of the least; what is left of the sold token goes back', async () => {
+  const { router } = routes();
+  const w = await setup({ swaps: router });
+  const to = Wallet.createRandom().address;
+  const draft = { network: 'sepolia', from: 0, sell: WETH, buy: USDC, amount: '1', to: ` ${to} ` };
+  const p = await w.spend.previewSwap(draft);
+  expect(p).toMatchObject({ kind: 'swap', to: getAddress(ONE_TIME), receiver: to.toLowerCase(), spend: { swap: { shield: [WETH] } } });
+  const run = { calls: p.spend!.swap!.calls.map((c) => ({ ...c, value: 0n })), pay: { token: USDC, to: to.toLowerCase(), amount: null }, shield: [{ token: WETH, amount: null }] };
+  expect(w.commands.find((c) => c.type === 'estimateRun')).toMatchObject({ run });
+  // The native currency, from its wrapped token.
+  await w.spend.previewSwap({ ...draft, sell: USDC, buy: null, amount: '5' });
+  expect(w.commands.filter((c) => c.type === 'estimateRun').at(-1)).toMatchObject({ run: { pay: { token: null, amount: null }, shield: [{ token: USDC, amount: null }] } });
+  expect(await refused(w.spend.previewSwap({ ...draft, to: OTHER_ZK }))).toBe('That is not a valid address.');
+  await w.spend.send(p);
+  expect(w.commands.find((c) => c.type === 'proveRun')).toMatchObject({ run });
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+  expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'swap', buy: USDC, receiver: to.toLowerCase() });
+});
+
 it('swap: a service whose swap fails in the estimate is left out; then Uniswap, for its pair only; a changed route is refused', async () => {
   const { router, asked, list } = routes();
   let failing = list.map((s) => s.contract);
