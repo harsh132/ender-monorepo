@@ -35,6 +35,8 @@ export type NetworkInfo = {
   nativeCurrency: { symbol: string; name: string; decimals: number };
   /** In failover order. */
   rpcUrls: string[];
+  /** The RPCs of RAILGUN's engine, when `rpcUrls` cannot serve its scan (a built-in's only). */
+  scanRpcUrls?: string[];
   /** '' means no explorer. */
   blockExplorer: string;
   /** The colour of the network's dot in lists. */
@@ -46,8 +48,8 @@ export type NetworkInfo = {
 
 /**
  * Ender's built-in networks: the four RAILGUN chains. Each RPC was checked by Ender's
- * `scripts/check-networks.ts`. A host can replace a network's RPCs (`rpcOverrides`): the free ones
- * cannot serve the RAILGUN scan's 499-block `eth_getLogs`.
+ * `scripts/check-networks.ts`. The RAILGUN scan asks for 500 blocks in one `eth_getLogs`, which many
+ * free RPCs refuse. A host can replace a network's RPCs, the scan's too (`rpcOverrides`).
  */
 export const BUILT_IN_NETWORKS: readonly NetworkInfo[] = [
   {
@@ -57,6 +59,9 @@ export const BUILT_IN_NETWORKS: readonly NetworkInfo[] = [
     shortName: 'Ethereum',
     nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 },
     rpcUrls: ['https://eth.drpc.org', 'https://1rpc.io/eth'],
+    // Those two refuse the scan's `eth_getLogs` (at most 100 and 50 blocks). Tenderly's serves it, but
+    // refuses `eth_simulateV1`, which the preview of a site's transaction needs: so it is the scan's only.
+    scanRpcUrls: ['https://mainnet.gateway.tenderly.co'],
     blockExplorer: 'https://etherscan.io',
     color: '#627EEA',
     isTestnet: false,
@@ -81,9 +86,11 @@ export const BUILT_IN_NETWORKS: readonly NetworkInfo[] = [
     name: 'Polygon',
     shortName: 'Polygon',
     nativeCurrency: { symbol: 'POL', name: 'Polygon Ecosystem Token', decimals: 18 },
-    // One endpoint, on purpose: the only free one that serves the scan's eth_getLogs on Polygon, and
-    // an endpoint that always fails can still meet the fallback quorum.
-    rpcUrls: ['https://polygon.gateway.tenderly.co'],
+    // As Ethereum: dRPC serves `eth_simulateV1` and not the scan's `eth_getLogs`, Tenderly's the other
+    // way round. Tenderly's is in this list too, for the logs of the token discovery. The scan has it
+    // alone, on purpose: an endpoint that always fails can still meet the fallback quorum.
+    rpcUrls: ['https://polygon.drpc.org', 'https://polygon.gateway.tenderly.co'],
+    scanRpcUrls: ['https://polygon.gateway.tenderly.co'],
     blockExplorer: 'https://polygonscan.com',
     color: '#8247E5',
     isTestnet: false,
@@ -351,7 +358,7 @@ export const createNetworks = ({
   /** The check of a new network's RPC (default `probeRpc`: `eth_chainId`, through the transport). */
   probe?: (url: string, chainId: number) => Promise<void>;
 } = {}): NetworksService => {
-  const builtIns = BUILT_IN_NETWORKS.map((n) => (rpcOverrides[n.key]?.length ? { ...n, rpcUrls: [...rpcOverrides[n.key]!] } : n));
+  const builtIns = BUILT_IN_NETWORKS.map((n) => (rpcOverrides[n.key]?.length ? { ...n, rpcUrls: [...rpcOverrides[n.key]!], scanRpcUrls: undefined } : n));
   /**
    * The active network: the user's pick when it shows, else the default when it shows, else the first
    * that shows. A hidden testnet is never active: a site would see it, and the wallet does not read it.

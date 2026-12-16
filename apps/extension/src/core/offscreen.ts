@@ -137,8 +137,8 @@ const gate: PasswordGate = {
 };
 
 /**
- * Keyed RPCs from the build (`.env`), by network key. The free ones cannot serve the RAILGUN scan's
- * 499-block `eth_getLogs`: a network with none scans with its free RPCs, and its scan can fail.
+ * Keyed RPCs from the build (`.env`), by network key. A network with none uses its free RPCs. The
+ * RAILGUN scan asks for 500 blocks in one `eth_getLogs`: when a free RPC refuses that, the scan fails.
  */
 const keyed: Record<string, string> = {
   ethereum: process.env.ETHEREUM_RPC ?? '',
@@ -282,7 +282,7 @@ send.subscribe(() => {
 });
 
 /** A network as a page gets it: no RPC URL, and for a network that the user added, the host that it reads from. */
-const forPage = (n: NetworkInfo) => ({ ...n, rpcUrls: [], rpcHost: n.builtIn ? null : hostOf(n.rpcUrls[0] ?? '') });
+const forPage = (n: NetworkInfo) => ({ ...n, rpcUrls: [], scanRpcUrls: undefined, rpcHost: n.builtIn ? null : hostOf(n.rpcUrls[0] ?? '') });
 
 /** The networks list, with its RPCs: only the core reads it. */
 const networkOf = (key: string) => {

@@ -171,6 +171,12 @@ test('networks: host RPCs replace a built-in\'s, and an unknown stored key or a 
   await networks.open(db);
   expect(networks.getState().active).toMatchObject({ key: 'sepolia', rpcUrls: ['https://rpc.ankr.com/eth_sepolia/k'] });
   expect(networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'sepolia']);
+  // Ethereum has RPCs for the scan alone: a host's RPC replaces them too, or the scan would not use it.
+  const ethereum = (n: typeof networks) => n.getState().networks.find((x) => x.key === 'ethereum')!;
+  expect(ethereum(networks).scanRpcUrls).toEqual(['https://mainnet.gateway.tenderly.co']);
+  const keyed = ethereum(createNetworks({ rpcOverrides: { ethereum: ['https://rpc.example/k'] } }));
+  expect(keyed.rpcUrls).toEqual(['https://rpc.example/k']);
+  expect(keyed.scanRpcUrls).toBeUndefined();
 });
 
 /** A secret store in memory. */

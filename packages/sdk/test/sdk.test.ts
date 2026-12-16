@@ -622,6 +622,28 @@ test('balances: a lock during the wallet load sends no wallet, and no phrase, to
   expect(svc.getState().phase).toBe('locked');
 });
 
+test('balances: the engine gets the RPCs for the scan when a network has them, else its RPCs', async () => {
+  const urls: Record<string, string[]> = {};
+  const h = scanEngine();
+  const engine: Engine = {
+    ...h.engine,
+    send: <T>(c: Parameters<Engine['send']>[0]): Promise<T> => {
+      if (c.type !== 'loadProvider') return h.engine.send<T>(c);
+      urls[c.networkName] = (c.providerConfig as { providers: { provider: string }[] }).providers.map((p) => p.provider);
+      return Promise.reject(new Error('not loaded'));
+    },
+  };
+  const svc = balancesOn(memorySql([]), { engine, networks: networksOf([network('ethereum'), network('polygon'), network('arbitrum')]) });
+  void svc.openWith(phrase());
+  for (let i = 0; i < 2000 && !urls.Arbitrum; i++) await Bun.sleep(1);
+  svc.close();
+  expect(urls).toEqual({
+    Ethereum: ['https://mainnet.gateway.tenderly.co'],
+    Polygon: ['https://polygon.gateway.tenderly.co'],
+    Arbitrum: network('arbitrum').rpcUrls,
+  });
+});
+
 test('balances: an unlock during the stop that follows a fatal error opens once the restart is done', async () => {
   const h = heldEngine();
   const openSql = memorySql([]);
