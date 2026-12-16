@@ -7,7 +7,7 @@ import type { Store } from './ports';
 import { providerFor } from './rpc';
 import { SendError, checksummed, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails } from './send';
 import type { ShieldService } from './shield';
-import { checkedRoute, type SwapRouter } from './swap-router';
+import { checkedRoute, takesNative, type SwapRouter } from './swap-router';
 import type { TokensState } from './tokens';
 import { DEADLINE_S, ERC20, FRESH_S, NATIVE, PERMIT, PERMIT2, POOLS, QUOTER, ROUTER, SLIPPAGE_BPS, SWAPS, abi, v4Swap } from './uniswap';
 
@@ -117,6 +117,7 @@ export const createPublicSwap = ({
     const bought = assetOf(buy, far);
     const amount = parseAmount(draft.amount, sold.decimals);
     const fromAddress = accounts.signer(draft.from).address;
+    if (far && buy === null) await takesNative(far, receiver!);
     const batched = into || (sell !== null && draft.oneTransaction === true);
     if (batched && !batch) throw new SendError('A swap in one transaction needs batches, which this wallet does not have.', 'invalid');
 

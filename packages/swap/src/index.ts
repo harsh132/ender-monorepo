@@ -200,7 +200,7 @@ export const createSwapRouter = (fetch: HttpFetch, { timeoutMs = TIMEOUT_MS }: {
     // For CCTP, no most fee means any fee.
     must(!!across || cctp.maxCCTPFee > 0n, 'LI.FI', 'fee');
     const least = across ? (BigInt(b.minAmount) * BigInt(across.outputAmountMultiplier)) / 10n ** 18n : BigInt(b.minAmount) - BigInt(cctp.polymerTokenFee) - BigInt(cctp.maxCCTPFee);
-    // Across gives the wrapped native token as the native currency (a receiver that is a contract can get the token itself).
+    // Across gives the wrapped native token as the native currency (to a contract, the token itself: the SDK asks for none of it there, `takesNative`).
     const buy = across && same(there, WRAPPED[to]!) ? ZERO : there;
     const route = routeOf(ask, 'LI.FI', tx, BigInt(estimate.toAmount), { sell: steps[0].sendingAssetId, buy, amount: steps[0].fromAmount, receiver: b.receiver, least }, ZERO);
     const seconds = Number(estimate.executionDuration);

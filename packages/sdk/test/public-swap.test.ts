@@ -75,7 +75,7 @@ const setup = async (fork?: string, swaps?: SwapRouter) => {
   await chain.send('anvil_setBalance', [address, `0x${parseEther('1').toString(16)}`]);
   const sepolia: NetworkInfo = { ...BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!, rpcUrls: [rpc] };
   const custom: NetworkInfo = { ...sepolia, key: 'custom-11155111', builtIn: false };
-  const networks = store<NetworksState>({ phase: 'ready', networks: [sepolia, custom, ...BUILT_IN_NETWORKS.filter((n) => n.key === 'ethereum' || n.key === 'polygon')], active: sepolia, showTestnets: true, error: null });
+  const networks = store<NetworksState>({ phase: 'ready', networks: [sepolia, custom, ...BUILT_IN_NETWORKS.filter((n) => n.key === 'ethereum' || n.key === 'polygon').map((n) => ({ ...n, rpcUrls: [rpc] }))], active: sepolia, showTestnets: true, error: null });
   const builtIns: ListedToken[] = [11155111, 1].flatMap((chainId) => BUILT_IN_TOKENS[chainId]!.map((t) => ({ ...t, chainId, builtIn: true })));
   const tokens = store<TokensState>({ phase: 'ready', tokens: builtIns, error: null });
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
@@ -185,6 +185,15 @@ const REFUSES = '0x5f5ffd';
   await w.send.arrived(id().id, { status: 'failed' });
   await w.reopen();
   expect(id()).toMatchObject({ kind: 'public-swap', ...bridge, arrival });
+  // Across gives a contract WETH, not ETH: refused. An address with a delegation gets ETH; a contract gets a token.
+  const eth = { ...far, sell: null, buy: null, amount: '0.1' };
+  expect((await w.swap.preview(eth)).kind).toBe('public-swap');
+  await w.chain.send('anvil_setCode', [RAILGUN, `0xef0100${SIMPLE_7702_ACCOUNT.slice(2)}`]);
+  expect((await w.swap.preview(eth)).kind).toBe('public-swap');
+  await w.chain.send('anvil_setCode', [RAILGUN, REFUSES]);
+  expect(await refused(w.swap.preview(eth))).toBe('That address is a contract on Ethereum. A bridge cannot give it ETH: choose another token.');
+  expect((await w.swap.preview({ ...eth, buy: far.buy })).kind).toBe('public-swap');
+  await w.chain.send('anvil_setCode', [RAILGUN, '0x']);
   expect(await refused(w.swap.preview({ ...far, buy: null, arrives: { network: 'polygon', to: RAILGUN } }))).toBe('Money cannot go from Sepolia to Polygon yet.');
   expect(await refused(w.swap.preview({ ...far, arrives: { network: 'ethereum', to: 'x' } }))).toBe('That is not a valid address.');
   expect(await refused(w.swap.preview({ ...far, into: 'private' }))).toBe('That network is not in the list.');

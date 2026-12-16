@@ -1,3 +1,5 @@
+import type { NetworkInfo } from './networks';
+import { providerFor } from './rpc';
 import { SendError } from './send';
 
 /**
@@ -57,6 +59,24 @@ export type SwapRouter = {
   route(ask: SwapAsk): Promise<SwapRoute>;
   /** Where the money of a bridge's transaction is. Null: still on its way. Throws when the service does not answer. */
   arrival(bridge: { chainId: number; toChainId: number; hash: string }): Promise<Arrival | null>;
+};
+
+/**
+ * Before a bridge that gives the native currency at `address`: Across gives a contract the wrapped
+ * token in its place, which that contract may not know. An address that only delegated (EIP-7702) gets
+ * the native currency. Throws a `SendError`.
+ */
+export const takesNative = async (n: NetworkInfo, address: string): Promise<void> => {
+  const provider = providerFor(n);
+  let code: string;
+  try {
+    code = await provider.getCode(address);
+  } catch {
+    throw new SendError(`${n.shortName} did not answer. Try again.`, 'network');
+  } finally {
+    provider.destroy();
+  }
+  if (code !== '0x' && !/^0xef0100/i.test(code)) throw new SendError(`That address is a contract on ${n.shortName}. A bridge cannot give it ${n.nativeCurrency.symbol}: choose another token.`, 'invalid');
 };
 
 /** The best route of `ask.services`, after the SDK's own checks: the port is outside the SDK. Throws a `SendError`. */

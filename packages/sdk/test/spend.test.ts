@@ -523,6 +523,9 @@ it('swap: to another network: the approve and the bridge, with no payment here; 
   expect(p).toMatchObject({ kind: 'swap', buy: null, receiver: to.toLowerCase(), toChainId: 31337, spend: { swap: { toNetwork: ADDED.key, seconds: 7, minOut: '980100', shield: [WETH] } } });
   const run = { calls: [{ to: WETH, data: ERC20_APPROVE.encodeFunctionData('approve', [list[0]!.contract, swapped]), value: 0n }, { to: list[0]!.contract, data: '0xabcd', value: 0n }], pay: null, shield: [{ token: WETH, amount: null }] };
   expect(w.commands.find((c) => c.type === 'estimateRun')).toMatchObject({ run });
+  // A contract would get the wrapped token in place of the native currency.
+  await chain.send('anvil_setCode', [to, '0xfe']);
+  expect(await refused(w.spend.previewSwap(draft))).toMatch(/^That address is a contract on/);
   await w.spend.send(p);
   expect(w.commands.find((c) => c.type === 'proveRun')).toMatchObject({ run });
   await until(() => w.send.getState().transactions[0]?.status === 'confirmed');

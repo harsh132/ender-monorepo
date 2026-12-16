@@ -27,12 +27,18 @@ export const createArrivals = ({
   pollMs?: number;
 }): void => {
   let timer: ReturnType<typeof setTimeout> | null = null;
+  /** When the timer ends, in ms. */
+  let due = 0;
+  let asking = false;
   const age = (t: TxRecord): number => Date.now() - (t.confirmedAt ?? 0);
   const onWay = (): TxRecord[] =>
     send.getState().transactions.filter((t) => (t.kind === 'swap' || t.kind === 'public-swap') && t.status === 'confirmed' && t.toChainId !== undefined && t.hash && !t.arrival && age(t) < GIVE_UP_MS);
 
   const ask = async (): Promise<void> => {
-    for (const t of onWay()) {
+    for (const { id } of onWay()) {
+      // As it is now: a lock during the question before this one took the rows away.
+      const t = onWay().find((x) => x.id === id);
+      if (!t) continue;
       const arrival = await swaps.arrival({ chainId: t.chainId, toChainId: t.toChainId!, hash: t.hash! }).catch(() => null);
       if (!arrival) continue;
       await send.arrived(t.id, arrival).catch(() => {});
@@ -41,9 +47,18 @@ export const createArrivals = ({
   };
   const plan = (): void => {
     const rows = onWay();
-    if (timer || !rows.length) return;
+    if (asking || !rows.length) return;
     // One bridge takes seconds, or hours when no one fills it: ask at each twentieth of its age.
-    timer = setTimeout(() => void ask().finally(() => ((timer = null), plan())), Math.max(pollMs, Math.min(...rows.map(age)) / 20));
+    const wait = Math.max(pollMs, Math.min(...rows.map(age)) / 20);
+    // A new bridge does not wait for the time of an old one.
+    if (timer && due <= Date.now() + wait) return;
+    if (timer) clearTimeout(timer);
+    due = Date.now() + wait;
+    timer = setTimeout(() => {
+      timer = null;
+      asking = true;
+      void ask().finally(() => ((asking = false), plan()));
+    }, wait);
   };
   send.subscribe(plan);
 };

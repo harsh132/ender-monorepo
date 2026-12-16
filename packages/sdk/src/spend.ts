@@ -12,7 +12,7 @@ import { RAILGUN_ADDRESS } from './recipients';
 import { providerFor } from './rpc';
 import { SendError, authorization, checksummed, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails, type TxRecord } from './send';
 import type { WalletService } from './session';
-import { checkedRoute, type SwapRouter } from './swap-router';
+import { checkedRoute, takesNative, type SwapRouter } from './swap-router';
 import type { HttpFetch } from './transport';
 import type { TokensState } from './tokens';
 import { DEADLINE_S, ERC20, FRESH_S, NATIVE, PERMIT, PERMIT2, POOLS, QUOTER, ROUTER, SLIPPAGE_BPS, SWAPS, abi, v4Swap } from './uniswap';
@@ -648,6 +648,7 @@ export const createSpend = ({
       const fromAddress = typeof draft.from === 'number' ? accounts.signer(draft.from).address.toLowerCase() : null;
       const provider = providerFor(n);
       try {
+        if (far && buy === null) await takesNative(far, receiver!);
         await balances.loadNetwork(n.key);
         const f = sponsored ? await sponsorFees(provider) : await fees(provider);
         const oneTime = await engine.send<string>({ type: 'oneTimeAddress', networkName, walletId });
