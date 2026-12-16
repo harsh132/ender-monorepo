@@ -17,7 +17,7 @@ import type { CoreServices, PasskeyAsk } from '../core/offscreen';
 import type { LockState } from '../core/lock';
 import { IDLE, recordOf } from '../core/payment';
 import { connect } from '../link';
-import { PRIVATE_RECEIVER, accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, nftDraftOf, nftsOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf, swapAskOf, tokenInfoOf } from './adapt';
+import { accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, nftDraftOf, nftsOf, payRequestOf, portfolioOf, siteOrigin, sitesOf, tokenInfoOf } from './adapt';
 import { NotYet } from './index';
 import type { Accounts, Networks, Nfts, Portfolio, RpcState, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
 import { PRIVATE_NFT, nftImageSrc, nftKey } from './nfts';
@@ -109,23 +109,15 @@ export const createRemoteWallet = (): Wallet => {
     return { ...base, phase: 'pending', activity: record };
   });
 
-  /**
-   * A receiver as the SDK takes it: a checksummed 0x address, or a 0zk address. A name is resolved
-   * now, when the user goes to the review. A public address pays a 0x address only.
-   */
-  const receiverOf = async (to: string, network: string, from: 'public' | 'private'): Promise<string> => {
-    const zk = (address: string): string => {
-      if (from === 'public') throw new NotYet(PRIVATE_RECEIVER);
-      return address;
-    };
-    if (addressKind(to) === 'private') return zk(to);
+  /** A receiver as the SDK takes it: a checksummed 0x address, or a 0zk address. A name is resolved now, when the user goes to the review. */
+  const receiverOf = async (to: string, network: string): Promise<string> => {
+    if (addressKind(to) === 'private') return to;
     if (!isName(to)) {
       const check = checkAddress(to);
       if (!check.valid) throw new Error(check.reason);
       return check.checksummed;
     }
     const route = await payments.call('resolve', to, network);
-    if (route.kind === 'private') return zk(route.address);
     if (route.kind === 'unresolved') throw new Error('That name has no address on this network.');
     return route.address;
   };
@@ -138,19 +130,14 @@ export const createRemoteWallet = (): Wallet => {
       if (placed.kind === 'nft') {
         // The holder first: a send that cannot start does not resolve a name. Never to a private address.
         nftDraftOf(placed, '', book.getState());
-        const to = await receiverOf(placed.to.trim(), placed.network, 'public').catch((e: unknown) => Promise.reject(e instanceof NotYet ? new Error(PRIVATE_NFT) : e));
+        const to = await receiverOf(placed.to.trim(), placed.network);
+        if (addressKind(to) === 'private') throw new Error(PRIVATE_NFT);
         return payments.call('previewNft', nftDraftOf(placed, to, book.getState()));
       }
-      if (placed.kind === 'swap') return payments.call('previewSwap', swapAskOf(placed, book.getState(), nets.getState()?.networks.find((n) => n.key === placed.network)), !!placed.max);
-      // Make public: a spend of the private balance to the chosen public address.
-      if (placed.kind === 'move') {
-        return placed.to === 'public' ? payments.call('previewSpend', spendAskOf(placed, placed.address), !!placed.max) : payments.call('previewShield', shieldDraftOf(placed, book.getState()), !!placed.max);
-      }
-      if (placed.from === 'private') return payments.call('previewSpend', spendAskOf(placed, await receiverOf(placed.to.trim(), placed.network, 'private')), !!placed.max);
+      const request = (to: string) => payRequestOf(placed, to, book.getState(), nets.getState()?.networks.find((n) => n.key === placed.network));
       // The source first: a payment that cannot start does not resolve a name.
-      sdkDraftOf(placed, '', book.getState());
-      const to = await receiverOf(placed.to.trim(), placed.network, 'public');
-      return payments.call('preview', sdkDraftOf(placed, to, book.getState()), !!placed.max);
+      const first = request('');
+      return payments.call('preview', placed.kind === 'send' ? request(await receiverOf(placed.to.trim(), placed.network)) : first);
     },
     send: (id) => payments.call('confirm', id),
     clear: () => void running.call('clear').catch(() => {}),

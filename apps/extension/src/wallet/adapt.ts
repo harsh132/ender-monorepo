@@ -17,10 +17,9 @@ import type {
   PrivateHistoryState,
   PrivateMove,
   PublicBalancesState,
-  SendDraft as SdkSendDraft,
+  PayRequest,
+  Place,
   SendState,
-  ShieldDraft,
-  SpendDraft,
   ListedToken,
   NetworkDraft,
   Nft as SdkNft,
@@ -31,11 +30,10 @@ import type {
   TokensState,
 } from '@ender/sdk';
 
-import type { SwapAsk } from '../core/payment';
 import type { SiteQuestions } from '../core/site';
 import { NotYet, PRIVATE } from './index';
 import { SITE_NFT } from './nfts';
-import type { AccountsState, Activity, Blocked, Holding, MoveDraft, Network, NetworkForm, Nft, NftSendDraft, NftsState, SendDraft, NetworksState, Pending, PortfolioState, Scan, SiteRequest, SitesState, SwapDraft, TokenInfo } from './index';
+import type { AccountsState, Activity, Blocked, Holding, Network, NetworkForm, Nft, NftSendDraft, NftsState, NetworksState, Pending, PortfolioState, Scan, SiteRequest, SitesState, TokenInfo, Transfer } from './index';
 
 /** RAILGUN's buckets of notes that wait on proof of innocence: they clear by themselves. */
 const WAITS = new Set(['ShieldPending', 'ProofSubmitted', 'MissingInternalPOI', 'MissingExternalPOI']);
@@ -294,68 +292,39 @@ export const nftDraftOf = (draft: NftSendDraft & { network: string }, to: string
   return { network: draft.network, from: from.index, to, contract: draft.contract, tokenId: draft.tokenId, amount: draft.amount };
 };
 
-/** The SDK pays from an account only: a site's address has no HD index that the book gives. */
+/** The SDK pays, shields and swaps from an account only: a site's address has no HD index that the book gives. */
 export const SITE_PAYMENT = 'Payments from the address of a site are not available yet.';
-/** The SDK's public send pays a 0x address only. */
-export const PRIVATE_RECEIVER = 'Payments from a public address to a private address are not available yet.';
-/** `sdkDraftOf` is for a public payment: a payment from the private balance is a spend (`spendAskOf`). */
-export const PRIVATE_PAYMENT = 'A payment from the private balance is a spend of the private balance.';
-/** The SDK shields from an account only, as it pays. */
 export const SITE_SHIELD = 'Making funds private from the address of a site is not available yet.';
-
-/**
- * A form's payment as the SDK's draft: the address that pays becomes its HD index in the address
- * book, and `to` is the 0x address that the receiver gave. The token and the amount stay as they are.
- */
-export const sdkDraftOf = (draft: SendDraft & { network: string }, to: string, book: SdkAccounts | null): SdkSendDraft => {
-  if (draft.from === 'private') throw new Error(PRIVATE_PAYMENT);
-  const from = book?.accounts.find((a) => a.address === draft.address?.toLowerCase());
-  if (!from) throw new NotYet(SITE_PAYMENT);
-  return { network: draft.network, from: from.index, to, token: draft.token, amount: draft.amount };
-};
-
-/**
- * A spend of the private balance as the core takes it: make public to `to`, the chosen public address,
- * or a payment to `to`, the 0x or 0zk address that the receiver gave. A 0x receiver gets an unshield,
- * a 0zk one a private send. The core chooses who pays the network fee.
- */
-export const spendAskOf = (draft: (SendDraft | MoveDraft) & { network: string }, to: string): Omit<SpendDraft, 'from'> => ({
-  kind: to.startsWith('0zk') ? 'transfer' : 'unshield',
-  network: draft.network,
-  token: draft.token,
-  amount: draft.amount,
-  to,
-});
-
-/** A form's make private as the SDK's draft: the address that pays becomes its HD index, as for a payment. */
-export const shieldDraftOf = (draft: MoveDraft & { network: string }, book: SdkAccounts | null): ShieldDraft => {
-  if (draft.to === 'public') throw new Error('Make public is a spend of the private balance.');
-  const from = book?.accounts.find((a) => a.address === draft.address?.toLowerCase());
-  if (!from) throw new NotYet(SITE_SHIELD);
-  return { network: draft.network, from: from.index, token: draft.token, amount: draft.amount };
-};
-
-/** The SDK swaps from an account only, as it pays. */
 export const SITE_SWAP = 'Swaps from the address of a site are not available yet.';
 
 /**
- * A form's swap as the core takes it. The SDK swaps one pair: the native currency and USDC of a
- * network that has Uniswap v4 (`SWAPS`). Another pair, another network, or the address of a site
- * is `NotYet`: the form offers them, and the review says so. A public swap pays from the HD index of
- * its address.
+ * A form's payment, move or swap as the SDK's one request. `to`: the 0x or 0zk address that a
+ * payment's receiver gave. A public address that pays becomes its HD index in the address book. The
+ * SDK swaps one pair, the native currency and USDC of a network that has Uniswap v4 (`SWAPS`):
+ * another pair, or another network, is `NotYet`, as the form offers them.
  */
-export const swapAskOf = (draft: SwapDraft & { network: string }, book: SdkAccounts | null, network: NetworkInfo | undefined): SwapAsk => {
+export const payRequestOf = (draft: Exclude<Transfer, { kind: 'nft' }> & { network: string }, to: string, book: SdkAccounts | null, network: NetworkInfo | undefined): PayRequest => {
+  const account = (none: string): Place => {
+    const own = book?.accounts.find((a) => a.address === draft.address?.toLowerCase());
+    if (!own) throw new NotYet(none);
+    return { network: draft.network, at: own.index };
+  };
+  const hidden: Place = { network: draft.network, at: 'private' };
+  const amount = draft.max ? 'max' : draft.amount;
+  if (draft.kind === 'send') return { from: draft.from === 'private' ? hidden : account(SITE_PAYMENT), to: { network: draft.network, at: to }, token: draft.token, amount };
+  if (draft.kind === 'move') {
+    // Make public: to the chosen public address, also one of a site.
+    if (draft.to === 'public') return { from: hidden, to: { network: draft.network, at: draft.address ?? '' }, token: draft.token, amount };
+    return { from: account(SITE_SHIELD), to: hidden, token: draft.token, amount };
+  }
   const venue = network?.builtIn ? SWAPS[network.key] : undefined;
   if (!network || !venue) throw new NotYet(`Swaps on ${network?.shortName ?? 'this network'} are not available yet.`);
   const [sell, buy] = [draft.from?.toLowerCase() ?? null, draft.to?.toLowerCase() ?? null];
   if (!((sell === null && buy === venue.usdc) || (sell === venue.usdc && buy === null))) {
     throw new NotYet(`Only ${network.nativeCurrency.symbol} and USDC can be swapped on ${network.shortName} now. Other swaps are not available yet.`);
   }
-  const ask = { network: network.key, sell, amount: draft.amount };
-  if (draft.side === 'private') return ask;
-  const from = book?.accounts.find((a) => a.address === draft.address?.toLowerCase());
-  if (!from) throw new NotYet(SITE_SWAP);
-  return { ...ask, from: from.index };
+  const place = draft.side === 'private' ? hidden : account(SITE_SWAP);
+  return { from: place, to: place, token: sell, amount, buy };
 };
 
 /** The kinds of the SDK's records that the activity shows, as its kinds. A spend of the private balance: below. */

@@ -51,6 +51,8 @@ export type SendPreview = {
   builtIn: boolean;
   decimals: number;
   amount: string;
+  /** An approve: the transactions that are left for what it allows, this one too (a reset to 0, the approves, then the shield or the swap). */
+  left?: number;
   gasLimit: string;
   /**
    * EIP-1559 fees. Null on a chain with no base fee: then `gasPrice`, and a legacy transaction. A
