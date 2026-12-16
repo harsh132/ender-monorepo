@@ -598,7 +598,7 @@ const registry = (page: Port) => ({
   // transaction's preview can quote an RPC's error.
   siteRequests: expose(view(siteQuestions.questions, (q) => hideQuestions(q, hideKeyed)), { approve: (id: string) => approveSite(id), reject: (id: string) => siteRequests.reject(id) }),
   vault: expose(vault, {
-    create: (phrase: string, password: string) => vault.create(phrase, password),
+    create: (phrase: string, password: string, isNew?: boolean) => vault.create(phrase, password, isNew),
     unlock: (password: string) => vault.unlock(password),
     // The passkey prompt runs in the page that asked.
     quickUnlock: () => fromPage(page, () => vault.quickUnlock()),

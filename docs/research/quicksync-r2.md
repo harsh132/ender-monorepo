@@ -57,7 +57,45 @@ Sotto's `scripts/wallet-e2e.mjs` with `SCAN=1` (a new wallet, real Sepolia, SDK 
 
 The TXID path ran there for the first time. The TXID rows from R2 are the Squid's, field by field and in the same order (5,374 rows). The engine stopped at row 4,188: the verification hash that RAILGUN's Squid gives for it (block 11816741) does not follow from the row before. The Squid's own rows have that break, so a read without R2 stops there too.
 
+## A faster first scan (2026-12-16)
+
+The real extension build, Chrome for Testing, an empty wallet, a 12-thread desktop, through Nox. Before: the live copy. After: a copy with the TXID hashes on a local server, so its download is faster than a real one. One scan of Ethereum with the new code and the live copy (no hashes) had its balance ready in 121 s.
+
+| Seconds | Before | After, an imported phrase | After, a new wallet |
+|---|---|---|---|
+| Ethereum, balance ready | 355 | 131 to 134 | 93 |
+| Ethereum, then the TXIDs | 568 to 610 | 56 to 57 | 58 |
+| Arbitrum, balance ready | 159 | 68 | 52 |
+| Arbitrum, then the TXIDs | 255 | 27 | 29 |
+| Polygon, balance ready | 116 | 48 | 32 |
+| Polygon, then the TXIDs | not measured | not measured | 22 |
+
+- The engine's store for the three networks: 5.2 GB before, 3.7 GB after.
+- The copy: the hashes add about 11 MB to Ethereum's sealed files (192 MB, then 203 MB).
+- CPU while the notes are decrypted: 66 to 79% of the computer for about 45 s. A timer in another program was at most 58 ms late.
+- The node accepted the roots of every TXID tree that the new hashes make: 163,907, 75,199 and 56,385 transactions.
+- The hashes of Ethereum's five full trees were 8 s of the 93 s. After these measurements they moved behind the balance (below).
+- `bun scripts/e2e-private.mjs sponsor` passed, with the workers on for each scan.
+
+### The finished trees after the balance
+
+The same build with and without the change, two times each, one after the other, with a new wallet on Ethereum. The computer was slower than for the table above, and the local copy was some hours old, so compare the two columns only.
+
+| Seconds | Trees first | Balance first |
+|---|---|---|
+| From the copy's load to the balance | 120, 120 | 101, 102 |
+| Then the check of the five finished trees | (before the balance) | 19 to 20 |
+| Balance and TXIDs ready, from the start of the scan | 200, 217 | 199, 218 |
+
+Finished trees in R2 are not built: about 11 MB more download on Ethereum, and the root of a ready-made tree does not prove that the copy has each note.
+
+A copy with one wrong note hash in Ethereum's first tree: the check found it 4 to 5 s after the balance showed. The wallet cleared the network's data (40 to 55 s) and read the notes again. With a second good copy as the source, the balance was right again 3 minutes after the check, and the TXID sync passed. From the Squid the same read took about 10 minutes in one run; in another run the Squid answered 502 and then failed, and the scan ended with an error until the next try. The network shows as "done" while the notes are read again.
+
+Base's copy is 17 to 24 minutes behind the chain's tip. That is the age of Base's final block, which the Worker waits for. An earlier note of "3.6 hours" was wrong: it counted 2 s for each block, and Base makes about five blocks in a second.
+
 ## Not tested
 
-- The TXID path on Ethereum and Arbitrum. The engine asks for the next TXID page only after a full page of 10,000, so the reader fills a short R2 page with the Squid's rows after the copy.
+- An old wallet with real notes on a mainnet, with the workers (the notes in the tests come from RAILGUN's own encryption, and from a fork of Sepolia).
+- A computer with few threads or little memory. The TXID rows now load together with the events.
+
 - A phone: 182 MB of JSON parsed in the WebView.

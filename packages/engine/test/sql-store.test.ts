@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { Database } from '@railgun-community/engine';
 import type { Sql } from '@ender/sdk';
 
-import { SqlStore, installSqlFastPaths } from '../src/sql-store';
+import { SqlStore, installSqlFastPaths, keyBytes, keyText } from '../src/sql-store';
 
 installSqlFastPaths(Database as never);
 
@@ -144,7 +144,7 @@ test('group commit: writes reach the file at the commit, all at once', async () 
   expect(await db.get(['ee', '02'])).toBe('bb');
   // Another connection: nothing until the commit.
   const b = new SQLite(file, { readonly: true });
-  const count = () => (b.query('SELECT count(*) AS n FROM engine_kv').get() as { n: number }).n;
+  const count = () => (b.query('SELECT count(*) AS n FROM engine_kv2').get() as { n: number }).n;
   expect(count()).toBe(0);
   await store.commit();
   expect(count()).toBe(2);
@@ -180,7 +180,7 @@ const fileStore = async (fail: { commit?: boolean; deletes?: boolean; rollback?:
   await db.put(['ff', '00'], '00'); // opens the store and creates the table
   await store.commit();
   const b = new SQLite(file, { readonly: true });
-  const committed = () => (b.query('SELECT count(*) AS n FROM engine_kv').get() as { n: number }).n;
+  const committed = () => (b.query('SELECT count(*) AS n FROM engine_kv2').get() as { n: number }).n;
   return { store, db, committed, failures };
 };
 
@@ -258,7 +258,7 @@ test('a write that SQLite rolls back on its own (SQLITE_FULL) stops the store', 
   expect(String((third?.cause as Error | undefined)?.message)).toMatch(/stopped/);
   expect(failures).toHaveLength(1);
   const b = new SQLite(file, { readonly: true });
-  expect((b.query('SELECT count(*) AS n FROM engine_kv').get() as { n: number }).n).toBe(1);
+  expect((b.query('SELECT count(*) AS n FROM engine_kv2').get() as { n: number }).n).toBe(1);
 });
 
 test('a failed read stops the store too', async () => {
@@ -291,4 +291,17 @@ test('the store keeps temporary files in memory: the cipher does not encrypt the
   const db = new Database(new SqlStore(sql));
   await db.put(['fi', '01'], '01');
   expect(Number((await sql.all<{ temp_store: number }>('PRAGMA temp_store'))[0]!.temp_store)).toBe(2);
+});
+
+test('short keys keep the text of a path, its order and its prefix ranges', () => {
+  const parts = ['0', '1', 'ff', '100', 'abcdef', 'f'.repeat(64)];
+  const paths = parts.flatMap((a) => [Database.pathToKey([a]), ...parts.map((b) => Database.pathToKey([a, b]))]);
+  for (const p of [...paths, 'not a path']) expect(keyText(keyBytes(p))).toBe(p);
+  const compare = (a: string, b: string) => Buffer.compare(keyBytes(a), keyBytes(b));
+  expect([...paths].sort(compare)).toEqual([...paths].sort());
+  // `path` to `path~` is the path and all below it, and nothing else.
+  for (const p of paths) {
+    const inside = paths.filter((q) => compare(q, p) >= 0 && compare(q, `${p}~`) <= 0);
+    expect(inside.sort()).toEqual(paths.filter((q) => q === p || q.startsWith(`${p}:`)).sort());
+  }
 });

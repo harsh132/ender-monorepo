@@ -100,8 +100,12 @@ export type VaultState = {
 export type VaultService = Store<VaultState> & {
   /** Reads the store: `none` or `locked`. */
   load(): Promise<void>;
-  /** Creates the keystore from a new or an imported phrase, and leaves the vault unlocked. */
-  create(phrase: string, password: string): Promise<void>;
+  /**
+   * Creates the keystore from a new or an imported phrase, and leaves the vault unlocked. `isNew`:
+   * this app made the phrase a few minutes ago, so no older private note can be its own. Never for
+   * an imported phrase: the scan would not find its older notes.
+   */
+  create(phrase: string, password: string, isNew?: boolean): Promise<void>;
   unlock(password: string): Promise<void>;
   /**
    * Opens the vault with the password behind the gate. False when the user cancels the check. When
@@ -123,6 +127,8 @@ export type VaultService = Store<VaultState> & {
   destroy(): Promise<void>;
   /** The phrase, for the other SDK services. Throws while locked. Never store or log it. */
   phrase(): string;
+  /** True one time, after a `create` with `isNew`. A lock ends it: the wallet can have notes by the next unlock. */
+  takeNew(): boolean;
 };
 
 /** The keystore without its address: no `address`, and no file name in `x-ethers`. Throws on a keystore that is not JSON. */
@@ -165,6 +171,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
     for (const l of listeners) l();
   };
   let mnemonic: string | null = null;
+  let fresh = false;
   /** Moves on at each lock and destroy. An operation that began before cannot unlock afterwards. */
   let generation = 0;
 
@@ -239,9 +246,10 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
   };
 
   /** Unlocks, unless a lock or a destroy came while this operation ran. */
-  const unlocked = (phrase: string, address: string, started: number): void => {
+  const unlocked = (phrase: string, address: string, started: number, isNew = false): void => {
     if (generation !== started) throw new VaultError('The vault was locked before it opened.');
     mnemonic = phrase;
+    fresh = isNew;
     set({ status: 'unlocked', address });
   };
 
@@ -322,7 +330,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         set({ status: json ? 'locked' : 'none', address: null, quickUnlock: quick });
       }),
 
-    create: (phrase, password) =>
+    create: (phrase, password, isNew) =>
       run('create', async (started) => {
         if (state.status === 'loading') throw new VaultError('The vault has not loaded yet.');
         // One phrase for each device: never write over a keystore. The store decides, not the
@@ -340,7 +348,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
         await secrets.set(VAULT_KEY, json);
         // The keystore is written. A lock that came meanwhile leaves it locked.
         if (generation !== started) set({ status: 'locked', address: null });
-        unlocked(phraseNow, address, started);
+        unlocked(phraseNow, address, started, isNew === true);
         reportCopy(swept);
       }),
 
@@ -441,6 +449,11 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined): VaultS
     phrase: () => {
       if (!mnemonic) throw new VaultError('The wallet is locked.');
       return mnemonic;
+    },
+    takeNew: () => {
+      const was = fresh && mnemonic !== null;
+      fresh = false;
+      return was;
     },
   };
 };

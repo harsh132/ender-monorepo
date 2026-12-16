@@ -73,7 +73,7 @@ export type BalancesState = {
 export type BalancesService = Store<BalancesState> &
   WalletService & {
     /** Shows the balances in the wallet database, then starts the engine and scans. Again after an error: a retry. */
-    open(db: SharedSql, phrase: string): Promise<void>;
+    open(db: SharedSql, phrase: string, isNew?: boolean): Promise<void>;
     /** Scans each network again, one at a time. Also the user's retry after the error of one network: the waits of the retries start again at the first one. */
     refresh(): Promise<void>;
     /**
@@ -706,7 +706,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
   networks.subscribe(onLists);
   tokens.subscribe(onLists);
 
-  const open = async (d: SharedSql, phrase: string): Promise<void> => {
+  const open = async (d: SharedSql, phrase: string, isNew = false): Promise<void> => {
     if (state.phase !== 'locked' && state.phase !== 'error') return;
     // A new attempt number stops the earlier attempt's pending writes from touching the state.
     const mine = ++attempt;
@@ -771,7 +771,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
       // A load that failed because of a lock is no missing wallet.
       alive(mine);
       if (!info) {
-        info = await engine.send<WalletInfo>({ type: 'createWallet', encryptionKey: key, mnemonic });
+        info = await engine.send<WalletInfo>({ type: 'createWallet', encryptionKey: key, mnemonic, isNew });
         alive(mine);
         await setMeta(d, 'railgun_wallet_id', info.id);
         await setMeta(d, 'railgun_address', info.railgunAddress);

@@ -4,8 +4,11 @@ import type { VaultService } from './vault';
 
 /** A service that needs the unlocked wallet. */
 export type WalletService = {
-  /** Gets the wallet database and the phrase at each unlock. It reports its own errors in its state. */
-  open(db: SharedSql, phrase: string): Promise<void>;
+  /**
+   * Gets the wallet database and the phrase at each unlock. It reports its own errors in its state.
+   * `isNew`: the phrase was made just before this open (`VaultService.create`).
+   */
+  open(db: SharedSql, phrase: string, isNew?: boolean): Promise<void>;
   /**
    * Forgets what it read at each lock, at once. A call to `open` that still runs must not show
    * anything after it. The promise ends when the writes that the service accepted before the lock
@@ -92,7 +95,7 @@ export const createSession = ({ vault, openSql, deleteSql, services, app }: Sess
     set({ status: 'locked', error: null });
   };
 
-  const open = (phrase: string): void => {
+  const open = (phrase: string, isNew: boolean): void => {
     const mine = ++generation;
     set({ status: 'opening', error: null });
     queue = queue.then(async () => {
@@ -119,7 +122,7 @@ export const createSession = ({ vault, openSql, deleteSql, services, app }: Sess
       // A listener can lock during each step, so the check is before each service.
       for (const s of services) {
         if (mine !== generation) return;
-        s.open(wallet, phrase).catch(() => {});
+        s.open(wallet, phrase, isNew).catch(() => {});
       }
       for (const s of app?.services ?? []) {
         if (mine !== generation) return;
@@ -132,7 +135,7 @@ export const createSession = ({ vault, openSql, deleteSql, services, app }: Sess
     const now = vault.getState().status === 'unlocked';
     if (now === unlocked) return;
     unlocked = now;
-    if (now) open(vault.phrase());
+    if (now) open(vault.phrase(), vault.takeNew());
     else close();
   };
   vault.subscribe(follow);

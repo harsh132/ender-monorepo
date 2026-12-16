@@ -121,6 +121,7 @@ const fakeVault = (words: string) => {
     getState: () => state,
     subscribe: (l: () => void) => (listeners.add(l), () => listeners.delete(l)),
     phrase: () => words,
+    takeNew: () => false,
   } as unknown as VaultService;
   return { vault, unlock: () => to('unlocked'), lock: () => to('locked') };
 };

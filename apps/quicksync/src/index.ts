@@ -8,6 +8,7 @@
  */
 import queries from '../queries.json';
 import { finalBlock, logsOf, rowsOf } from './base';
+import { txidHashes, type Txid } from './txid-hash';
 
 interface Env {
   BUCKET: R2Bucket;
@@ -29,6 +30,8 @@ const NETWORKS = [
 const KINDS: Kind[] = ['commitments', 'nullifiers', 'unshields', 'transactions'];
 const PAGE = 10000;
 const CHUNK_BYTES = 5 * 1024 * 1024; // compressed
+/** The most RAILGUN transactions that one run hashes, about 9 ms each. A wallet calculates the others. */
+const MAX_HASHES = 100;
 const OLD_TAIL_MS = 10 * 60 * 1000; // a client's cached head.json (60 s) can still name it
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 // Cloudflare compresses text/plain for the client, not application/x-ndjson; a full tail is about 20 MB.
@@ -55,7 +58,12 @@ const newLines = async (url: string, cursor: number, safe: number) => {
       if (page.length < PAGE || Number(page.at(-1)!.blockNumber) > safe) break;
       from = byId ? page.at(-1)!.id : page.at(-1)!.blockNumber;
     }
-    for (const row of seen.values()) if (Number(row.blockNumber) <= safe) rows.push({ k, b: Number(row.blockNumber), row });
+    let hashes = 0;
+    for (const row of seen.values()) {
+      if (Number(row.blockNumber) > safe) continue;
+      if (byId && hashes++ < MAX_HASHES) Object.assign(row, txidHashes(row as unknown as Txid));
+      rows.push({ k, b: Number(row.blockNumber), row });
+    }
   }
   return rows.sort((a, b) => a.b - b.b).map((r) => JSON.stringify([r.k, r.row]));
 };

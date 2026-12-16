@@ -38,6 +38,7 @@ const harness = (failDelete?: string) => {
     getState: () => state,
     subscribe: (l: () => void) => (listeners.add(l), () => listeners.delete(l)),
     phrase: () => words,
+    takeNew: () => false,
     lock: () => {
       log.push('lock');
       if (state.status === 'unlocked') to('locked');

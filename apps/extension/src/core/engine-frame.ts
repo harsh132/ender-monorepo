@@ -24,6 +24,7 @@ const send = (msg: EngineMessage): void => window.parent.postMessage(encode(msg)
 // Nym's worker (18.6 MB) is read from this extension's files only when the user chooses it.
 const host = createEngineHost(send, {
   ...sql,
+  cpuWorker: () => new Worker(new URL('cpu-worker.js', location.href)),
   noxFrame: new URL('nox-frame.html', location.href).href,
   nymBundle: () => fetch(new URL('nym-worker.js', location.href)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`Nym's worker did not load (${r.status}).`)))),
 });

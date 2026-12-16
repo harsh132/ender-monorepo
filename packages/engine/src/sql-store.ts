@@ -7,13 +7,16 @@
  * values are both in the encrypted file.
  *
  * Keys and values are stored as bytes; BLOB order is memcmp order, which is LevelDB's order. The
- * engine's keys are ASCII paths (`Database.pathToKey`), and its range reads are prefix ranges.
+ * engine's keys are ASCII paths (`Database.pathToKey`), and its range reads are prefix ranges. The
+ * paths are stored short (`keyBytes`): as text, a key has up to 455 bytes, more than most values.
  */
 import { AbstractIterator, AbstractLevelDOWN } from 'abstract-leveldown';
 import { Buffer } from 'buffer';
 import type { Sql, SqlValue } from '@ender/sdk';
 
-const TABLE = 'engine_kv';
+const TABLE = 'engine_kv2';
+/** The table of builds before 2026-12-16, with the keys as text. It is dropped: the next scan fills the new one. */
+const OLD_TABLE = 'engine_kv';
 /** Rows per read while an iterator walks a range. Each page is one message to the worker. */
 const PAGE = 2000;
 /** Rows per INSERT in a batch: two parameters each, well under SQLite's parameter limit. */
@@ -38,13 +41,59 @@ const toBytes = (v: unknown): Uint8Array =>
 const fromBytes = (b: Uint8Array, asBuffer: boolean): Buffer | string =>
   asBuffer ? Buffer.from(b.buffer, b.byteOffset, b.byteLength) : decoder.decode(b);
 
+/** A path of the engine: 32-byte hex parts, joined with `:`. A range's end can have a `~` after it. */
+const PATH = /^[0-9a-f]{64}(?::[0-9a-f]{64})*~?$/;
+/** The first byte of a key that is not a path. A path's first byte is a length, 0 to 32. */
+const RAW = 0x40;
+
+/**
+ * A key's bytes. Each part of a path is its length (one byte) and its bytes with no leading zeros.
+ * The order is the text's order, part by part, and a path's bytes are the prefix of the bytes of
+ * each path below it. `~` becomes 0xff, which is after every length.
+ */
+export const keyBytes = (key: unknown): Uint8Array => {
+  if (typeof key !== 'string') key = key instanceof Uint8Array ? decoder.decode(key) : String(key);
+  const text = key as string;
+  if (!PATH.test(text)) {
+    const raw = encoder.encode(text);
+    const out = new Uint8Array(raw.length + 1);
+    out[0] = RAW;
+    out.set(raw, 1);
+    return out;
+  }
+  const out = new Uint8Array(Math.ceil(text.length / 65) * 33 + 1);
+  let n = 0;
+  for (let at = 0; at + 64 <= text.length; at += 65) {
+    let from = at;
+    while (from < at + 64 && text.charCodeAt(from) === 48 && text.charCodeAt(from + 1) === 48) from += 2;
+    out[n++] = (at + 64 - from) / 2;
+    for (let i = from; i < at + 64; i += 2) out[n++] = parseInt(text.slice(i, i + 2), 16);
+  }
+  if (text.endsWith('~')) out[n++] = 0xff;
+  return out.slice(0, n);
+};
+
+/** The key's text from its bytes. */
+export const keyText = (bytes: Uint8Array): string => {
+  if (bytes[0] === RAW) return decoder.decode(bytes.subarray(1));
+  const parts: string[] = [];
+  for (let at = 0; at < bytes.length; ) {
+    const end = at + 1 + bytes[at]!;
+    let part = '';
+    for (let i = at + 1; i < end; i++) part += bytes[i]!.toString(16).padStart(2, '0');
+    parts.push(part.padStart(64, '0'));
+    at = end;
+  }
+  return parts.join(':');
+};
+
 /** SQL conditions for a level range. Nullish bounds are open. */
 const rangeWhere = (o: Range, params: SqlValue[]): string[] => {
   const parts: string[] = [];
-  if (o.gt != null) parts.push('k > ?'), params.push(toBytes(o.gt));
-  else if (o.gte != null) parts.push('k >= ?'), params.push(toBytes(o.gte));
-  if (o.lt != null) parts.push('k < ?'), params.push(toBytes(o.lt));
-  else if (o.lte != null) parts.push('k <= ?'), params.push(toBytes(o.lte));
+  if (o.gt != null) parts.push('k > ?'), params.push(keyBytes(o.gt));
+  else if (o.gte != null) parts.push('k >= ?'), params.push(keyBytes(o.gte));
+  if (o.lt != null) parts.push('k < ?'), params.push(keyBytes(o.lt));
+  else if (o.lte != null) parts.push('k <= ?'), params.push(keyBytes(o.lte));
   return parts;
 };
 const whereClause = (parts: string[]): string => (parts.length ? `WHERE ${parts.join(' AND ')}` : '');
@@ -94,7 +143,7 @@ class SqlIterator extends AbstractIterator<unknown, unknown> {
         if (!row) return callback();
         callback(
           null,
-          this.o.keys ? fromBytes(row.k, this.o.keyAsBuffer) : undefined,
+          this.o.keys ? fromBytes(encoder.encode(keyText(row.k)), this.o.keyAsBuffer) : undefined,
           this.o.values && row.v ? fromBytes(row.v, this.o.valueAsBuffer) : undefined,
         );
       },
@@ -208,7 +257,7 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
     // the cipher does not encrypt them, and each batch's savepoint journal is one (see
     // packages/sdk/src/db/open.ts).
     this.sql
-      .exec(`PRAGMA cache_size = -32768; PRAGMA temp_store = MEMORY; CREATE TABLE IF NOT EXISTS ${TABLE} (k BLOB PRIMARY KEY NOT NULL, v BLOB NOT NULL) WITHOUT ROWID`)
+      .exec(`PRAGMA cache_size = -32768; PRAGMA temp_store = MEMORY; DROP TABLE IF EXISTS ${OLD_TABLE}; CREATE TABLE IF NOT EXISTS ${TABLE} (k BLOB PRIMARY KEY NOT NULL, v BLOB NOT NULL) WITHOUT ROWID`)
       .then(() => callback(), (err: Error) => callback(err));
   }
 
@@ -226,7 +275,7 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
   }
 
   _get(key: unknown, options: { asBuffer: boolean }, callback: Callback<unknown>): void {
-    this.read<{ v: Uint8Array }>(`SELECT v FROM ${TABLE} WHERE k = ?`, [toBytes(key)]).then(
+    this.read<{ v: Uint8Array }>(`SELECT v FROM ${TABLE} WHERE k = ?`, [keyBytes(key)]).then(
       ([row]) => (row ? callback(null, fromBytes(row.v, options.asBuffer)) : callback(new Error('NotFound'))),
       (err: Error) => callback(err),
     );
@@ -247,11 +296,11 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
   }
 
   _put(key: unknown, value: unknown, _options: unknown, callback: Callback): void {
-    this.write(() => this.statement(`INSERT OR REPLACE INTO ${TABLE} (k, v) VALUES (?, ?)`, [toBytes(key), toBytes(value)]), callback);
+    this.write(() => this.statement(`INSERT OR REPLACE INTO ${TABLE} (k, v) VALUES (?, ?)`, [keyBytes(key), toBytes(value)]), callback);
   }
 
   _del(key: unknown, _options: unknown, callback: Callback): void {
-    this.write(() => this.statement(`DELETE FROM ${TABLE} WHERE k = ?`, [toBytes(key)]), callback);
+    this.write(() => this.statement(`DELETE FROM ${TABLE} WHERE k = ?`, [keyBytes(key)]), callback);
   }
 
   /**
@@ -270,10 +319,10 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
           if (type === 'put') {
             await this.sql.run(
               `INSERT OR REPLACE INTO ${TABLE} (k, v) VALUES ${run.map(() => '(?, ?)').join(', ')}`,
-              run.flatMap((op) => [toBytes(op.key), toBytes((op as { value: unknown }).value)]),
+              run.flatMap((op) => [keyBytes(op.key), toBytes((op as { value: unknown }).value)]),
             );
           } else {
-            await this.sql.run(`DELETE FROM ${TABLE} WHERE k IN (${run.map(() => '?').join(', ')})`, run.map((op) => toBytes(op.key)));
+            await this.sql.run(`DELETE FROM ${TABLE} WHERE k IN (${run.map(() => '?').join(', ')})`, run.map((op) => keyBytes(op.key)));
           }
           i = j;
         }
@@ -306,20 +355,32 @@ export class SqlStore extends AbstractLevelDOWN<unknown, unknown> {
 
   /** The number of keys in an inclusive range, in one query. */
   async count(gte: string, lte: string): Promise<number> {
-    const [row] = await this.read<{ n: number }>(`SELECT count(*) AS n FROM ${TABLE} WHERE k >= ? AND k <= ?`, [toBytes(gte), toBytes(lte)]);
+    const [row] = await this.read<{ n: number }>(`SELECT count(*) AS n FROM ${TABLE} WHERE k >= ? AND k <= ?`, [keyBytes(gte), keyBytes(lte)]);
     return Number(row?.n ?? 0);
   }
 
   /** The keys in an inclusive range, in order, in one query. */
   async keys(gte: string, lte: string): Promise<string[]> {
-    const rows = await this.read<{ k: Uint8Array }>(`SELECT k FROM ${TABLE} WHERE k >= ? AND k <= ? ORDER BY k`, [toBytes(gte), toBytes(lte)]);
-    return rows.map((r) => decoder.decode(r.k));
+    const rows = await this.read<{ k: Uint8Array }>(`SELECT k FROM ${TABLE} WHERE k >= ? AND k <= ? ORDER BY k`, [keyBytes(gte), keyBytes(lte)]);
+    return rows.map((r) => keyText(r.k));
+  }
+
+  /** The values in an inclusive range, in the keys' order, in one query. */
+  async values(gte: string, lte: string): Promise<string[]> {
+    const rows = await this.read<{ v: Uint8Array }>(`SELECT v FROM ${TABLE} WHERE k >= ? AND k <= ? ORDER BY k`, [keyBytes(gte), keyBytes(lte)]);
+    return rows.map((r) => decoder.decode(r.v));
   }
 }
 
 type EngineDatabase = {
   pathToKey(path: string[]): string;
   prototype: Record<string, unknown>;
+};
+
+/** The `SqlStore` of a RAILGUN `Database`: levelup (`level`) over encoding-down (`.db`) over the store (`.db.db`), as in its constructor. */
+export const storeOf = (db: unknown): SqlStore | null => {
+  const store = (db as { level?: { db?: { db?: unknown } } }).level?.db?.db;
+  return store instanceof SqlStore ? store : null;
 };
 
 /**
@@ -340,11 +401,6 @@ export const installSqlFastPaths = (Database: EngineDatabase): void => {
   for (const [name, fn] of Object.entries(original)) {
     if (typeof fn !== 'function') throw new Error(`RAILGUN Database.${name} is gone; update sql-store.ts`);
   }
-  // levelup (`level`) over encoding-down (`.db`) over the store (`.db.db`), as in Database's constructor.
-  const storeOf = (db: unknown): SqlStore | null => {
-    const store = (db as { level?: { db?: { db?: unknown } } }).level?.db?.db;
-    return store instanceof SqlStore ? store : null;
-  };
   proto.countNamespace = function (this: unknown, namespace: string[]) {
     const store = storeOf(this);
     if (!store) return original.countNamespace.call(this, namespace);
