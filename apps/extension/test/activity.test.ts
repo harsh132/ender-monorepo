@@ -105,8 +105,8 @@ test('each kind of the history alone shows as what it is', () => {
   expect(rows.slice(0, 6).every((r) => r.nfts === undefined && r.usd === null && r.status === 'confirmed')).toBe(true);
 });
 
-test('what a swap gave is what the private balance got of the bought token: a sponsored fee note to the wallet itself comes in and leaves', () => {
-  // A swap of USDC for ETH through the sponsor: the swap's WETH and the fee note of 1 wei come in; the fee note leaves as the fee.
+test('what a swap gave is what the private balance got of the bought token: a fee note to the wallet itself comes in and leaves', () => {
+  // A swap of USDC for ETH from another wallet app with the same phrase: the swap's WETH and the fee note of 1 wei come in; the fee note leaves as the fee.
   const [swap] = rowsOf(item('0x0a', { kind: 'other', unshielded: [move(USDC, '1000000', { address: RELAY })], received: [move(WETH, '500'), move(WETH, '1')], broadcasterFee: move(WETH, '1') }));
   expect(swap).toMatchObject({ kind: 'swap', token: USDC, amount: '1', toToken: null, toAmount: '0.0000000000000005' });
 });

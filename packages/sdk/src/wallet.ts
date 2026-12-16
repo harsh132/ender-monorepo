@@ -10,6 +10,7 @@ import type { DeleteSql, Engine, OpenSql, PasswordGate, SecretStore } from './po
 import { createPrivateHistory } from './private-history';
 import { createPublicBalances } from './public-balances';
 import { createPublicSwap } from './public-swap';
+import { createRefunds } from './refunds';
 import { createSend } from './send';
 import { createSession, type AppService, type WalletService } from './session';
 import { createShield } from './shield';
@@ -86,12 +87,13 @@ export const createWallet = (o: WalletOptions) => {
   const shield = createShield({ engine, networks, tokens, accounts, balances });
   // The sponsor through the transport too: it sees the calldata, which goes on chain anyway, not the device's IP.
   const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: o.sponsor, fetch: transport.fetch });
+  const refunds = createRefunds({ engine, networks, tokens, balances, send });
   // A price provider's requests through the transport too (Nox): it must not learn the device's IP.
   const prices = createPrices({ networks, fetch: transport.fetch, source: o.prices?.source, refreshMs: o.prices?.refreshMs });
   const browser = createBrowser();
   const walletName = createWalletName();
   const app: AppService[] = [networks, transport, walletName];
-  const services: WalletService[] = [accounts, sites, balances, privateHistory, tokens, tokenDiscovery, publicBalances, send, spend, siteRequests, icons, nfts, nftDiscovery, nftImages, prices, browser, ...(walletConnect ? [walletConnect] : [])];
+  const services: WalletService[] = [accounts, sites, balances, privateHistory, tokens, tokenDiscovery, publicBalances, send, spend, refunds, siteRequests, icons, nfts, nftDiscovery, nftImages, prices, browser, ...(walletConnect ? [walletConnect] : [])];
   const session = createSession({ vault, openSql: o.openSql, deleteSql: o.deleteSql, services, app: o.appKey ? { key: o.appKey, services: app } : undefined });
   return {
     vault,
@@ -116,6 +118,7 @@ export const createWallet = (o: WalletOptions) => {
     walletConnect,
     shield,
     spend,
+    refunds,
     prices,
     browser,
     walletName,

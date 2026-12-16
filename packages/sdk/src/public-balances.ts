@@ -77,7 +77,8 @@ const assetsOf = (n: NetworkInfo, tokens: ListedToken[]): Asset[] => [
     .map((t) => ({ token: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals, builtIn: t.builtIn })),
 ];
 
-const read = async (provider: AbstractProvider, token: string | null, address: string): Promise<bigint> => {
+/** One balance of one address, in base units. */
+export const read = async (provider: AbstractProvider, token: string | null, address: string): Promise<bigint> => {
   if (!token) return provider.getBalance(address);
   const data = await provider.call({ to: token, data: ERC20.encodeFunctionData('balanceOf', [address]) });
   return ERC20.decodeFunctionResult('balanceOf', data)[0] as bigint;

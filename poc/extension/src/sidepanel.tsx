@@ -431,7 +431,7 @@ const App = () => {
             {p.kind === 'shield' &&
               `Make ${formatUnits(p.amount, p.decimals)} ${p.symbol} private${p.token ? '' : ` as W${p.symbol}`} · RAILGUN fee ${formatUnits(p.railgunFee ?? '0', p.decimals)}`}
             {p.kind === 'unshield' &&
-              `Make ${formatUnits(p.amount, p.decimals)} ${p.token ? p.symbol : `W${p.symbol}`} public to ${p.to}${p.spend?.unwrap ? ` as ${p.symbol}` : ''} · RAILGUN fee ${formatUnits(p.railgunFee ?? '0', p.decimals)}`}
+              `Make ${formatUnits(p.amount, p.decimals)} ${p.token ? p.symbol : `W${p.symbol}`} public to ${p.to}${!p.token ? ` as ${p.symbol}` : ''} · RAILGUN fee ${formatUnits(p.railgunFee ?? '0', p.decimals)}`}
             {p.kind === 'transfer' && `Send ${formatUnits(p.amount, p.decimals)} ${p.token ? p.symbol : `W${p.symbol}`} privately to ${p.to}`}
             {p.kind === 'swap' && p.spend?.swap &&
               `Swap ${formatUnits(p.amount, p.decimals)} ${p.symbol} privately for ${p.spend.swap.buySymbol}: quote ${formatUnits(p.spend.swap.quote, p.spend.swap.buyDecimals)}, at least ${formatUnits(p.spend.swap.minOut, p.spend.swap.buyDecimals)} · RAILGUN fee ${formatUnits(p.railgunFee ?? '0', p.decimals)} ${p.symbol}, and 0.25% of what comes back`}
