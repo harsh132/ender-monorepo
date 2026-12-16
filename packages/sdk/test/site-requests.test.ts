@@ -1109,6 +1109,57 @@ it('send: a receipt whose write is slow stays when the same transaction is refus
   expect(await w.db.all<{ status: string }>('SELECT status FROM transactions WHERE block_number IS NOT NULL')).toEqual([{ status: 'confirmed' }]);
 });
 
+it('send: a refusal that comes late does not take the row of the same transaction sent again, also with a lock', async () => {
+  for (const lock of [false, true]) {
+    const rpc = lateRpc('eth_sendRawTransaction');
+    try {
+      const net = { ...ANVIL_NET, rpcUrls: [rpc.url] };
+      const w = await setup([net]);
+      const signer = Wallet.createRandom().connect(chain);
+      const to = Wallet.createRandom().address;
+      const signed = await signer.signTransaction({ to, value: 1n, nonce: 0, gasLimit: 21_000n, gasPrice: 10n ** 10n, chainId: 31337 });
+      const submit = () => w.send.submit(net, signed, { chainId: 31337, kind: 'site', to, token: null, symbol: 'ETH', decimals: 18, amount: '1' }, signer.address, 'site');
+      // The address has no funds: refused, and the answer comes late.
+      const first = submit().then(() => null, (e: unknown) => e);
+      await rpc.held();
+      await chain.send('anvil_setBalance', [signer.address, `0x${parseEther('1').toString(16)}`]);
+      const second = submit();
+      await Bun.sleep(200);
+      const closed = lock ? w.send.close() : null;
+      rpc.release();
+      expect(await first).not.toBeNull();
+      const { hash } = await second;
+      await closed;
+      if (lock) await w.send.open(w.db, w.words);
+      await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+      expect(await w.db.all<{ hash: string; status: string }>('SELECT hash, status FROM transactions')).toEqual([{ hash, status: 'confirmed' }]);
+    } finally {
+      rpc.stop();
+    }
+  }
+});
+
+it('send: a dropped transaction does not go out again when a lock comes before its row waits again', async () => {
+  const w = await droppedRow();
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const transaction: typeof w.db.transaction = async (go) => {
+    await gate;
+    return w.db.transaction(go);
+  };
+  await w.send.open({ ...w.db, transaction }, w.words);
+  const again = w.again().then(() => null, (e: Error) => e.message);
+  const closed = w.send.close();
+  release();
+  expect(await again).toBe('The wallet was locked. Nothing was sent.');
+  await closed;
+  expect(await chain.getTransaction(w.id.split(':')[1]!)).toBeNull();
+  // After the unlock it goes, and its row gets its end.
+  await w.send.open(w.db, w.words);
+  await w.again();
+  await until(() => w.row()?.status === 'confirmed');
+});
+
 test('site requests: a network that does not show is not a site network', async () => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
