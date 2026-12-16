@@ -118,10 +118,11 @@ export type EngineCommand =
    */
   | { type: 'history'; networkName: string; walletId: string }
   /**
-   * The hashes (`string[]`) of the transactions that spent the wallet's notes with these nullifiers,
-   * from what the engine has scanned: how the SDK finds a spend that another sent. The network must be loaded.
+   * The hashes (`string[]`) of the transactions that spent the wallet's notes with these nullifiers, or
+   * that shielded one of these notes to it (`commitments` of a recovery), from what the engine has
+   * scanned: how the SDK finds a transaction that another sent. The network must be loaded.
    */
-  | { type: 'findSpend'; networkName: string; walletId: string; nullifiers: string[] }
+  | { type: 'findSpend'; networkName: string; walletId: string; nullifiers: string[]; commitments: string[] }
   /**
    * At a lock: stops the engine and closes its store. The host then refuses every command until it
    * is restarted (a new document): RAILGUN cannot start again in the same one.
@@ -180,7 +181,8 @@ export type SpendAuthorization = { address: string; nonce: bigint; chainId: bigi
 /**
  * `nullifiers`: the spent notes', by which the chain shows the transaction (`findSpend`).
  * `commitments`: what the call makes, which no other spend of these notes has; empty when an address
- * of the wallet sends it, as its hash is known. `broadcast`:
+ * of the wallet sends it, as its hash is known. A recovery spends no notes: its `commitments` are the
+ * public keys of the notes that it shields. `broadcast`:
  * for a broadcaster, what its request carries beside them: the notes' proofs of innocence (RAILGUN's
  * `preTransactionPOIsPerTxidLeafPerList`) and the proof's least gas price.
  */
@@ -198,7 +200,7 @@ export type SpendCall = {
  * What runs at one of the wallet's one-time addresses (`from`), in one transaction. In order: the
  * private balance gives `unshield` to the address; `calls`, which the address makes; `pay`: its whole
  * balance of the token goes to a 0x address (null: the native currency, from its wrapped token); then
- * its whole balance of each token of `shield` goes back to the wallet's own private balance. A call
+ * each token of `shield` goes back to the wallet's own private balance (`amount` null: its whole balance). A call
  * that fails makes the whole transaction fail. With no `unshield`, no proof: the recovery of money
  * that came to a used address.
  */
@@ -210,7 +212,7 @@ export type PrivateRun = {
   unshield: { token: string; amount: bigint } | null;
   calls: { to: string; data: string; value: bigint }[];
   pay: { token: string | null; to: string } | null;
-  shield: string[];
+  shield: { token: string; amount: bigint | null }[];
 };
 
 /** A one-time address that a transaction of the wallet used. `time`: of its last one in seconds, null when the engine has none. */

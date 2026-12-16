@@ -59,7 +59,7 @@ export type RecoverDraft = {
   from: number | 'sponsor';
   /** The one-time address (`refunds`). */
   address: string;
-  /** Lower case; null for the native currency, which arrives as its wrapped token. Its whole balance moves. */
+  /** Lower case; null for the native currency, which arrives as its wrapped token. Its whole balance at the preview moves. */
   token: string | null;
 };
 
@@ -74,9 +74,10 @@ const runOf = (
   const { token, oneTime: from, swap } = p.spend;
   const run: PrivateRun = { networkName, walletId, from, unshield: { token, amount: BigInt(p.amount) }, calls: [], pay: null, shield: [] };
   if (p.kind === 'unshield') return { ...run, pay: { token: p.token, to: p.to } };
-  if (p.kind === 'swap') return { ...run, calls: swap!.calls.map((c) => ({ ...c, value: BigInt(c.value) })), shield: swap!.shield };
-  // A recovery: the money is at the address already.
-  return { ...run, unshield: null, calls: p.token === null ? [{ to: from, data: RELAY.encodeFunctionData('wrapBase', [0n]), value: 0n }] : [], shield: [token] };
+  if (p.kind === 'swap') return { ...run, calls: swap!.calls.map((c) => ({ ...c, value: BigInt(c.value) })), shield: swap!.shield.map((t) => ({ token: t, amount: null })) };
+  // A recovery: the money is at the address already. Exactly the amount that the user saw: what came later, or is there in the wrapped token, is another one.
+  const amount = BigInt(p.amount);
+  return { ...run, unshield: null, calls: p.token === null ? [{ to: from, data: RELAY.encodeFunctionData('wrapBase', [amount]), value: 0n }] : [], shield: [{ token, amount }] };
 };
 
 export type SpendState = {
@@ -128,6 +129,8 @@ const makes = (data: string, commitments: readonly string[] | undefined): boolea
   const hex = data.toLowerCase();
   return !!commitments?.length && commitments.every((c) => hex.includes(c.replace(/^0x/, '').toLowerCase()));
 };
+
+const NOT_OPEN = 'The history of the transactions is not open. Lock the wallet, unlock it, then try again.';
 
 /** Different for each unlock in this process: a preview from an earlier unlock is not sent. */
 let unlocks = 0;
@@ -189,7 +192,7 @@ export const createSpend = ({
   tokens: Store<TokensState>;
   accounts: AccountsService;
   balances: Pick<BalancesService, 'getState' | 'subscribe' | 'loadNetwork' | 'walletId' | 'refresh'>;
-  send: Pick<SendService, 'getState' | 'subscribe' | 'send' | 'expect' | 'settle' | 'track'>;
+  send: Pick<SendService, 'getState' | 'subscribe' | 'send' | 'expect' | 'settle'>;
   /** Ender's sponsor. Without it, only a public address can pay the gas. */
   sponsor?: SponsorOptions;
   /** The most that a RAILGUN broadcaster may ask, as a multiple of the gas's cost (default 2). */
@@ -226,8 +229,8 @@ export const createSpend = ({
    */
   const blocked = (chainId: number, network: string): string | null => {
     const { phase, transactions } = send.getState();
-    if (phase !== 'ready') return 'The history of the transactions is not open. Lock the wallet, unlock it, then try again.';
-    if (transactions.some((t) => t.chainId === chainId && t.hash === null && t.status === 'pending')) {
+    if (phase !== 'ready') return NOT_OPEN;
+    if (transactions.some((t) => t.chainId === chainId && t.hash === null && t.status === 'pending' && t.kind !== 'recover')) {
       return 'The wallet does not know yet if the last private spend on this network went through. It looks after each read of the private balance: try again after the next one.';
     }
     const updatedAt = balances.getState().scans.find((s) => s.network === network)?.updatedAt ?? 0;
@@ -241,6 +244,15 @@ export const createSpend = ({
     return waits ? 'A private spend on this network is not settled yet. Try again in a minute.' : null;
   };
 
+  /** Why no recovery from a one-time address can start now, or null: two at one address have the same nonces, and the second would fail on chain. */
+  const recovering = (chainId: number, address: string): string | null => {
+    const { phase, transactions } = send.getState();
+    if (phase !== 'ready') return NOT_OPEN;
+    return transactions.some((t) => t.kind === 'recover' && t.chainId === chainId && t.status === 'pending' && t.to?.toLowerCase() === address.toLowerCase())
+      ? 'Other money from this one-time address is on its way to the private balance. Wait for that to end, then try again.'
+      : null;
+  };
+
   /** By row ID: the network's times (`updatedAt`, `checkedAt`) at the last look for a spend that waits for its hash, and the timer of its last scan. */
   let looks = new Map<string, { at: string; timer: ReturnType<typeof setTimeout> | null }>();
   let stops: Array<() => void> = [];
@@ -251,7 +263,7 @@ export const createSpend = ({
    * in another payment. Such a transaction ends this spend: its notes are gone.
    */
   const endOf = async (n: NetworkInfo, networkName: string, walletId: string, t: TxRecord): Promise<{ hash: string } | 'lost' | null> => {
-    const hashes = await engine.send<string[]>({ type: 'findSpend', networkName, walletId, nullifiers: t.nullifiers! });
+    const hashes = await engine.send<string[]>({ type: 'findSpend', networkName, walletId, nullifiers: t.nullifiers ?? [], commitments: t.commitments ?? [] });
     if (!hashes.length) return null;
     const provider = providerFor(n);
     try {
@@ -275,7 +287,7 @@ export const createSpend = ({
     const walletId = balances.walletId();
     if (!walletId) return;
     for (const t of send.getState().transactions) {
-      if (!t.nullifiers?.length || t.blockNumber !== null || t.status === 'confirmed' || (t.hash && t.status === 'pending')) continue;
+      if (!(t.nullifiers?.length || t.commitments?.length) || t.blockNumber !== null || t.status === 'confirmed' || (t.hash && t.status === 'pending')) continue;
       const n = networks.getState().networks.find((m) => m.builtIn && m.chainId === t.chainId);
       const networkName = n && RAILGUN_NETWORKS[n.key];
       const scan = n && balances.getState().scans.find((s) => s.network === n.key);
@@ -650,7 +662,7 @@ export const createSpend = ({
           // Whole balances: the bought token, and the sold one when the swap left some.
           const shield = zeroForOne ? [venue.usdc, wrapped] : [wrapped, venue.usdc];
           if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
-          const estimate = await estimateRun({ networkName, walletId, from: oneTime, unshield: { token: spent, amount }, calls, pay: null, shield }, key, 'The swap would fail on chain: the price may have moved, or the private balance may not be up to date yet. Try again.');
+          const estimate = await estimateRun({ networkName, walletId, from: oneTime, unshield: { token: spent, amount }, calls, pay: null, shield: shield.map((t) => ({ token: t, amount: null })) }, key, 'The swap would fail on chain: the price may have moved, or the private balance may not be up to date yet. Try again.');
           if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
           const gasLimit = (estimate.gasEstimate * 120n) / 100n;
           const maxFee = fromAddress ? gasLimit * (f.maxFeePerGas ?? f.gasPrice!) : 0n;
@@ -710,6 +722,8 @@ export const createSpend = ({
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
       const oneTime = draft.address.toLowerCase();
       const shielded = token ?? RAILGUN_WRAPPED[n.key]!;
+      const why = recovering(n.chainId, oneTime);
+      if (why) throw new SendError(why, 'invalid');
       const fromAddress = typeof draft.from === 'number' ? accounts.signer(draft.from).address.toLowerCase() : null;
       const provider = providerFor(n);
       try {
@@ -769,7 +783,7 @@ export const createSpend = ({
       const n = networks.getState().networks.find((m) => m.key === p.network && m.chainId === p.chainId);
       const networkName = n?.builtIn ? RAILGUN_NETWORKS[n.key] : undefined;
       if (!n || !networkName) throw new SendError('The network of this preview is not in the list any more.', 'invalid');
-      const why = p.kind === 'recover' ? null : blocked(n.chainId, n.key);
+      const why = p.kind === 'recover' ? recovering(n.chainId, p.to) : blocked(n.chainId, n.key);
       if (why) throw new SendError(why, 'invalid');
       if (p.from === 'sponsor') sponsors(p.from, n);
       // The broadcaster's quote must outlive the proof: a quote that ends sooner needs a new preview.
@@ -836,13 +850,6 @@ export const createSpend = ({
         // The sponsor simulates it at the real gas price before it sends: the same check as below.
         const account = balances.getState().railgunAddress;
         if (!account) throw new SendError('Unlock the wallet first.', 'invalid');
-        // A recovery spends no notes, so no scan could end a row with no hash: its record comes after the
-        // answer. With no answer, the money shows at the address still, or in the private balance.
-        if (p.kind === 'recover') {
-          const hash = await relay(n.chainId, proved, p.gasPrice!);
-          await send.track(p, hash, account).catch(() => {});
-          return hash;
-        }
         return handOver(p, call, account, 'sponsor', () => relay(n.chainId, proved, p.gasPrice!));
       }
       // The chain's own check before any broadcast: a spend over notes that are spent already (the

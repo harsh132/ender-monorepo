@@ -126,7 +126,8 @@ const startSponsor = async () => {
   const relayer = new Wallet(RELAYER_KEY, fork);
   const sent = [];
   // While `held` is a promise, an answer waits for it: the call is on the chain, and the wallet does not know its hash.
-  const self = { sent, held: null };
+  // While `silent`, the call is sent too, and the answer does not say so.
+  const self = { sent, held: null, silent: false };
   const server = createServer(async (req, res) => {
     const head = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' };
     const answer = (status, body) => {
@@ -152,6 +153,7 @@ const startSponsor = async () => {
       const out = await relayer.sendTransaction(tx);
       sent.push(out.hash);
       await self.held;
+      if (self.silent) return answer(502, {});
       answer(200, { hash: out.hash });
     } catch (e) {
       answer(500, { error: String(e?.message ?? e).slice(0, 200) });
@@ -1158,12 +1160,13 @@ try {
   check(!runs.some((x) => named.includes(x.at)), 'the private history names a one-time address as a receiver');
   for (const x of runs) check((await ethOf(x.at)) === 0n && (await wethOf(x.at)) === 0n && (await usdcOf(x.at)) === 0n, `money stayed at the one-time address ${x.at} of a ${x.kind}`);
 
-  // Money comes back to two of them, as a refund does: ETH and USDC to the payment's, WETH to a swap's.
+  // Money comes back to two of them, as a refund does: ETH, WETH and USDC to the payment's, WETH to a swap's.
   const sendBack = async (tx) => (await (await me.sendTransaction(tx)).wait()).hash;
   const TRANSFER = new Interface(['function transfer(address to, uint256 value)']);
   const payment = runs.find((x) => x.kind === 'unshield' && x.to?.toLowerCase() === OUTSIDE.toLowerCase());
   const swapped = runs.find((x) => x.kind === 'swap');
   await sendBack({ to: payment.at, value: units('0.003') });
+  await sendBack({ to: WETH, data: TRANSFER.encodeFunctionData('transfer', [payment.at, units('0.001')]) });
   await sendBack({ to: USDC, data: TRANSFER.encodeFunctionData('transfer', [payment.at, units('2', 6)]) });
   await sendBack({ to: WETH, data: TRANSFER.encodeFunctionData('transfer', [swapped.at, units('0.004')]) });
 
@@ -1184,26 +1187,34 @@ try {
   const inCore = (f, ...args) => core.evaluate(f, ...args).catch((e) => ({ error: e.message }));
   const refunds = () => inCore(() => globalThis.enderWallet.refunds.getState().refunds.map((x) => [x.address, x.token, x.raw].join()).sort());
   await inCore(() => globalThis.enderWallet.refunds.check());
-  const wanted = [[payment.at, null, units('0.003')], [payment.at, USDC, units('2', 6)], [swapped.at, WETH, units('0.004')]].map((x) => x.join()).sort();
+  const wanted = [[payment.at, null, units('0.003')], [payment.at, WETH, units('0.001')], [payment.at, USDC, units('2', 6)], [swapped.at, WETH, units('0.004')]].map((x) => x.join()).sort();
   const seen = await refunds();
   check(JSON.stringify(seen) === JSON.stringify(wanted), `the wallet found these refunds: ${JSON.stringify(seen)}, not ${JSON.stringify(wanted)}`);
   log('the wallet found the money at its one-time addresses');
 
-  /** Brings the whole balance of a token at a one-time address back to the private balance. */
-  const recover = async (at, token, raw) => {
+  /** Brings the balance of a token at a one-time address back to the private balance. `silent`: the sponsor sends it and does not say so. */
+  const recover = async (at, token, raw, silent = false) => {
     const shielded = token ?? WETH;
     const before = await privateOf(shielded);
     const balance = await ethOf(me.address);
+    if (silent) sponsor.silent = true;
     const result = await inCore(
       async (from, at, token) => {
         const { spend } = globalThis.enderWallet;
         const p = await spend.previewRecover({ network: 'sepolia', from, address: at, token });
-        return { p, hash: await spend.send(p) };
+        return { p, ...(await spend.send(p).then((hash) => ({ hash }), (e) => ({ error: e.message }))) };
       },
       sponsored ? 'sponsor' : 0,
       at,
       token,
     );
+    if (silent) {
+      sponsor.silent = false;
+      check(!result.hash && /may still arrive/.test(result.error ?? ''), `the sponsor sent a recovery and did not say so: ${JSON.stringify(result).slice(0, 400)}`);
+      // The scan finds it by the note that it makes.
+      await inCore(() => globalThis.enderWallet.balances.refresh());
+      result.hash = sponsor.sent.at(-1);
+    }
     if (!result.hash) throw new Error(`the recovery from ${at} failed: ${result.error}`);
     const x = await until(async () => ((await newest())?.hash === result.hash && (await newest()).status === 'confirmed' ? newest() : false), 60_000);
     await spendRecord(x || null, 'recover', address, `the recovery of ${raw} of ${token ?? 'ETH'}`);
@@ -1212,9 +1223,12 @@ try {
     await privateTokenIs(shielded, before + raw - railgunFeeOf(raw), `after the recovery of ${token ?? 'ETH'}`);
   };
   await recover(payment.at, null, units('0.003'));
-  // The second call at the same address: the relay's nonce moved.
+  // Exactly the ETH: the WETH that is there too stays.
+  check((await wethOf(payment.at)) === units('0.001') && (await ethOf(payment.at)) === 0n, `after the recovery of the ETH, the address has ${await wethOf(payment.at)} wei of WETH and ${await ethOf(payment.at)} wei`);
+  // The second and the third call at the same address: the relay's nonce moved.
   await recover(payment.at, USDC, units('2', 6));
-  await recover(swapped.at, WETH, units('0.004'));
+  await recover(payment.at, WETH, units('0.001'));
+  await recover(swapped.at, WETH, units('0.004'), sponsored);
   const none = await until(async () => ((await refunds()).length === 0 ? true : false), 60_000);
   check(none, `after the recoveries, the wallet still shows refunds: ${JSON.stringify(await refunds())}`);
   log('the refunds are in the private balance');

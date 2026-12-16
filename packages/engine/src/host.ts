@@ -81,7 +81,7 @@ import type {
 import { ABIRailgunSmartWallet, ABIRelayAdapt, ABIRelayAdapt7702, ABIRelayAdapt7702_Legacy_PreExecuteNonce, CommitmentType, Database, GAS_ESTIMATE_VARIANCE_DUMMY_TO_ACTUAL_TRANSACTION, POI, RailgunVersionedSmartContracts, RelayAdapt7702Helper, WalletBalanceBucket, type SnarkJSGroth16, type TransactionStructV2 } from '@railgun-community/engine';
 
 import { createNox } from './nox';
-import { buildRun, oneTimeKeys, usedIndexes } from './one-time';
+import { buildRun, nextIndex, oneTimeKeys, usedIndexes } from './one-time';
 import { loadWaku, type WakuClient } from './waku';
 import * as railgunWallet from '@railgun-community/wallet';
 import * as railgunShared from '@railgun-community/shared-models';
@@ -623,7 +623,7 @@ export const createEngineHost = (
         const transactions = r.unshield
           ? await generateDummyProofTransactions(ProofType.CrossContractCalls, network, r.walletId, V2, command.encryptionKey, false, undefined, [{ tokenAddress: r.unshield.token, amount: r.unshield.amount, recipientAddress: signer.address }], [], undefined, true, 0n)
           : [];
-        const call = await buildRun(network, getFallbackProviderForNetwork(network), signer, r, transactions as TransactionStructV2[], walletForID(r.walletId).getAddress());
+        const { call } = await buildRun(network, getFallbackProviderForNetwork(network), signer, r, transactions as TransactionStructV2[], walletForID(r.walletId).getAddress());
         const { authorizationList, ...tx } = call;
         // From RAILGUN's dummy address: its contract takes the dummy proof from there only.
         const gasEstimate = await getGasEstimate(V2, network, { ...tx, type: 4, authorizationList: authorizationList.map((a) => ({ ...a, signature: ethersModule.Signature.from({ r: a.r, s: a.s, yParity: a.yParity as 0 | 1 }) })) }, DUMMY_FROM_ADDRESS, true, true);
@@ -638,10 +638,13 @@ export const createEngineHost = (
         const { provedTransactions } = r.unshield
           ? await generateProofTransactions(ProofType.CrossContractCalls, network, r.walletId, V2, command.encryptionKey, false, undefined, [{ tokenAddress: r.unshield.token, amount: r.unshield.amount, recipientAddress: signer.address }], [], undefined, true, { contract: signer.address, parameters: RelayAdapt7702Helper.getZeroAdaptParams() }, false, undefined, proofProgress)
           : { provedTransactions: [] };
-        const call = await buildRun(network, getFallbackProviderForNetwork(network), signer, r, provedTransactions as TransactionStructV2[], walletForID(r.walletId).getAddress());
+        const { call, notes } = await buildRun(network, getFallbackProviderForNetwork(network), signer, r, provedTransactions as TransactionStructV2[], walletForID(r.walletId).getAddress());
+        // A recovery spends no notes: the ones that it makes show its transaction.
+        if (!r.unshield) return { ...call, nullifiers: [], commitments: notes } satisfies SpendCall;
         // The next run gets a new address: two in one place would show on chain as the same person's.
-        if (r.unshield) await fullWalletForID(r.walletId).setEphemeralKeyIndexIfGreater(BigInt(NETWORK_CONFIG[network].chain.id), index + 1);
-        return { ...call, nullifiers: nullifiersForTransactions(provedTransactions), commitments: provedTransactions.length ? commitmentsOf(call.data) : [] } satisfies SpendCall;
+        const { used } = await historyOf(network, r.walletId);
+        await fullWalletForID(r.walletId).setEphemeralKeyIndexIfGreater(BigInt(NETWORK_CONFIG[network].chain.id), nextIndex(used, index));
+        return { ...call, nullifiers: nullifiersForTransactions(provedTransactions), commitments: commitmentsOf(call.data) } satisfies SpendCall;
       }
       case 'pendingNotes': {
         const network = command.networkName as NetworkName;
@@ -663,8 +666,13 @@ export const createEngineHost = (
         // Not RAILGUN's `getCompletedTxidFromNullifiers`: it finds no spend of notes from two trees.
         const plain = (hex: string): string => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
         const asked = new Set(command.nullifiers.map(plain));
+        const made = new Set(command.commitments.map(plain));
         const txos = await walletForID(command.walletId).TXOs(V2, NETWORK_CONFIG[command.networkName as NetworkName].chain);
-        return [...new Set(txos.filter((t) => asked.has(plain(t.nullifier)) && t.spendtxid).map((t) => `0x${plain(t.spendtxid as string)}`))];
+        const hashes = txos.flatMap((t) => [
+          ...(asked.has(plain(t.nullifier)) && t.spendtxid ? [t.spendtxid] : []),
+          ...(made.has(plain(t.note.notePublicKey.toString(16))) ? [t.txid] : []),
+        ]);
+        return [...new Set(hashes.map((h) => `0x${plain(h)}`))];
       }
       case 'history': {
         const network = command.networkName as NetworkName;

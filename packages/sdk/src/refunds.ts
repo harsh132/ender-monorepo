@@ -51,6 +51,11 @@ const RECENT_MS = 30 * 24 * 60 * 60 * 1000;
 /** Between two addresses: asked together, an RPC would see that they are one person's. */
 const PAUSE_MS = 3_000;
 
+const NO_ANSWER = 'The network did not answer for each one-time address.';
+
+/** The reads of an address after a recovery from it: its old rows would offer money that is not there any more. */
+const TRIES = 3;
+
 /**
  * Looks for refunds one time for each network in an unlock, after the first read of its private
  * balance, and when the host asks (`check`). Each address has its own requests, with a pause after
@@ -88,7 +93,7 @@ export const createRefunds = ({
   let stops: Array<() => void> = [];
   /** The networks that this unlock looked at by itself. */
   let looked = new Set<string>();
-  /** The recoveries whose end was seen. */
+  /** The recoveries whose end was seen, with that end: a lost one can still arrive. */
   let ended = new Set<string>();
   /** One look at a time. */
   let queue: Promise<void> = Promise.resolve();
@@ -117,6 +122,12 @@ export const createRefunds = ({
     }
   };
 
+  /** The error of a network; null takes it away. */
+  const fail = (key: string, error: string | null): void => {
+    const { [key]: _, ...others } = state.errors;
+    set({ errors: error ? { ...others, [key]: error } : others });
+  };
+
   /** After the looks that run. A lock ends it. */
   const enqueue = (work: (mine: number) => Promise<void>): Promise<void> => {
     const mine = session;
@@ -143,15 +154,14 @@ export const createRefunds = ({
         const used = await engine.send<UsedAddress[]>({ type: 'usedAddresses', networkName, walletId });
         for (const { address } of used.filter((u) => u.time === null || u.time * 1000 >= since)) {
           if (mine !== session) return;
-          if (!(await readAddress(key, address, mine))) error = 'The network did not answer for each one-time address.';
+          if (!(await readAddress(key, address, mine))) error = NO_ANSWER;
           await new Promise((ok) => setTimeout(ok, pauseMs));
         }
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
       }
       if (mine !== session) return;
-      const { [key]: _, ...others } = state.errors;
-      set({ errors: error ? { ...others, [key]: error } : others });
+      fail(key, error);
     });
 
   /** The networks whose private balance was read in this unlock. */
@@ -170,11 +180,18 @@ export const createRefunds = ({
   const onSend = (): void => {
     if (!open) return;
     for (const t of send.getState().transactions) {
-      if (t.kind !== 'recover' || t.status === 'pending' || !t.to || ended.has(t.id)) continue;
-      ended.add(t.id);
+      if (t.kind !== 'recover' || t.status === 'pending' || !t.to || ended.has(`${t.id} ${t.status}`)) continue;
+      ended.add(`${t.id} ${t.status}`);
       const address = t.to.toLowerCase();
       const row = state.refunds.find((r) => r.chainId === t.chainId && r.address === address);
-      if (row) void enqueue(async (mine) => void (await readAddress(row.network, address, mine)));
+      if (!row) continue;
+      void enqueue(async (mine) => {
+        for (let i = 0; i < TRIES && mine === session; i++) {
+          if (await readAddress(row.network, address, mine)) return;
+          await new Promise((ok) => setTimeout(ok, pauseMs));
+        }
+        if (mine === session) fail(row.network, NO_ANSWER);
+      });
     }
   };
 
