@@ -225,8 +225,8 @@ export const createPay = ({
   spend: Pick<SpendService, 'preview' | 'previewSwap' | 'send'>;
   publicSwap: PublicSwapService;
   sponsor?: Pick<SponsorOptions, 'chainIds'>;
-  /** The swap services: where one runs, any two listed tokens swap; else, only the native currency and USDC. */
-  swaps?: Pick<SwapRouter, 'services'>;
+  /** The swap services: where one runs, any two listed tokens swap; else, only the native currency and USDC. The key is not optional, so that no host forgets it. */
+  swaps: Pick<SwapRouter, 'services'> | undefined;
 }): PayService => {
   /** The balance of the native currency at an address, as the network has it now. */
   const balanceAt = async (n: NetworkInfo, address: string): Promise<bigint> => {
