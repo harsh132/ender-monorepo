@@ -736,6 +736,33 @@ it('spend: a hash from a broadcaster that is not this spend confirms nothing: th
   await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
 });
 
+it('spend: a broadcaster that names a reverted copy of the call does not hide the one that went through', async () => {
+  // As RAILGUN's nullifiers: the first call takes them, and the next one reverts.
+  const once = Wallet.createRandom().address;
+  await chain.send('anvil_setCode', [once, '0x600054600c576001600055005b60006000fd']);
+  const signer = await chain.getSigner(0);
+  const tx = { to: once, data: CALL, gasLimit: 100_000n };
+  let first = '';
+  let found: string[] = [];
+  const w = await setup({
+    broadcaster: BROADCASTER,
+    found: () => found,
+    proved: async () => ({ to: once, data: CALL, value: 0n, nullifiers: ['0x0a'], commitments: [MADE] }),
+    broadcast: async () => {
+      first = (await signer.sendTransaction(tx)).hash;
+      return (await signer.sendTransaction(tx)).hash;
+    },
+  });
+  const second = await w.spend.send(await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'broadcaster', token: WETH, amount: '0.25', to: OTHER_ZK }));
+  await until(() => w.send.getState().transactions[0]?.status === 'failed');
+  expect(w.send.getState().transactions).toMatchObject([{ hash: second }]);
+  found = [first];
+  w.scanned();
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+  const { blockNumber } = (await chain.getTransactionReceipt(first))!;
+  expect(await w.db.all<{ hash: string; block_number: number }>('SELECT hash, block_number FROM transactions')).toEqual([{ hash: first, block_number: blockNumber }]);
+});
+
 it('spend: an RPC that stalls does not hold the check of a broadcaster\'s hash', async () => {
   const { hash } = await (await chain.getSigner(0)).sendTransaction({ to: PROXY, data: CALL });
   const proxy = Bun.serve({
