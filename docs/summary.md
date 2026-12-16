@@ -48,7 +48,7 @@ Steps:
 
 - **The web wallet's keys share the page with its screens.** In the extension, the core is a document of its own, and a page reaches it only through the allow-list of actions. In the web wallet, the core and the screens are in one page: a script that runs there (a bad dependency, or a bad deploy of `app.ender.money`) can read what the core holds, the recovery phrase included. The CSP lets only the site's own scripts run, but the boundary is the whole site, its dependencies and its Cloudflare account.
 
-- **The web wallet's private balances use public RPCs.** Its build has no keyed RPC, and a RAILGUN scan needs `eth_getLogs` over many blocks, which a free RPC can refuse or limit: a network's private balance can then fail to load. No check reads a real network's private balance in the web build.
+- **The web wallet's private balances use public RPCs.** Its build has no keyed RPC, and a RAILGUN scan needs `eth_getLogs` over 499 blocks. The free RPCs of the scan accept that now (2026-12-16; Ethereum's and Polygon's are Tenderly's alone), but such a limit can change: a network's private balance then fails to load. No check reads a real network's private balance in the web build.
 
 - **Memory is released, not erased.** At a lock the vault drops the phrase and the engine's document is replaced, but JavaScript cannot overwrite memory: until the runtime reuses it, a dump of the process memory can still hold the keys.
 

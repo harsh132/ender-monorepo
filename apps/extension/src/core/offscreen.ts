@@ -137,8 +137,8 @@ const gate: PasswordGate = {
 };
 
 /**
- * Keyed RPCs from the build (`.env`), by network key. The free ones cannot serve the RAILGUN scan's
- * 499-block `eth_getLogs`: a network with none scans with its free RPCs, and its scan can fail.
+ * Keyed RPCs from the build (`.env`), by network key. A network with none uses its free RPCs. The
+ * RAILGUN scan asks for 499 blocks in one `eth_getLogs`: when a free RPC refuses that, the scan fails.
  */
 const keyed: Record<string, string> = {
   ethereum: process.env.ETHEREUM_RPC ?? '',
