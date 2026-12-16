@@ -5,9 +5,9 @@ import type { BatchService } from './batch';
 import { RAILGUN_WRAPPED, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
-import { SendError, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails } from './send';
+import { SendError, checksummed, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails } from './send';
 import type { ShieldService } from './shield';
-import { checkedRoute, type SwapRouter } from './swap-router';
+import { checkedRoute, takesNative, type SwapRouter } from './swap-router';
 import type { TokensState } from './tokens';
 import { DEADLINE_S, ERC20, FRESH_S, NATIVE, PERMIT, PERMIT2, POOLS, QUOTER, ROUTER, SLIPPAGE_BPS, SWAPS, abi, v4Swap } from './uniswap';
 
@@ -29,6 +29,9 @@ import { DEADLINE_S, ERC20, FRESH_S, NATIVE, PERMIT, PERMIT2, POOLS, QUOTER, ROU
  * Simple7702Account for it, and stays delegated. `into: 'private'` is such a batch too, with RAILGUN's
  * shield at its end, from the address itself: through RAILGUN's shared relay contract, a deposit that
  * RAILGUN refuses could not go back to the address.
+ *
+ * A bridge (`arrives`) is the same with a service that pays out on another network: the approve, then the
+ * service's contract takes the token. What cannot arrive comes back to the address.
  */
 
 export type PublicSwapDraft = {
@@ -45,6 +48,8 @@ export type PublicSwapDraft = {
    * the swap gives above it stays at the address. The native currency arrives as its wrapped token.
    */
   into?: 'private';
+  /** A bridge: the result arrives on another network (its key), at this 0x address. `buy` is then a token of that network. */
+  arrives?: { network: string; to: string };
   /** A token: its approves and the swap in one transaction, through the address's EIP-7702 account (it delegates, and stays delegated). */
   oneTransaction?: boolean;
 };
@@ -88,27 +93,31 @@ export const createPublicSwap = ({
     const n = networks.getState().networks.find((m) => m.key === draft.network);
     if (!n) throw new SendError('That network is not in the list.', 'invalid');
     const venue = n.builtIn ? SWAPS[n.key] : undefined;
-    const services = swaps?.services(n.chainId) ?? [];
-    if (!venue && !services.length) throw new SendError('A swap does not run on that network.', 'invalid');
+    const far = draft.arrives ? networks.getState().networks.find((m) => m.key === draft.arrives!.network) : undefined;
+    if (draft.arrives && (!far || draft.into)) throw new SendError('That network is not in the list.', 'invalid');
+    const services = swaps?.services(n.chainId, far?.chainId) ?? [];
+    if (far ? !services.length : !venue && !services.length) throw new SendError(far ? `Money cannot go from ${n.shortName} to ${far.shortName} yet.` : 'A swap does not run on that network.', 'invalid');
+    const receiver = draft.arrives ? checksummed(draft.arrives.to).toLowerCase() : draft.into;
     const sell = draft.sell?.toLowerCase() ?? null;
     const buy = draft.buy === undefined ? (sell === null && venue ? venue.usdc : null) : (draft.buy?.toLowerCase() ?? null);
     const into = draft.into === 'private';
     // Into the private balance, the native currency is its wrapped token.
     const got = into ? (buy ?? RAILGUN_WRAPPED[n.key] ?? null) : buy;
     // The pools give ETH, not WETH: they serve USDC only into the private balance.
-    const pool = !!venue && ((sell === null && buy === venue.usdc) || (!into && sell === venue.usdc && buy === null));
+    const pool = !!venue && !far && ((sell === null && buy === venue.usdc) || (!into && sell === venue.usdc && buy === null));
     if (!services.length && !pool) throw new SendError(`Only ${n.nativeCurrency.symbol} and USDC can be swapped on ${n.shortName}.`, 'invalid');
-    if (sell === buy || (into && (sell ?? RAILGUN_WRAPPED[n.key]) === got)) throw new SendError('A swap needs two different tokens.', 'invalid');
+    if (!far && (sell === buy || (into && (sell ?? RAILGUN_WRAPPED[n.key]) === got))) throw new SendError('A swap needs two different tokens.', 'invalid');
     if (into && (!got || !shield)) throw new SendError('RAILGUN does not run on that network.', 'invalid');
-    const assetOf = (token: string | null) => {
-      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
+    const assetOf = (token: string | null, on = n) => {
+      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === on.chainId && t.address === token) : { ...on.nativeCurrency, builtIn: true };
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
       return asset;
     };
     const sold = assetOf(sell);
-    const bought = assetOf(buy);
+    const bought = assetOf(buy, far);
     const amount = parseAmount(draft.amount, sold.decimals);
     const fromAddress = accounts.signer(draft.from).address;
+    if (far && buy === null) await takesNative(far, receiver!);
     const batched = into || (sell !== null && draft.oneTransaction === true);
     if (batched && !batch) throw new SendError('A swap in one transaction needs batches, which this wallet does not have.', 'invalid');
 
@@ -143,7 +152,7 @@ export const createPublicSwap = ({
     /** The next step by the best route of these services. */
     const routed = async (names: string[]): Promise<Step> => {
       const deadline = Math.floor(Date.now() / 1000) + DEADLINE_S;
-      const r = await checkedRoute(swaps!, { chainId: n.chainId, sell: { token: sell, decimals: sold.decimals }, buy: { token: got, decimals: bought.decimals }, amount, taker: fromAddress.toLowerCase(), slippageBps: SLIPPAGE_BPS, deadline, services: names });
+      const r = await checkedRoute(swaps!, { chainId: n.chainId, sell: { token: sell, decimals: sold.decimals }, buy: { token: got, decimals: bought.decimals }, amount, taker: fromAddress.toLowerCase(), slippageBps: SLIPPAGE_BPS, deadline, services: names, ...(far ? { arrives: { chainId: far.chainId, receiver: receiver! } } : {}) });
       const tx = { to: getAddress(r.to), data: r.data, value: r.value };
       if (sell && !batched) {
         const allowed = await allowance(r.to);
@@ -163,7 +172,7 @@ export const createPublicSwap = ({
         }
       }
       const calls = [...(batched && sell ? [...(await approves(sell, tx.to, amount)), tx, approve(tx.to, 0n)] : [tx]).map(callOf), ...(await shielded(r.least))];
-      return { to: tx.to, tx, details: detailsOf(r.service, r.quote, r.least, deadline, calls) };
+      return { to: tx.to, tx, details: { ...detailsOf(r.service, r.quote, r.least, deadline, calls), ...(far ? { toNetwork: far.key, ...(r.seconds ? { seconds: r.seconds } : {}) } : {}) } };
     };
 
     /** The next step on Uniswap's pools of the native currency and USDC. */
@@ -215,7 +224,7 @@ export const createPublicSwap = ({
       return { to: tx.to, tx, details: detailsOf('Uniswap', best.out, minOut, deadline, calls) };
     };
 
-    const common = { to: '', token: sell, symbol: sold.symbol, builtIn: sold.builtIn, decimals: sold.decimals, buy, ...(into ? { receiver: 'private' } : {}) };
+    const common = { to: '', token: sell, symbol: sold.symbol, builtIn: sold.builtIn, decimals: sold.decimals, buy, ...(receiver ? { receiver } : {}), ...(far ? { toChainId: far.chainId } : {}) };
     /** A step, estimated and priced. */
     const priced = async (step: Step): Promise<SendPreview> => {
       const { tx, details } = step;

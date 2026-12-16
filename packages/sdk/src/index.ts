@@ -26,7 +26,8 @@ export { createRefunds } from './refunds';
 export type { Refund, RefundsService, RefundsState } from './refunds';
 export { createSpend, mayStillArrive } from './spend';
 export { PERMIT2, SWAPS } from './uniswap';
-export type { SwapAsk, SwapAsset, SwapRoute, SwapRouter } from './swap-router';
+export { createArrivals } from './arrivals';
+export type { Arrival, SwapAsk, SwapAsset, SwapRoute, SwapRouter } from './swap-router';
 export type { RecoverDraft, SpendDraft, SpendService, SpendState, SponsorOptions, SwapDraft } from './spend';
 export type { ShieldDraft, ShieldService } from './shield';
 export type { SendDraft, SendPreview, SendService, SendState, SwapDetails, TrackEntry, TxRecord } from './send';
@@ -44,7 +45,7 @@ export { MIN_PASSWORD_LENGTH, isAcceptablePassword, scorePassword, type Password
 export { accountPath, appDbKeyFromPhrase, deriveAccount, generateMnemonic, normaliseMnemonic } from './keys';
 export * from './db';
 export type * from './engine/protocol';
-export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWORKS, RAILGUN_WRAPPED, colorForChainId, createNetworks, probeRpc, shownNetworks } from './networks';
+export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SAME_ASSETS, colorForChainId, createNetworks, probeRpc, shownNetworks } from './networks';
 export type { NetworkDraft, NetworkInfo, NetworksService, NetworksState, TokenInfo } from './networks';
 export { unclosedOf, withUnclosed } from './ports';
 export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';

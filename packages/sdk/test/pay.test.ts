@@ -3,7 +3,7 @@
 import { afterAll, expect, test } from 'bun:test';
 
 import { BUILT_IN_NETWORKS, SWAPS, SendError, createPay, type NetworkInfo, type PayRequest, type SendPreview } from '../src';
-import { candidatesOf, maxCall, maxPreview, payPreviewOf, payerOf, richest, roomFor, routeOf } from '../src/pay';
+import { sameAsset, candidatesOf, maxCall, maxPreview, payPreviewOf, payerOf, richest, roomFor, routeOf } from '../src/pay';
 
 const ME = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 const SECOND = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
@@ -56,18 +56,23 @@ test('the transaction of a request: from where, to where, and what arrives', () 
   // Across the two balances: from the private one to any 0x address, from a public one to the own private one.
   for (const to of [1, TO]) expect(route(ask('private', to, { buy: USDC }))).toBe('private-swap');
   for (const to of ['private', ZK]) expect(route(ask(0, to, { buy: USDC }))).toBe('public-swap');
+  // To another network, to any public address: a bridge, with or without another asset.
+  for (const at of [0, 1, TO]) for (const buy of [undefined, USDC]) {
+    expect(route({ ...ask('private', TO, { buy }), to: { network: 'ethereum', at } })).toBe('private-swap');
+    expect(route({ ...ask(0, TO, { buy }), to: { network: 'ethereum', at } })).toBe('public-swap');
+  }
   // The same asset on both sides is no swap.
   expect(route(ask(0, TO, { token: USDC, buy: USDC.toUpperCase().replace('0X', '0x') }))).toBe('send');
 });
 
-test('where money cannot go: public money to another 0zk address, its own place, another network', () => {
+test('where money cannot go: public money to another 0zk address, its own place, a private balance on another network', () => {
   const route = (r: PayRequest, own: string | null = ZK) => () => routeOf(r, own);
   expect(route(ask(0, OTHER_ZK))).toThrow('Public money can go to your own private balance only.');
   // With the private balance not open, no 0zk address is known as the wallet's: the refusal says that.
   expect(route(ask(0, ZK), null)).toThrow('The private balance is not open yet.');
   expect(route(ask('private', 'private'))).toThrow('the same private balance');
   expect(route(ask('private', ZK))).toThrow('the same private balance');
-  expect(route({ ...ask(0, TO), to: { network: 'ethereum', at: TO } })).toThrow('another network');
+  for (const from of [0, 'private'] as const) for (const at of ['private', ZK, OTHER_ZK]) expect(route({ ...ask(from, TO), to: { network: 'ethereum', at } })).toThrow('arrives at a public address');
   for (const to of [1, TO, OTHER_ZK]) expect(route(ask(0, to, { buy: USDC }))).toThrow('gives to the same address, or to your own private balance');
   expect(route(ask('private', OTHER_ZK, { buy: USDC }))).toThrow('cannot give to the private balance of someone else');
 });
@@ -164,6 +169,11 @@ const server = Bun.serve({
 });
 afterAll(() => void server.stop(true));
 
+const [MAINNET, POLYGON, ARBITRUM] = ['ethereum', 'polygon', 'arbitrum'].map((key) => ({ ...BUILT_IN_NETWORKS.find((n) => n.key === key)!, rpcUrls: [`http://127.0.0.1:${server.port}`] })) as [NetworkInfo, NetworkInfo, NetworkInfo];
+const ARB = '0x912ce59144191c1204e64559fe8253a0e49e6548';
+const USDT0 = '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9';
+const USDT = '0xdac17f958d2ee523a2206206994597c13d831ec7';
+
 /** The service on fakes that record what they were asked, and give a preview of it. */
 const payOn = (o: { sponsored?: boolean; spendable?: string; swaps?: boolean } = {}) => {
   const asked: [string, Record<string, unknown>][] = [];
@@ -180,8 +190,8 @@ const payOn = (o: { sponsored?: boolean; spendable?: string; swaps?: boolean } =
   const sender = (name: string) => async (p: SendPreview) => (sent.push(`${name} ${p.kind}`), '0xaa');
   const pay = createPay({
     engine: { send: async () => ({ shield: 25, unshield: 25 }) } as never,
-    networks: store({ phase: 'ready', networks: [net] }),
-    tokens: store({ phase: 'ready', tokens: [{ chainId: net.chainId, address: USDC, symbol: 'USDC', decimals: 6 }, { chainId: net.chainId, address: WETH, symbol: 'WETH', decimals: 18 }] }),
+    networks: store({ phase: 'ready', networks: [net, MAINNET, ARBITRUM] }),
+    tokens: store({ phase: 'ready', tokens: [{ chainId: net.chainId, address: USDC, symbol: 'USDC', decimals: 6 }, { chainId: net.chainId, address: WETH, symbol: 'WETH', decimals: 18 }, { chainId: 42161, address: ARB, symbol: 'ARB', decimals: 18 }, { chainId: 42161, address: USDT0, symbol: 'USDT0', decimals: 6 }] }),
     accounts: store({ accounts: [{ index: 0, address: ME, archived: false }, { index: 1, address: SECOND, archived: false }] }) as never,
     balances: store({ railgunAddress: ZK, balances: o.spendable ? [{ network: 'sepolia', token: WETH, bucket: 'Spendable', raw: o.spendable }, { network: 'sepolia', token: WETH, bucket: 'ShieldPending', raw: '999' }] : [] }),
     send: { preview: fake('send', () => 'send'), send: sender('send') } as never,
@@ -236,6 +246,31 @@ test('a swap across the two balances: the receiver goes to the service, and its 
   await a.pay.preview(ask(0, ZK, { buy: USDC }));
   await a.pay.preview(ask(0, 0, { buy: USDC }));
   expect(a.asked.map(([, d]) => [d.to, d.into])).toEqual([[SECOND, undefined], [TO, undefined], [undefined, 'private'], [undefined, 'private'], [undefined, undefined]]);
+});
+
+test('a bridge: the same asset of the other network when none is asked, and the receiver there', async () => {
+  // ETH is a token on Polygon; USDT has another symbol there. POL and ARB are on one network of the wallet.
+  expect(sameAsset(ARBITRUM, null, MAINNET)).toBeNull();
+  expect(sameAsset(ARBITRUM, null, POLYGON)).toBe('0x7ceb23fd6bc0add59e62ac25578270cff1b9f619');
+  expect(sameAsset(POLYGON, '0x7ceb23fd6bc0add59e62ac25578270cff1b9f619', ARBITRUM)).toBeNull();
+  expect(sameAsset(ARBITRUM, USDT0, MAINNET)).toBe(USDT);
+  for (const token of [null, '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270']) expect(sameAsset(POLYGON, token, MAINNET)).toBeUndefined();
+  expect(sameAsset(ARBITRUM, ARB, MAINNET)).toBeUndefined();
+  // A network of the user's own is not known to have these assets.
+  expect(sameAsset({ key: 'custom-5', chainId: 5 }, null, MAINNET)).toBeUndefined();
+
+  const { pay, asked } = payOn({ swaps: true, sponsored: true });
+  const over = (from: 0 | 'private', at: number | string, more: Partial<PayRequest> = {}): PayRequest => ({ from: { network: 'arbitrum', at: from }, to: { network: 'ethereum', at }, token: USDT0, amount: '2', ...more });
+  Object.assign(held, { [ME]: 10n ** 18n });
+  const p = await pay.preview(over(0, 1));
+  expect(p.backFee).toBeNull();
+  await pay.preview(over('private', ` ${TO} `, { buy: null }));
+  expect(asked).toEqual([
+    ['publicSwap', { network: 'arbitrum', from: 0, sell: USDT0, buy: USDT, amount: '2', arrives: { network: 'ethereum', to: SECOND } }],
+    ['spend.swap', { network: 'arbitrum', sell: USDT0, buy: null, amount: '2', from: 0, to: TO, toNetwork: 'ethereum' }],
+  ]);
+  await expect(pay.preview(over(0, 1, { token: ARB }))).rejects.toThrow('ARB does not go to Ethereum as itself. Choose what arrives there.');
+  await expect(pay.preview({ ...over(0, 1), to: { network: 'none', at: 1 } })).rejects.toThrow('That network is not in the list.');
 });
 
 test('each preview goes to its own service, at the preview and at the send', async () => {

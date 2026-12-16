@@ -2,7 +2,7 @@ import { formatUnits } from 'ethers';
 
 import type { Account, AccountsService } from './accounts';
 import type { BalancesService } from './balances';
-import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, type NetworkInfo, type NetworksState } from './networks';
+import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SAME_ASSETS, type NetworkInfo, type NetworksState } from './networks';
 import type { Engine, Store } from './ports';
 import { read } from './public-balances';
 import type { PublicSwapService } from './public-swap';
@@ -23,13 +23,16 @@ export type Place = { network: string; at: 'private' | number };
 /** What the user asks for: money from one of the wallet's places to another one, or to someone's address. */
 export type PayRequest = {
   from: Place;
-  /** One of the wallet's places, or an address on a network: 0x, or 0zk. A name is resolved first (`resolveName`). */
+  /**
+   * One of the wallet's places, or an address on a network: 0x, or 0zk. A name is resolved first
+   * (`resolveName`). On another network than `from`: a public one (a bridge).
+   */
   to: { network: string; at: 'private' | number | (string & {}) };
   /** What leaves `from`. Lower case; null for the native currency. */
   token: string | null;
   /** In whole tokens, as the user types it. `max`: all that can go, less the network fee when it comes out of the same balance. */
   amount: string | 'max';
-  /** A swap: what arrives, null for the native currency. Not given: the same asset. */
+  /** A swap: what arrives, null for the native currency. A token of the network where it arrives. Not given: the same asset. */
   buy?: string | null;
 };
 
@@ -64,11 +67,15 @@ const invalid = (message: string): SendError => new SendError(message, 'invalid'
 
 /** The rules of where money can go, with no request to a network. `own`: the wallet's 0zk address; null when the private balance is not open. */
 export const routeOf = ({ from, to, token, buy }: PayRequest, own: string | null): Route => {
-  if (from.network !== to.network) throw invalid('Money cannot go to another network yet.');
   const hidden = from.at === 'private';
   const at = typeof to.at === 'string' ? to.at.trim() : to.at;
   const zk = typeof at === 'string' && /^0zk/i.test(at);
   const home = at === 'private' || (zk && own !== null && at.toLowerCase() === own.toLowerCase());
+  if (from.network !== to.network) {
+    // What comes from a bridge has no deposit into RAILGUN at its end, and one that RAILGUN refuses would be lost.
+    if (at === 'private' || zk) throw invalid('Money from another network arrives at a public address. Choose one of your own there, then move it to your private balance.');
+    return hidden ? 'private-swap' : 'public-swap';
+  }
   if (buy !== undefined && (buy?.toLowerCase() ?? null) !== (token?.toLowerCase() ?? null)) {
     if (hidden) {
       if (zk && !home) throw invalid('A swap cannot give to the private balance of someone else. Swap in your private balance first, then send it from there.');
@@ -169,6 +176,13 @@ export const roomFor = (first: SendPreview): SendPreview => {
   return { ...first, gasLimit: gasLimit.toString(), maxFee: (gasLimit * BigInt(first.maxFeePerGas ?? first.gasPrice!)).toString() };
 };
 
+/** The same asset on another network: what a bridge with no `buy` gives. Null for its native currency. */
+export const sameAsset = (from: Pick<NetworkInfo, 'key' | 'chainId'>, token: string | null, to: Pick<NetworkInfo, 'key' | 'chainId'>): string | null | undefined => {
+  const held = token ?? RAILGUN_WRAPPED[from.key];
+  const there = held && SAME_ASSETS.find((a) => a[from.chainId] === held)?.[to.chainId];
+  return there ? (there === RAILGUN_WRAPPED[to.key] ? null : there) : undefined;
+};
+
 /** RAILGUN's fee on an amount, in parts of 10 000, as its contract takes it on a shield: rounded down. */
 const lessFee = (units: bigint, bps: number): string => (units - (units * BigInt(bps)) / 10_000n).toString();
 
@@ -185,7 +199,7 @@ export const payPreviewOf = (p: SendPreview, paid: bigint, backFee: number | nul
       p.kind === 'approve'
         ? null
         : swap
-          ? { token: swap.buy, symbol: swap.buySymbol, decimals: swap.buyDecimals, quote: lessFee(BigInt(p.kind === 'public-swap' && p.receiver ? swap.minOut : swap.quote), backFee ?? 0), least: lessFee(BigInt(swap.minOut), backFee ?? 0) }
+          ? { token: swap.buy, symbol: swap.buySymbol, decimals: swap.buyDecimals, quote: lessFee(BigInt(p.kind === 'public-swap' && p.receiver === 'private' ? swap.minOut : swap.quote), backFee ?? 0), least: lessFee(BigInt(swap.minOut), backFee ?? 0) }
           : { ...asset, quote: net, least: net },
     backFee,
   };
@@ -326,8 +340,12 @@ export const createPay = ({
         if (!address) throw invalid('That account is not in the address book.');
         return address;
       };
-      const buy = request.buy?.toLowerCase() ?? null;
-      if ((route === 'private-swap' || route === 'public-swap') && !swaps?.services(n.chainId).length) {
+      const far = request.to.network === n.key ? null : networks.getState().networks.find((x) => x.key === request.to.network);
+      if (far === undefined) throw invalid('That network is not in the list.');
+      const same = far && request.buy === undefined ? sameAsset(n, token, far) : null;
+      if (same === undefined) throw invalid(`${asset.symbol} does not go to ${far!.shortName} as itself. Choose what arrives there.`);
+      const buy = request.buy?.toLowerCase() ?? same;
+      if (!far && (route === 'private-swap' || route === 'public-swap') && !swaps?.services(n.chainId).length) {
         const usdc = n.builtIn ? SWAPS[n.key]?.usdc : undefined;
         if (!usdc || !((token === null && buy === usdc) || (token === usdc && buy === null))) {
           throw invalid(usdc ? `Only ${n.nativeCurrency.symbol} and USDC can be swapped on ${n.shortName} now.` : `A swap does not run on ${n.shortName} yet.`);
@@ -341,7 +359,7 @@ export const createPay = ({
         if (route === 'private-swap') {
           // To a 0x address: one of the wallet's accounts, or someone's. Else it comes back.
           const out = typeof request.to.at === 'number' ? addressOf(request.to.at) : /^(private$|0zk)/i.test(request.to.at.trim()) ? undefined : request.to.at.trim();
-          const p = await withPayer(n, out?.toLowerCase() ?? null, (from) => spend.previewSwap({ ...draft, sell: token, buy, from, ...(out ? { to: out } : {}) }));
+          const p = await withPayer(n, out?.toLowerCase() ?? null, (from) => spend.previewSwap({ ...draft, sell: token, buy, from, ...(out ? { to: out } : {}), ...(far ? { toNetwork: far.key } : {}) }));
           return payPreviewOf(p, BigInt(p.amount), out ? null : await shieldFee(n));
         }
         const kind = route === 'transfer' ? 'transfer' : 'unshield';
@@ -363,8 +381,9 @@ export const createPay = ({
         return payPreviewOf(p, BigInt(p.amount));
       }
       // The rules gave 'public-swap' for the same address, or for the own private balance.
-      const into = route === 'public-swap' && request.to.at !== at ? ('private' as const) : null;
-      const step = (text: string) => (route === 'shield' ? shield.preview({ ...draft, token, amount: text }) : publicSwap.preview({ ...draft, sell: token, buy, amount: text, ...(into ? { into } : {}) }));
+      const into = route === 'public-swap' && !far && request.to.at !== at ? ('private' as const) : null;
+      const arrives = far ? { network: far.key, to: typeof request.to.at === 'number' ? addressOf(request.to.at) : request.to.at } : null;
+      const step = (text: string) => (route === 'shield' ? shield.preview({ ...draft, token, amount: text }) : publicSwap.preview({ ...draft, sell: token, buy, amount: text, ...(into ? { into } : {}), ...(arrives ? { arrives } : {}) }));
       // A swap's sample is half the balance: a quote of one base unit can be 0, and the pool refuses it.
       const p = whole ? await maxOfCall(n, address, (b) => (route === 'shield' ? 1n : b / 2n), step) : await step(amount);
       return payPreviewOf(p, p.kind === 'approve' ? parseAmount(amount, asset.decimals) : BigInt(p.amount), into && (await shieldFee(n)));

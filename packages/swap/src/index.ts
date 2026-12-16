@@ -7,9 +7,12 @@
  *
  * Each service has one contract, the same on each network, and its transaction is decoded here: the
  * contract, the two tokens, the amount, the receiver and the least result must be the asked ones.
+ *
+ * To another network, LI.FI only, and of its bridges only the two whose transaction says who gets
+ * what: Across, and Circle's CCTP as Polymer carries it. Relay's has no more than an order's number.
  */
-import type { HttpFetch, SwapAsk, SwapRoute, SwapRouter } from '@ender/sdk';
-import { Interface, getAddress } from 'ethers';
+import { BUILT_IN_NETWORKS, RAILGUN_WRAPPED, SAME_ASSETS, type Arrival, type HttpFetch, type SwapAsk, type SwapRoute, type SwapRouter } from '@ender/sdk';
+import { Interface, ZeroHash, getAddress, zeroPadValue } from 'ethers';
 
 /** The contract that a service's swaps call, and that takes the sold token. Each was read on the three networks on 2026-12-16. */
 export const CONTRACTS = {
@@ -48,6 +51,16 @@ const LIFI = new Interface(
   ['ERC20ToERC20', 'ERC20ToNative', 'NativeToERC20'].flatMap((pair) => [`function swapTokensSingleV3${pair}(${LIFI_HEAD},${STEP} step) payable`, `function swapTokensMultipleV3${pair}(${LIFI_HEAD},${STEP}[] steps) payable`]),
 );
 
+const BRIDGE = '(bytes32 transactionId,string bridge,string integrator,address referrer,address sendingAssetId,address receiver,uint256 minAmount,uint256 destinationChainId,bool hasSourceSwaps,bool hasDestinationCall) bridge';
+const ACROSS = '(bytes32 receiverAddress,bytes32 refundAddress,bytes32 sendingAssetId,bytes32 receivingAssetId,uint256 outputAmount,uint128 outputAmountMultiplier,bytes32 exclusiveRelayer,uint32 quoteTimestamp,uint32 fillDeadline,uint32 exclusivityParameter,bytes message) across';
+const CCTP = '(uint256 polymerTokenFee,uint256 maxCCTPFee,bytes32 nonEVMReceiver,bytes32 solanaReceiverATA,uint32 minFinalityThreshold,address refundRecipient,bytes hookData) cctp';
+/** Its bridges always have a first step: LI.FI's own fee. */
+const BRIDGES = new Interface([`function swapAndStartBridgeTokensViaAcrossV4(${BRIDGE},${STEP}[] steps,${ACROSS}) payable`, `function swapAndStartBridgeTokensViaPolymerCCTP(${BRIDGE},${STEP}[] steps,${CCTP}) payable`]);
+/** The wrapped native token, by chain ID. */
+const WRAPPED: Readonly<Record<number, string>> = Object.fromEntries(BUILT_IN_NETWORKS.flatMap((n) => (RAILGUN_WRAPPED[n.key] ? [[n.chainId, RAILGUN_WRAPPED[n.key]!]] : [])));
+/** `SAME_ASSETS`' USDC: CCTP burns and makes only this one. */
+const USDC = SAME_ASSETS.find((a) => a[1] === '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48')!;
+
 /** A service's price, and its transaction for the address. */
 type Offer = { service: Service; out: bigint; build(): Promise<SwapRoute> };
 
@@ -79,7 +92,7 @@ export const createSwapRouter = (fetch: HttpFetch, { timeoutMs = TIMEOUT_MS }: {
     must(same(tx.to, CONTRACTS[service]), service, 'contract');
     must(same(d.sell, ask.sell.token ?? native) && same(d.buy, ask.buy.token ?? native), service, 'token');
     must(d.amount === ask.amount && BigInt(String(tx.value)) === (ask.sell.token === null ? ask.amount : 0n), service, 'amount');
-    must(same(d.receiver, ask.taker), service, 'receiver');
+    must(same(d.receiver, ask.arrives?.receiver ?? ask.taker), service, 'receiver');
     // One part in 1000 of room: each service rounds, and takes its fee, in its own way.
     const floor = (quote * (10_000n - ask.slippageBps) * 999n) / 10_000_000n;
     must(quote > 0n && d.least > 0n && d.least >= floor, service, 'least result');
@@ -150,10 +163,71 @@ export const createSwapRouter = (fetch: HttpFetch, { timeoutMs = TIMEOUT_MS }: {
     return routeOf(ask, 'LI.FI', tx, BigInt(estimate.toAmount), { sell: steps[0].sendingAssetId, buy: steps.at(-1).receivingAssetId, amount: steps[0].fromAmount, receiver, least: minAmountOut }, ZERO);
   };
 
+  /**
+   * A bridge. What its source contract does not check is checked here: the token that leaves and the
+   * one that arrives are one asset, as an order that no one fills comes back in the token that left,
+   * and the least that arrives is the contract's own sum of the least that left.
+   */
+  const bridge = async (ask: SwapAsk, { chainId: to, receiver }: NonNullable<SwapAsk['arrives']>): Promise<SwapRoute> => {
+    const query = new URLSearchParams({
+      fromChain: String(ask.chainId),
+      toChain: String(to),
+      fromToken: ask.sell.token ?? ZERO,
+      toToken: ask.buy.token ?? ZERO,
+      fromAmount: String(ask.amount),
+      fromAddress: ask.taker,
+      toAddress: receiver,
+      slippage: String(Number(ask.slippageBps) / 10_000),
+      allowDestinationCall: 'false',
+    });
+    // `polymerStandard` is left out: it takes 18 minutes.
+    for (const name of ['across', 'polymer']) query.append('allowBridges', name);
+    const { estimate, transactionRequest: tx } = await json<{ estimate: { toAmount: string; executionDuration?: number }; transactionRequest: { to: string; data: string; value: string } }>('LI.FI', `https://li.quest/v1/quote?${query}`);
+    const call = BRIDGES.parseTransaction({ data: tx.data });
+    must(!!call, 'LI.FI', 'kind of call');
+    const { bridge: b, steps, across, cctp } = call!.args.toObject();
+    const is = (word: string, address: string): boolean => same(word, zeroPadValue(address, 32));
+    must(b.hasSourceSwaps && !b.hasDestinationCall && (across ? across.message : cctp.hookData) === '0x', 'LI.FI', 'kind of call');
+    must(b.destinationChainId === BigInt(to), 'LI.FI', 'network');
+    must(steps.length > 0 && [...steps].slice(1).every((s) => !s.requiresDeposit), 'LI.FI', 'deposit');
+    must(across ? is(across.receiverAddress, receiver) : cctp.nonEVMReceiver === ZeroHash && cctp.solanaReceiverATA === ZeroHash, 'LI.FI', 'receiver');
+    must(across ? is(across.refundAddress, ask.taker) : same(cctp.refundRecipient, ask.taker), 'LI.FI', 'address for a refund');
+    const left = same(b.sendingAssetId, ZERO) ? WRAPPED[ask.chainId]! : b.sendingAssetId;
+    const asset = across ? SAME_ASSETS.find((a) => same(a[ask.chainId], left)) : USDC;
+    const there = asset?.[to];
+    must(!!there && same(asset![ask.chainId], left) && same(steps.at(-1).receivingAssetId, b.sendingAssetId), 'LI.FI', 'token');
+    must(!across || (is(across.sendingAssetId, left) && is(across.receivingAssetId, there!)), 'LI.FI', 'token');
+    // For CCTP, no most fee means any fee.
+    must(!!across || cctp.maxCCTPFee > 0n, 'LI.FI', 'fee');
+    const least = across ? (BigInt(b.minAmount) * BigInt(across.outputAmountMultiplier)) / 10n ** 18n : BigInt(b.minAmount) - BigInt(cctp.polymerTokenFee) - BigInt(cctp.maxCCTPFee);
+    // Across gives the wrapped native token as the native currency (to a contract, the token itself: the SDK asks for none of it there, `takesNative`).
+    const buy = across && same(there, WRAPPED[to]!) ? ZERO : there;
+    const route = routeOf(ask, 'LI.FI', tx, BigInt(estimate.toAmount), { sell: steps[0].sendingAssetId, buy, amount: steps[0].fromAmount, receiver: b.receiver, least }, ZERO);
+    const seconds = Number(estimate.executionDuration);
+    return { ...route, ...(seconds > 0 ? { seconds } : {}) };
+  };
+
   return {
-    services: (chainId) => (CHAINS[chainId] ? Object.entries(CONTRACTS).map(([name, contract]) => ({ name, contract })) : []),
+    services: (chainId, toChainId) =>
+      CHAINS[chainId] && (toChainId === undefined || (CHAINS[toChainId] && toChainId !== chainId)) ? Object.entries(CONTRACTS).flatMap(([name, contract]) => (toChainId === undefined || name === 'LI.FI' ? [{ name, contract }] : [])) : [],
+    arrival: async ({ chainId, toChainId, hash }): Promise<Arrival | null> => {
+      const r = await json<{ status?: string; substatus?: string; receiving?: { txHash?: unknown; amount?: unknown } }>('LI.FI', `https://li.quest/v1/status?${new URLSearchParams({ txHash: hash, fromChain: String(chainId), toChain: String(toChainId) })}`);
+      if (r.status === 'FAILED') return { status: 'failed' };
+      if (r.status !== 'DONE') return null;
+      if (r.substatus === 'REFUNDED') return { status: 'refunded' };
+      const { txHash, amount } = r.receiving ?? {};
+      return {
+        status: 'arrived',
+        ...(typeof txHash === 'string' && /^0x[0-9a-f]{64}$/i.test(txHash) ? { hash: txHash.toLowerCase() } : {}),
+        ...(typeof amount === 'string' && /^\d{1,78}$/.test(amount) ? { amount } : {}),
+      };
+    },
     route: async (ask) => {
       if (!CHAINS[ask.chainId]) throw new Error('No swap service runs on this network.');
+      if (ask.arrives) {
+        if (!CHAINS[ask.arrives.chainId] || ask.arrives.chainId === ask.chainId || !ask.services.includes('LI.FI')) throw new Error('No bridge runs between these networks.');
+        return bridge(ask, ask.arrives);
+      }
       const errors: unknown[] = [];
       const prices = [...(ask.services.includes('KyberSwap') ? [kyber(ask)] : []), ...(ask.services.includes('Velora') ? [velora(ask)] : [])];
       const offers = (await Promise.allSettled(prices)).flatMap((p) => (p.status === 'fulfilled' ? [p.value] : (errors.push(p.reason), [])));

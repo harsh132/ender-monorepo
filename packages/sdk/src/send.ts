@@ -7,6 +7,7 @@ import type { Store } from './ports';
 import { delegationOf } from './eip7702';
 import { providerFor } from './rpc';
 import type { WalletService } from './session';
+import type { Arrival } from './swap-router';
 import type { TokensState } from './tokens';
 
 /** A payment from one of the wallet's public addresses. The asset that the user picks gives its network. */
@@ -106,6 +107,8 @@ export type SendPreview = {
   buy?: string | null;
   /** A swap whose result goes to another balance than the one that pays: `private` (the wallet's private balance), or a 0x address, lower case. */
   receiver?: string;
+  /** A bridge (a swap, and an approve before one): the network where its result arrives, at `receiver`. `buy` is a token of that network. */
+  toChainId?: number;
 };
 
 /** A private swap's quote and calls. Amounts are base units; a call's `value` is in wei. */
@@ -124,10 +127,17 @@ export type SwapDetails = {
   calls: { to: string; data: string; value: string }[];
   /** The tokens that go from the one-time address to the private balance, whole balances. */
   shield: string[];
+  /**
+   * A bridge: the key of the network where `buy` arrives, and the seconds that it takes, as the
+   * service expects them. Who pays out there must give at least `minOut`; else the money comes back
+   * to the address that sent it.
+   */
+  toNetwork?: string;
+  seconds?: number;
 };
 
 /** What `submit` and `expect` record of a transaction: a preview has these fields. */
-export type TrackEntry = Pick<TxRecord, 'chainId' | 'kind' | 'to' | 'token' | 'symbol' | 'decimals' | 'amount'> & Pick<TxRecord, 'buy' | 'receiver'>;
+export type TrackEntry = Pick<TxRecord, 'chainId' | 'kind' | 'to' | 'token' | 'symbol' | 'decimals' | 'amount'> & Pick<TxRecord, 'buy' | 'receiver' | 'toChainId'>;
 
 /** A transaction that this wallet sent. The wallet database keeps it: no indexer knows of it. */
 export type TxRecord = {
@@ -159,6 +169,10 @@ export type TxRecord = {
   buy?: string | null;
   /** A swap whose result went to another balance than the one that paid: `private`, or a 0x address. */
   receiver?: string;
+  /** A bridge: the network of `buy` and `receiver`. `confirmed` is of the network that the money left. */
+  toChainId?: number;
+  /** A bridge: the end of its way (`arrivals.ts`). Not given: on its way, or not known. */
+  arrival?: Arrival;
   /** A private spend that another sends (`expect`): the nullifiers of the notes that it spends, which the chain shows with its transaction. */
   nullifiers?: string[];
   /** With `nullifiers`: what the transaction makes, as in its call. Another spend of the same notes has other ones. A recovery has no nullifiers, and is found by these. */
@@ -207,6 +221,8 @@ export type SendService = Store<SendState> &
      * does nothing: the row stays, and the next unlock finds its end.
      */
     settle(id: string, end: { hash: string } | 'refused' | 'lost'): Promise<void>;
+    /** Records the end of a bridge's way. After a lock it does nothing: the next unlock asks again. */
+    arrived(id: string, arrival: Arrival): Promise<void>;
   };
 
 export class SendError extends Error {
@@ -223,14 +239,18 @@ export class SendError extends Error {
 
 const ERC20 = new Interface(['function transfer(address to, uint256 amount) returns (bool)']);
 
-/** What `transactions.metadata` keeps of a row: an NFT send's ID, what a swap buys, and a private spend's nullifiers and commitments. */
-const metadataOf = (metadata: string): Pick<TxRecord, 'tokenId' | 'buy' | 'receiver' | 'nullifiers' | 'commitments'> => {
+/** What `transactions.metadata` keeps of a row: an NFT send's ID, what a swap buys and where it goes, and a private spend's nullifiers and commitments. */
+type Metadata = Pick<TxRecord, 'tokenId' | 'buy' | 'receiver' | 'toChainId' | 'arrival' | 'nullifiers' | 'commitments'>;
+const metadataText = ({ tokenId, buy, receiver, toChainId, arrival, nullifiers, commitments }: Metadata): string => JSON.stringify({ tokenId, buy, receiver, toChainId, arrival, nullifiers, commitments });
+const metadataOf = (metadata: string): Metadata => {
   try {
-    const { tokenId, buy, receiver, nullifiers, commitments } = JSON.parse(metadata) as { tokenId?: unknown; buy?: unknown; receiver?: unknown; nullifiers?: unknown; commitments?: unknown };
+    const { tokenId, buy, receiver, toChainId, arrival, nullifiers, commitments } = JSON.parse(metadata) as { [K in keyof Metadata]?: unknown };
     return {
       ...(typeof tokenId === 'string' ? { tokenId } : {}),
       ...(typeof buy === 'string' || buy === null ? { buy } : {}),
       ...(typeof receiver === 'string' ? { receiver } : {}),
+      ...(typeof toChainId === 'number' ? { toChainId } : {}),
+      ...(arrival ? { arrival: arrival as Arrival } : {}),
       ...(Array.isArray(nullifiers) ? { nullifiers: nullifiers.filter((x) => typeof x === 'string') } : {}),
       ...(Array.isArray(commitments) ? { commitments: commitments.filter((x) => typeof x === 'string') } : {}),
     };
@@ -254,6 +274,15 @@ export const parseAmount = (input: string, decimals: number): bigint => {
   }
   if (raw <= 0n) throw new SendError('The amount must be more than zero.', 'invalid');
   return raw;
+};
+
+/** A 0x address with its checksum. Throws a `SendError` for any other text. */
+export const checksummed = (address: string): string => {
+  try {
+    return getAddress(address.trim());
+  } catch {
+    throw new SendError('That is not a valid address.', 'invalid');
+  }
 };
 
 export const mapError = (e: unknown): SendError => {
@@ -470,7 +499,7 @@ export const createSend = ({
       await tx.run(
         `INSERT INTO transactions (id, chain_id, hash, wallet_address, kind, status, to_address, submitted_at, source, metadata)
          VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
-        [r.id, r.chainId, r.hash ?? '', r.account, r.kind, r.to, r.submittedAt, source, JSON.stringify({ tokenId: r.tokenId, buy: r.buy, receiver: r.receiver, nullifiers: r.nullifiers, commitments: r.commitments })],
+        [r.id, r.chainId, r.hash ?? '', r.account, r.kind, r.to, r.submittedAt, source, metadataText(r)],
       );
       await tx.run(
         `INSERT INTO transaction_assets (tx_id, leg, direction, chain_id, token_address, symbol, decimals, amount)
@@ -508,6 +537,7 @@ export const createSend = ({
     ...(entry.tokenId ? { tokenId: entry.tokenId } : {}),
     ...(entry.buy !== undefined ? { buy: entry.buy } : {}),
     ...(entry.receiver ? { receiver: entry.receiver } : {}),
+    ...(entry.toChainId ? { toChainId: entry.toChainId } : {}),
     ...(entry.nullifiers ? { nullifiers: entry.nullifiers } : {}),
     ...(entry.commitments ? { commitments: entry.commitments } : {}),
   });
@@ -768,6 +798,17 @@ export const createSend = ({
         if (r.hash) return;
         if (end === 'refused') return forget(s, r);
         if (r.status === 'pending') await update(s, { ...r, status: 'failed', confirmedAt: Date.now() });
+      });
+    },
+
+    arrived: (id, arrival) => {
+      const s = session;
+      return turn(async () => {
+        const r = s && rowNow(s, id);
+        if (!r || r.arrival) return;
+        const done = { ...r, arrival };
+        await s.db.run('UPDATE transactions SET metadata = ? WHERE id = ?', [metadataText(done), id]);
+        show(s, done);
       });
     },
 

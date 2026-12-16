@@ -1,11 +1,12 @@
 // With ROUTES_FORK_RPC (an Arbitrum RPC): the real routes of each swap service, run on an anvil fork
 // with no real funds. A private swap's calls at a one-time address (all but RAILGUN's proof: the
-// money is put there), and the SDK's public swap with its approve, and in one transaction.
+// money is put there), and the SDK's public swap with its approve, and in one transaction. Of a bridge,
+// the side where the money leaves: no fork can show the other one.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { NETWORK_CONFIG, NetworkName } from '@railgun-community/shared-models';
 import { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, createAccounts, createBatch, createPublicSwap, createSend, openWalletDb, type NetworkInfo, type NetworksState, type PublicSwapDraft, type Sql, type Store, type TokensState } from '@ender/sdk';
-import { Interface, JsonRpcProvider, Wallet, parseEther } from 'ethers';
+import { Interface, JsonRpcProvider, Wallet, parseEther, zeroPadValue, type TransactionReceipt } from 'ethers';
 
 import { buildRun, oneTimeKeys } from '../../engine/src/one-time';
 import { CONTRACTS, createSwapRouter } from '../src';
@@ -44,10 +45,20 @@ beforeAll(async () => {
   chain = new JsonRpcProvider(`http://127.0.0.1:${PORT}`, CHAIN, { staticNetwork: true, cacheTimeout: -1 });
   for (let i = 0; i < 300; i++) if (await chain.getBlockNumber().then(() => true, () => false)) break;
     else await Bun.sleep(100);
+}, 60_000);
+/**
+ * A route can need a state of the chain that is newer than the fork, and then it fails here only. On
+ * 2026-12-16, 2 of 28 routes failed on a fork that was some seconds old, and none of them on the live
+ * network, also not 7 minutes later. So a test that fails runs again, on a new fork.
+ */
+const AGAIN = { timeout: 560_000, retry: 3 };
+/** The fork at the newest block. */
+const renew = async () => {
+  await chain.send('anvil_reset', [{ forking: { jsonRpcUrl: FORK } }]);
   // The clock stands still: the price of some pools comes from a feed on the chain, which no one writes on a fork, so it is too old in seconds.
   await chain.send('anvil_setBlockTimestampInterval', [0]);
   await chain.send('anvil_setBalance', [funder.address, `0x${parseEther('10').toString(16)}`]);
-}, 60_000);
+};
 afterAll(() => {
   chain?.destroy();
   anvil?.kill();
@@ -56,8 +67,9 @@ afterAll(() => {
 on('a private swap at a one-time address: the approve, the route, the least result on chain, the shield; nothing stays', async () => {
   const payer = funder.connect(chain);
   const amount = parseEther('0.02');
-  await mined((await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('deposit'), value: amount * 8n })).hash);
   for (const [i, service] of SERVICES.entries()) {
+    await renew();
+    await mined((await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('deposit'), value: amount * 2n })).hash);
     const signer = oneTimeKeys(Wallet.createRandom().mnemonic!.phrase, CHAIN)(i);
     const from = signer.address.toLowerCase();
     await mined((await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('transfer', [from, amount]) })).hash);
@@ -101,7 +113,7 @@ on('a private swap at a one-time address: the approve, the route, the least resu
     expect([await held(WETH, from), await held(USDC, from)]).toEqual([0n, 0n]);
     console.log(`${service}: 0.02 WETH gave ${got} USDC units after RAILGUN's fee (quote ${r.quote}), ${receipt.gasUsed} gas`);
   }
-}, 560_000);
+}, AGAIN);
 
 const store = <S>(state: S): Store<S> => ({ getState: () => state, subscribe: () => () => {} });
 
@@ -118,14 +130,15 @@ on('a public swap: ETH for a token; the token back with an approve of exactly th
   const accounts = createAccounts();
   await accounts.open(db, words);
   const me = accounts.signer(0).address;
-  await chain.send('anvil_setBalance', [me, `0x${parseEther('1').toString(16)}`]);
   const arbitrum: NetworkInfo = { ...BUILT_IN_NETWORKS.find((n) => n.key === 'arbitrum')!, rpcUrls: [`http://127.0.0.1:${PORT}`] };
-  const networks = store<NetworksState>({ phase: 'ready', networks: [arbitrum], active: arbitrum, showTestnets: false, error: null });
-  const tokens = store<TokensState>({ phase: 'ready', tokens: BUILT_IN_TOKENS[CHAIN]!.map((t) => ({ ...t, chainId: CHAIN, builtIn: true })), error: null });
+  const networks = store<NetworksState>({ phase: 'ready', networks: [arbitrum, ...BUILT_IN_NETWORKS.filter((n) => n.key === 'ethereum')], active: arbitrum, showTestnets: false, error: null });
+  const tokens = store<TokensState>({ phase: 'ready', tokens: [CHAIN, 1].flatMap((chainId) => BUILT_IN_TOKENS[chainId]!.map((t) => ({ ...t, chainId, builtIn: true }))), error: null });
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
   const batch = createBatch({ networks, accounts });
   for (const service of SERVICES) {
+    await renew();
+    await chain.send('anvil_setBalance', [me, `0x${parseEther('1').toString(16)}`]);
     const only = { ...router, services: (id: number) => router.services(id).filter((s) => s.name === service) };
     const swap = createPublicSwap({ networks, tokens, accounts, send, batch, swaps: only });
     const go = async (draft: Partial<PublicSwapDraft>) => {
@@ -157,4 +170,79 @@ on('a public swap: ETH for a token; the token back with an approve of exactly th
     expect(await num(USDC, 'allowance', [me, approve.to])).toBe(0n);
     console.log(`${service}: 0.01 ETH gave ${buy.swap!.quote} USDC units; 8 USDC gave ${sold.swap!.quote} WETH wei; 5 USDC in one transaction gave ${one.swap!.quote} wei`);
   }
-}, 560_000);
+
+  // To another network: ETH, then USDC with its approve in the same transaction. The address is where a refund goes.
+  await renew();
+  await chain.send('anvil_setBalance', [me, `0x${parseEther('1').toString(16)}`]);
+  const there = Wallet.createRandom().address;
+  const swap = createPublicSwap({ networks, tokens, accounts, send, batch, swaps: router });
+  await mined(await swap.send(await swap.preview({ network: 'arbitrum', from: 0, sell: null, buy: USDC, amount: '0.02' })));
+  for (const draft of [{ sell: null, buy: null, amount: '0.01' }, { sell: USDC, buy: MAINNET_USDC, amount: '20', oneTransaction: true }]) {
+    const p = await swap.preview({ network: 'arbitrum', from: 0, ...draft, arrives: { network: 'ethereum', to: there } });
+    expect(p).toMatchObject({ kind: 'public-swap', receiver: there.toLowerCase(), toChainId: 1, swap: { service: 'LI.FI', toNetwork: 'ethereum' } });
+    const receipt = await mined(await swap.send(p));
+    expect(receipt.status).toBe(1);
+    const out = leaves(receipt);
+    expect(out).toMatchObject({ to: there.toLowerCase(), token: draft.buy ?? MAINNET_WETH, refund: out.by === 'CCTP' ? null : me.toLowerCase() });
+    expect(out.least >= BigInt(p.swap!.minOut)).toBe(true);
+    expect(await num(USDC, 'allowance', [me, p.to])).toBe(0n);
+    console.log(`${out.by}: ${draft.amount} ${p.symbol} to Ethereum gives ${out.least} or more (quote ${p.swap!.quote}), ${p.swap!.seconds} s, ${receipt.gasUsed} gas`);
+  }
+}, AGAIN);
+
+const MAINNET_USDC = BUILT_IN_TOKENS[1]!.find((t) => t.symbol === 'USDC')!.address;
+const MAINNET_WETH = BUILT_IN_TOKENS[1]!.find((t) => t.symbol === 'WETH')!.address;
+const EVENTS = new Interface([
+  'event FundsDeposited(bytes32 inputToken,bytes32 outputToken,uint256 inputAmount,uint256 outputAmount,uint256 indexed destinationChainId,uint256 indexed depositId,uint32 quoteTimestamp,uint32 fillDeadline,uint32 exclusivityDeadline,bytes32 indexed depositor,bytes32 recipient,bytes32 exclusiveRelayer,bytes message)',
+  'event DepositForBurn(address indexed burnToken,uint256 amount,address indexed depositor,bytes32 mintRecipient,uint32 destinationDomain,bytes32 destinationTokenMessenger,bytes32 destinationCaller,uint256 maxFee,uint32 indexed minFinalityThreshold,bytes hookData)',
+]);
+/** What the bridge's own contract (Across's pool, Circle's messenger) wrote of what must arrive on Ethereum, not LI.FI's. */
+const leaves = (receipt: TransactionReceipt) => {
+  const event = receipt.logs.flatMap((l) => EVENTS.parseLog(l) ?? [])[0]!;
+  const a = event.args;
+  const short = (word: string) => (expect(word).toBe(zeroPadValue(`0x${word.slice(26)}`, 32)), `0x${word.slice(26)}`);
+  if (event.name === 'FundsDeposited') {
+    expect([a.destinationChainId, a.message]).toEqual([1n, '0x']);
+    return { by: 'Across', to: short(a.recipient), token: short(a.outputToken), refund: short(a.depositor), least: a.outputAmount as bigint };
+  }
+  // Circle's number of Ethereum is 0.
+  expect([a.burnToken.toLowerCase(), a.destinationDomain, a.hookData]).toEqual([USDC, 0n, '0x']);
+  return { by: 'CCTP', to: short(a.mintRecipient), token: MAINNET_USDC, refund: null, least: (a.amount - a.maxFee) as bigint };
+};
+
+on('a private bridge at a one-time address, by each of the two bridges: what its contract must pay, to whom, and where a refund goes', async () => {
+  const payer = funder.connect(chain);
+  const receiver = Wallet.createRandom().address.toLowerCase();
+  for (const [i, [name, sell, buy, amount]] of ([['across', WETH, null, parseEther('0.02')], ['polymer', USDC, MAINNET_USDC, 20_000_000n]] as const).entries()) {
+    await renew();
+    // Of the two, only this one.
+    const one = createSwapRouter((url, init) => fetch(url.replace(name === 'across' ? '&allowBridges=polymer' : '&allowBridges=across', ''), init));
+    const signer = oneTimeKeys(Wallet.createRandom().mnemonic!.phrase, CHAIN)(i);
+    const from = signer.address.toLowerCase();
+    if (sell === WETH) await mined((await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('deposit'), value: amount })).hash);
+    else {
+      const r = await router.route({ chainId: CHAIN, sell: { token: null, decimals: 18 }, buy: { token: USDC, decimals: 6 }, amount: parseEther('0.02'), taker: funder.address.toLowerCase(), slippageBps: 100n, deadline: Math.floor(Date.now() / 1000) + 1200, services: SERVICES });
+      expect((await mined((await payer.sendTransaction({ to: r.to, data: r.data, value: r.value })).hash)).status).toBe(1);
+    }
+    await mined((await payer.sendTransaction({ to: sell, data: ERC20.encodeFunctionData('transfer', [from, amount]) })).hash);
+    const r = await one.route({ chainId: CHAIN, sell: { token: sell, decimals: sell === WETH ? 18 : 6 }, buy: { token: buy, decimals: buy ? 6 : 18 }, amount, taker: from, slippageBps: 100n, deadline: 0, services: ['LI.FI'], arrives: { chainId: 1, receiver } });
+    const run = {
+      networkName: 'Arbitrum',
+      walletId: 'w',
+      from,
+      unshield: null,
+      calls: [{ to: sell, data: ERC20.encodeFunctionData('approve', [r.to, amount]), value: 0n }, { to: r.to, data: r.data, value: 0n }],
+      pay: null,
+      shield: [{ token: sell, amount: null }],
+    };
+    const { call } = await buildRun(NetworkName.Arbitrum, chain, signer, run, [], OWN);
+    const authorizationList = call.authorizationList.map(({ address, nonce, chainId, r, s, yParity }) => ({ address, nonce, chainId, signature: { r, s, yParity: yParity as 0 | 1 } }));
+    const receipt = await mined((await payer.sendTransaction({ to: call.to, data: call.data, type: 4, gasLimit: 8_000_000n, authorizationList })).hash);
+    expect(receipt.status).toBe(1);
+    const out = leaves(receipt);
+    expect(out).toMatchObject(name === 'across' ? { by: 'Across', to: receiver, token: MAINNET_WETH, refund: from } : { by: 'CCTP', to: receiver, token: MAINNET_USDC });
+    expect(out.least >= r.least).toBe(true);
+    expect([await held(sell, from), await num(sell, 'allowance', [from, r.to])]).toEqual([0n, 0n]);
+    console.log(`${out.by}, private: ${amount} units to Ethereum give ${out.least} or more (quote ${r.quote}), ${r.seconds} s, ${receipt.gasUsed} gas`);
+  }
+}, AGAIN);
