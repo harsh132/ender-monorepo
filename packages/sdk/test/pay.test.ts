@@ -53,6 +53,9 @@ test('the transaction of a request: from where, to where, and what arrives', () 
   expect(route(ask('private', OTHER_ZK))).toBe('transfer');
   expect(route(ask('private', 'private', { buy: USDC }))).toBe('private-swap');
   expect(route(ask(1, 1, { token: USDC, buy: null }))).toBe('public-swap');
+  // Across the two balances: from the private one to any 0x address, from a public one to the own private one.
+  for (const to of [1, TO]) expect(route(ask('private', to, { buy: USDC }))).toBe('private-swap');
+  for (const to of ['private', ZK]) expect(route(ask(0, to, { buy: USDC }))).toBe('public-swap');
   // The same asset on both sides is no swap.
   expect(route(ask(0, TO, { token: USDC, buy: USDC.toUpperCase().replace('0X', '0x') }))).toBe('send');
 });
@@ -65,8 +68,8 @@ test('where money cannot go: public money to another 0zk address, its own place,
   expect(route(ask('private', 'private'))).toThrow('the same private balance');
   expect(route(ask('private', ZK))).toThrow('the same private balance');
   expect(route({ ...ask(0, TO), to: { network: 'ethereum', at: TO } })).toThrow('another network');
-  for (const to of ['private', 1, TO]) expect(route(ask(0, to, { buy: USDC }))).toThrow('goes to the balance that pays for it');
-  expect(route(ask('private', 0, { buy: USDC }))).toThrow(SendError);
+  for (const to of [1, TO, OTHER_ZK]) expect(route(ask(0, to, { buy: USDC }))).toThrow('gives to the same address, or to your own private balance');
+  expect(route(ask('private', OTHER_ZK, { buy: USDC }))).toThrow('cannot give to the private balance of someone else');
 });
 
 test('"Max" of the native currency is the balance less the most fee, to the last unit', () => {
@@ -142,6 +145,8 @@ test('what a preview says of the payment: the transactions left, its own amount,
   const arrives = { token: USDC, symbol: 'USDC', decimals: 6 };
   expect(payPreviewOf(preview({ kind: 'swap', spend: { token: WETH, gasEstimate: '1', session: 's', swap } }), 1n, 25)).toMatchObject({ backFee: 25, arrives: { ...arrives, quote: '24937500', least: '24688126' } });
   expect(payPreviewOf(preview({ kind: 'public-swap', swap }), 1n)).toMatchObject({ backFee: null, arrives: { ...arrives, quote: '25000000', least: '24750001' } });
+  // From a public address into the private balance: exactly the least goes in, and the rest stays at the address.
+  expect(payPreviewOf(preview({ kind: 'public-swap', swap, receiver: 'private' }), 1n, 25)).toMatchObject({ backFee: 25, arrives: { ...arrives, quote: '24688126', least: '24688126' } });
 });
 
 /** An RPC that answers `eth_getBalance` and an ERC-20's `balanceOf` from a table. */
@@ -219,6 +224,18 @@ test('"Max": the whole spendable private balance; a token\'s whole public balanc
   const whole = await b.pay.preview(ask(0, TO, max));
   expect(BigInt(whole.amount) + BigInt(whole.maxFee)).toBe(10n ** 18n);
   await expect(b.pay.preview(ask(0, TO, { ...max, token: WETH }))).rejects.toThrow('There is nothing to send');
+});
+
+test('a swap across the two balances: the receiver goes to the service, and its account can pay the fee', async () => {
+  Object.assign(held, { [ME]: 10n ** 18n, [SECOND]: 10n ** 17n });
+  const a = payOn();
+  // The receiver pays the network fee, as the chain shows it anyway.
+  expect(await a.pay.preview(ask('private', 1, { buy: USDC }))).toMatchObject({ kind: 'swap', from: 1, backFee: null });
+  expect(await a.pay.preview(ask('private', ` ${TO} `, { buy: USDC }))).toMatchObject({ from: 0 });
+  expect(await a.pay.preview(ask(0, 'private', { buy: USDC }))).toMatchObject({ kind: 'public-swap', backFee: 25 });
+  await a.pay.preview(ask(0, ZK, { buy: USDC }));
+  await a.pay.preview(ask(0, 0, { buy: USDC }));
+  expect(a.asked.map(([, d]) => [d.to, d.into])).toEqual([[SECOND, undefined], [TO, undefined], [undefined, 'private'], [undefined, 'private'], [undefined, undefined]]);
 });
 
 test('each preview goes to its own service, at the preview and at the send', async () => {

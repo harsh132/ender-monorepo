@@ -1264,6 +1264,39 @@ try {
   check(none, `after the recoveries, the wallet still shows refunds: ${JSON.stringify(await refunds())}`);
   log('the refunds are in the private balance');
 
+  // 7b. Swaps across the two balances, with the SDK's one function: no screen has them yet. Private ETH
+  // for USDC at the address outside, which gets all that the swap gives; then ETH of Account 1 for USDC
+  // in the private balance, in one transaction of Account 1's own address: exactly the least goes in, and the rest stays.
+  const across = async (request) => {
+    const result = await inCore(async (request) => {
+      const { pay } = globalThis.enderWallet;
+      const p = await pay.preview(request);
+      return { p, ...(await pay.send(p).then((hash) => ({ hash }), (e) => ({ error: e.message }))) };
+    }, request);
+    if (!result.hash) throw new Error(`the swap ${JSON.stringify(request)} failed: ${result.error}`);
+    const x = await until(async () => ((await newest())?.hash === result.hash && (await newest()).status === 'confirmed' ? newest() : false), 60_000);
+    check(!!x, `the record of the swap across: ${JSON.stringify(await newest())}`);
+    return { ...result, record: x };
+  };
+  const spare = { weth: await privateOf(WETH), usdc: await privateOf(USDC), outside: await usdcOf(OUTSIDE), own: await usdcOf(me.address) };
+  const away = await across({ from: { network: 'sepolia', at: 'private' }, to: { network: 'sepolia', at: OUTSIDE }, token: null, buy: USDC, amount: '0.002' });
+  const arrived = (await usdcOf(OUTSIDE)) - spare.outside;
+  check(arrived >= BigInt(away.p.arrives.least) && away.p.backFee === null, `the address outside got ${arrived} units of USDC; the preview: ${JSON.stringify(away.p.arrives)}`);
+  check(away.record?.kind === 'swap' && away.record.receiver === OUTSIDE.toLowerCase() && away.record.buy === USDC.toLowerCase(), `the record of the swap to an address: ${JSON.stringify(away.record)}`);
+  const awayAt = (await fork.getTransaction(away.hash)).to;
+  check((await ethOf(awayAt)) === 0n && (await wethOf(awayAt)) === 0n && (await usdcOf(awayAt)) === 0n, `money stayed at the one-time address ${awayAt} of the swap to an address`);
+  await privateTokenIs(WETH, spare.weth - units('0.002'), 'after the swap to an address');
+  log(`0.002 private ETH gave ${arrived} units of USDC to a 0x address`);
+
+  const inside = await across({ from: { network: 'sepolia', at: 0 }, to: { network: 'sepolia', at: 'private' }, token: null, buy: USDC, amount: '0.001' });
+  const least = BigInt(inside.p.swap.minOut);
+  check(inside.p.arrives.least === (least - railgunFeeOf(least)).toString() && inside.p.arrives.quote === inside.p.arrives.least, `what arrives in the private balance: ${JSON.stringify(inside.p.arrives)}`);
+  check((await fork.getTransaction(inside.hash)).to.toLowerCase() === address && inside.record?.kind === 'public-swap' && inside.record.receiver === 'private', `the record of the swap into the private balance: ${JSON.stringify(inside.record)}`);
+  await privateTokenIs(USDC, spare.usdc + least - railgunFeeOf(least), 'after the swap into the private balance');
+  const rest = (await usdcOf(me.address)) - spare.own;
+  check(rest >= 0n && rest <= BigInt(inside.p.swap.quote) - least + 1n, `${rest} units of USDC stayed at Account 1`);
+  log(`0.001 ETH of Account 1 gave ${least} units of USDC to the private balance; ${rest} stayed at the address`);
+
   // A receiver that refuses ETH: the preview says it, and nothing is sent.
   const refuses = Wallet.createRandom().address;
   await rpc('anvil_setCode', [refuses, '0x5f5ffd']);
