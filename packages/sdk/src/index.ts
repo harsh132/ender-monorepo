@@ -26,6 +26,7 @@ export { createRefunds } from './refunds';
 export type { Refund, RefundsService, RefundsState } from './refunds';
 export { createSpend, mayStillArrive } from './spend';
 export { PERMIT2, SWAPS } from './uniswap';
+export type { SwapAsk, SwapAsset, SwapRoute, SwapRouter } from './swap-router';
 export type { RecoverDraft, SpendDraft, SpendService, SpendState, SponsorOptions, SwapDraft } from './spend';
 export type { ShieldDraft, ShieldService } from './shield';
 export type { SendDraft, SendPreview, SendService, SendState, SwapDetails, TrackEntry, TxRecord } from './send';

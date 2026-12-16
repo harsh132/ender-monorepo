@@ -12,6 +12,7 @@ import { RAILGUN_ADDRESS } from './recipients';
 import { providerFor } from './rpc';
 import { SendError, authorization, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails, type TxRecord } from './send';
 import type { WalletService } from './session';
+import { checkedRoute, type SwapRouter } from './swap-router';
 import type { HttpFetch } from './transport';
 import type { TokensState } from './tokens';
 import { DEADLINE_S, ERC20, FRESH_S, NATIVE, PERMIT, PERMIT2, POOLS, QUOTER, ROUTER, SLIPPAGE_BPS, SWAPS, abi, v4Swap } from './uniswap';
@@ -38,13 +39,14 @@ export type SpendDraft = {
   to: string;
 };
 
-/** A private swap between the native currency and USDC of one network. */
+/** A private swap of two tokens of one network. */
 export type SwapDraft = {
   network: string;
   /** The HD index of the public address that pays the gas, or `sponsor`. */
   from: number | 'sponsor';
-  /** What leaves the private balance: null for the native currency (its wrapped token), or the network's USDC. The other one is bought. */
+  /** What leaves the private balance, and what comes back: null for the native currency (its wrapped token). No `buy`: USDC for the native currency, else the native currency. */
   sell: string | null;
+  buy?: string | null;
   /** In whole tokens of what is sold. */
   amount: string;
 };
@@ -92,8 +94,8 @@ export type SpendService = Store<SpendState> &
     /** Checks the draft and the spendable balance, and gets RAILGUN's gas estimate and the fees. Throws a `SendError`. */
     preview(draft: SpendDraft): Promise<SendPreview>;
     /**
-     * A private swap of the native currency and USDC, quoted on Uniswap v4, at a one-time address of the
-     * wallet. The bought token and what is left of the sold one go back to the private balance. Throws a `SendError`.
+     * A private swap at a one-time address of the wallet, by the best route of the swap services, or on
+     * Uniswap v4. The bought token and what is left of the sold one go back to the private balance. Throws a `SendError`.
      */
     previewSwap(draft: SwapDraft): Promise<SendPreview>;
     /** Money at a used one-time address back to the private balance. It spends no notes, so it waits for no other spend. Throws a `SendError`. */
@@ -183,6 +185,7 @@ export const createSpend = ({
   balances,
   send,
   sponsor,
+  swaps,
   broadcasterMaxFeeRatio = 2,
   lostMs = LOST_MS,
   answerMs = ANSWER_MS,
@@ -196,6 +199,8 @@ export const createSpend = ({
   send: Pick<SendService, 'getState' | 'subscribe' | 'send' | 'expect' | 'settle'>;
   /** Ender's sponsor. Without it, only a public address can pay the gas. */
   sponsor?: SponsorOptions;
+  /** The swap services. Without them, only Uniswap's pools of the native currency and USDC. */
+  swaps?: SwapRouter;
   /** The most that a RAILGUN broadcaster may ask, as a multiple of the gas's cost (default 2). */
   broadcasterMaxFeeRatio?: number;
   /** How long a spend with no clear answer holds new ones (default 15 minutes). */
@@ -596,7 +601,8 @@ export const createSpend = ({
       if (!n) throw new SendError('That network is not in the list.', 'invalid');
       const networkName = n.builtIn ? RAILGUN_NETWORKS[n.key] : undefined;
       const venue = n.builtIn ? SWAPS[n.key] : undefined;
-      if (!networkName || !venue) throw new SendError('A private swap does not run on that network.', 'invalid');
+      const services = swaps?.services(n.chainId).map((x) => x.name) ?? [];
+      if (!networkName || (!venue && !services.length)) throw new SendError('A private swap does not run on that network.', 'invalid');
       const walletId = balances.walletId();
       const { phase } = balances.getState();
       if (!key || !walletId || (phase !== 'syncing' && phase !== 'ready')) throw new SendError('The private balance is not open yet.', 'invalid');
@@ -607,20 +613,26 @@ export const createSpend = ({
       const mine = session;
       const stamp = unlock;
       const sell = draft.sell?.toLowerCase() ?? null;
-      if (sell !== null && sell !== venue.usdc) throw new SendError(`Only ${n.nativeCurrency.symbol} and USDC can be swapped privately on ${n.shortName}.`, 'invalid');
+      const buy = draft.buy === undefined ? (sell === null && venue ? venue.usdc : null) : (draft.buy?.toLowerCase() ?? null);
       const wrapped = RAILGUN_WRAPPED[n.key]!;
-      const usdc = tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === venue.usdc);
-      if (!usdc) throw new SendError('USDC is not in the list of this network.', 'invalid');
-      const native = { ...n.nativeCurrency, builtIn: true };
-      const sold = sell ? usdc : native;
-      const bought = sell ? native : usdc;
+      // In the private balance the native currency is its wrapped token, on both sides.
+      const [spent, got] = [sell ?? wrapped, buy ?? wrapped];
+      const pool = !!venue && ((sell === null && buy === venue.usdc) || (sell === venue.usdc && buy === null));
+      if (!services.length && !pool) throw new SendError(`Only ${n.nativeCurrency.symbol} and USDC can be swapped privately on ${n.shortName}.`, 'invalid');
+      if (spent === got) throw new SendError('A swap needs two different tokens.', 'invalid');
+      const assetOf = (token: string | null) => {
+        const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
+        if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
+        return asset;
+      };
+      const sold = assetOf(sell);
+      const bought = assetOf(buy);
       const amount = parseAmount(draft.amount, sold.decimals);
-      const spent = sell ?? wrapped;
       const spendable = balances
         .getState()
         .balances.filter((b) => b.network === n.key && b.token === spent && b.bucket === 'Spendable')
         .reduce((sum, b) => sum + BigInt(b.raw), 0n);
-      if (spendable < amount) throw new SendError(`There is not enough spendable ${sell ? usdc.symbol : `W${native.symbol}`} in the private balance.`, 'insufficient-funds');
+      if (spendable < amount) throw new SendError(`There is not enough spendable ${sell ? sold.symbol : `W${sold.symbol}`} in the private balance.`, 'insufficient-funds');
 
       const fromAddress = typeof draft.from === 'number' ? accounts.signer(draft.from).address.toLowerCase() : null;
       const provider = providerFor(n);
@@ -628,30 +640,55 @@ export const createSpend = ({
         await balances.loadNetwork(n.key);
         const f = sponsored ? await sponsorFees(provider) : await fees(provider);
         const oneTime = await engine.send<string>({ type: 'oneTimeAddress', networkName, walletId });
-        const quoter = new Contract(venue.quoter, QUOTER, provider);
-        const zeroForOne = sell === null;
         // RAILGUN's fee comes off before the one-time address has the tokens: the calls must spend what
         // it really gets, or RAILGUN's estimate and the swap fail.
         const railgun = await engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName });
         const feeBps = BigInt(railgun.unshield);
-        {
-          const swapped = amount - (amount * feeBps) / 10_000n;
+        const swapped = amount - (amount * feeBps) / 10_000n;
+        type Plan = Pick<SwapDetails, 'service' | 'deadline' | 'shield'> & { quote: bigint; minOut: bigint; calls: PrivateRun['calls'] };
+        const least = (quote: bigint): bigint => (quote * (10_000n - SLIPPAGE_BPS)) / 10_000n;
+
+        /** A route of the swap services, between two tokens. The last call fails when less than the least arrived, whatever the service's contract does. */
+        const routed = async (names: string[]): Promise<Plan> => {
+          const deadline = Math.floor(Date.now() / 1000) + DEADLINE_S;
+          const r = await checkedRoute(swaps!, { chainId: n.chainId, sell: { token: spent, decimals: sold.decimals }, buy: { token: got, decimals: bought.decimals }, amount: swapped, taker: oneTime, slippageBps: SLIPPAGE_BPS, deadline, services: names });
+          const minOut = least(r.quote);
+          return {
+            service: r.service,
+            quote: r.quote,
+            minOut,
+            deadline,
+            calls: [
+              { to: spent, data: ERC20.encodeFunctionData('approve', [r.to, swapped]), value: 0n },
+              { to: r.to, data: r.data, value: 0n },
+              // To itself: it fails when the address has less. What someone put at the new address before counts too: the balance still gets the least.
+              { to: got, data: ERC20.encodeFunctionData('transfer', [oneTime, minOut]), value: 0n },
+            ],
+            shield: [got, spent],
+          };
+        };
+
+        /** Uniswap v4's pools of the native currency and USDC, quoted on the network's RPC. */
+        const pooled = async (): Promise<Plan> => {
+          const { router, quoter: at, usdc } = venue!;
+          const quoter = new Contract(at, QUOTER, provider);
+          const zeroForOne = sell === null;
           const quotes = await Promise.all(
             POOLS.map(async (pool) => {
-              const key = { currency0: NATIVE, currency1: venue.usdc, fee: pool[0], tickSpacing: pool[1], hooks: NATIVE };
+              const key = { currency0: NATIVE, currency1: usdc, fee: pool[0], tickSpacing: pool[1], hooks: NATIVE };
               const [out] = (await quoter.quoteExactInputSingle!.staticCall({ poolKey: key, zeroForOne, exactAmount: swapped, hookData: '0x' }).catch(() => [0n])) as [bigint];
               return { pool, out };
             }),
           );
           const best = quotes.reduce((a, b) => (b.out > a.out ? b : a));
           if (best.out === 0n) throw new SendError('No Uniswap pool gave a quote for this swap.', 'invalid');
-          const minOut = (best.out * (10_000n - SLIPPAGE_BPS)) / 10_000n;
+          const minOut = least(best.out);
           const deadline = Math.floor(Date.now() / 1000) + DEADLINE_S;
-          const swapInput = v4Swap(venue.usdc, best.pool, zeroForOne, swapped, minOut);
+          const swapInput = v4Swap(usdc, best.pool, zeroForOne, swapped, minOut);
           // The native swap: V4_SWAP, then SWEEP of the router's native balance to the one-time address.
           const sweep = abi.encode(['address', 'address', 'uint256'], [NATIVE, oneTime, 0n]);
           const execute = (value: bigint) => ({
-            to: venue.router,
+            to: router,
             data: zeroForOne
               ? ROUTER.encodeFunctionData('execute', ['0x1004', [swapInput, sweep], deadline])
               : ROUTER.encodeFunctionData('execute', ['0x10', [swapInput], deadline]),
@@ -662,15 +699,31 @@ export const createSpend = ({
           const calls: PrivateRun['calls'] = zeroForOne
             ? [{ to: oneTime, data: RELAY.encodeFunctionData('unwrapBase', [0n]), value: 0n }, execute(swapped), { to: oneTime, data: RELAY.encodeFunctionData('wrapBase', [0n]), value: 0n }]
             : [
-                { to: venue.usdc, data: ERC20.encodeFunctionData('approve', [PERMIT2, swapped]), value: 0n },
-                { to: PERMIT2, data: PERMIT.encodeFunctionData('approve', [venue.usdc, venue.router, swapped, deadline]), value: 0n },
+                { to: usdc, data: ERC20.encodeFunctionData('approve', [PERMIT2, swapped]), value: 0n },
+                { to: PERMIT2, data: PERMIT.encodeFunctionData('approve', [usdc, router, swapped, deadline]), value: 0n },
                 execute(0n),
                 { to: oneTime, data: RELAY.encodeFunctionData('wrapBase', [0n]), value: 0n },
               ];
-          // Whole balances: the bought token, and the sold one when the swap left some.
-          const shield = zeroForOne ? [venue.usdc, wrapped] : [wrapped, venue.usdc];
-          if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
-          const estimate = await estimateRun({ networkName, walletId, from: oneTime, unshield: { token: spent, amount }, calls, pay: null, shield: shield.map((t) => ({ token: t, amount: null })) }, key, 'The swap would fail on chain: the price may have moved, or the private balance may not be up to date yet. Try again.');
+          return { service: 'Uniswap', quote: best.out, minOut, deadline, calls, shield: [got, spent] };
+        };
+
+        /** The services, then without the one whose swap fails in the estimate, then the pools. */
+        const planned = async (names: string[]): Promise<{ plan: Plan; estimate: SpendEstimate }> => {
+          let plan: Plan | null = null;
+          try {
+            plan = names.length ? await routed(names) : await pooled();
+            if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
+            // Whole balances go back: the bought token, and the sold one when the swap left some.
+            const run: PrivateRun = { networkName, walletId, from: oneTime, unshield: { token: spent, amount }, calls: plan.calls, pay: null, shield: plan.shield.map((t) => ({ token: t, amount: null })) };
+            return { plan, estimate: await estimateRun(run, key!, 'The swap would fail on chain: the price may have moved, or the private balance may not be up to date yet. Try again.') };
+          } catch (e) {
+            const others = plan ? names.filter((x) => x !== plan!.service) : [];
+            if (mine !== session || !names.length || (!others.length && !pool)) throw e;
+            return planned(others);
+          }
+        };
+        const { plan, estimate } = await planned(services);
+        {
           if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
           const gasLimit = (estimate.gasEstimate * 120n) / 100n;
           const maxFee = fromAddress ? gasLimit * (f.maxFeePerGas ?? f.gasPrice!) : 0n;
@@ -678,14 +731,15 @@ export const createSpend = ({
             throw new SendError(`There is not enough ${n.nativeCurrency.symbol} at the address that pays the network fee.`, 'insufficient-funds');
           }
           const details: SwapDetails = {
-            buy: sell ? null : venue.usdc,
+            service: plan.service,
+            buy,
             buySymbol: bought.symbol,
             buyDecimals: bought.decimals,
-            quote: best.out.toString(),
-            minOut: minOut.toString(),
-            deadline,
-            calls: calls.map((c) => ({ to: c.to, data: c.data, value: c.value.toString() })),
-            shield,
+            quote: plan.quote.toString(),
+            minOut: plan.minOut.toString(),
+            deadline: plan.deadline,
+            calls: plan.calls.map((c) => ({ to: c.to, data: c.data, value: c.value.toString() })),
+            shield: plan.shield,
           };
           return {
             kind: 'swap',
@@ -696,7 +750,8 @@ export const createSpend = ({
             to: getAddress(oneTime),
             token: sell,
             symbol: sold.symbol,
-            builtIn: true,
+            builtIn: sold.builtIn,
+            buy,
             decimals: sold.decimals,
             amount: amount.toString(),
             gasLimit: gasLimit.toString(),

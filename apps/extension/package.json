@@ -22,6 +22,7 @@
     "@ender/engine": "workspace:*",
     "@ender/react": "workspace:*",
     "@ender/sdk": "workspace:*",
+    "@ender/swap": "workspace:*",
     "@ender/web-sqlite": "workspace:*",
     "ethers": "6.14.3",
     "qrcode-generator": "^2.0.4",

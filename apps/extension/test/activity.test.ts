@@ -120,7 +120,7 @@ test('a row waits for a token that the list does not have yet; NFTs alone have n
 });
 
 test('one row for one transaction: a private transaction that the wallet sent is its record, with what the swap gave from the history', () => {
-  const swap = record({ hash: '0xAA', submittedAt: 5_000 });
+  const swap = record({ hash: '0xAA', buy: USDC, submittedAt: 5_000 });
   const payment = record({ hash: '0xbb', kind: 'transfer', to: THEM, token: USDC, symbol: 'USDC', decimals: 6, amount: '3000000', account: ME, submittedAt: 4_000 });
   const records = activityOf(sent(swap, payment), networks, book);
   const history = rowsOf(

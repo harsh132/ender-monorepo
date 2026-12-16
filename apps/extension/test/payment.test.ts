@@ -3,6 +3,8 @@ import { expect, test } from 'bun:test';
 
 import { BUILT_IN_NETWORKS, PERMIT2, SWAPS, SendError } from '@ender/sdk';
 import type { AccountsState, NetworksState, SendPreview, SendState, SitesState, TxRecord } from '@ender/sdk';
+import { CONTRACTS } from '@ender/swap';
+import { getAddress } from 'ethers';
 
 import { payPreviewOf } from '../../../packages/sdk/src/pay';
 import { IDLE, clearable, outcomeOf, recordOf, reviewOf, runningOf } from '../src/core/payment';
@@ -222,6 +224,8 @@ test("a form's payment, move and swap become the SDK's one request: a public add
   expect(ask(swap)).toEqual({ from: hidden, to: hidden, token: null, amount: '0.01', buy: USDC });
   expect(ask({ ...swap, from: USDC.toUpperCase().replace('0X', '0x'), to: null })).toMatchObject({ token: USDC, buy: null });
   expect(ask({ ...swap, side: 'public', address: SECOND })).toMatchObject({ from: { at: 3 }, to: { at: 3 } });
+  // A mainnet has the swap services: any pair.
+  expect(ask({ ...swap, from: WETH, network: 'arbitrum' }, '', BUILT_IN_NETWORKS.find((n) => n.key === 'arbitrum')!)).toMatchObject({ token: WETH, buy: USDC });
   for (const pair of [{ from: WETH }, { to: WETH }, { from: USDC }, { to: null }]) expect(() => ask({ ...swap, ...pair })).toThrow(NotYet);
   expect(() => ask({ ...swap, to: WETH })).toThrow('Only ETH and USDC can be swapped on Sepolia now.');
   expect(() => ask(swap, '', { ...sepolia, builtIn: false })).toThrow(new NotYet('Swaps on Sepolia are not available yet.'));
@@ -229,7 +233,7 @@ test("a form's payment, move and swap become the SDK's one request: a public add
   expect(() => ask({ ...swap, side: 'public', address: SITE })).toThrow(new NotYet(SITE_SWAP));
 });
 
-const details = { buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '25000000', minOut: '24750000', deadline: 2_000_000_000, calls: [], shield: [] };
+const details = { service: 'Uniswap', buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '25000000', minOut: '24750000', deadline: 2_000_000_000, calls: [], shield: [] };
 
 test("the review of a private swap: the quote, the least, and RAILGUN's fees on the way out and back", () => {
   const spend = { token: WETH, gasEstimate: '1', session: 's', swap: details };
@@ -244,7 +248,7 @@ test("the review of a private swap: the quote, the least, and RAILGUN's fees on 
     railgunFee: '0.000025',
     left: 1,
     // 24.75 USDC less 0.25%, rounded down as RAILGUN's contract takes it.
-    swap: { token: USDC, quote: '25', least: '24.75', backFee: 25, arrives: '24.688125' },
+    swap: { token: USDC, service: 'Uniswap', quote: '25', least: '24.75', backFee: 25, arrives: '24.688125' },
   });
   expect(reviewOf('w', { ...p, from: 0, fromAddress: ME, maxFee: '50400000000000' }, 18)).toMatchObject({ from: ME, fee: '0.0000504' });
 });
@@ -252,9 +256,12 @@ test("the review of a private swap: the quote, the least, and RAILGUN's fees on 
 test('the review of a public swap: no RAILGUN fee; a swap of USDC has the approve of Permit2 and its approve of the router first', () => {
   const swap = preview({ kind: 'public-swap', to: ROUTER, amount: '10000000000000000', swap: details });
   expect(reviewOf('p', payPreviewOf(swap, 1n), 18)).toMatchObject({ kind: 'swap', from: ME, railgunFee: null, left: 1, swap: { quote: '25', least: '24.75', backFee: null, arrives: '24.75' } });
-  const toPermit2 = preview({ kind: 'approve', to: PERMIT2, token: USDC, symbol: 'USDC', decimals: 6, amount: '5000000', left: 3 });
-  expect(reviewOf('a', payPreviewOf(toPermit2, 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 3 });
-  expect(reviewOf('a', payPreviewOf({ ...toPermit2, to: ROUTER, left: 2 }, 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 2 });
+  const toPermit2 = preview({ kind: 'approve', to: PERMIT2, token: USDC, symbol: 'USDC', decimals: 6, amount: '5000000', left: 3, buy: null });
+  expect(reviewOf('a', payPreviewOf(toPermit2, 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 3, spender: 'Permit2' });
+  expect(reviewOf('a', payPreviewOf({ ...toPermit2, to: ROUTER, left: 2 }, 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 2, spender: "Uniswap's router" });
+  // A swap service takes the token itself: one approve.
+  expect(reviewOf('a', payPreviewOf({ ...toPermit2, to: getAddress(CONTRACTS.KyberSwap), left: 2 }, 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 2, spender: 'KyberSwap' });
+  expect(reviewOf('a', payPreviewOf({ ...toPermit2, to: RAILGUN, buy: undefined }, 1n), 18).spender).toBeUndefined();
   expect(reviewOf('a', toPermit2, 18).swap).toBeUndefined();
 });
 
@@ -266,11 +273,11 @@ test('what the screens show of a swap comes from the preview that the core keeps
   const sold = preview({ kind: 'public-swap', to: ROUTER, token: USDC, decimals: 6, amount: '5000000', swap: { ...details, buy: null } });
   expect(runningOf({ preview: sold, amount: '5' })).toEqual({ draft: { kind: 'swap', side: 'public', from: USDC, to: null, amount: '5', network: 'sepolia', address: ME }, approve: null });
   // An approve of the swap: its amount is the allowance, and the swap keeps the amount of its draft.
-  const approve = preview({ kind: 'approve', to: PERMIT2, token: USDC, decimals: 6, amount: '5000000' });
+  const approve = preview({ kind: 'approve', to: PERMIT2, token: USDC, decimals: 6, amount: '5000000', buy: null });
   expect(runningOf({ preview: approve, amount: '5' })).toEqual({ draft: { kind: 'swap', side: 'public', from: USDC, to: null, amount: '5', network: 'sepolia', address: ME }, approve: '5' });
-  expect(runningOf({ preview: { ...approve, to: ROUTER }, amount: '5' }).draft?.kind).toBe('swap');
-  // An approve for RAILGUN is a make private's.
-  expect(runningOf({ preview: { ...approve, to: RAILGUN }, amount: '5' }).draft?.kind).toBe('move');
+  expect(runningOf({ preview: { ...approve, buy: WETH }, amount: '5' }).draft).toMatchObject({ kind: 'swap', to: WETH });
+  // An approve that buys nothing is a make private's.
+  expect(runningOf({ preview: { ...approve, to: RAILGUN, buy: undefined }, amount: '5' }).draft?.kind).toBe('move');
 });
 
 test("a swap's record is an activity with the pair and what it sold; an approve of a swap says so", () => {
@@ -278,11 +285,11 @@ test("a swap's record is an activity with the pair and what it sold; an approve 
   const send: SendState = {
     phase: 'ready',
     transactions: [
-      record({ id: 'w', kind: 'swap', account: zk, to: ONE_TIME, status: 'confirmed', amount: '10000000000000000' }),
-      record({ id: 'b', kind: 'swap', account: ME, to: ONE_TIME, token: USDC, decimals: 6, amount: '1000000', status: 'failed' }),
-      record({ id: 'p', kind: 'public-swap', to: ROUTER, token: USDC, decimals: 6, amount: '5000000' }),
-      record({ id: 'r', kind: 'approve', to: ROUTER, token: USDC, decimals: 6, amount: '5000000' }),
-      record({ id: 'a', kind: 'approve', to: PERMIT2, token: USDC, decimals: 6, amount: '5000000' }),
+      record({ id: 'w', buy: USDC, kind: 'swap', account: zk, to: ONE_TIME, status: 'confirmed', amount: '10000000000000000' }),
+      record({ id: 'b', buy: null, kind: 'swap', account: ME, to: ONE_TIME, token: USDC, decimals: 6, amount: '1000000', status: 'failed' }),
+      record({ id: 'p', buy: null, kind: 'public-swap', to: ROUTER, token: USDC, decimals: 6, amount: '5000000' }),
+      record({ id: 'r', buy: null, kind: 'approve', to: ROUTER, token: USDC, decimals: 6, amount: '5000000' }),
+      record({ id: 'a', buy: null, kind: 'approve', to: PERMIT2, token: USDC, decimals: 6, amount: '5000000' }),
       record({ id: 's', kind: 'approve', to: RAILGUN, token: WETH, amount: '1' }),
     ],
     error: null,

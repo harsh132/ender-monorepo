@@ -10,6 +10,7 @@ import { providerFor } from './rpc';
 import { SendError, mapError, parseAmount, type SendPreview, type SendService } from './send';
 import type { ShieldService } from './shield';
 import type { SpendService, SponsorOptions } from './spend';
+import type { SwapRouter } from './swap-router';
 import type { TokensState } from './tokens';
 import { SWAPS } from './uniswap';
 
@@ -202,6 +203,7 @@ export const createPay = ({
   spend,
   publicSwap,
   sponsor,
+  swaps,
 }: {
   engine: Engine;
   networks: Store<NetworksState>;
@@ -213,6 +215,8 @@ export const createPay = ({
   spend: Pick<SpendService, 'preview' | 'previewSwap' | 'send'>;
   publicSwap: PublicSwapService;
   sponsor?: Pick<SponsorOptions, 'chainIds'>;
+  /** The swap services: where one runs, any two listed tokens swap; else, only the native currency and USDC. The key is not optional, so that no host forgets it. */
+  swaps: Pick<SwapRouter, 'services'> | undefined;
 }): PayService => {
   /** The balance of the native currency at an address, as the network has it now. */
   const balanceAt = async (n: NetworkInfo, address: string): Promise<bigint> => {
@@ -314,9 +318,9 @@ export const createPay = ({
         if (!address) throw invalid('That account is not in the address book.');
         return address;
       };
-      if (route === 'private-swap' || route === 'public-swap') {
+      const buy = request.buy?.toLowerCase() ?? null;
+      if ((route === 'private-swap' || route === 'public-swap') && !swaps?.services(n.chainId).length) {
         const usdc = n.builtIn ? SWAPS[n.key]?.usdc : undefined;
-        const buy = request.buy?.toLowerCase() ?? null;
         if (!usdc || !((token === null && buy === usdc) || (token === usdc && buy === null))) {
           throw invalid(usdc ? `Only ${n.nativeCurrency.symbol} and USDC can be swapped on ${n.shortName} now.` : `A swap does not run on ${n.shortName} yet.`);
         }
@@ -327,7 +331,7 @@ export const createPay = ({
         const amount = max ? formatUnits(spendableOf(n, token), asset.decimals) : request.amount;
         const draft = { network: n.key, amount };
         if (route === 'private-swap') {
-          const p = await withPayer(n, null, (from) => spend.previewSwap({ ...draft, sell: token, from }));
+          const p = await withPayer(n, null, (from) => spend.previewSwap({ ...draft, sell: token, buy, from }));
           // The preview loaded the network in the engine.
           const { shield: backFee } = await engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName: RAILGUN_NETWORKS[n.key]! });
           return payPreviewOf(p, BigInt(p.amount), backFee);
@@ -350,7 +354,7 @@ export const createPay = ({
           : await send.preview({ ...draft, to, token, amount });
         return payPreviewOf(p, BigInt(p.amount));
       }
-      const step = (text: string) => (route === 'shield' ? shield.preview({ ...draft, token, amount: text }) : publicSwap.preview({ ...draft, sell: token, amount: text }));
+      const step = (text: string) => (route === 'shield' ? shield.preview({ ...draft, token, amount: text }) : publicSwap.preview({ ...draft, sell: token, buy, amount: text }));
       // A swap's sample is half the balance: a quote of one base unit can be 0, and the pool refuses it.
       const p = whole ? await maxOfCall(n, address, (b) => (route === 'shield' ? 1n : b / 2n), step) : await step(amount);
       return payPreviewOf(p, p.kind === 'approve' ? parseAmount(amount, asset.decimals) : BigInt(p.amount));
