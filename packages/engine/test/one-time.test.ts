@@ -7,7 +7,7 @@ import { NETWORK_CONFIG, NetworkName } from '@railgun-community/shared-models';
 import type { PrivateRun } from '@ender/sdk/protocol';
 import { Interface, Wallet, ZeroAddress, getAddress, verifyAuthorization, verifyTypedData, type AbstractProvider } from 'ethers';
 
-import { buildRun, nextIndex, oneTimeKeys, usedIndexes } from '../src/one-time';
+import { buildRun, isFound, nextIndex, oneTimeKeys, usedIndexes } from '../src/one-time';
 
 const WORDS = 'test test test test test test test test test test test junk';
 const CHAIN = 11155111;
@@ -40,6 +40,11 @@ test('a row of proofs that were never sent: the index stops where a new device s
     for (const at of [index, index + 10]) expect([...usedIndexes(key, new Set([...used.keys(), `0xa${at}`])).values()]).toEqual([...paid, at]);
   }
   expect(nextIndex(new Map([['0xa7', 7]]), 8)).toBe(9);
+  // More failures in a row than the search takes: no payment goes there.
+  for (const [used, at] of [[new Map(), 99], [new Map([['0xa7', 7]]), 107]] as const) {
+    expect([isFound(used, at), isFound(used, at + 1)]).toEqual([true, false]);
+    expect([at, at + 1].map((i) => usedIndexes(key, new Set([...used.keys(), `0xa${i}`])).has(`0xa${i}`))).toEqual([true, false]);
+  }
 });
 
 /** A chain where the address sent `nonce` transactions, and where the relay's nonce is `executed` (null: no code yet). */

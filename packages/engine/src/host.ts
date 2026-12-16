@@ -81,7 +81,7 @@ import type {
 import { ABIRailgunSmartWallet, ABIRelayAdapt, ABIRelayAdapt7702, ABIRelayAdapt7702_Legacy_PreExecuteNonce, CommitmentType, Database, GAS_ESTIMATE_VARIANCE_DUMMY_TO_ACTUAL_TRANSACTION, POI, RailgunVersionedSmartContracts, RelayAdapt7702Helper, WalletBalanceBucket, type SnarkJSGroth16, type TransactionStructV2 } from '@railgun-community/engine';
 
 import { createNox } from './nox';
-import { buildRun, nextIndex, oneTimeKeys, usedIndexes } from './one-time';
+import { buildRun, isFound, nextIndex, oneTimeKeys, usedIndexes } from './one-time';
 import { loadWaku, type WakuClient } from './waku';
 import * as railgunWallet from '@railgun-community/wallet';
 import * as railgunShared from '@railgun-community/shared-models';
@@ -418,7 +418,9 @@ export const createEngineHost = (
     const provider = getFallbackProviderForNetwork(network);
     for (let index = await wallet.getEphemeralKeyIndex(chainId); ; index = await wallet.incrementEphemeralKeyIndex(chainId)) {
       const signer = o.key(index);
-      if ((await provider.getTransactionCount(signer.address, 'latest')) === 0) return { index, signer };
+      if ((await provider.getTransactionCount(signer.address, 'latest')) !== 0) continue;
+      if (!isFound((await historyOf(network, walletId)).used, index)) throw new Error('Too many payments in a row failed on chain. Wait until the private balance is read, then try again.');
+      return { index, signer };
     }
   };
 
