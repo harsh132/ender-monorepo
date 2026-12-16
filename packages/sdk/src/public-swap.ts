@@ -92,7 +92,6 @@ export const createPublicSwap = ({
     const bought = assetOf(buy);
     const amount = parseAmount(draft.amount, sold.decimals);
     const fromAddress = accounts.signer(draft.from).address;
-    const zeroForOne = sell === null;
     const batched = sell !== null && draft.oneTransaction === true;
     if (batched && !batch) throw new SendError('A swap in one transaction needs batches, which this wallet does not have.', 'invalid');
 
