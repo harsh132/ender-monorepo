@@ -75,7 +75,11 @@ export type EngineCommand =
    * `waitMs` (default 60 s).
    */
   | { type: 'findBroadcaster'; networkName: string; tokenAddress: string; waitMs?: number }
-  /** Sends a spend proved for a broadcaster (`proveSpend` with `broadcaster`) through it, over Waku. Gives the transaction's hash. */
+  /**
+   * Sends a spend proved for a broadcaster (`proveSpend` with `broadcaster`) through it, over Waku.
+   * Gives the transaction's hash. An error that starts with `The broadcaster refused it` is the
+   * broadcaster's own answer; after any other one the spend can still arrive.
+   */
   | { type: 'broadcast'; networkName: string; call: SpendCall; broadcaster: Broadcaster }
   /** RAILGUN's fees on the network, in basis points, from its contract: `{ shield, unshield }`. The network must be loaded. */
   | { type: 'railgunFees'; networkName: string }
@@ -103,6 +107,11 @@ export type EngineCommand =
    * wallet's own notes, with no server. The network must be loaded.
    */
   | { type: 'history'; networkName: string; walletId: string }
+  /**
+   * The hashes (`string[]`) of the transactions that spent the wallet's notes with these nullifiers,
+   * from what the engine has scanned: how the SDK finds a spend that another sent. The network must be loaded.
+   */
+  | { type: 'findSpend'; networkName: string; walletId: string; nullifiers: string[] }
   /**
    * At a lock: stops the engine and closes its store. The host then refuses every command until it
    * is restarted (a new document): RAILGUN cannot start again in the same one.
@@ -163,15 +172,20 @@ export type SpendAuthorization = { address: string; nonce: bigint; chainId: bigi
  * the authorization that account has no code, and the transaction would do nothing.
  */
 /**
- * `broadcast`: for a broadcaster, what its request carries: the spent notes' nullifiers, their proofs
- * of innocence (RAILGUN's `preTransactionPOIsPerTxidLeafPerList`) and the proof's least gas price.
+ * `nullifiers`: the spent notes', by which the chain shows the transaction (`findSpend`).
+ * `commitments`: what the call makes, which no other spend of these notes has; empty when an address
+ * of the wallet sends it, as its hash is known. `broadcast`:
+ * for a broadcaster, what its request carries beside them: the notes' proofs of innocence (RAILGUN's
+ * `preTransactionPOIsPerTxidLeafPerList`) and the proof's least gas price.
  */
 export type SpendCall = {
   to: string;
   data: string;
   value: bigint;
   authorizationList?: SpendAuthorization[];
-  broadcast?: { nullifiers: string[]; pois: unknown; minGasPrice: bigint };
+  nullifiers: string[];
+  commitments: string[];
+  broadcast?: { pois: unknown; minGasPrice: bigint };
 };
 
 /**

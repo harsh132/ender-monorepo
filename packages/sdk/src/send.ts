@@ -1,4 +1,4 @@
-import { Interface, JsonRpcProvider, Transaction, formatUnits, getAddress, isError, parseUnits, type AbstractProvider } from 'ethers';
+import { Interface, JsonRpcProvider, Transaction, formatUnits, getAddress, hexlify, isError, parseUnits, randomBytes, type AbstractProvider } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { SharedSql } from './db';
@@ -116,21 +116,23 @@ export type SwapDetails = {
   shield: string[];
 };
 
-/** What `track` records of a transaction: a preview has these fields. */
+/** What `submit` and `expect` record of a transaction: a preview has these fields. */
 export type TrackEntry = Pick<TxRecord, 'chainId' | 'kind' | 'to' | 'token' | 'symbol' | 'decimals' | 'amount'>;
 
 /** A transaction that this wallet sent. The wallet database keeps it: no indexer knows of it. */
 export type TxRecord = {
-  /** `chainId:hash`. */
+  /** `chainId:hash`; a private spend that another sent has a random text in place of the hash. */
   id: string;
   chainId: number;
-  hash: string;
+  /** Null: a private spend that Ender's sponsor or a broadcaster sends, until the hash is known (`expect`). */
+  hash: string | null;
   /** The address that signed, lower case; for a spend that Ender's sponsor sent, the wallet's 0zk address. */
   account: string;
   kind: string;
   /**
    * `failed`: it reverted on chain (it has a block number), or it was dropped: no receipt came while
-   * it was watched, and the RPC then knew nothing of it (no block number). A swap or an unshield is
+   * it was watched, and the RPC then knew nothing of it (no block number; with no hash, the private
+   * balance's scan did not find it). A swap or an unshield is
    * failed too when RAILGUN's relay contract logged that its call failed: in broadcaster mode
    * (sponsored) the transaction goes on (a swap's relay contract shields back what it holds).
    */
@@ -145,6 +147,10 @@ export type TxRecord = {
   blockNumber: number | null;
   /** An NFT's send (`nft`): its ID; `token` is its contract. */
   tokenId?: string;
+  /** A private spend that another sends (`expect`): the nullifiers of the notes that it spends, which the chain shows with its transaction. */
+  nullifiers?: string[];
+  /** With `nullifiers`: what the spend makes, as in its call. Another spend of the same notes has other ones. */
+  commitments?: string[];
 };
 
 export type SendState = {
@@ -166,11 +172,29 @@ export type SendService = Store<SendState> &
      */
     send(preview: SendPreview): Promise<string>;
     /**
-     * Records and watches a transaction that this service did not send: a private spend that Ender's
-     * sponsor sent (`account`: the wallet's 0zk address), or a site's request that its own address
-     * signed (`source: 'site'`). The record comes after the broadcast, as the hash comes only then.
+     * Records a transaction that one of the wallet's addresses signed (a site's request, from the
+     * site's own address), then broadcasts it: the same order as `send`, so a lock or a crash during
+     * the broadcast does not leave it out of the history. Nothing is broadcast if the record fails.
+     * Rejects, with no record, when every RPC refused it. `answered`: an RPC accepted it. False: none
+     * gave a clear answer, it can still arrive, and it shows as pending. The same signed transaction
+     * again (a site can ask for one with a nonce that is used) has one row: a refusal leaves that row.
      */
-    track(entry: TrackEntry, hash: string, account: string, source?: 'sponsor' | 'site' | 'broadcaster'): Promise<void>;
+    submit(n: NetworkInfo, signed: string, entry: TrackEntry, account: string, source: 'site'): Promise<{ hash: string; answered: boolean }>;
+    /**
+     * Records a private spend before another sends it (Ender's sponsor, a broadcaster): its hash is
+     * not known until they answer, so the row keeps the spent notes' nullifiers, by which the next
+     * scan of the private balance finds it, and its commitments, which tell it from another spend of
+     * the same notes. It fails while the history is not open: a spend that waits is not known then. `account`: the wallet's 0zk address. Gives the row's ID.
+     */
+    expect(entry: TrackEntry, spent: { nullifiers: string[]; commitments: string[] }, account: string, source: 'sponsor' | 'broadcaster'): Promise<string>;
+    /**
+     * The end of the wait of an `expect`: its hash, which is then watched; `refused`: it was not sent,
+     * and the row goes; `lost`: it did not arrive, and the row is failed. A hash also ends a row that
+     * was lost or dropped, and one whose transaction reverted when this is another one: what the chain
+     * shows is stronger than a wait that ended. After a lock it
+     * does nothing: the row stays, and the next unlock finds its end.
+     */
+    settle(id: string, end: { hash: string } | 'refused' | 'lost'): Promise<void>;
   };
 
 export class SendError extends Error {
@@ -190,11 +214,15 @@ const ERC20 = new Interface(['function transfer(address to, uint256 amount) retu
 /** RAILGUN's relay contract: `CallError(uint256 callIndex, bytes revertReason)`, logged when one of its calls fails. */
 const CALL_ERROR = '0xb8d4413b1c94556140ea4dc9a1208b4ca5a780b4057e9dcaca7046449881c392';
 
-/** An NFT send's ID, from `transactions.metadata`; none for any other row. */
-const tokenIdOf = (metadata: string): { tokenId?: string } => {
+/** What `transactions.metadata` keeps of a row: an NFT send's ID, and a private spend's nullifiers and commitments. */
+const metadataOf = (metadata: string): Pick<TxRecord, 'tokenId' | 'nullifiers' | 'commitments'> => {
   try {
-    const t = (JSON.parse(metadata) as { tokenId?: unknown }).tokenId;
-    return typeof t === 'string' ? { tokenId: t } : {};
+    const { tokenId, nullifiers, commitments } = JSON.parse(metadata) as { tokenId?: unknown; nullifiers?: unknown; commitments?: unknown };
+    return {
+      ...(typeof tokenId === 'string' ? { tokenId } : {}),
+      ...(Array.isArray(nullifiers) ? { nullifiers: nullifiers.filter((x) => typeof x === 'string') } : {}),
+      ...(Array.isArray(commitments) ? { commitments: commitments.filter((x) => typeof x === 'string') } : {}),
+    };
   } catch {
     return {};
   }
@@ -238,7 +266,7 @@ const REFUSALS =
  * gas or funds, too low a fee): it is not on the network. Anything else (no answer, an internal
  * error, a rate limit) may have reached the network, so the record stays.
  */
-export const refused = (e: unknown): boolean => {
+const refused = (e: unknown): boolean => {
   if (isError(e, 'INSUFFICIENT_FUNDS') || isError(e, 'NONCE_EXPIRED') || isError(e, 'REPLACEMENT_UNDERPRICED')) return true;
   const x = e as { info?: { error?: { message?: unknown } }; error?: { message?: unknown } };
   const m = x?.info?.error?.message ?? x?.error?.message;
@@ -251,7 +279,7 @@ export const refused = (e: unknown): boolean => {
  * accept). It ends at the first RPC that accepts, which is one that answers with the transaction's
  * own hash; it rejects with every error only when each RPC has failed.
  */
-export const broadcast = (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, signed: string): Promise<void> => {
+const broadcast = (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, signed: string): Promise<void> => {
   const list = n.rpcUrls.map((u) => new JsonRpcProvider(u, n.chainId, { staticNetwork: true }));
   if (!list.length) return Promise.reject([new Error('The network has no RPC.')]);
   const hash = Transaction.from(signed).hash;
@@ -347,68 +375,103 @@ export const createSend = ({
     return p;
   };
 
+  let turns: Promise<unknown> = Promise.resolve();
+  /**
+   * A change of a row that is there: one at a time, each one with the row as the last one left it.
+   * An answer, a scan, a receipt and a second send of the same transaction can come together.
+   */
+  const turn = <T>(change: () => Promise<T>): Promise<T> => {
+    const done = turns.then(change);
+    turns = done.catch(() => {});
+    return track(done);
+  };
+
   const show = (s: Session, r: TxRecord): void => {
     if (session !== s) return;
     set({ transactions: [r, ...state.transactions.filter((t) => t.id !== r.id)].sort((a, b) => b.submittedAt - a.submittedAt) });
   };
 
+  /** The row as it is now: another object after each change. None after a lock. */
+  const rowNow = (s: Session, id: string): TxRecord | undefined => (session === s ? state.transactions.find((t) => t.id === id) : undefined);
+
+  /** Writes a row's hash and end, and shows it. Only in a `turn`. */
+  const update = async (s: Session, r: TxRecord): Promise<void> => {
+    await s.db.run('UPDATE transactions SET hash = ?, status = ?, block_number = ?, confirmed_at = ? WHERE id = ?', [r.hash ?? '', r.status, r.blockNumber, r.confirmedAt, r.id]);
+    show(s, r);
+  };
+
+  /** No RPC knew it at the end of its watch. It can still be mined: another node can have kept it. */
+  const isDropped = (r: TxRecord): boolean => r.status === 'failed' && r.blockNumber === null && r.hash !== null;
+  /** A receipt can still change it. */
+  const isOpen = (r: TxRecord): boolean => r.status === 'pending' || isDropped(r);
+
+  /**
+   * Asks for the receipt until `watchMs` ends; for a dropped transaction, one time. `r` is the row in
+   * the state. If it changes, the answers are of an earlier state and decide nothing: the row as it
+   * is then is watched from the start.
+   */
   const watch = (s: Session, r: TxRecord): void => {
+    // No hash yet: the private balance's scan finds it (`spend.ts`), and then it is watched.
+    const { hash } = r;
+    if (!hash) return;
     // A network that the list does not have yet (the extension reads it after the unlock) is
     // watched when it comes; one that the user removed stays pending: the wallet cannot ask.
     const n = networks.getState().networks.find((m) => m.chainId === r.chainId);
     if (!n || s.watching.has(r.id)) return;
     s.watching.add(r.id);
     const provider = providerFor(n);
-    const until = Date.now() + watchMs;
-    /** Writes the transaction's end, and shows it. */
-    const end = async (done: TxRecord) => {
-      await track(
-        s.db.run('UPDATE transactions SET status = ?, block_number = ?, confirmed_at = ? WHERE id = ?', [done.status, done.blockNumber, done.confirmedAt, done.id]),
-      );
-      show(s, done);
-    };
+    const dropped = isDropped(r);
+    const until = Date.now() + (dropped ? 0 : watchMs);
+    const same = (): boolean => rowNow(s, r.id) === r;
+    const end = (done: TxRecord): Promise<void> => turn(async () => (same() ? update(s, done) : undefined));
     void (async () => {
       try {
-        while (session === s && Date.now() < until) {
+        do {
           await new Promise((ok) => setTimeout(ok, pollMs));
           // A dropped connection is not a failed transaction: ask again.
-          const receipt = await provider.getTransactionReceipt(r.hash).catch(() => null);
-          if (!receipt || session !== s) continue;
+          const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
+          if (!same()) return;
+          if (!receipt) continue;
           // Through RAILGUN's relay contract (a swap, a make public to the native currency): in
           // broadcaster mode its failed call does not revert the transaction.
           const callFailed = (r.kind === 'swap' || r.kind === 'unshield') && receipt.logs.some((l) => l.topics[0] === CALL_ERROR);
           await end({ ...r, status: receipt.status === 1 && !callFailed ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() });
           return;
-        }
+        } while (Date.now() < until);
         // No receipt in the window. If no RPC of the network knows the transaction either, it is on
         // no chain: dropped. If one knows it, or does not answer, it stays pending, and the next
         // unlock watches it again.
-        if (session === s && (await unknownEverywhere(n, r.hash))) {
-          await end({ ...r, status: 'failed', blockNumber: null, confirmedAt: Date.now() });
-        }
+        if (!dropped && (await unknownEverywhere(n, hash))) await end({ ...r, status: 'failed', blockNumber: null, confirmedAt: Date.now() });
       } catch {
-        // The write failed: the row stays pending, and the next unlock asks again.
+        // The write failed: the row stays as it was, and the next unlock asks again.
       } finally {
+        s.watching.delete(r.id);
         provider.destroy();
+        const now = rowNow(s, r.id);
+        if (now && now !== r && isOpen(now)) watch(s, now);
       }
     })();
   };
 
-  /** `source`: `local` (this service signed and broadcast it), `sponsor` (Ender's sponsor sent it) or `site` (a site's request). */
-  const record = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' | 'site' | 'broadcaster' = 'local'): Promise<void> => {
+  /** Gives false, and writes nothing, when the row is there. `source`: `local` (this service signed and broadcast it), `sponsor` (Ender's sponsor sent it) or `site` (a site's request). */
+  const record = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' | 'site' | 'broadcaster'): Promise<boolean> => {
+    let created = false;
     // One transaction: a row without its asset would show as a send of nothing.
     await s.db.transaction(async (tx) => {
+      if ((await tx.all('SELECT id FROM transactions WHERE id = ?', [r.id])).length) return;
       await tx.run(
         `INSERT INTO transactions (id, chain_id, hash, wallet_address, kind, status, to_address, submitted_at, source, metadata)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-        [r.id, r.chainId, r.hash, r.account, r.kind, r.to, r.submittedAt, source, r.tokenId ? JSON.stringify({ tokenId: r.tokenId }) : '{}'],
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+        [r.id, r.chainId, r.hash ?? '', r.account, r.kind, r.to, r.submittedAt, source, JSON.stringify({ tokenId: r.tokenId, nullifiers: r.nullifiers, commitments: r.commitments })],
       );
       await tx.run(
         `INSERT INTO transaction_assets (tx_id, leg, direction, chain_id, token_address, symbol, decimals, amount)
-         VALUES (?, 0, 'out', ?, ?, ?, ?, ?) ON CONFLICT (tx_id, leg) DO NOTHING`,
+         VALUES (?, 0, 'out', ?, ?, ?, ?, ?)`,
         [r.id, r.chainId, r.token ?? NATIVE, r.symbol, r.decimals, r.amount],
       );
+      created = true;
     });
+    return created;
   };
 
   /** A send that the RPC refused: it is not on the network, so it is not history either. */
@@ -416,6 +479,99 @@ export const createSend = ({
     // The asset row goes with it (ON DELETE CASCADE).
     await s.db.run('DELETE FROM transactions WHERE id = ?', [r.id]);
     if (session === s) set({ transactions: state.transactions.filter((t) => t.id !== r.id) });
+  };
+
+  /** A pending row of `entry`. */
+  const rowOf = (entry: TrackEntry & Pick<TxRecord, 'tokenId' | 'nullifiers' | 'commitments'>, hash: string | null, account: string): TxRecord => ({
+    id: `${entry.chainId}:${hash ?? hexlify(randomBytes(16))}`,
+    chainId: entry.chainId,
+    hash,
+    account: account.toLowerCase(),
+    kind: entry.kind,
+    status: 'pending',
+    to: entry.to,
+    token: entry.token,
+    symbol: entry.symbol,
+    decimals: entry.decimals,
+    amount: entry.amount,
+    submittedAt: Date.now(),
+    confirmedAt: null,
+    blockNumber: null,
+    ...(entry.tokenId ? { tokenId: entry.tokenId } : {}),
+    ...(entry.nullifiers ? { nullifiers: entry.nullifiers } : {}),
+    ...(entry.commitments ? { commitments: entry.commitments } : {}),
+  });
+
+  /** The record first: if it fails, nothing is sent. A transaction on the network that the wallet does not know is the one result that must not happen. Gives false when the row was there. */
+  const recordFirst = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' | 'site' | 'broadcaster'): Promise<boolean> => {
+    let created: boolean;
+    try {
+      created = await record(s, r, source);
+    } catch (e) {
+      throw new SendError(`Nothing was sent: the wallet could not record the transaction. ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (created) show(s, r);
+    return created;
+  };
+
+  /** By row ID: the last launch of each transaction. */
+  const launches = new Map<string, Promise<unknown>>();
+  /**
+   * Records a signed transaction, broadcasts it and watches it. Rejects with the RPC's own error, and
+   * no record, when every RPC refused it. The same transaction a second time waits for the end of the
+   * first: a refusal of the first takes its row away, and the second must not go out without a row.
+   */
+  const launch = (s: Session, n: NetworkInfo, signed: string, fresh: TxRecord, source: 'local' | 'site'): Promise<boolean> => {
+    const go = () => launchNow(s, n, signed, fresh, source);
+    const last = launches.get(fresh.id);
+    const done = last ? last.then(go, go) : go();
+    launches.set(fresh.id, done);
+    const forgetIt = (): void => void (launches.get(fresh.id) === done && launches.delete(fresh.id));
+    done.then(forgetIt, forgetIt);
+    return done;
+  };
+
+  const launchNow = async (s: Session, n: NetworkInfo, signed: string, fresh: TxRecord, source: 'local' | 'site'): Promise<boolean> => {
+    const created = await recordFirst(s, fresh, source);
+    // The same transaction was sent before: its row stays, with its own end. One with no end waits
+    // from now, and a watch that runs decides nothing with what it asked before.
+    const before = created ? undefined : await turn(async () => {
+      const old = rowNow(s, fresh.id);
+      // A lock came: the row would keep its old end while the transaction goes out again.
+      if (!old) throw new SendError('The wallet was locked. Nothing was sent.', 'invalid');
+      if (isOpen(old)) await update(s, { ...old, status: 'pending', confirmedAt: null });
+      return old;
+    });
+    const mine = rowNow(s, fresh.id);
+    const follow = (): void => {
+      const now = rowNow(s, fresh.id);
+      if (now && isOpen(now)) watch(s, now);
+    };
+    try {
+      // Not ethers' `broadcastTransaction`: it also asks for the block number, and a failure
+      // there says nothing about the transaction.
+      await broadcast(n, signed);
+    } catch (errors) {
+      // Every RPC refused it for a reason in the transaction: it is on none of them.
+      if ((errors as unknown[]).every(refused)) {
+        await turn(async () => {
+          // Not a row that changed since: its receipt came.
+          const now = rowNow(s, fresh.id);
+          if (now && now !== mine) return;
+          // ponytail: if this delete fails, the row stays pending for good (no receipt comes);
+          // mark it failed at the next unlock if that is ever seen.
+          if (created) await forget(s, fresh);
+          else if (before && isDropped(before)) await update(s, { ...before });
+        }).catch(() => {});
+        // A used nonce can be its own: it was mined after its watch ended.
+        follow();
+        throw (errors as unknown[])[0];
+      }
+      follow();
+      return false;
+    }
+    follow();
+    return true;
   };
 
   const call = (p: Pick<SendPreview, 'to' | 'token' | 'amount'> & Partial<Pick<SendPreview, 'call'>>) =>
@@ -469,7 +625,8 @@ export const createSend = ({
           (r): TxRecord => ({
             id: r.id,
             chainId: r.chain_id,
-            hash: r.hash,
+            // The column takes no null: an empty text is a hash that is not known yet.
+            hash: r.hash || null,
             account: r.wallet_address,
             kind: r.kind,
             status: r.status,
@@ -481,15 +638,16 @@ export const createSend = ({
             submittedAt: r.submitted_at,
             confirmedAt: r.confirmed_at,
             blockNumber: r.block_number,
-            ...tokenIdOf(r.metadata),
+            ...metadataOf(r.metadata),
           }),
         );
         set({ phase: 'ready', transactions });
-        const watchPending = () => {
-          if (session === s) for (const r of state.transactions) if (r.status === 'pending') watch(s, r);
+        // The dropped ones too: one that was mined after its watch ended must not stay failed.
+        const watchOpen = () => {
+          if (session === s) for (const r of state.transactions) if (isOpen(r)) watch(s, r);
         };
-        s.off = networks.subscribe(watchPending);
-        watchPending();
+        s.off = networks.subscribe(watchOpen);
+        watchOpen();
       } catch (e) {
         if (session === s) set({ phase: 'error', error: `The transactions did not open: ${e instanceof Error ? e.message : String(e)}` });
       }
@@ -568,30 +726,39 @@ export const createSend = ({
       }
     },
 
-    track: async (p, hash, account, source = 'sponsor') => {
+    submit: (n, signed, entry, account, source) => {
       const s = session;
-      if (!s) throw new Error('Unlock the wallet first.');
-      const r: TxRecord = {
-        id: `${p.chainId}:${hash}`,
-        chainId: p.chainId,
-        hash,
-        account: account.toLowerCase(),
-        kind: p.kind,
-        status: 'pending',
-        to: p.to,
-        token: p.token,
-        symbol: p.symbol,
-        decimals: p.decimals,
-        amount: p.amount,
-        submittedAt: Date.now(),
-        confirmedAt: null,
-        blockNumber: null,
-      };
-      // ponytail: it is sent already; if this record fails, it is on chain but not in the history (the
-      // balances still show it). Record a "sent" row before the broadcast if that is seen.
-      await track(record(s, r, source));
-      show(s, r);
-      watch(s, r);
+      if (!s) return Promise.reject(new Error('Unlock the wallet first.'));
+      const hash = Transaction.from(signed).hash!;
+      return track(launch(s, n, signed, rowOf(entry, hash, account), source).then((answered) => ({ hash, answered })));
+    },
+
+    expect: async (entry, { nullifiers, commitments }, account, source) => {
+      const s = session;
+      if (!s) throw new SendError('The wallet was locked. Nothing was sent.', 'invalid');
+      if (state.phase !== 'ready') throw new SendError('The history of the transactions is not open. Nothing was sent.', 'invalid');
+      const r = rowOf({ ...entry, nullifiers, commitments }, null, account);
+      await track(recordFirst(s, r, source));
+      return r.id;
+    },
+
+    settle: (id, end) => {
+      const s = session;
+      return turn(async () => {
+        const r = s && rowNow(s, id);
+        if (!r || r.status === 'confirmed') return;
+        if (typeof end === 'object') {
+          // It has a hash that is watched, or this hash has its end in a block.
+          if (r.hash && (r.status === 'pending' || (r.hash === end.hash && r.blockNumber !== null))) return;
+          // The row keeps its ID: its asset row refers to it. A failed transaction in a block goes too: the spend went through in another one.
+          const found: TxRecord = { ...r, hash: end.hash, status: 'pending', blockNumber: null, confirmedAt: null };
+          await update(s, found);
+          return watch(s, found);
+        }
+        if (r.hash) return;
+        if (end === 'refused') return forget(s, r);
+        if (r.status === 'pending') await update(s, { ...r, status: 'failed', confirmedAt: Date.now() });
+      });
     },
 
     send: (p) => {
@@ -634,47 +801,8 @@ export const createSend = ({
               throw mapError(e);
             }
             const hash = Transaction.from(signed).hash!;
-            const r: TxRecord = {
-              id: `${p.chainId}:${hash}`,
-              chainId: p.chainId,
-              hash,
-              account: p.fromAddress,
-              kind: p.kind,
-              status: 'pending',
-              to: p.to,
-              token: p.token,
-              symbol: p.symbol,
-              decimals: p.decimals,
-              amount: p.amount,
-              submittedAt: Date.now(),
-              confirmedAt: null,
-              blockNumber: null,
-              ...(p.tokenId ? { tokenId: p.tokenId } : {}),
-            };
-            // The record before the broadcast: a transaction on the network that the wallet does not
-            // know is the one result that must not happen. If the record fails, nothing is sent.
-            try {
-              await record(s, r);
-            } catch (e) {
-              throw new SendError(`Nothing was sent: the wallet could not record the transaction. ${e instanceof Error ? e.message : String(e)}`);
-            }
-            show(s, r);
-            try {
-              // Not ethers' `broadcastTransaction`: it also asks for the block number, and a failure
-              // there says nothing about the transaction.
-              await broadcast(n, signed);
-            } catch (errors) {
-              // Every RPC refused it for a reason in the transaction: it is on none of them.
-              if ((errors as unknown[]).every(refused)) {
-                // ponytail: if this delete fails, the row stays pending for good (no receipt comes);
-                // mark it failed at the next unlock if that is ever seen.
-                await forget(s, r).catch(() => {});
-                throw mapError((errors as unknown[])[0]);
-              }
-              watch(s, r);
-              throw new SendError('The network did not answer. The transaction can still arrive: it shows as pending.', 'network', hash);
-            }
-            watch(s, r);
+            const answered = await launch(s, n, signed, rowOf(p, hash, p.fromAddress), 'local').catch((e: unknown) => Promise.reject(mapError(e)));
+            if (!answered) throw new SendError('The network did not answer. The transaction can still arrive: it shows as pending.', 'network', hash);
             return hash;
           } finally {
             provider.destroy();

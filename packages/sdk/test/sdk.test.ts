@@ -633,14 +633,16 @@ test('balances: the engine gets the RPCs for the scan when a network has them, e
       return Promise.reject(new Error('not loaded'));
     },
   };
-  const svc = balancesOn(memorySql([]), { engine, networks: networksOf([network('ethereum'), network('polygon'), network('arbitrum')]) });
+  const svc = balancesOn(memorySql([]), { engine, networks: networksOf([network('ethereum'), network('polygon'), network('arbitrum'), network('sepolia')]) });
   void svc.openWith(phrase());
-  for (let i = 0; i < 2000 && !urls.Arbitrum; i++) await Bun.sleep(1);
+  for (let i = 0; i < 2000 && !urls.Ethereum_Sepolia; i++) await Bun.sleep(1);
   svc.close();
   expect(urls).toEqual({
     Ethereum: ['https://mainnet.gateway.tenderly.co'],
     Polygon: ['https://polygon.gateway.tenderly.co'],
-    Arbitrum: network('arbitrum').rpcUrls,
+    Arbitrum: ['https://arb1.arbitrum.io/rpc'],
+    // No RPC for the scan alone.
+    Ethereum_Sepolia: network('sepolia').rpcUrls,
   });
 });
 
@@ -1264,6 +1266,7 @@ test('balances: a network is checked at Complete while its command still runs, a
   e.emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Complete', progress: 0 });
   await until(() => svc.getState().scans[1]?.status === 'done');
   expect(svc.getState().scans[1]).toMatchObject({ network: 'sepolia', progress: 1 });
+  const { checkedAt } = svc.getState().scans[1]!;
   expect(svc.getState().balances.map((b) => b.raw)).toEqual(['5']);
   await Bun.sleep(5);
   expect(e.log).not.toContain('load Ethereum');
@@ -1273,6 +1276,8 @@ test('balances: a network is checked at Complete while its command still runs, a
   await opening;
   expect(statuses(svc)).toEqual(['ethereum:done', 'sepolia:done']);
   expect(e.most()).toBe(1);
+  // The end of the command is no newer read of the balances.
+  expect(svc.getState().scans[1]!.checkedAt).toBe(checkedAt);
 });
 
 test('balances: the late Complete of a failed scan does not mark the next scan of the network done', async () => {

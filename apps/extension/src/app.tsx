@@ -6,6 +6,7 @@ import { useStore } from '@ender/react';
 import { NavContext } from './nav';
 import type { Nav, Route, Target, View } from './nav';
 import { ActivitySheet } from './screens/ActivitySheet';
+import { LockButton, LockSheet } from './screens/LockSheet';
 import { Home } from './screens/Home';
 import type { HomeTab } from './screens/Home';
 import { Move } from './screens/Move';
@@ -26,7 +27,7 @@ import { Swap } from './screens/Swap';
 import { TokenSheet } from './screens/TokenSheet';
 import { Transfer } from './screens/Transfer';
 import { Unlock } from './screens/Unlock';
-import { Button, Eye, HiddenProvider, Icon, IconButton, Notice, Sheet, Sigil, ToastProvider, useSlide, wide } from './ui';
+import { Button, Eye, HiddenProvider, Icon, Notice, Sheet, Sigil, ToastProvider, useSlide, wide } from './ui';
 import { useWallet } from './wallet';
 
 const screenOf = (route: Route) => {
@@ -106,6 +107,8 @@ const Wallet = () => {
   const [nft, setNft] = useState<string | null>(null);
   // The sheet of the notifications.
   const [notes, setNotes] = useState(false);
+  // The question before a lock that interrupts a transaction.
+  const [locking, setLocking] = useState(false);
   // `nav` does not change, and `open` reads the present view: the newest `open` is here.
   const opener = useRef<(to: Target) => void>(() => {});
 
@@ -141,6 +144,8 @@ const Wallet = () => {
     setHidden(!hidden);
   };
 
+  const lock = (): void => (wallet.locker.getState().running ? setLocking(true) : wallet.vault.lock());
+
   /** Opens a target: a screen, a view, or a sheet over what shows now. */
   opener.current = (to) => {
     if ('screen' in to) nav.go(to.screen);
@@ -158,7 +163,7 @@ const Wallet = () => {
     } else if ('url' in to) {
       // The site does not learn where the user came from, and gets no handle on this page.
       window.open(to.url, '_blank', 'noopener,noreferrer');
-    } else wallet.vault.lock();
+    } else lock();
   };
   const based = stack.length === 0;
   /** The web build's sidebar: a view with no screen above it, and home's list. */
@@ -212,7 +217,7 @@ const Wallet = () => {
               </span>
               <span className="grow" />
               <NotificationsButton onOpen={() => setNotes(true)} />
-              <IconButton icon="lock" label="Lock the wallet" onClick={() => wallet.vault.lock()} />
+              <LockButton onLock={lock} />
             </header>
             {VIEWS.map((v) => (
               <section key={v.name} className="view" data-screen={v.name} aria-label={v.label} hidden={v.name !== view}>
@@ -243,10 +248,11 @@ const Wallet = () => {
         <TokenSheet asset={token} onClose={() => setToken(null)} />
         <ActivitySheet id={activity} onClose={() => setActivity(null)} />
         <NftSheet entry={nft} onClose={() => setNft(null)} />
+        <LockSheet open={locking} onClose={() => setLocking(false)} />
         <NotificationsSheet open={notes} onClose={() => setNotes(false)} />
         {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
-        {/* A transaction that the user approved stays until the network's answer. */}
-        <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => (question.error !== null ? question.dismiss() : question.sending ? undefined : question.answer(false))}>
+        {/* A transaction that the user approved stays until the network's answer, or until the user closes it: it goes on, and the lock button is free. */}
+        <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => (question.error !== null ? question.dismiss() : question.sending ? question.leave() : question.answer(false))}>
           {request && <SiteRequestBody key={request.id} question={{ ...question, request }} />}
         </Sheet>
       </HiddenProvider>
