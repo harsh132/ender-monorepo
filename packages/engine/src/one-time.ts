@@ -51,12 +51,17 @@ export const usedIndexes = (key: (index: number) => { address: string }, receive
   return used;
 };
 
+const lastOf = (used: ReadonlyMap<string, number>): number => Math.max(-1, ...used.values());
+
+/** Whether a device that has only the phrase finds a payment at `index`. Money must not go to an address that it does not find. */
+export const isFound = (used: ReadonlyMap<string, number>, index: number): boolean => index <= lastOf(used) + SEARCH;
+
 /**
  * The index of the next address after a proof at `index`. A proof that is never sent leaves its address
  * unused, and a wallet that has only the phrase ends its search after `SEARCH` of them in a row. So the index
  * stays in the first `SPARE` of them: then the address of a proof that was not sent is used again.
  */
-export const nextIndex = (used: ReadonlyMap<string, number>, index: number): number => Math.min(index + 1, Math.max(-1, ...used.values()) + SPARE);
+export const nextIndex = (used: ReadonlyMap<string, number>, index: number): number => Math.min(index + 1, lastOf(used) + SPARE);
 
 /**
  * The calls of a run, in order: its own, then the payment, then the shield to the wallet itself. `notes`:
