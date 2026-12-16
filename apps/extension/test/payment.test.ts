@@ -5,7 +5,7 @@ import { BUILT_IN_NETWORKS, PERMIT2, SWAPS, SendError } from '@ender/sdk';
 import type { AccountsState, NetworksState, SendPreview, SendState, SitesState, TxRecord } from '@ender/sdk';
 
 import { payPreviewOf } from '../../../packages/sdk/src/pay';
-import { IDLE, clearable, outcomeOf, reviewOf, runningOf } from '../src/core/payment';
+import { IDLE, clearable, outcomeOf, recordOf, reviewOf, runningOf } from '../src/core/payment';
 import { NotYet } from '../src/wallet';
 import { SITE_PAYMENT, SITE_SHIELD, SITE_SWAP, activityOf, payRequestOf } from '../src/wallet/adapt';
 
@@ -174,6 +174,10 @@ test('a result can be cleared when it has been seen; a transaction that runs sta
   expect(clearable(sent, [record({})])).toBe(false);
   expect(clearable(sent, [record({ status: 'confirmed' })])).toBe(true);
   expect(clearable(sent, [record({ status: 'failed' })])).toBe(true);
+  // Another copy of the spend went through: the record has its hash now, and keeps its ID.
+  const other = record({ id: 'x', hash: '0xbb', status: 'confirmed' });
+  expect(clearable({ ...sent, id: 'x' }, [other])).toBe(true);
+  expect(recordOf({ ...sent, id: 'x' }, [record({ id: 'y' }), other])).toBe(other);
 });
 
 test('a make private and its approve are activities of the public balance', () => {

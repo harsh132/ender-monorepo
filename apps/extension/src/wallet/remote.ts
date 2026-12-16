@@ -15,7 +15,7 @@ import { checkAddress, generateMnemonic, isName, type SessionState, type Store, 
 
 import type { CoreServices, PasskeyAsk } from '../core/offscreen';
 import type { LockState } from '../core/lock';
-import { IDLE } from '../core/payment';
+import { IDLE, recordOf } from '../core/payment';
 import { connect } from '../link';
 import { accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, nftDraftOf, nftsOf, payRequestOf, portfolioOf, siteOrigin, sitesOf, tokenInfoOf } from './adapt';
 import { NotYet } from './index';
@@ -103,7 +103,7 @@ export const createRemoteWallet = (): Wallet => {
     const base = { draft: own.draft, progress: own.progress, error: own.error, unclear: own.unclear, activity: null, approve: own.approve };
     if (own.phase !== 'sent') return { ...base, phase: own.phase };
     // The record shows after the unlock that reads it: until then the transaction waits.
-    const record = allActivity.getState().find((a) => a.hash === own.hash) ?? null;
+    const record = recordOf(own, allActivity.getState()) ?? null;
     if (record?.status === 'confirmed') return { ...base, phase: 'done', activity: record };
     if (record?.status === 'failed') return { ...base, phase: 'failed', activity: record, error: 'The network did not take the transaction: it failed on the chain, or the network dropped it.' };
     return { ...base, phase: 'pending', activity: record };
