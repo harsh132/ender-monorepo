@@ -7,6 +7,8 @@ import { createContext, useContext } from 'react';
 import type { Side } from '@ender/design';
 import type { Account, NetworkInfo, SessionState, Store, TransportState, VaultService, VaultState } from '@ender/sdk';
 
+import type { Locker } from '../core/lock';
+
 /** The SDK's vault, without the parts that only the core calls. `destroy` deletes the whole wallet from this browser (the SDK's `session.reset`). */
 export type Vault = Store<VaultState> &
   Pick<VaultService, 'create' | 'unlock' | 'quickUnlock' | 'enableQuickUnlock' | 'disableQuickUnlock' | 'lock' | 'changePassword' | 'revealPhrase' | 'destroy'>;
@@ -156,6 +158,8 @@ export type SitesState = {
   requests: SiteRequest[];
   /** The sites whose connect waits for an unlock: each one's question comes after it. */
   held: string[];
+  /** The approved transactions that were not sent, each with the network's words, the oldest first. Each one stays until `dismiss` or a lock. */
+  failed: { request: SiteRequest; error: string }[];
 };
 
 export type Sites = Store<SitesState> & {
@@ -163,9 +167,11 @@ export type Sites = Store<SitesState> & {
    * The user's answer: the question leaves the list at once. A `connect` that is approved adds the
    * site, or connects it again. A `sign` that is approved signs with the site's address. A
    * `transaction` or `calls` that is approved is signed and sent: it ends when the network took it,
-   * and fails with the network's words when the network refused it.
+   * and fails with the network's words when the network refused it. Then it is in `failed` too.
    */
   answer(id: string, approve: boolean): Promise<void>;
+  /** Closes a transaction of `failed`. */
+  dismiss(id: string): Promise<void>;
   disconnect(origin: string): Promise<void>;
   /**
    * The icon of a site of the list, as a `data:image/…` URL that the wallet made, or null: the site
@@ -417,8 +423,8 @@ export type Activity = {
    * no time for). Such a row is not new: the lists show it last, as of an unknown time.
    */
   at: number | null;
-  /** The transaction's hash. */
-  hash: string;
+  /** The transaction's hash. Null: a spend that a sponsor or a broadcaster sends, until a scan of the private balance finds it. */
+  hash: string | null;
   /** `pending`: the network has it, and no block has it yet. `failed`: it failed on the chain, or the network dropped it. */
   status: 'pending' | 'confirmed' | 'failed';
 };
@@ -534,8 +540,8 @@ export type TransferState = {
   progress: number | null;
   error: string | null;
   /**
-   * `failed` with no clear answer: the transaction can still arrive, and the wallet has no hash to
-   * watch. The screen must not say that nothing left the wallet, or offer to send it again at once.
+   * `failed` with no clear answer: the transaction can still arrive. Its record has no hash,
+   * and a scan of the private balance finds it. The screen must not say that nothing left the wallet, or offer to send it again at once.
    */
   unclear: boolean;
   /** The activity of the transaction, from `pending`. A failed one has it when it failed on the chain. */
@@ -566,6 +572,8 @@ export type Transfers = Store<TransferState> & {
 
 export type Wallet = {
   vault: Vault;
+  /** What a lock would interrupt now, and the lock that waits for its end. */
+  locker: Locker;
   /** The wallet's data after an unlock: `opening` while the session opens its databases, `error` when that failed. */
   session: Store<SessionState>;
   /** A new recovery phrase for the create flow. The vault keeps it only at `vault.create`. */

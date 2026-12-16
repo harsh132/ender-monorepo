@@ -114,6 +114,7 @@ export const sitesOf = (s: SdkSites | null, q: SiteQuestions | null = null, netw
   sites: s && s.phase !== 'locked' ? s.sites.map((x) => ({ origin: asUrl(x.origin), address: x.address, since: x.firstSeenAt, connected: x.connected })) : [],
   requests: q?.phase === 'ready' ? q.requests.map((r) => requestOf(r, networks)) : [],
   held: (q?.held ?? []).map(asUrl),
+  failed: q?.phase === 'ready' ? q.failed.map((f) => ({ request: requestOf(f.request, networks), error: f.error })) : [],
 });
 
 const pretty = (value: unknown): string => JSON.stringify(value ?? {}, null, 2);
@@ -547,7 +548,8 @@ const privateRowOf = (item: PrivateActivity, network: NetworkInfo, tokens: Token
  * A row with no time is of an unknown time: it comes after each row with a time, in the history's order.
  */
 export const joinActivity = (records: Activity[], history: Activity[]): Activity[] => {
-  const key = (a: Activity): string => `${a.network} ${a.hash.toLowerCase()}`;
+  // A record with no hash yet has no row of the history: its own ID is no key of one.
+  const key = (a: Activity): string => `${a.network} ${a.hash?.toLowerCase() ?? a.id}`;
   const chain = new Map(history.map((h) => [key(h), h]));
   const rows = records.map((r) => {
     const h = chain.get(key(r));

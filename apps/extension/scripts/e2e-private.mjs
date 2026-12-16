@@ -19,11 +19,16 @@
 // swaps on Sepolia's Uniswap v4 pools: 0.002 ETH for USDC and 1 USDC back in the private balance,
 // each with its proof, and what each gave in its row and its details, from the private history; 0.002 ETH for USDC from Account 1, and 5 USDC for ETH from Account 1 (an
 // approve of Permit2, Permit2's approve of the router, then the swap; the page closes while the
-// second approve waits); a pair that the wallet cannot swap. Then "Max" of a payment, and the
+// second approve waits); a pair that the wallet cannot swap. Then "Max" of a payment (with the sponsor: the wallet locks
+// before the sponsor's answer, and finds the spend after the unlock), and the
 // activity before and after a lock: each private transaction is in the private history and one time
 // in the list. Then the second wallet's activity: the receive, from its private history alone. The
 // amounts are read from the fork and from the core's state. The sponsor's build has the stand-in's
 // URL; the build stops the check at once if it has the real sponsor's URL.
+//
+// RAILGUN's circuit files come from a local server (port 18548), which takes each one from RAILGUN's
+// public gateway one time and keeps it in `.cache/circuits`: the gateway is at times too slow for the
+// 45 seconds that RAILGUN gives a circuit. RAILGUN still checks the hash of each file.
 //
 // RAILGUN's Squid still gives the history: a real RAILGUN event on Sepolia after the fork's block can
 // make the fork's merkletree wrong. Run it again then.
@@ -38,7 +43,7 @@
 // time of the receive is what the engine gives: on the fork it has none so far, and the check then
 // proves the row of an unknown time.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +80,9 @@ const USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
 /** The local stand-in for Ender's sponsor. */
 const SPONSOR_PORT = 18547;
 const SPONSOR_URL = `http://127.0.0.1:${SPONSOR_PORT}`;
+/** RAILGUN's gateway for its circuit files, and the local server that keeps them. */
+const GATEWAY = 'https://ipfs-lb.com';
+const CIRCUITS_PORT = 18548;
 /** anvil's last test account: the stand-in sends the relayed calls from it, and pays their gas. */
 const RELAYER_KEY = '0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6';
 /** A 0x address outside the wallet, new at each run: it has nothing on the fork before the payments. */
@@ -100,6 +108,7 @@ const rpc = (method, params = []) => fork.send(method, params);
 let browser;
 /** The stand-in for the sponsor, in the sponsor's run. */
 let sponsor = null;
+let circuits = null;
 const ERC20 = new Interface(['function balanceOf(address) view returns (uint256)', 'function allowance(address, address) view returns (uint256)']);
 /** Uniswap's Permit2 and Sepolia's Uniswap v4 router: a public swap of USDC approves both. */
 const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
@@ -121,6 +130,8 @@ const railgunFeeOf = (amount) => (amount * 25n) / 10_000n;
 const startSponsor = async () => {
   const relayer = new Wallet(RELAYER_KEY, fork);
   const sent = [];
+  // While `held` is a promise, an answer waits for it: the call is on the chain, and the wallet does not know its hash.
+  const self = { sent, held: null };
   const server = createServer(async (req, res) => {
     const head = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' };
     const answer = (status, body) => {
@@ -145,13 +156,58 @@ const startSponsor = async () => {
       }
       const out = await relayer.sendTransaction(tx);
       sent.push(out.hash);
+      await self.held;
       answer(200, { hash: out.hash });
     } catch (e) {
       answer(500, { error: String(e?.message ?? e).slice(0, 200) });
     }
   });
-  await new Promise((done) => server.listen(SPONSOR_PORT, '127.0.0.1', done));
-  return { server, sent, address: relayer.address.toLowerCase() };
+  await new Promise((done, fail) => server.once('error', fail).listen(SPONSOR_PORT, '127.0.0.1', done));
+  return Object.assign(self, { server, address: relayer.address.toLowerCase() });
+};
+/**
+ * RAILGUN's circuit files, kept between the runs. A file that takes longer than the wallet waits
+ * still arrives here, and the next try of the wallet gets it at once.
+ */
+const startCircuits = async () => {
+  const dir = join(app, '.cache', 'circuits');
+  mkdirSync(dir, { recursive: true });
+  const coming = new Map();
+  // While `held` is a promise, a file waits for it: the proof cannot end before the check looked at it.
+  const self = { held: null };
+  const download = async (path, file) => {
+    for (let i = 0; ; i++) {
+      try {
+        const res = await fetch(`${GATEWAY}${path}`, { signal: AbortSignal.timeout(600_000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        writeFileSync(`${file}.part`, Buffer.from(await res.arrayBuffer()));
+        renameSync(`${file}.part`, file);
+        log(`a circuit file arrived: ${path.split('/').slice(3).join('/')}`);
+        return;
+      } catch (e) {
+        if (i === 4) throw e;
+      }
+    }
+  };
+  const server = createServer(async (req, res) => {
+    const head = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    // The path becomes a file's name: only the form that RAILGUN's files have.
+    if (req.method !== 'GET' || !/^\/ipfs\/\w+(\/[\w-]+)+(\.\w+)+$/.test(req.url)) return res.writeHead(req.method === 'OPTIONS' ? 204 : 404, head), res.end();
+    const file = join(dir, req.url.slice(1).replaceAll('/', '_'));
+    try {
+      if (!existsSync(file)) {
+        if (!coming.has(file)) coming.set(file, download(req.url, file).finally(() => coming.delete(file)));
+        await coming.get(file);
+      }
+      await self.held;
+      res.writeHead(200, head).end(readFileSync(file));
+    } catch (e) {
+      log(`no circuit file: ${e?.message ?? e}`);
+      res.writeHead(502, head).end();
+    }
+  });
+  await new Promise((done, fail) => server.once('error', fail).listen(CIRCUITS_PORT, '127.0.0.1', done));
+  return Object.assign(self, { server });
 };
 const allowanceOf = async (owner, spender) => BigInt(await fork.call({ to: WETH, data: ERC20.encodeFunctionData('allowance', [owner, spender]) }));
 const ethOf = (address) => fork.getBalance(address);
@@ -191,6 +247,10 @@ try {
   if (bundle.includes(new URL(REAL_SPONSOR.url).host)) throw new Error("the fork build has the real sponsor's URL: the check stops");
   if (bundle.includes(SPONSOR_URL) !== (PAY === 'sponsor')) throw new Error(`the fork build ${PAY === 'sponsor' ? 'does not have' : 'has'} the stand-in's URL`);
   if (PAY === 'sponsor') sponsor = await startSponsor();
+  const frame = readFileSync(join(dist, 'engine-frame.js'), 'utf8');
+  if (!frame.includes(GATEWAY)) throw new Error("the fork build does not have RAILGUN's gateway");
+  writeFileSync(join(dist, 'engine-frame.js'), frame.replaceAll(GATEWAY, `http://127.0.0.1:${CIRCUITS_PORT}`));
+  circuits = await startCircuits();
 
   /** Chromium with the fork's build, in a profile of its own. Its core's page errors fail the check. */
   const launch = async (dir) => {
@@ -628,12 +688,30 @@ try {
     await page.waitForSelector(`[data-screen="${kind}-running"][data-phase="proving"]`, { timeout: 30_000 });
     check(/\d+%/.test((await text('.run .stages')) ?? ''), `the proof of ${name} shows no progress: ${await text('.run .stages')}`);
     await shoot(`${name}-proving`);
-    return spendDone(kind, name);
+    return spendDone(label, kind, name);
   };
-  const spendDone = async (kind, name) => {
-    await screen(`${kind}-done`, 300_000).catch(async () => {
-      throw new Error(`${name} did not end in a block: the screen says "${await text('.run')}"`);
-    });
+  /**
+   * Waits until `end` of a spend that runs. RAILGUN's public gateway for the circuits' files can be
+   * slower than RAILGUN's limit (45 s for each circuit): then it goes on as a user does, with "Try
+   * again". The engine keeps each file that came. Any other failure stops the check.
+   */
+  const spendUntil = async (end, label, kind, name) => {
+    for (let tries = 1; ; tries++) {
+      const how = await until(async () => ((await end()) ? 'end' : (await page.$(`[data-screen="${kind}-failed"]`)) ? 'failed' : false), 300_000);
+      if (how === 'end') return;
+      const says = await text('.run');
+      if (how !== 'failed' || tries === 4 || !says?.includes('Timed out downloading artifact')) throw new Error(`${name} did not end in a block: the screen says "${says}"`);
+      log(`${name}: the download of a circuit took too long, again`);
+      await click('Try again');
+      // The form opens its review by itself. A click on "Review" here could land on the sheet's button, which comes to the same place.
+      await page.waitForSelector(`${review}, [data-problem]`, { visible: true, timeout: 180_000 });
+      if (!(await page.$(review))) await spendReview();
+      await click(label, 'button', sheet);
+      await page.waitForSelector(`[data-screen="${kind}-running"]`, { timeout: 30_000 });
+    }
+  };
+  const spendDone = async (label, kind, name) => {
+    await spendUntil(() => page.$(`[data-screen="${kind}-done"]`), label, kind, name);
     await shoot(`${name}-done`);
     const r = await newest();
     await click('Done');
@@ -687,6 +765,8 @@ try {
   await paysRight(shown, 'Account 2', 'make public 0.005 ETH');
   let fee = await feeIn();
   let before2 = await ethOf(second);
+  let giveCircuits;
+  circuits.held = new Promise((done) => (giveCircuits = done));
   await click('Make public', 'button', sheet);
   await page.waitForSelector('[data-screen="move-running"][data-phase="proving"]', { timeout: 30_000 });
   check(/\d+%/.test((await text('.run .stages')) ?? ''), `the proof shows no progress: ${await text('.run .stages')}`);
@@ -700,8 +780,10 @@ try {
   const core1 = (await states()).transfer;
   check(core1?.phase !== 'proving' || typeof core1.progress === 'number', `the core's transaction during the proof: ${JSON.stringify(core1)}`);
   await shoot('unshield-eth-reopened', '[data-progress]');
+  circuits.held = null;
+  giveCircuits();
   await page.locator('[data-progress] .prog-top').click();
-  let r = await spendDone('move', 'unshield-eth');
+  let r = await spendDone('Make public', 'move', 'unshield-eth');
   await spendRecord(r, 'unshield', second, 'make public 0.005 ETH');
   check((await ethOf(me.address)) === spent - railgunFeeOf(spent), `Account 1 has ${await ethOf(me.address)} wei after make public, not what the review said arrives`);
   if (!sponsored) {
@@ -974,7 +1056,37 @@ try {
   await shoot('unshield-max-review');
   const max = units(/^([\d.]+) ETH/.exec(shown ?? '')?.[1] ?? '0');
   check(max === wethLeft - (sponsored ? 1n : 0n), `"Max" of ${wethLeft} wei of private WETH shows ${max} wei`);
-  r = await spendConfirm('Send', 'send', 'unshield-max');
+  if (sponsored) {
+    // A lock after the sponsor sent it, and before its answer: the lock asks first. After the unlock the
+    // record is there with no hash, and the wallet finds the hash on the chain, by the spend's nullifiers.
+    let letGo;
+    sponsor.held = new Promise((done) => (letGo = done));
+    await click('Send', 'button', sheet);
+    await page.waitForSelector('[data-screen="send-running"]', { timeout: 30_000 });
+    await spendUntil(async () => sponsor.sent.length === 7, 'Send', 'send', 'unshield-max');
+    await click('Back to the wallet');
+    await screen('home');
+    await page.locator('button[aria-label="Lock the wallet"]').click();
+    await sheetIs('lock');
+    check(!!(await page.$(`${sheet} [data-running="sending"]`)), `the question before the lock says: ${await text(sheet)}`);
+    await shoot('lock-asks');
+    const kept = await newest();
+    check(kept?.kind === 'unshield' && kept.status === 'pending' && kept.hash === null, `the record before the sponsor's answer: ${JSON.stringify(kept)}`);
+    await click('Lock now', 'button', sheet);
+    await screen('unlock');
+    letGo();
+    sponsor.held = null;
+    await page.locator('input[type="password"]').fill(PASSWORD);
+    await page.locator('[data-screen="unlock"] button[type="submit"]:not([disabled])').click();
+    await screen('home', 180_000);
+    const found = await until(async () => {
+      const x = await newest();
+      return x?.id === kept?.id && x.hash !== null && x.status === 'confirmed' ? x : false;
+    }, 5 * 60_000);
+    check(found && found.hash.toLowerCase() === sponsor.sent[6].toLowerCase(), `after the unlock, the record of the interrupted spend: ${JSON.stringify(await newest())}; the stand-in sent ${sponsor.sent[6]}`);
+    log('the wallet found a spend that a lock interrupted');
+  }
+  r = sponsored ? await newest() : await spendConfirm('Send', 'send', 'unshield-max');
   await spendRecord(r, 'unshield', address, '"Max"');
   check((await ethOf(OUTSIDE)) === outside + max - railgunFeeOf(max), `after "Max", the address outside has ${await ethOf(OUTSIDE)} wei, not ${outside + max - railgunFeeOf(max)}`);
   await privateTokenIs(WETH, sponsored ? 1n : 0n, 'after "Max"');
@@ -1107,6 +1219,7 @@ try {
 } finally {
   await browser?.close().catch(() => {});
   sponsor?.server.close();
+  circuits?.server.close();
   anvil.kill();
 }
 

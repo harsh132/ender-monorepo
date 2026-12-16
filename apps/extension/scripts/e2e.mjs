@@ -1601,6 +1601,9 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await shoot('site-transaction-no-funds');
   const poor = await answerOf(siteN, poorKey);
   check(typeof poor.code === 'number' && poor.code !== 4001 && /insufficient funds/i.test(poor.message), `the site with no funds got ${JSON.stringify(poor)}`);
+  // The core keeps the refusal: a page that opens later shows it, until the user closes it.
+  await page.reload();
+  await page.waitForSelector(`${sheet} [data-part="refused"]`, { visible: true, timeout: 30_000 });
   await click('Close', 'button', sheet);
   await sheetGone();
   check((await nonceOf(B)) === 0, 'the address with no funds sent a transaction');

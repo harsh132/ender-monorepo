@@ -58,8 +58,8 @@ export const BUILT_IN_NETWORKS: readonly NetworkInfo[] = [
     name: 'Ethereum Mainnet',
     shortName: 'Ethereum',
     nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 },
-    rpcUrls: ['https://eth.drpc.org', 'https://1rpc.io/eth'],
-    // Those two refuse the scan's `eth_getLogs` (at most 100 and 50 blocks). Tenderly's serves it, but
+    rpcUrls: ['https://eth.drpc.org', 'https://ethereum-rpc.publicnode.com'],
+    // Those two refuse the scan's `eth_getLogs` (100 blocks at most, and no old blocks). Tenderly's serves it, but
     // refuses `eth_simulateV1`, which the preview of a site's transaction needs: so it is the scan's only.
     scanRpcUrls: ['https://mainnet.gateway.tenderly.co'],
     blockExplorer: 'https://etherscan.io',
@@ -75,6 +75,8 @@ export const BUILT_IN_NETWORKS: readonly NetworkInfo[] = [
     nativeCurrency: { symbol: 'ETH', name: 'Ether', decimals: 18 },
     // Not arbitrum.drpc.org: it fails eth_call with HTTP 500 and so reads every token balance as 0.
     rpcUrls: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'],
+    // PublicNode refuses the scan's old blocks, and an endpoint that fails can still meet the fallback quorum.
+    scanRpcUrls: ['https://arb1.arbitrum.io/rpc'],
     blockExplorer: 'https://arbiscan.io',
     color: '#28A0F0',
     isTestnet: false,

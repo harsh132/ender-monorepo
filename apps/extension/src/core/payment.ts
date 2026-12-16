@@ -176,7 +176,7 @@ export type Kept = { preview: SendPreview; amount: string };
 
 /**
  * The transaction that runs, or the last one: the core's, so that each page shows it, also a page
- * that opens later. `sent`: the network has it; the SDK's record by `hash` then gives `pending`,
+ * that opens later. `sent`: the network has it; the SDK's record (`recordOf`) then gives `pending`,
  * `done` or `failed`.
  */
 export type Running = {
@@ -190,8 +190,14 @@ export type Running = {
   /** A failure after which the spend can still arrive (`outcomeOf`). */
   unclear: boolean;
   hash: string | null;
+  /** The ID of its record, which stays when a private spend's hash changes (another copy of it went through). */
+  id: string | null;
 };
-export const IDLE: Running = { draft: null, approve: null, phase: 'idle', progress: null, error: null, unclear: false, hash: null };
+export const IDLE: Running = { draft: null, approve: null, phase: 'idle', progress: null, error: null, unclear: false, hash: null, id: null };
+
+/** The record of a transaction that the network has: by its ID, or by its hash when the history did not have it at the send. */
+export const recordOf = <T extends { id: string; hash: string | null }>(r: Pick<Running, 'id' | 'hash'>, records: T[]): T | undefined =>
+  records.find((t) => (r.id ? t.id === r.id : t.hash === r.hash));
 
 /** A make public to one of the wallet's own public addresses (`own`): the activity and the screens show it as a move, not as a payment. */
 export const ownReceiver = (p: Pick<SendPreview, 'kind' | 'to'>, own: string[]): boolean => p.kind === 'unshield' && own.some((a) => a.toLowerCase() === p.to.toLowerCase());
@@ -219,6 +225,6 @@ export const runningOf = ({ preview: p, amount }: Kept, own: string[] = []): Pic
 /** A result that has been seen can go: a transaction that failed, or one that a block has. One that runs stays. */
 export const clearable = (r: Running, records: TxRecord[]): boolean => {
   if (r.phase === 'failed') return true;
-  const record = r.phase === 'sent' ? records.find((t) => t.hash === r.hash) : undefined;
+  const record = r.phase === 'sent' ? recordOf(r, records) : undefined;
   return !!record && record.status !== 'pending';
 };

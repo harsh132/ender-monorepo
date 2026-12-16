@@ -15,8 +15,9 @@ import { ask, expose, serve, type Port } from '../link';
 import type { PageNfts } from '../wallet/adapt';
 import type { RpcMode, RpcState } from '../wallet/index';
 import { nftImageSrc } from '../wallet/nfts';
-import { draftError, hideQuestions, hostOf, keyHider, serveSites } from './site';
-import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
+import { createLocker } from './lock';
+import { draftError, hideQuestions, hostOf, keyHider, serveSites, words } from './site';
+import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, recordOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
 
 /**
  * ethers' async scrypt pauses on a timer every few milliseconds to report progress, and Chrome
@@ -238,12 +239,11 @@ const siteQuestions = serveSites({ siteRequests, sites, vault, networks, hideKey
 
 /**
  * The user's yes to a site's question. The site gets its answer from the SDK; the page that said yes
- * gets the same error, to show it: a network that refused the transaction. A lock is not news.
+ * gets the same error. A transaction that was not sent also waits in the questions (`failed`), for each page.
  */
 const approveSite = async (id: string): Promise<void> => {
-  const error = await siteRequests.approve(id);
-  // ethers puts its whole request after its words, as ` (key=value, …)` (the signed transaction too): the page gets the words.
-  if (error && error.code !== 4100) throw new Error(hideKeyed(error.message.replace(/ \(\w+=[\s\S]*$/, '')));
+  const error = await siteQuestions.approve(id);
+  if (error) throw new Error(hideKeyed(words(error.message)));
 };
 
 /** The errors of the payment's actions: an RPC's error can quote its URL. */
@@ -280,6 +280,8 @@ send.subscribe(() => {
   previews.clear();
   if (running !== IDLE) setRunning(IDLE);
 });
+
+const locker = createLocker({ own: runningStore, sites: siteRequests, vault });
 
 /** A network as a page gets it: no RPC URL, and for a network that the user added, the host that it reads from. */
 const forPage = (n: NetworkInfo) => ({ ...n, rpcUrls: [], scanRpcUrls: undefined, rpcHost: n.builtIn ? null : hostOf(n.rpcUrls[0] ?? '') });
@@ -537,7 +539,8 @@ const confirm = (id: string): void => {
     .then(({ hash, error, unclear }) => {
       // A lock, or a newer transaction, ended this one's state: its record is in the activity. The
       // proof's progress changes the state, not its draft.
-      if (running.draft === mine.draft) setRunning({ ...running, phase: hash ? 'sent' : 'failed', progress: null, hash, error, unclear });
+      const id = hash ? (recordOf({ id: null, hash }, send.getState().transactions)?.id ?? null) : null;
+      if (running.draft === mine.draft) setRunning({ ...running, phase: hash ? 'sent' : 'failed', progress: null, hash, id, error, unclear });
       // The private balance shows a spend that may have arrived after its next read.
       if (unclear) void balances.refresh().catch(() => {});
     })
@@ -596,7 +599,7 @@ const registry = (page: Port) => ({
   // question's ID: the SDK signs only what it kept when the site asked. First: a page gets the states
   // in this order, and the request window closes when the wallet is open and no question waits. A
   // transaction's preview can quote an RPC's error.
-  siteRequests: expose(view(siteQuestions.questions, (q) => hideQuestions(q, hideKeyed)), { approve: (id: string) => approveSite(id), reject: (id: string) => siteRequests.reject(id) }),
+  siteRequests: expose(view(siteQuestions.questions, (q) => hideQuestions(q, hideKeyed)), { approve: (id: string) => approveSite(id), reject: (id: string) => siteRequests.reject(id), dismiss: (id: string) => siteQuestions.dismiss(id) }),
   vault: expose(vault, {
     create: (phrase: string, password: string, isNew?: boolean) => vault.create(phrase, password, isNew),
     unlock: (password: string) => vault.unlock(password),
@@ -688,6 +691,8 @@ const registry = (page: Port) => ({
   }),
   // The transaction that runs: its errors name a keyed RPC by its host only.
   transfer: expose(runningStore, { clear: () => clearRunning() }),
+  // The lock that waits for the end of what runs: the pages ask the user before a lock interrupts it.
+  locker: expose(locker, { whenDone: () => locker.whenDone(), keepOpen: () => locker.keepOpen() }),
 });
 /** The registry's type, for the pages' side of the link. */
 export type CoreServices = ReturnType<typeof registry>;

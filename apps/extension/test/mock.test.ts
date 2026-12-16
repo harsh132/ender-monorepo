@@ -297,7 +297,7 @@ test('a site connects only when the user says yes, with its own address, and onc
   expect(sample).toMatchObject([{ origin: 'https://app.uniswap.org', connected: true }]);
   const refused = ask('connect');
   wallet.sites.answer(refused.id, false);
-  expect(wallet.sites.getState()).toEqual({ sites: sample, requests: [], held: [] });
+  expect(wallet.sites.getState()).toEqual({ sites: sample, requests: [], held: [], failed: [] });
 
   const signature = ask('sign');
   expect(signature).toMatchObject({ kind: 'sign', origin: 'https://app.example.org' });

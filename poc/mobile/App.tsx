@@ -131,7 +131,8 @@ tokens.subscribe(() => {
 const statuses = new Map<string, string>();
 send.subscribe(() => {
   for (const t of send.getState().transactions) {
-    if (statuses.get(t.hash) === t.status) continue;
+    // With no hash yet (a spend that the sponsor sends), it waits for one.
+    if (!t.hash || statuses.get(t.hash) === t.status) continue;
     statuses.set(t.hash, t.status);
     console.log('[poc]', `tx ${t.hash} ${t.status}`);
   }
@@ -799,7 +800,7 @@ export default function App() {
         {txs.transactions.map((t) => (
           <Text key={t.id} style={styles.mono}>
             {t.kind === 'send' ? '' : `${t.kind} `}
-            {t.status} {formatUnits(t.amount, t.decimals)} {t.symbol}{t.tokenId ? ` #${t.tokenId}` : ''} {t.hash.slice(0, 12)}…
+            {t.status} {formatUnits(t.amount, t.decimals)} {t.symbol}{t.tokenId ? ` #${t.tokenId}` : ''} {t.hash ? `${t.hash.slice(0, 12)}…` : 'no hash yet'}
           </Text>
         ))}
 
