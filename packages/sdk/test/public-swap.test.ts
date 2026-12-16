@@ -135,9 +135,10 @@ const REFUSES = '0x5f5ffd';
   // Both have exactly the amount allowed: the swap, with no new approve.
   const whole = { ...draft, amount: '10' };
   expect(await w.swap.preview(whole)).toMatchObject({ kind: 'public-swap', to: list[0]!.contract, buy: WETH, amount: '10000000', swap: { service: 'A', quote: '1000000', minOut: '990000' }, call: { data: '0xabcd' } });
-  // One transaction: the approve, the swap, and the allowance back to 0.
+  // One transaction: a reset of the old allowance (USDT needs it), the approve, the swap, and the allowance back to 0.
   const one = await w.swap.preview({ ...draft, oneTransaction: true });
   expect(one.swap!.calls.map((c) => [c.to.toLowerCase(), c.data])).toEqual([
+    [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 0n])],
     [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 5_000_000n])],
     [list[0]!.contract, '0xabcd'],
     [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 0n])],

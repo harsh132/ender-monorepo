@@ -96,8 +96,8 @@ export const createPublicSwap = ({
     if (batched && !batch) throw new SendError('A swap in one transaction needs batches, which this wallet does not have.', 'invalid');
 
     const provider = providerFor(n);
-    /** One transaction of the swap. `to`: an approve's spender, or the contract of the swap. `allowed`: what an approve allows. */
-    type Step = { to: string; tx: { to: string; data: string; value: bigint }; allowed?: bigint; details?: SwapDetails };
+    /** One transaction of the swap. `to`: an approve's spender, or the contract of the swap. `allowed`: what an approve allows; `left`: the transactions that are left, this one too. */
+    type Step = { to: string; tx: { to: string; data: string; value: bigint }; allowed?: bigint; left?: number; details?: SwapDetails };
     const detailsOf = (service: string, quote: bigint, minOut: bigint, deadline: number, calls: SwapDetails['calls']): SwapDetails => ({
       service,
       buy,
@@ -124,7 +124,7 @@ export const createPublicSwap = ({
         const allowed = await allowance(r.to);
         // Exactly the amount, so that nothing stays approved after this swap.
         if (allowed !== amount) {
-          const step = { to: tx.to, tx: approve(tx.to, amount), allowed: amount };
+          const step = { to: tx.to, tx: approve(tx.to, amount), allowed: amount, left: 2 };
           if (allowed === 0n) return step;
           // USDT and some others refuse a change from one non-zero allowance to another: 0 first.
           const refused = await provider.estimateGas({ from: fromAddress, ...step.tx }).then(
@@ -134,10 +134,12 @@ export const createPublicSwap = ({
               throw e;
             },
           );
-          return refused ? { to: tx.to, tx: approve(tx.to, 0n), allowed: 0n } : step;
+          return refused ? { to: tx.to, tx: approve(tx.to, 0n), allowed: 0n, left: 3 } : step;
         }
       }
-      const calls = batched ? [callOf(approve(tx.to, amount)), callOf(tx), callOf(approve(tx.to, 0n))] : [callOf(tx)];
+      // As above: USDT and some others need a reset to 0 before the approve.
+      const reset = batched && (await allowance(r.to)) > 0n ? [approve(tx.to, 0n)] : [];
+      const calls = (batched ? [...reset, approve(tx.to, amount), tx, approve(tx.to, 0n)] : [tx]).map(callOf);
       return { to: tx.to, tx, details: detailsOf(r.service, r.quote, r.least, deadline, calls) };
     };
 
@@ -153,11 +155,12 @@ export const createPublicSwap = ({
         const [allowed, expiration] = held === '0x' ? [0n, 0n] : (PERMIT2_ALLOWANCE.decodeFunctionResult('allowance', held) as unknown as [bigint, bigint]);
         // Exactly the amount, each: a larger one (an earlier, bigger swap's) is set again to the amount,
         // so that nothing stays approved after this swap.
-        if (toPermit2 !== amount) return { to: getAddress(PERMIT2), tx: approve(PERMIT2, amount), allowed: amount };
+        const ready = allowed === amount && Number(expiration) >= Math.floor(Date.now() / 1000) + FRESH_S;
+        if (toPermit2 !== amount) return { to: getAddress(PERMIT2), tx: approve(PERMIT2, amount), allowed: amount, left: ready ? 2 : 3 };
         // Permit2's allowance for the router, until this preview's deadline: none stays after it. An
         // earlier one serves while it outlasts the time in which a swap's preview may be sent (an
         // earlier preview's deadline is a little before this one's).
-        if (allowed !== amount || Number(expiration) < Math.floor(Date.now() / 1000) + FRESH_S) return { to: getAddress(router), tx: permit(amount, deadline), allowed: amount };
+        if (!ready) return { to: getAddress(router), tx: permit(amount, deadline), allowed: amount, left: 2 };
         // Permit2 refuses the swap after its allowance ends: the swap's deadline is no later, so the
         // send's freshness check keeps its margin before the allowance's end too.
         deadline = Math.min(deadline, Number(expiration));
@@ -215,6 +218,7 @@ export const createPublicSwap = ({
         to: step.to,
         // An approve's amount is its allowance: 0 for a reset.
         amount: (step.allowed ?? amount).toString(),
+        ...(step.left ? { left: step.left } : {}),
         gasLimit: gasLimit.toString(),
         maxFeePerGas: maxFeePerGas?.toString() ?? null,
         maxPriorityFeePerGas: maxPriorityFeePerGas?.toString() ?? null,

@@ -659,7 +659,7 @@ export const createSpend = ({
             calls: [
               { to: spent, data: ERC20.encodeFunctionData('approve', [r.to, swapped]), value: 0n },
               { to: r.to, data: r.data, value: 0n },
-              // To itself: it fails when the address has less.
+              // To itself: it fails when the address has less. What someone put at the new address before counts too: the balance still gets the least.
               { to: got, data: ERC20.encodeFunctionData('transfer', [oneTime, minOut]), value: 0n },
             ],
             shield: [got, spent],
