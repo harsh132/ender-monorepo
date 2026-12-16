@@ -8,6 +8,7 @@
  */
 import { fromUnits } from '@ender/design';
 import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store } from '@ender/sdk';
+import { createSwapRouter } from '@ender/swap';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
@@ -168,6 +169,7 @@ const wallet = createWallet({
   rpcOverrides,
   // The test networks (Sepolia) show only after "Enable test networks" in the settings (the SDK keeps it for each wallet).
   sponsor: SPONSOR,
+  swaps: createSwapRouter,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
 // A test build on a local fork only: the check drives from here what no screen has yet. Every other build leaves this out.

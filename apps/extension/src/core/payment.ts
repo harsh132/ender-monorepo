@@ -4,16 +4,10 @@
  * here, so that tests can prove them.
  */
 import { fromUnits } from '@ender/design';
-import { PERMIT2, SWAPS, SendError, mayStillArrive, type PayPreview, type SendPreview, type TxRecord } from '@ender/sdk';
+import { PERMIT2, SendError, mayStillArrive, type PayPreview, type SendPreview, type TxRecord } from '@ender/sdk';
+import { CONTRACTS } from '@ender/swap';
 
 import type { Place, Review, Transfer } from '../wallet';
-
-/**
- * An approve before a public swap: it lets Permit2 move the token (`to` is Permit2), or, in Permit2,
- * Uniswap's router (`to` is the router). An approve before a make private lets RAILGUN move it.
- */
-export const swapApprove = (p: Pick<SendPreview, 'kind' | 'to' | 'network'>): boolean =>
-  p.kind === 'approve' && (p.to.toLowerCase() === PERMIT2 || p.to.toLowerCase() === SWAPS[p.network]?.router);
 
 /**
  * The end of a transaction's start, from what `send` or `spend.send` gave. `hash`: the network has
@@ -26,6 +20,10 @@ export const outcomeOf = (e: unknown): { hash: string | null; error: string | nu
   const error = e instanceof Error ? e.message : String(e);
   return { hash: null, error, unclear: mayStillArrive(e) };
 };
+
+/** Who an approve before a public swap lets move the token: a swap service, or Permit2 and then Uniswap's router in it. */
+const spenderOf = (to: string): string =>
+  to.toLowerCase() === PERMIT2 ? 'Permit2' : (Object.entries(CONTRACTS).find(([, contract]) => contract === to.toLowerCase())?.[0] ?? "Uniswap's router");
 
 /** A swap's quote: in the preview of a private swap's spend, or of a public swap. */
 const swapOf = (p: SendPreview) => (p.kind === 'swap' ? p.spend?.swap : p.kind === 'public-swap' ? p.swap : undefined);
@@ -46,9 +44,11 @@ export const reviewOf = (id: string, p: SendPreview & Partial<PayPreview>, nativ
     fee: p.from === 'sponsor' ? null : fromUnits(BigInt(p.maxFee), nativeDecimals),
     railgunFee: p.railgunFee === null ? null : fromUnits(BigInt(p.railgunFee), p.decimals),
     left: p.left ?? 1,
+    ...(p.kind === 'approve' && p.buy !== undefined && { spender: spenderOf(p.to) }),
     ...(swap && {
       swap: {
         token: swap.buy,
+        service: swap.service,
         quote: fromUnits(BigInt(swap.quote), swap.buyDecimals),
         least: fromUnits(BigInt(swap.minOut), swap.buyDecimals),
         backFee: p.backFee ?? null,
@@ -96,9 +96,9 @@ export const runningOf = ({ preview: p, amount }: Kept, own: string[] = []): Pic
   if (ownReceiver(p, own)) return { draft: { kind: 'move', to: 'public', amount: count, token: p.token, network: p.network, address: p.to.toLowerCase() }, approve: null };
   if (p.kind === 'unshield' || p.kind === 'transfer') return { draft: { kind: 'send', from: 'private', to: p.to, amount: count, token: p.token, network: p.network, address: '' }, approve: null };
   const swap = swapOf(p);
-  // A swap sells `token` and buys the other one. A public swap's approve is of USDC: it buys the native currency.
   if (swap) return { draft: { kind: 'swap', side: p.kind === 'swap' ? 'private' : 'public', from: p.token, to: swap.buy, amount: count, network: p.network, address: p.kind === 'swap' ? '' : (p.fromAddress ?? '') }, approve: null };
-  if (swapApprove(p)) return { draft: { kind: 'swap', side: 'public', from: p.token, to: null, amount, network: p.network, address: place.address }, approve: count };
+  // An approve before a public swap has what the swap buys. One before a make private buys nothing.
+  if (p.kind === 'approve' && p.buy !== undefined) return { draft: { kind: 'swap', side: 'public', from: p.token, to: p.buy, amount, network: p.network, address: place.address }, approve: count };
   if (p.kind !== 'approve' && p.kind !== 'shield') throw new Error(`The wallet does not send a transaction of the kind ${p.kind} yet.`);
   return { draft: { kind: 'move', to: 'private', amount, ...place }, approve: p.kind === 'approve' ? fromUnits(BigInt(p.amount), p.decimals) : null };
 };

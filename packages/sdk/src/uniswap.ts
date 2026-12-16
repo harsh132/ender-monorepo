@@ -1,6 +1,9 @@
 import { AbiCoder, Interface, solidityPacked } from 'ethers';
 
-/** Uniswap v4's contracts and the router's calls, for the private swap (`spend`) and the public one (`publicSwap`). */
+/**
+ * Uniswap v4's contracts and the router's calls, for the private swap (`spend`) and the public one
+ * (`publicSwap`): where no swap service runs (Sepolia), and when none answers (`SwapRouter`).
+ */
 
 /**
  * Uniswap v4 on each RAILGUN network. The pools trade the native currency and USDC; a quote asks each
@@ -46,7 +49,7 @@ export const FRESH_S = 15 * 60;
 export const abi = AbiCoder.defaultAbiCoder();
 export const QUOTER = ['function quoteExactInputSingle(((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) poolKey,bool zeroForOne,uint128 exactAmount,bytes hookData)) returns (uint256 amountOut, uint256 gasEstimate)'];
 export const ROUTER = new Interface(['function execute(bytes commands, bytes[] inputs, uint256 deadline) payable']);
-export const ERC20 = new Interface(['function approve(address spender, uint256 amount) returns (bool)']);
+export const ERC20 = new Interface(['function approve(address spender, uint256 amount) returns (bool)', 'function transfer(address to, uint256 amount) returns (bool)']);
 export const PERMIT = new Interface(['function approve(address token, address spender, uint160 amount, uint48 expiration)']);
 
 /**

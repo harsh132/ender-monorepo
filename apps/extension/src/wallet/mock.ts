@@ -835,7 +835,7 @@ export const createMockWallet = (pace = 1): Wallet => {
             fee,
             railgunFee: null,
             left: 1,
-            swap: { token: draft.to, quote: toAmount, least: minimum, backFee: null, arrives: minimum },
+            swap: { token: draft.to, service: 'Uniswap', quote: toAmount, least: minimum, backFee: null, arrives: minimum },
           };
         }
         const info = tokenOf(network, draft.token);

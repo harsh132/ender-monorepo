@@ -6,7 +6,7 @@
  * an empty value for a locked service, so that no screen can show what an earlier unlock had.
  */
 import { fromUnits } from '@ender/design';
-import { PERMIT2, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, hostRisk, priceKey, shownNetworks } from '@ender/sdk';
+import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, hostRisk, priceKey, shownNetworks } from '@ender/sdk';
 import type {
   AccountsState as SdkAccounts,
   BalancesState,
@@ -300,8 +300,8 @@ export const SITE_SWAP = 'Swaps from the address of a site are not available yet
 /**
  * A form's payment, move or swap as the SDK's one request. `to`: the 0x or 0zk address that a
  * payment's receiver gave. A public address that pays becomes its HD index in the address book. The
- * SDK swaps one pair, the native currency and USDC of a network that has Uniswap v4 (`SWAPS`):
- * another pair, or another network, is `NotYet`, as the form offers them.
+ * SDK swaps any two listed tokens of a network that has a swap service (a mainnet), and the native
+ * currency and USDC of Sepolia (Uniswap v4, `SWAPS`): the rest is `NotYet`, as the form offers it.
  */
 export const payRequestOf = (draft: Exclude<Transfer, { kind: 'nft' }> & { network: string }, to: string, book: SdkAccounts | null, network: NetworkInfo | undefined): PayRequest => {
   const account = (none: string): Place => {
@@ -320,7 +320,7 @@ export const payRequestOf = (draft: Exclude<Transfer, { kind: 'nft' }> & { netwo
   const venue = network?.builtIn ? SWAPS[network.key] : undefined;
   if (!network || !venue) throw new NotYet(`Swaps on ${network?.shortName ?? 'this network'} are not available yet.`);
   const [sell, buy] = [draft.from?.toLowerCase() ?? null, draft.to?.toLowerCase() ?? null];
-  if (!((sell === null && buy === venue.usdc) || (sell === venue.usdc && buy === null))) {
+  if (network.isTestnet && !((sell === null && buy === venue.usdc) || (sell === venue.usdc && buy === null))) {
     throw new NotYet(`Only ${network.nativeCurrency.symbol} and USDC can be swapped on ${network.shortName} now. Other swaps are not available yet.`);
   }
   const place = draft.side === 'private' ? hidden : account(SITE_SWAP);
@@ -353,12 +353,10 @@ export const activityOf = (send: SendState | null, networks: SdkNetworks | null,
     if (r.kind === 'nft') return network && r.to && r.token ? [nftRowOf(r, network.key)] : [];
     const kind = moved ? 'unshield' : KINDS[r.kind];
     if (!kind || !network || !r.to) return [];
-    // A swap sells one of the pair and buys the other one. Its record has what it sold, not what it gave.
-    const usdc = SWAPS[network.key]?.usdc;
-    const swapped = kind === 'swap' && usdc ? { toToken: r.token === null ? usdc : null } : {};
-    // An approve before a public swap lets Permit2, or Uniswap's router through Permit2, move the token.
-    const to = r.to.toLowerCase();
-    const forSwap = kind === 'approve' && (to === PERMIT2 || to === SWAPS[network.key]?.router);
+    // A swap's record has what it sold and which token it bought, not how much it gave.
+    const swapped = kind === 'swap' && r.buy !== undefined ? { toToken: r.buy && spends ? privateToken(network.key, r.buy) : r.buy } : {};
+    // An approve before a public swap has what the swap buys. One before a make private buys nothing.
+    const forSwap = kind === 'approve' && r.buy !== undefined;
     return [
       {
         id: r.id,

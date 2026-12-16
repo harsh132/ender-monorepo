@@ -22,8 +22,11 @@ import {
   type SendPreview,
   type Sql,
   type Store,
+  type SwapAsk,
+  type SwapRouter,
   type TokensState,
 } from '../src';
+import { ACCOUNT_CODE } from './simple-7702';
 
 const ANVIL = Bun.which('anvil');
 const FORK = process.env.SWAP_FORK_RPC ?? '';
@@ -50,7 +53,7 @@ const anvils: ReturnType<typeof Bun.spawn>[] = [];
 afterAll(() => anvils.forEach((a) => a.kill()));
 
 /** An anvil chain with Sepolia's chain ID (a fork of Sepolia with `fork`), and the services on it. */
-const setup = async (fork?: string) => {
+const setup = async (fork?: string, swaps?: SwapRouter) => {
   const port = 21_545 + Math.floor(Math.random() * 1000);
   const rpc = `http://127.0.0.1:${port}`;
   anvils.push(Bun.spawn([ANVIL!, '--port', String(port), '--chain-id', '11155111', '--silent', ...(fork ? ['--fork-url', fork] : [])], { stdout: 'ignore', stderr: 'ignore' }));
@@ -78,7 +81,7 @@ const setup = async (fork?: string) => {
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
   const batch = createBatch({ networks, accounts });
-  const swap = createPublicSwap({ networks, tokens, accounts, send, batch });
+  const swap = createPublicSwap({ networks, tokens, accounts, send, batch, swaps });
   return { chain, address, send, swap, noBatch: createPublicSwap({ networks, tokens, accounts, send }) };
 };
 
@@ -99,6 +102,55 @@ const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e.mess
   const old = { kind: 'public-swap', swap: { deadline: Math.floor(Date.now() / 1000) + 60 } } as unknown as SendPreview;
   expect(await refused(w.swap.send(old))).toBe('The quote is too old. Preview the swap again.');
   expect(await refused(w.swap.send({ ...old, kind: 'send' }))).toBe('That preview is no public swap.');
+}, 30_000);
+
+/** Code that answers each call with 10 000 000: a balance, or an allowance, of 10 USDC. And code that refuses each call. */
+const TEN = `0x62${(10_000_000).toString(16).padStart(6, '0')}5f5260205ff3`;
+const REFUSES = '0x5f5ffd';
+
+(ANVIL ? test : test.skip)('public swap: any two tokens by a swap service: the approve of exactly the amount, then the swap; a service that fails is left out', async () => {
+  const asked: SwapAsk[] = [];
+  const list = ['A', 'B'].map((name, i) => ({ name, contract: `0x${String(i + 1).repeat(40)}` }));
+  const swaps: SwapRouter = {
+    services: () => list,
+    route: async (ask) => {
+      asked.push(ask);
+      const s = list.find((x) => ask.services.includes(x.name))!;
+      return { service: s.name, to: s.contract, data: '0xabcd', value: ask.sell.token === null ? ask.amount : 0n, quote: 1_000_000n, least: 990_000n };
+    },
+  };
+  const w = await setup(undefined, swaps);
+  const WETH = '0xfff9976782d46cc05630d1f6ebab18b2324d6b14';
+  await w.chain.send('anvil_setCode', [USDC, TEN]);
+  await w.chain.send('anvil_setCode', [SIMPLE_7702_ACCOUNT, ACCOUNT_CODE]);
+  const draft = { network: 'sepolia', from: 0, sell: USDC, buy: WETH, amount: '5' };
+  const approves = new Interface(['function approve(address,uint256)']);
+  const approve = await w.swap.preview(draft);
+  expect(approve).toMatchObject({ kind: 'approve', to: list[0]!.contract, token: USDC, buy: WETH, amount: '5000000', call: { to: getAddress(USDC), data: approves.encodeFunctionData('approve', [list[0]!.contract, 5_000_000n]), value: '0' } });
+  // The record has what the swap buys.
+  await w.swap.send(approve);
+  expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'approve', buy: WETH });
+  expect(asked[0]).toMatchObject({ taker: w.address.toLowerCase(), amount: 5_000_000n, services: ['A', 'B'] });
+
+  // Both have exactly the amount allowed: the swap, with no new approve.
+  const whole = { ...draft, amount: '10' };
+  expect(await w.swap.preview(whole)).toMatchObject({ kind: 'public-swap', to: list[0]!.contract, buy: WETH, amount: '10000000', swap: { service: 'A', quote: '1000000', minOut: '990000' }, call: { data: '0xabcd' } });
+  // One transaction: the approve, the swap, and the allowance back to 0.
+  const one = await w.swap.preview({ ...draft, oneTransaction: true });
+  expect(one.swap!.calls.map((c) => [c.to.toLowerCase(), c.data])).toEqual([
+    [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 5_000_000n])],
+    [list[0]!.contract, '0xabcd'],
+    [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 0n])],
+  ]);
+
+  // A's swap fails: B. Both fail: an error for this pair, as Uniswap's pools are of ETH and USDC only.
+  await w.chain.send('anvil_setCode', [list[0]!.contract, REFUSES]);
+  expect((await w.swap.preview(whole)).swap!.service).toBe('B');
+  expect((await w.swap.preview({ ...draft, sell: null, amount: '0.1' })).swap!.service).toBe('B');
+  await w.chain.send('anvil_setCode', [list[1]!.contract, REFUSES]);
+  expect(await refused(w.swap.preview(whole))).not.toBeNull();
+  expect(await refused(w.swap.preview({ ...draft, sell: null, buy: USDC, amount: '0.1' }))).toBe('No Uniswap pool gave a quote for this swap.');
+  expect(await refused(w.swap.preview({ ...draft, buy: USDC }))).toBe('A swap needs two different tokens.');
 }, 30_000);
 
 (ANVIL && FORK ? test : test.skip)(

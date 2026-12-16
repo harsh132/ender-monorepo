@@ -10,6 +10,7 @@ import { providerFor } from './rpc';
 import { SendError, mapError, parseAmount, type SendPreview, type SendService } from './send';
 import type { ShieldService } from './shield';
 import type { SpendService, SponsorOptions } from './spend';
+import type { SwapRouter } from './swap-router';
 import type { TokensState } from './tokens';
 import { PERMIT2, SWAPS } from './uniswap';
 
@@ -163,27 +164,23 @@ export const roomFor = (first: SendPreview): SendPreview => {
 
 /**
  * The transactions that are left. A make private: a reset of the allowance to 0, an approve of the
- * amount, the shield. A public swap of a token: the approve of Permit2, Permit2's approve of the
- * router, the swap.
+ * amount, the shield. A public swap of a token by a swap service: the same. On Uniswap's pools: the
+ * approve of Permit2, Permit2's approve of the router, the swap.
  */
-const leftOf = (p: SendPreview, route: Route): number => {
-  if (p.kind !== 'approve') return 1;
-  if (route === 'public-swap') return p.to.toLowerCase() === PERMIT2 ? 3 : 2;
-  return p.amount === '0' ? 3 : 2;
-};
+const leftOf = (p: SendPreview): number => (p.kind !== 'approve' ? 1 : p.amount === '0' || p.to.toLowerCase() === PERMIT2 ? 3 : 2);
 
 /** RAILGUN's fee on an amount, in parts of 10 000, as its contract takes it on a shield: rounded down. */
 const lessFee = (units: bigint, bps: number): string => (units - (units * BigInt(bps)) / 10_000n).toString();
 
 /** A transaction's preview, with what its review needs of the payment. `paid`: in base units. `backFee`: of a private swap. */
-export const payPreviewOf = (p: SendPreview, route: Route, paid: bigint, backFee: number | null = null): PayPreview => {
+export const payPreviewOf = (p: SendPreview, paid: bigint, backFee: number | null = null): PayPreview => {
   const swap = p.kind === 'swap' ? p.spend?.swap : p.kind === 'public-swap' ? p.swap : undefined;
   const asset = { token: p.token, symbol: p.symbol, decimals: p.decimals };
   const net = (BigInt(p.amount) - BigInt(p.railgunFee ?? '0')).toString();
   return {
     ...p,
     paid: paid.toString(),
-    left: leftOf(p, route),
+    left: leftOf(p),
     arrives:
       p.kind === 'approve'
         ? null
@@ -211,6 +208,7 @@ export const createPay = ({
   spend,
   publicSwap,
   sponsor,
+  swaps,
 }: {
   engine: Engine;
   networks: Store<NetworksState>;
@@ -222,6 +220,8 @@ export const createPay = ({
   spend: Pick<SpendService, 'preview' | 'previewSwap' | 'send'>;
   publicSwap: PublicSwapService;
   sponsor?: Pick<SponsorOptions, 'chainIds'>;
+  /** The swap services: where one runs, any two listed tokens swap; else, only the native currency and USDC. */
+  swaps?: Pick<SwapRouter, 'services'>;
 }): PayService => {
   /** The balance of the native currency at an address, as the network has it now. */
   const balanceAt = async (n: NetworkInfo, address: string): Promise<bigint> => {
@@ -320,9 +320,9 @@ export const createPay = ({
         if (!address) throw invalid('That account is not in the address book.');
         return address;
       };
-      if (route === 'private-swap' || route === 'public-swap') {
+      const buy = request.buy?.toLowerCase() ?? null;
+      if ((route === 'private-swap' || route === 'public-swap') && !swaps?.services(n.chainId).length) {
         const usdc = n.builtIn ? SWAPS[n.key]?.usdc : undefined;
-        const buy = request.buy?.toLowerCase() ?? null;
         if (!usdc || !((token === null && buy === usdc) || (token === usdc && buy === null))) {
           throw invalid(usdc ? `Only ${n.nativeCurrency.symbol} and USDC can be swapped on ${n.shortName} now.` : `A swap does not run on ${n.shortName} yet.`);
         }
@@ -333,15 +333,15 @@ export const createPay = ({
         const amount = max ? formatUnits(spendableOf(n, token), asset.decimals) : request.amount;
         const draft = { network: n.key, amount };
         if (route === 'private-swap') {
-          const p = await withPayer(n, null, (from) => spend.previewSwap({ ...draft, sell: token, from }));
+          const p = await withPayer(n, null, (from) => spend.previewSwap({ ...draft, sell: token, buy, from }));
           // The preview loaded the network in the engine.
           const { shield: backFee } = await engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName: RAILGUN_NETWORKS[n.key]! });
-          return payPreviewOf(p, route, BigInt(p.amount), backFee);
+          return payPreviewOf(p, BigInt(p.amount), backFee);
         }
         const kind = route === 'transfer' ? 'transfer' : 'unshield';
         const to = typeof request.to.at === 'number' ? addressOf(request.to.at) : request.to.at.trim();
         const p = await withPayer(n, kind === 'unshield' ? to.toLowerCase() : null, (from) => spend.preview({ ...draft, kind, token, to, from }));
-        return payPreviewOf(p, route, BigInt(p.amount));
+        return payPreviewOf(p, BigInt(p.amount));
       }
 
       const address = addressOf(at);
@@ -354,12 +354,12 @@ export const createPay = ({
         const p = whole
           ? maxPreview(await send.preview({ ...draft, to, token, amount: formatUnits(1n, asset.decimals) }), await balanceAt(n, address))
           : await send.preview({ ...draft, to, token, amount });
-        return payPreviewOf(p, route, BigInt(p.amount));
+        return payPreviewOf(p, BigInt(p.amount));
       }
-      const step = (text: string) => (route === 'shield' ? shield.preview({ ...draft, token, amount: text }) : publicSwap.preview({ ...draft, sell: token, amount: text }));
+      const step = (text: string) => (route === 'shield' ? shield.preview({ ...draft, token, amount: text }) : publicSwap.preview({ ...draft, sell: token, buy, amount: text }));
       // A swap's sample is half the balance: a quote of one base unit can be 0, and the pool refuses it.
       const p = whole ? await maxOfCall(n, address, (b) => (route === 'shield' ? 1n : b / 2n), step) : await step(amount);
-      return payPreviewOf(p, route, p.kind === 'approve' ? parseAmount(amount, asset.decimals) : BigInt(p.amount));
+      return payPreviewOf(p, p.kind === 'approve' ? parseAmount(amount, asset.decimals) : BigInt(p.amount));
     },
 
     send: (p) => {

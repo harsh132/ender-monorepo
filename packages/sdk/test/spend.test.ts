@@ -27,6 +27,8 @@ import {
   type OpenSql,
   type SendState,
   type SpendCall,
+  type SwapAsk,
+  type SwapRouter,
   type SponsorOptions,
   type Sql,
   type Store,
@@ -111,7 +113,7 @@ const row = (raw: string, bucket = 'Spendable', token = WETH): Balance => ({ net
  * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
  * cannot use). `hold`: the proof waits for `release`.
  */
-const setup = async (opts: { found?: () => string[]; lostMs?: number; answerMs?: number; broadcaster?: Broadcaster | null; broadcast?: () => Promise<string>; sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Parameters<typeof createSpend>[0]['send'] } = {}) => {
+const setup = async (opts: { found?: () => string[]; lostMs?: number; answerMs?: number; broadcaster?: Broadcaster | null; broadcast?: () => Promise<string>; sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: (c: EngineCommand) => Promise<void>; swaps?: SwapRouter; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Parameters<typeof createSpend>[0]['send'] } = {}) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   const accounts = createAccounts();
@@ -130,7 +132,7 @@ const setup = async (opts: { found?: () => string[]; lostMs?: number; answerMs?:
     send: async <T>(c: EngineCommand): Promise<T> => {
       commands.push(c);
       if (c.type === 'estimateSpend') {
-        await opts.estimate?.();
+        await opts.estimate?.(c);
         // With a broadcaster: its fee at this estimate, 0.003 of its token.
         return { gasEstimate: 100_000n, feeBasisPoints: 0, ...(c.broadcaster ? { broadcasterFee: 3n * 10n ** 15n } : {}) } as T;
       }
@@ -140,7 +142,7 @@ const setup = async (opts: { found?: () => string[]; lostMs?: number; answerMs?:
       if (c.type === 'railgunFees') return { shield: 25, unshield: opts.swapFee ?? 25 } as T;
       if (c.type === 'oneTimeAddress') return ONE_TIME as T;
       if (c.type === 'estimateRun') {
-        await opts.estimate?.();
+        await opts.estimate?.(c);
         // As RAILGUN's estimate: calls that spend more than the one-time address gets after the fee fail.
         const fee = BigInt(opts.swapFee ?? 25);
         const router = c.run.calls.find((x) => x.to === SWAPS.sepolia!.router);
@@ -188,7 +190,7 @@ const setup = async (opts: { found?: () => string[]; lostMs?: number; answerMs?:
   };
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
-  const spend = createSpend({ engine, networks, tokens, accounts, balances, send: opts.send ? opts.send(send) : send, sponsor: opts.sponsor, lostMs: opts.lostMs, answerMs: opts.answerMs });
+  const spend = createSpend({ engine, networks, tokens, accounts, balances, send: opts.send ? opts.send(send) : send, sponsor: opts.sponsor, swaps: opts.swaps, lostMs: opts.lostMs, answerMs: opts.answerMs });
   await spend.open(db, words);
   return { words, db, address, accounts, send, spend, commands, scanned, hold: () => void (holds = true), refreshes: () => refreshes, loads, release, setUpdated: (t: number) => (updatedAt = t) };
 };
@@ -451,6 +453,66 @@ it('swap: the calls spend what the relay contract gets after RAILGUN\'s real fee
   expect(w.commands.map((c) => c.type)).toEqual(['oneTimeAddress', 'railgunFees', 'estimateRun']);
   expect(p.railgunFee).toBe('3000000000000000');
   expect(p.spend!.swap!.calls[1]!.value).toBe((1_000_000_000_000_000_000n - 3_000_000_000_000_000n).toString());
+});
+
+/** Two swap services on Sepolia, A with the better price. `change`: what the route does not say as asked. */
+const routes = (change: Partial<Awaited<ReturnType<SwapRouter['route']>>> = {}) => {
+  const asked: SwapAsk[] = [];
+  const list = ['A', 'B'].map((name, i) => ({ name, contract: `0x${String(i + 1).repeat(40)}` }));
+  const router: SwapRouter = {
+    services: (chainId) => (chainId === 11155111 ? list : []),
+    route: async (ask) => {
+      asked.push(ask);
+      const s = list.find((x) => ask.services.includes(x.name));
+      if (!s) throw new Error('none');
+      return { service: s.name, to: s.contract, data: '0xabcd', value: 0n, quote: 1_000_000n, least: 990_000n, ...change };
+    },
+  };
+  return { router, asked, list };
+};
+
+it('swap: any two tokens by a swap service: an approve of exactly what arrives there, the route, and the least checked on chain', async () => {
+  const { router, asked, list } = routes();
+  const w = await setup({ swaps: router });
+  const p = await w.spend.previewSwap({ network: 'sepolia', from: 0, sell: WETH, buy: USDC, amount: '1' });
+  const swapped = 997_500_000_000_000_000n;
+  expect(asked).toEqual([{ chainId: 11155111, sell: { token: WETH, decimals: 18 }, buy: { token: USDC, decimals: 6 }, amount: swapped, taker: ONE_TIME, slippageBps: 100n, deadline: p.spend!.swap!.deadline, services: ['A', 'B'] }]);
+  expect(p).toMatchObject({ kind: 'swap', token: WETH, buy: USDC, spend: { swap: { service: 'A', buy: USDC, quote: '1000000', minOut: '990000', shield: [USDC, WETH] } } });
+  const transfer = new Interface(['function transfer(address,uint256)']);
+  expect(p.spend!.swap!.calls).toEqual([
+    { to: WETH, data: ERC20_APPROVE.encodeFunctionData('approve', [list[0]!.contract, swapped]), value: '0' },
+    { to: list[0]!.contract, data: '0xabcd', value: '0' },
+    { to: USDC, data: transfer.encodeFunctionData('transfer', [ONE_TIME, 990_000n]), value: '0' },
+  ]);
+  // In the private balance the native currency is its wrapped token.
+  expect(await refused(w.spend.previewSwap({ network: 'sepolia', from: 0, sell: null, buy: WETH, amount: '1' }))).toBe('A swap needs two different tokens.');
+  // The record keeps what it buys.
+  await w.spend.send(p);
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+  expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'swap', token: WETH, buy: USDC });
+});
+
+it('swap: a service whose swap fails in the estimate is left out; then Uniswap, for its pair only; a changed route is refused', async () => {
+  const { router, asked, list } = routes();
+  let failing = list.map((s) => s.contract);
+  const w = await setup({
+    swaps: router,
+    estimate: async (c) => {
+      if (c.type === 'estimateRun' && c.run.calls.some((x) => failing.includes(x.to))) throw new Error('RelayAdapt: Call Failed');
+    },
+  });
+  await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
+  const draft = { network: 'sepolia', from: 0, sell: null, buy: USDC, amount: '1' };
+  expect((await w.spend.previewSwap(draft)).spend!.swap!.service).toBe('Uniswap');
+  expect(asked.map((a) => a.services)).toEqual([['A', 'B'], ['B']]);
+  expect(await refused(w.spend.previewSwap({ ...draft, sell: WETH }))).toMatch(/^The swap would fail on chain/);
+  failing = [list[0]!.contract];
+  expect((await w.spend.previewSwap({ ...draft, sell: WETH })).spend!.swap!.service).toBe('B');
+
+  for (const change of [{ to: PROXY }, { value: 1n }, { least: 1n }, { service: 'C' }]) {
+    const x = await setup({ swaps: routes(change).router });
+    expect(await refused(x.spend.previewSwap({ ...draft, sell: WETH }))).toBe('A swap service gave a route that the wallet does not accept. Nothing was sent.');
+  }
 });
 
 it('swap: a lock and an unlock during the estimate fail the swap preview', async () => {
