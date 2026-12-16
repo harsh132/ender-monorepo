@@ -89,7 +89,7 @@ export type AddressKind = 'private' | 'public' | 'name';
  */
 export const addressKind = (text: string): AddressKind | null => {
   const typed = text.trim();
-  if (/^0zk1[0-9a-z]{100,}$/.test(typed)) return 'private';
+  if (/^0zk1[0-9a-z]{123}$/.test(typed)) return 'private';
   if (/^0x[0-9a-fA-F]{40}$/.test(typed)) return 'public';
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(typed)) return 'name';
   return null;
