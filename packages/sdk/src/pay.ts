@@ -11,7 +11,7 @@ import { SendError, mapError, parseAmount, type SendPreview, type SendService } 
 import type { ShieldService } from './shield';
 import type { SpendService, SponsorOptions } from './spend';
 import type { TokensState } from './tokens';
-import { PERMIT2, SWAPS } from './uniswap';
+import { SWAPS } from './uniswap';
 
 /**
  * A place that holds the wallet's money: the private balance of a network, or one of the wallet's
@@ -163,29 +163,18 @@ export const roomFor = (first: SendPreview): SendPreview => {
   return { ...first, gasLimit: gasLimit.toString(), maxFee: (gasLimit * BigInt(first.maxFeePerGas ?? first.gasPrice!)).toString() };
 };
 
-/**
- * The transactions that are left. A make private: a reset of the allowance to 0, an approve of the
- * amount, the shield. A public swap of a token: the approve of Permit2, Permit2's approve of the
- * router, the swap.
- */
-const leftOf = (p: SendPreview, route: Route): number => {
-  if (p.kind !== 'approve') return 1;
-  if (route === 'public-swap') return p.to.toLowerCase() === PERMIT2 ? 3 : 2;
-  return p.amount === '0' ? 3 : 2;
-};
-
 /** RAILGUN's fee on an amount, in parts of 10 000, as its contract takes it on a shield: rounded down. */
 const lessFee = (units: bigint, bps: number): string => (units - (units * BigInt(bps)) / 10_000n).toString();
 
 /** A transaction's preview, with what its review needs of the payment. `paid`: in base units. `backFee`: of a private swap. */
-export const payPreviewOf = (p: SendPreview, route: Route, paid: bigint, backFee: number | null = null): PayPreview => {
+export const payPreviewOf = (p: SendPreview, paid: bigint, backFee: number | null = null): PayPreview => {
   const swap = p.kind === 'swap' ? p.spend?.swap : p.kind === 'public-swap' ? p.swap : undefined;
   const asset = { token: p.token, symbol: p.symbol, decimals: p.decimals };
   const net = (BigInt(p.amount) - BigInt(p.railgunFee ?? '0')).toString();
   return {
     ...p,
     paid: paid.toString(),
-    left: leftOf(p, route),
+    left: p.left ?? 1,
     arrives:
       p.kind === 'approve'
         ? null
@@ -308,6 +297,9 @@ export const createPay = ({
     }
   };
 
+  /** A send from its start until it is broadcast. */
+  let sending = false;
+
   return {
     preview: async (request) => {
       const route = routeOf(request, balances.getState().railgunAddress);
@@ -338,12 +330,12 @@ export const createPay = ({
           const p = await withPayer(n, null, (from) => spend.previewSwap({ ...draft, sell: token, from }));
           // The preview loaded the network in the engine.
           const { shield: backFee } = await engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName: RAILGUN_NETWORKS[n.key]! });
-          return payPreviewOf(p, route, BigInt(p.amount), backFee);
+          return payPreviewOf(p, BigInt(p.amount), backFee);
         }
         const kind = route === 'transfer' ? 'transfer' : 'unshield';
         const to = typeof request.to.at === 'number' ? addressOf(request.to.at) : request.to.at.trim();
         const p = await withPayer(n, kind === 'unshield' ? to.toLowerCase() : null, (from) => spend.preview({ ...draft, kind, token, to, from }));
-        return payPreviewOf(p, route, BigInt(p.amount));
+        return payPreviewOf(p, BigInt(p.amount));
       }
 
       const address = addressOf(at);
@@ -356,17 +348,24 @@ export const createPay = ({
         const p = whole
           ? maxPreview(await send.preview({ ...draft, to, token, amount: formatUnits(1n, asset.decimals) }), await balanceAt(n, address))
           : await send.preview({ ...draft, to, token, amount });
-        return payPreviewOf(p, route, BigInt(p.amount));
+        return payPreviewOf(p, BigInt(p.amount));
       }
       const step = (text: string) => (route === 'shield' ? shield.preview({ ...draft, token, amount: text }) : publicSwap.preview({ ...draft, sell: token, amount: text }));
       // A swap's sample is half the balance: a quote of one base unit can be 0, and the pool refuses it.
       const p = whole ? await maxOfCall(n, address, (b) => (route === 'shield' ? 1n : b / 2n), step) : await step(amount);
-      return payPreviewOf(p, route, p.kind === 'approve' ? parseAmount(amount, asset.decimals) : BigInt(p.amount));
+      return payPreviewOf(p, p.kind === 'approve' ? parseAmount(amount, asset.decimals) : BigInt(p.amount));
     },
 
-    send: (p) => {
-      if (p.kind === 'unshield' || p.kind === 'transfer' || p.kind === 'swap' || p.kind === 'recover') return spend.send(p);
-      return p.kind === 'public-swap' ? publicSwap.send(p) : send.send(p);
+    send: async (p) => {
+      // Two at a time from one address would get the same nonce.
+      if (sending) throw invalid('Another transaction is being sent. Wait for it to end.');
+      sending = true;
+      try {
+        if (p.kind === 'unshield' || p.kind === 'transfer' || p.kind === 'swap' || p.kind === 'recover') return await spend.send(p);
+        return await (p.kind === 'public-swap' ? publicSwap : send).send(p);
+      } finally {
+        sending = false;
+      }
     },
   };
 };

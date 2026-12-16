@@ -2,7 +2,7 @@
 // who pays its network fee, what "Max" is, and what a preview says of the whole payment.
 import { afterAll, expect, test } from 'bun:test';
 
-import { BUILT_IN_NETWORKS, PERMIT2, SWAPS, SendError, createPay, type NetworkInfo, type PayRequest, type SendPreview } from '../src';
+import { BUILT_IN_NETWORKS, SWAPS, SendError, createPay, type NetworkInfo, type PayRequest, type SendPreview } from '../src';
 import { candidatesOf, maxCall, maxPreview, payPreviewOf, payerOf, richest, roomFor, routeOf } from '../src/pay';
 
 const ME = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
@@ -133,18 +133,15 @@ test('"Max" of a make private of the native currency is the balance less the mos
 });
 
 test('what a preview says of the payment: the transactions left, its own amount, and what arrives after the fees', () => {
-  const approve = preview({ kind: 'approve', to: RAILGUN, token: WETH, amount: '0' });
-  expect(payPreviewOf(approve, 'shield', 20n)).toMatchObject({ amount: '0', paid: '20', left: 3, arrives: null });
-  expect(payPreviewOf({ ...approve, amount: '20' }, 'shield', 20n).left).toBe(2);
-  expect(payPreviewOf({ ...approve, to: PERMIT2 }, 'public-swap', 20n).left).toBe(3);
-  expect(payPreviewOf({ ...approve, to: SWAPS.sepolia!.router }, 'public-swap', 20n).left).toBe(2);
-  expect(payPreviewOf(preview({ kind: 'shield', amount: '10000', railgunFee: '25' }), 'shield', 10_000n)).toMatchObject({ left: 1, arrives: { token: null, quote: '9975', least: '9975' } });
-  expect(payPreviewOf(preview({ amount: '7' }), 'send', 7n).arrives).toMatchObject({ quote: '7', least: '7' });
+  // The service that gives an approve knows what comes after it.
+  expect(payPreviewOf(preview({ kind: 'approve', to: RAILGUN, token: WETH, amount: '0', left: 3 }), 20n)).toMatchObject({ amount: '0', paid: '20', left: 3, arrives: null });
+  expect(payPreviewOf(preview({ kind: 'shield', amount: '10000', railgunFee: '25' }), 10_000n)).toMatchObject({ left: 1, arrives: { token: null, quote: '9975', least: '9975' } });
+  expect(payPreviewOf(preview({ amount: '7' }), 7n).arrives).toMatchObject({ quote: '7', least: '7' });
   // A swap: the bought token, and for a private one less RAILGUN's fee on the way back, rounded as its contract does.
   const swap = { buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '25000000', minOut: '24750001', deadline: 1, calls: [], shield: [] };
   const arrives = { token: USDC, symbol: 'USDC', decimals: 6 };
-  expect(payPreviewOf(preview({ kind: 'swap', spend: { token: WETH, gasEstimate: '1', session: 's', swap } }), 'private-swap', 1n, 25)).toMatchObject({ backFee: 25, arrives: { ...arrives, quote: '24937500', least: '24688126' } });
-  expect(payPreviewOf(preview({ kind: 'public-swap', swap }), 'public-swap', 1n)).toMatchObject({ backFee: null, arrives: { ...arrives, quote: '25000000', least: '24750001' } });
+  expect(payPreviewOf(preview({ kind: 'swap', spend: { token: WETH, gasEstimate: '1', session: 's', swap } }), 1n, 25)).toMatchObject({ backFee: 25, arrives: { ...arrives, quote: '24937500', least: '24688126' } });
+  expect(payPreviewOf(preview({ kind: 'public-swap', swap }), 1n)).toMatchObject({ backFee: null, arrives: { ...arrives, quote: '25000000', least: '24750001' } });
 });
 
 /** An RPC that answers `eth_getBalance` and an ERC-20's `balanceOf` from a table. */
@@ -235,4 +232,13 @@ test('each preview goes to its own service, at the preview and at the send', asy
   await expect(pay.preview(ask(7, TO))).rejects.toThrow('not in the address book');
   for (const kind of ['send', 'approve', 'shield', 'nft', 'public-swap', 'unshield', 'transfer', 'swap', 'recover'] as const) await pay.send(preview({ kind }));
   expect(sent).toEqual(['send send', 'send approve', 'send shield', 'send nft', 'publicSwap public-swap', 'spend unshield', 'spend transfer', 'spend swap', 'spend recover']);
+});
+
+test('one send at a time: the second one is refused, and the next one goes after the end of the first', async () => {
+  const { pay, sent } = payOn();
+  const first = pay.send(preview());
+  await expect(pay.send(preview())).rejects.toThrow('Another transaction is being sent.');
+  await first;
+  await pay.send(preview({ kind: 'transfer' }));
+  expect(sent).toEqual(['send send', 'spend transfer']);
 });
