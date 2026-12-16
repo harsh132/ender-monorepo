@@ -95,7 +95,7 @@ export const createWallet = (o: WalletOptions) => {
   const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: o.sponsor, swaps, fetch: transport.fetch });
   const refunds = createRefunds({ engine, networks, tokens, balances, send });
   // The one way to pay, move and swap, for the screens: it chooses among the services above.
-  const pay = createPay({ engine, networks, tokens, accounts, balances, send, shield, spend, publicSwap, sponsor: o.sponsor });
+  const pay = createPay({ engine, networks, tokens, accounts, balances, send, shield, spend, publicSwap, sponsor: o.sponsor, swaps });
   // A price provider's requests through the transport too (Nox): it must not learn the device's IP.
   const prices = createPrices({ networks, fetch: transport.fetch, source: o.prices?.source, refreshMs: o.prices?.refreshMs });
   const browser = createBrowser();

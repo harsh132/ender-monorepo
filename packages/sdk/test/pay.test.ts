@@ -163,7 +163,7 @@ const server = Bun.serve({
 afterAll(() => void server.stop(true));
 
 /** The service on fakes that record what they were asked, and give a preview of it. */
-const payOn = (o: { sponsored?: boolean; spendable?: string } = {}) => {
+const payOn = (o: { sponsored?: boolean; spendable?: string; swaps?: boolean } = {}) => {
   const asked: [string, Record<string, unknown>][] = [];
   const sent: string[] = [];
   const net: NetworkInfo = { ...BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!, rpcUrls: [`http://127.0.0.1:${server.port}`] };
@@ -187,6 +187,7 @@ const payOn = (o: { sponsored?: boolean; spendable?: string } = {}) => {
     spend: { preview: fake('spend', (d) => d.kind as 'unshield'), previewSwap: fake('spend.swap', () => 'swap'), send: sender('spend') } as never,
     publicSwap: { preview: fake('publicSwap', () => 'public-swap'), send: sender('publicSwap') } as never,
     sponsor: o.sponsored ? { chainIds: [net.chainId] } : undefined,
+    swaps: o.swaps ? { services: () => [{ name: 'A', contract: TO }] } : undefined,
   });
   return { pay, asked, sent };
 };
@@ -232,6 +233,11 @@ test('each preview goes to its own service, at the preview and at the send', asy
   expect(await pay.preview(ask('private', 'private', { token: USDC, buy: null }))).toMatchObject({ kind: 'swap', backFee: 25 });
   expect(asked.map(([name]) => name)).toEqual(['shield', 'publicSwap', 'spend.swap']);
   await expect(pay.preview(ask(0, 0, { token: WETH, buy: USDC }))).rejects.toThrow('Only ETH and USDC can be swapped on Sepolia now.');
+  // Where a swap service runs: any pair.
+  const any = payOn({ sponsored: true, swaps: true });
+  await any.pay.preview(ask(0, 0, { token: WETH, buy: USDC }));
+  await any.pay.preview(ask('private', 'private', { token: WETH, buy: USDC }));
+  expect(any.asked.map(([name, d]) => [name, d.sell, d.buy])).toEqual([['publicSwap', WETH, USDC], ['spend.swap', WETH, USDC]]);
   await expect(pay.preview(ask(7, TO))).rejects.toThrow('not in the address book');
   for (const kind of ['send', 'approve', 'shield', 'nft', 'public-swap', 'unshield', 'transfer', 'swap', 'recover'] as const) await pay.send(preview({ kind }));
   expect(sent).toEqual(['send send', 'send approve', 'send shield', 'send nft', 'publicSwap public-swap', 'spend unshield', 'spend transfer', 'spend swap', 'spend recover']);
