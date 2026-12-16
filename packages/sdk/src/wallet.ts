@@ -6,6 +6,7 @@ import { createIcons } from './icons';
 import { createNetworks } from './networks';
 import { createNftDiscovery, createNfts } from './nfts';
 import { createPrices, type PriceSource } from './prices';
+import { createPay } from './pay';
 import type { DeleteSql, Engine, OpenSql, PasswordGate, SecretStore } from './ports';
 import { createPrivateHistory } from './private-history';
 import { createPublicBalances } from './public-balances';
@@ -88,6 +89,8 @@ export const createWallet = (o: WalletOptions) => {
   // The sponsor through the transport too: it sees the calldata, which goes on chain anyway, not the device's IP.
   const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: o.sponsor, fetch: transport.fetch });
   const refunds = createRefunds({ engine, networks, tokens, balances, send });
+  // The one way to pay, move and swap, for the screens: it chooses among the services above.
+  const pay = createPay({ engine, networks, tokens, accounts, balances, send, shield, spend, publicSwap, sponsor: o.sponsor });
   // A price provider's requests through the transport too (Nox): it must not learn the device's IP.
   const prices = createPrices({ networks, fetch: transport.fetch, source: o.prices?.source, refreshMs: o.prices?.refreshMs });
   const browser = createBrowser();
@@ -119,6 +122,7 @@ export const createWallet = (o: WalletOptions) => {
     shield,
     spend,
     refunds,
+    pay,
     prices,
     browser,
     walletName,

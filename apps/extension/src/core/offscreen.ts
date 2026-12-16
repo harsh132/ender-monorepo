@@ -7,7 +7,7 @@
  * Chrome API. Its files are next to the page, as the extension's are next to this document.
  */
 import { fromUnits } from '@ender/design';
-import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SendError, appDbKeyFromPhrase, createEngineChannel, createWallet, providerFor, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type SendDraft, type IconsService, type SendPreview, type ShieldDraft, type SitesState, type SpendDraft, type Store } from '@ender/sdk';
+import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store } from '@ender/sdk';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
@@ -17,7 +17,7 @@ import type { RpcMode, RpcState } from '../wallet/index';
 import { nftImageSrc } from '../wallet/nfts';
 import { createLocker } from './lock';
 import { draftError, hideQuestions, hostOf, keyHider, serveSites, words } from './site';
-import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
+import { IDLE, clearable, outcomeOf, reviewOf, runningOf, type Kept, type Running } from './payment';
 
 /**
  * ethers' async scrypt pauses on a timer every few milliseconds to report progress, and Chrome
@@ -172,7 +172,7 @@ const wallet = createWallet({
 });
 // A test build on a local fork only: the check drives from here what no screen has yet. Every other build leaves this out.
 if (process.env.ENDER_FORK === '1') Object.assign(globalThis, { enderWallet: wallet });
-const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, shield, spend, publicSwap, nfts, nftImages, icons, transport } = wallet;
+const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, spend, pay, nfts, nftImages, icons, transport } = wallet;
 /** The vault's first load. The web page waits for it, and shows that the wallet did not start when it fails. */
 export const started = vault.load();
 started.catch(() => {});
@@ -295,164 +295,18 @@ const networkOf = (key: string) => {
   return n;
 };
 
-/** Keeps a preview for its confirmation, and gives its review. `amount`: of the move or the swap that an approve is for. `backFee`: as `reviewOf`. */
-const keep = (p: SendPreview, amount: string, nativeDecimals: number, backFee: number | null = null) => {
+/** Keeps a preview for its confirmation, and gives its review. An approve's own amount is its allowance: the payment keeps its amount (`paid`). */
+const keep = (p: SendPreview & Partial<PayPreview>) => {
   const id = crypto.randomUUID();
-  previews.set(id, { preview: p, amount });
-  return reviewOf(id, p, nativeDecimals, backFee);
-};
-
-/** The balance of the native currency at an address, as the network has it now. */
-const balanceAt = async (n: ReturnType<typeof networkOf>, address: string): Promise<bigint> => {
-  const provider = providerFor(n);
-  try {
-    return await provider.getBalance(address);
-  } finally {
-    provider.destroy();
-  }
-};
-
-/** A public payment's preview. "Max" of the native currency leaves the most fee at the address (`maxPreview`). */
-const previewPayment = async (draft: SendDraft, max: boolean) => {
-  const n = networkOf(draft.network);
-  let p: SendPreview;
-  if (max && draft.token === null) {
-    // The gas and the fees, with the smallest amount; then the balance as the network has it now.
-    const first = await send.preview({ ...draft, amount: fromUnits(1n, n.nativeCurrency.decimals) });
-    p = maxPreview(first, await balanceAt(n, first.fromAddress!));
-  } else p = await send.preview(draft);
-  return keep(p, fromUnits(BigInt(p.amount), p.decimals), n.nativeCurrency.decimals);
-};
-
-/**
- * The next transaction of a make private: for a token, an approve first (`shield.preview` gives
- * it). "Max" of the native currency leaves the most fee at the address (`maxCall`).
- */
-const previewShield = async (draft: ShieldDraft, max: boolean) => {
-  const n = networkOf(draft.network);
-  const decimals = n.nativeCurrency.decimals;
-  let p: SendPreview;
-  if (max && draft.token === null) {
-    // ponytail: a fee that rises between the two previews makes the second one fail with "not
-    // enough"; the user checks again. A loop that tries again with the new fee if that is seen.
-    const first = roomFor(await shield.preview({ ...draft, amount: fromUnits(1n, decimals) }));
-    const balance = await balanceAt(n, first.fromAddress!);
-    const amount = balance - BigInt(first.maxFee);
-    if (amount <= 0n) throw new SendError(`There is not enough ${n.nativeCurrency.symbol} to pay the network fee.`, 'insufficient-funds');
-    p = maxCall(first, await shield.preview({ ...draft, amount: fromUnits(amount, decimals) }), balance);
-  } else p = await shield.preview(draft);
-  // An approve's amount is its allowance: the move keeps the draft's amount.
-  return keep(p, p.kind === 'shield' ? fromUnits(BigInt(p.amount), p.decimals) : draft.amount, decimals);
-};
-
-/** A spend of the private balance as a page asks for it: the core chooses who pays the network fee. */
-export type SpendAsk = Omit<SpendDraft, 'from'>;
-
-/** No one can pay the network fee of a spend: the form says it (the owner's rule, `payerOf`). */
-const noPayer = (symbol: string): SendError =>
-  new SendError(`Ender's sponsor does not pay the network fee on this network, and no account has enough ${symbol} to pay it. Add ${symbol} to an account.`, 'insufficient-funds');
-
-/** The decimals of a token of a network (null: its native currency), from the token list. */
-const decimalsOf = (n: ReturnType<typeof networkOf>, token: string | null): number => {
-  const decimals = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token)?.decimals : n.nativeCurrency.decimals;
-  if (decimals === undefined) throw new SendError('That token is not in the list of this network.', 'invalid');
-  return decimals;
-};
-
-/** What the private balance can spend of a token (the wrapped token for the native currency), as the core has it now. */
-const spendableOf = (n: ReturnType<typeof networkOf>, token: string | null): bigint => {
-  const spent = token ?? RAILGUN_WRAPPED[n.key];
-  return balances
-    .getState()
-    .balances.filter((b) => b.network === n.key && b.token === spent && b.bucket === 'Spendable')
-    .reduce((sum, b) => sum + BigInt(b.raw), 0n);
-};
-
-/**
- * A preview of a spend of the private balance whose network fee an account pays, by `payerOf`'s
- * rule. One estimate (with a dummy proof) gives the most fee, as its gas does not depend on who pays:
- * the account with the most of the native currency gets the preview, and the rule's account then
- * takes its place.
- */
-const withPayer = async (n: ReturnType<typeof networkOf>, receiver: string | null, preview: (from: number) => Promise<SendPreview>): Promise<SendPreview> => {
-  const native = n.nativeCurrency;
-  const book = candidatesOf(accounts.getState().accounts, receiver);
-  const held = Object.fromEntries(await Promise.all(book.map(async (a) => [a.address.toLowerCase(), await balanceAt(n, a.address)] as const)));
-  const first = richest(book, held);
-  if (first === null) throw noPayer(native.symbol);
-  let p: SendPreview;
-  try {
-    p = await preview(first);
-  } catch (e) {
-    // Not even the richest account can pay the most fee.
-    if (e instanceof SendError && e.kind === 'insufficient-funds' && /address that pays the network fee/.test(e.message)) throw noPayer(native.symbol);
-    throw e;
-  }
-  const payer = payerOf({ sponsored: false, receiver, accounts: book, native: held, fee: BigInt(p.maxFee) });
-  const address = book.find((a) => a.index === payer)?.address;
-  if (typeof payer !== 'number' || !address) throw noPayer(native.symbol);
-  return { ...p, from: payer, fromAddress: address.toLowerCase() };
-};
-
-/**
- * A spend's preview: make public, or a payment from the private balance. Who pays the network fee
- * is `payerOf`'s rule (`withPayer`). "Max" is the core's own spendable balance (`maxSpend`), not the
- * page's.
- */
-const previewSpend = async (ask: SpendAsk, max: boolean) => {
-  const n = networkOf(ask.network);
-  const token = ask.token?.toLowerCase() ?? null;
-  const decimals = decimalsOf(n, token);
-  const sponsored = !!SPONSOR?.chainIds.includes(n.chainId);
-  const amount = max ? fromUnits(maxSpend(spendableOf(n, token)), decimals) : ask.amount;
-  const draft = { ...ask, token, amount };
-  if (sponsored) return keep(await spend.preview({ ...draft, from: 'sponsor' }), amount, n.nativeCurrency.decimals);
-  const receiver = ask.kind === 'unshield' ? ask.to.trim().toLowerCase() : null;
-  return keep(await withPayer(n, receiver, (from) => spend.preview({ ...draft, from })), amount, n.nativeCurrency.decimals);
-};
-
-/**
- * A swap's preview: the next transaction of a public swap (for USDC, the approves first:
- * `publicSwap.preview` gives them), or a private swap, whose network fee `payerOf`'s rule pays, with
- * no receiver. "Max": of a public swap of the native currency, the balance less the most fee
- * (`maxCall`); of a private swap, the core's own spendable balance (`maxSpend`).
- */
-const previewSwap = async (ask: SwapAsk, max: boolean) => {
-  const n = networkOf(ask.network);
-  const native = n.nativeCurrency;
-  const sell = ask.sell?.toLowerCase() ?? null;
-  const decimals = decimalsOf(n, sell);
-  if (ask.from !== undefined) {
-    const draft = { network: n.key, from: ask.from, sell, amount: ask.amount };
-    let p: SendPreview;
-    if (max && sell === null) {
-      const address = accounts.getState().accounts.find((a) => a.index === ask.from)?.address;
-      if (!address) throw new SendError('That account is not in the address book.', 'invalid');
-      const balance = await balanceAt(n, address);
-      // Half the balance for the gas: a quote of one base unit can be 0, and the pool refuses it.
-      const first = roomFor(await publicSwap.preview({ ...draft, amount: fromUnits(balance / 2n, decimals) }));
-      const amount = balance - BigInt(first.maxFee);
-      if (amount <= 0n) throw new SendError(`There is not enough ${native.symbol} to pay the network fee.`, 'insufficient-funds');
-      p = maxCall(first, await publicSwap.preview({ ...draft, amount: fromUnits(amount, decimals) }), balance);
-    } else p = await publicSwap.preview(draft);
-    // An approve's amount is its allowance: the swap keeps the amount of the draft.
-    return keep(p, p.kind === 'approve' ? ask.amount : fromUnits(BigInt(p.amount), p.decimals), native.decimals);
-  }
-  const sponsored = !!SPONSOR?.chainIds.includes(n.chainId);
-  const amount = max ? fromUnits(maxSpend(spendableOf(n, sell)), decimals) : ask.amount;
-  const draft = { network: n.key, sell, amount };
-  const p = sponsored ? await spend.previewSwap({ ...draft, from: 'sponsor' }) : await withPayer(n, null, (from) => spend.previewSwap({ ...draft, from }));
-  // RAILGUN's fee on what comes back: the SDK's preview has the fee on the way out only. The preview
-  // loaded the network in the engine.
-  const fees = await channel.engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName: RAILGUN_NETWORKS[n.key]! });
-  return keep(p, amount, native.decimals, fees.shield);
+  previews.set(id, { preview: p, amount: fromUnits(BigInt(p.paid ?? p.amount), p.decimals) });
+  return reviewOf(id, p, networkOf(p.network).nativeCurrency.decimals);
 };
 
 /**
  * The send of an NFT from the account that holds it: the SDK's preview, kept as a payment's is. The
  * page gives the HD index of the account, as for a payment; the core signs only what it kept.
  */
-const previewNft = async (draft: NftSendDraft) => keep(await nfts.preview(draft), String(draft.amount ?? '1'), networkOf(draft.network).nativeCurrency.decimals);
+const previewNft = async (draft: NftSendDraft) => keep(await nfts.preview(draft));
 
 /**
  * The NFTs as a page gets them: with no image URL. The URL is the contract's choice, and the page
@@ -524,9 +378,8 @@ const confirm = (id: string): void => {
   previews.delete(id);
   sending = true;
   setRunning(mine);
-  // The spend signs, or the sponsor sends it; a sponsored spend records through the SDK's own `track`.
-  // A public swap refuses a quote that is too old.
-  (proves ? spend.send(kept.preview) : kind === 'public-swap' ? publicSwap.send(kept.preview) : send.send(kept.preview))
+  pay
+    .send(kept.preview)
     .then(
       (hash) => ({ hash, error: null, unclear: false }),
       // No RPC answered the broadcast, and the record stays: the transaction can still arrive. It
@@ -677,13 +530,8 @@ const registry = (page: Port) => ({
   send: expose(send, {
     /** Where a payment to a name goes on a network: a public or a private (0zk) address. */
     resolve: (name: string, network: string) => hidden(Promise.resolve().then(() => resolveName(networks.getState(), name, networkOf(network).chainId))),
-    preview: (draft: SendDraft, max: boolean) => hidden(previewPayment(draft, max)),
-    /** The next transaction of a make private. */
-    previewShield: (draft: ShieldDraft, max: boolean) => hidden(previewShield(draft, max)),
-    /** Make public, or a payment from the private balance: the core chooses who pays the network fee. */
-    previewSpend: (ask: SpendAsk, max: boolean) => hidden(previewSpend(ask, max)),
-    /** The next transaction of a swap: a private one, or one of an account. */
-    previewSwap: (ask: SwapAsk, max: boolean) => hidden(previewSwap(ask, max)),
+    /** A payment, a make private, a make public or a swap: the SDK chooses the transaction, and who pays its network fee. */
+    preview: (request: PayRequest) => hidden(pay.preview(request).then(keep)),
     /** The send of an NFT from the account that holds it, which pays the network fee. */
     previewNft: (draft: NftSendDraft) => hidden(previewNft(draft)),
     confirm: (id: string) => confirm(id),

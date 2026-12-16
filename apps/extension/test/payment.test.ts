@@ -4,9 +4,10 @@ import { expect, test } from 'bun:test';
 import { BUILT_IN_NETWORKS, PERMIT2, SWAPS, SendError } from '@ender/sdk';
 import type { AccountsState, NetworksState, SendPreview, SendState, SitesState, TxRecord } from '@ender/sdk';
 
-import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf } from '../src/core/payment';
+import { payPreviewOf } from '../../../packages/sdk/src/pay';
+import { IDLE, clearable, outcomeOf, reviewOf, runningOf } from '../src/core/payment';
 import { NotYet } from '../src/wallet';
-import { PRIVATE_PAYMENT, SITE_PAYMENT, SITE_SHIELD, SITE_SWAP, activityOf, sdkDraftOf, shieldDraftOf, spendAskOf, swapAskOf } from '../src/wallet/adapt';
+import { SITE_PAYMENT, SITE_SHIELD, SITE_SWAP, activityOf, payRequestOf } from '../src/wallet/adapt';
 
 const ME = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 const SECOND = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
@@ -23,22 +24,6 @@ const book: AccountsState = {
   next: null,
   error: null,
 };
-
-test('a form\'s payment becomes the SDK\'s draft: the address that pays is its HD index', () => {
-  const draft = { from: 'public', to: 'typed', token: null, amount: '0.5', network: 'sepolia', address: SECOND.toUpperCase().replace('0X', '0x') } as const;
-  expect(sdkDraftOf(draft, TO, book)).toEqual({ network: 'sepolia', from: 3, to: TO, token: null, amount: '0.5' });
-  // The token and the amount stay as the form gave them.
-  expect(sdkDraftOf({ ...draft, address: ME, token: '0xabc', amount: '0.000001' }, TO, book)).toEqual({ network: 'sepolia', from: 0, to: TO, token: '0xabc', amount: '0.000001' });
-});
-
-test('a payment from the address of a site is not available yet; one from the private balance is no public payment', () => {
-  const draft = { from: 'public', to: TO, token: null, amount: '1', network: 'sepolia', address: SITE } as const;
-  expect(() => sdkDraftOf(draft, TO, book)).toThrow(new NotYet(SITE_PAYMENT));
-  expect(() => sdkDraftOf(draft, TO, book)).toThrow(NotYet);
-  // A locked book has no account.
-  expect(() => sdkDraftOf({ ...draft, address: ME }, TO, null)).toThrow(SITE_PAYMENT);
-  expect(() => sdkDraftOf({ ...draft, from: 'private' }, TO, book)).toThrow(PRIVATE_PAYMENT);
-});
 
 const preview = (patch: Partial<SendPreview> = {}): SendPreview => ({
   kind: 'send',
@@ -61,18 +46,6 @@ const preview = (patch: Partial<SendPreview> = {}): SendPreview => ({
   railgunFee: null,
   spend: null,
   ...patch,
-});
-
-test('"Max" of the native currency is the balance less the most fee, to the last unit', () => {
-  const balance = 3_000_000_000_000_000_000n;
-  const max = maxPreview(preview(), balance);
-  // The amount and the most fee are the whole balance: the gas and the fees stay those of the preview.
-  expect(BigInt(max.amount) + BigInt(max.maxFee)).toBe(balance);
-  expect(max).toEqual({ ...preview(), amount: '2999949600000000000' });
-  expect(reviewOf('id', max, 18)).toEqual({ id: 'id', kind: 'send', to: TO, from: ME, amount: '2.9999496', fee: '0.0000504', railgunFee: null, left: 1 });
-  // A balance that cannot pay the fee: no amount is left.
-  expect(() => maxPreview(preview(), 50_400_000_000_000n)).toThrow(new SendError('There is not enough ETH to pay the network fee.', 'insufficient-funds'));
-  expect(() => maxPreview(preview({ token: '0xabc' }), balance)).toThrow();
 });
 
 const record = (patch: Partial<TxRecord>): TxRecord => ({
@@ -119,61 +92,7 @@ test('a record of a public payment is an activity with its state; the dollar val
 const RAILGUN = '0x3333333333333333333333333333333333333333';
 const WETH = '0xfff9976782d46cc05630d1f6ebab18b2324d6b14';
 
-test("a form's make private becomes the SDK's draft; from a site's address, it is not available yet", () => {
-  const draft = { to: 'private', token: WETH, amount: '0.02', network: 'sepolia', address: ME } as const;
-  expect(shieldDraftOf(draft, book)).toEqual({ network: 'sepolia', from: 0, token: WETH, amount: '0.02' });
-  expect(() => shieldDraftOf({ ...draft, address: SITE }, book)).toThrow(new NotYet(SITE_SHIELD));
-  // Make public is a spend: it never becomes a shield.
-  expect(() => shieldDraftOf({ ...draft, to: 'public' }, book)).toThrow();
-});
-
 const ZK = '0zk1qyk9nn28x0u3rwn5pknglda68wrn7gw6anjw8gg94mcj6eq5u48tlrv7j6fe3z53lama02nutwtcqc979wnce0qwly4y7w4rls5cq040g7z8eagshxrw5ajy990';
-
-test('make public and a payment from the private balance become a spend: a 0zk receiver a private send, a 0x one an unshield', () => {
-  const move = { to: 'public', token: WETH, amount: '0.02', network: 'sepolia', address: SECOND } as const;
-  expect(spendAskOf(move, SECOND)).toEqual({ kind: 'unshield', network: 'sepolia', token: WETH, amount: '0.02', to: SECOND });
-  const pay = { from: 'private', to: 'mira.eth', token: null, amount: '1', network: 'sepolia' } as const;
-  expect(spendAskOf(pay, ZK)).toEqual({ kind: 'transfer', network: 'sepolia', token: null, amount: '1', to: ZK });
-  expect(spendAskOf(pay, TO).kind).toBe('unshield');
-});
-
-test('who pays the network fee of a private spend: the sponsor where it serves; else the receiving account; else the first account', () => {
-  const ARCHIVED = '0x4444444444444444444444444444444444444444';
-  const accounts = [
-    { index: 2, address: SECOND, archived: false },
-    { index: 0, address: ME, archived: false },
-    { index: 1, address: ARCHIVED, archived: true },
-  ];
-  const fee = 100n;
-  const all = { [ME]: 100n, [SECOND]: 500n, [ARCHIVED]: 900n };
-  // The sponsor serves the network: it pays, whatever the accounts have.
-  expect(payerOf({ sponsored: true, receiver: null, accounts, native: {}, fee })).toBe('sponsor');
-  // A private send: the first account of the book (by index) that is not archived and has enough.
-  expect(payerOf({ sponsored: false, receiver: null, accounts, native: all, fee })).toBe(0);
-  expect(payerOf({ sponsored: false, receiver: null, accounts, native: { ...all, [ME]: 99n }, fee })).toBe(2);
-  // A make public to an account: that account pays, as the chain shows it as the receiver anyway.
-  expect(payerOf({ sponsored: false, receiver: SECOND, accounts, native: all, fee })).toBe(2);
-  // An archived account pays only as the receiver.
-  expect(payerOf({ sponsored: false, receiver: ARCHIVED, accounts, native: all, fee })).toBe(1);
-  expect(payerOf({ sponsored: false, receiver: null, accounts, native: { [ARCHIVED]: 900n }, fee })).toBeNull();
-  // The receiver without enough: the first account with enough.
-  expect(payerOf({ sponsored: false, receiver: SECOND, accounts, native: { ...all, [SECOND]: 1n }, fee })).toBe(0);
-  // The address of a site is not in the book: it never pays, also as the receiver.
-  expect(payerOf({ sponsored: false, receiver: SITE, accounts, native: { ...all, [SITE]: 10n ** 18n }, fee })).toBe(0);
-  // No one has enough.
-  expect(payerOf({ sponsored: false, receiver: ME, accounts, native: { [ME]: 99n }, fee })).toBeNull();
-  // The estimate's payer: the candidate with the most.
-  expect(candidatesOf(accounts, null).map((a) => a.index)).toEqual([2, 0]);
-  expect(candidatesOf(accounts, ARCHIVED).map((a) => a.index)).toEqual([2, 0, 1]);
-  expect(richest(candidatesOf(accounts, null), all)).toBe(2);
-  expect(richest(candidatesOf(accounts, null), {})).toBeNull();
-});
-
-test('"Max" of a spend is the whole spendable balance', () => {
-  expect(maxSpend(123_456_789n)).toBe(123_456_789n);
-  expect(maxSpend(1n)).toBe(1n);
-  expect(() => maxSpend(0n)).toThrow('There is nothing to spend');
-});
 
 test('the end of a start: a hash waits; a sponsor with no clear answer can still arrive; any other error sent nothing', () => {
   expect(outcomeOf(new SendError('The network did not answer.', 'network', '0xaa'))).toEqual({ hash: '0xaa', error: null, unclear: false });
@@ -196,9 +115,9 @@ test('the review of a spend: no fee when the sponsor pays; the account that pays
 
 test('the review of a make private says how many transactions are left, with RAILGUN\'s fee on the shield only', () => {
   const approve = preview({ kind: 'approve', to: RAILGUN, token: WETH, symbol: 'WETH', amount: '20000000000000000', call: { to: WETH, data: '0x', value: '0' } });
-  expect(reviewOf('a', approve, 18)).toMatchObject({ kind: 'approve', to: RAILGUN, amount: '0.02', railgunFee: null, left: 2 });
+  expect(reviewOf('a', payPreviewOf(approve, 'shield', 1n), 18)).toMatchObject({ kind: 'approve', to: RAILGUN, amount: '0.02', railgunFee: null, left: 2 });
   // A token such as USDT with an old allowance: an approve of 0 first, then the approve, then the shield.
-  expect(reviewOf('a', { ...approve, amount: '0' }, 18)).toMatchObject({ kind: 'approve', amount: '0', left: 3 });
+  expect(reviewOf('a', payPreviewOf({ ...approve, amount: '0' }, 'shield', 1n), 18)).toMatchObject({ kind: 'approve', amount: '0', left: 3 });
   const shield = preview({ kind: 'shield', to: RAILGUN, token: WETH, symbol: 'WETH', amount: '20000000000000000', railgunFee: '50000000000000' });
   expect(reviewOf('s', shield, 18)).toMatchObject({ kind: 'shield', from: ME, amount: '0.02', railgunFee: '0.00005', fee: '0.0000504', left: 1 });
 });
@@ -246,26 +165,6 @@ test('a spend of the private balance is an activity of the private balance: made
   expect(activityOf(send, networks)[0]).toMatchObject({ kind: 'send', counterparty: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8' });
 });
 
-test('"Max" of a make private of the native currency is the balance less the most fee, with the gas of the first preview', () => {
-  const balance = 1_000_000_000_000_000_000n;
-  const first = preview({ kind: 'shield', to: RAILGUN, amount: '1', gasLimit: '120000', maxFee: '240000000000000' });
-  const second = preview({ kind: 'shield', to: RAILGUN, amount: (balance - 240_000_000_000_000n).toString(), gasLimit: '120600', maxFee: '200000000000000', maxFeePerGas: '1' });
-  const max = maxCall(first, second, balance);
-  expect(BigInt(max.amount) + BigInt(max.maxFee)).toBe(balance);
-  expect(max).toEqual({ ...second, gasLimit: '120000', maxFeePerGas: first.maxFeePerGas, maxFee: '240000000000000' });
-  // A second estimate that the first gas limit cannot hold, or another balance: no review.
-  expect(() => maxCall(first, { ...second, gasLimit: '150000' }, balance)).toThrow('The network fee changed.');
-  expect(() => maxCall(first, second, balance + 1n)).toThrow('The balance changed.');
-  expect(() => maxCall(first, { ...second, token: WETH }, balance)).toThrow();
-  // A public swap of the native currency: the same rule. A payment has `maxPreview`.
-  const swap = { ...first, kind: 'public-swap' } as const;
-  expect(maxCall(swap, { ...second, kind: 'public-swap' }, balance)).toMatchObject({ kind: 'public-swap', gasLimit: '120000', maxFee: '240000000000000' });
-  expect(() => maxCall(swap, second, balance)).toThrow();
-  expect(() => maxCall(preview(), preview(), balance)).toThrow();
-  // The first preview gets 10% more gas limit, and its most fee with it: the second one's own check passes.
-  expect(roomFor(first)).toMatchObject({ gasLimit: '132000', maxFee: '264000000000000' });
-});
-
 test('a result can be cleared when it has been seen; a transaction that runs stays', () => {
   const sent = { ...IDLE, phase: 'sent', hash: '0xaa' } as const;
   expect(clearable({ ...IDLE, phase: 'sending' }, [])).toBe(false);
@@ -298,22 +197,32 @@ const ROUTER = SWAPS.sepolia!.router;
 const ONE_TIME = '0x7702770277027702770277027702770277027702';
 const sepolia = BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!;
 
-test('a swap is the native currency and USDC of a network with Uniswap v4; any other is not available yet', () => {
-  const sell = { side: 'private', from: null, to: USDC, amount: '0.01', network: 'sepolia' } as const;
-  expect(swapAskOf(sell, book, sepolia)).toEqual({ network: 'sepolia', sell: null, amount: '0.01' });
-  expect(swapAskOf({ ...sell, from: USDC.toUpperCase().replace('0X', '0x'), to: null }, book, sepolia)).toEqual({ network: 'sepolia', sell: USDC, amount: '0.01' });
-  // A public swap pays from the HD index of its address.
-  expect(swapAskOf({ ...sell, side: 'public', address: SECOND }, book, sepolia)).toEqual({ network: 'sepolia', sell: null, amount: '0.01', from: 3 });
-  // Another pair: WETH, or one token on both sides.
-  expect(() => swapAskOf({ ...sell, from: WETH }, book, sepolia)).toThrow(NotYet);
-  expect(() => swapAskOf({ ...sell, to: WETH }, book, sepolia)).toThrow('Only ETH and USDC can be swapped on Sepolia now.');
-  expect(() => swapAskOf({ ...sell, from: USDC }, book, sepolia)).toThrow(NotYet);
-  expect(() => swapAskOf({ ...sell, to: null }, book, sepolia)).toThrow(NotYet);
-  // A network with no swap: one that the user added, also with a built-in network's key.
-  expect(() => swapAskOf(sell, book, { ...sepolia, builtIn: false })).toThrow(new NotYet('Swaps on Sepolia are not available yet.'));
-  expect(() => swapAskOf(sell, book, undefined)).toThrow(NotYet);
-  // The address of a site.
-  expect(() => swapAskOf({ ...sell, side: 'public', address: SITE }, book, sepolia)).toThrow(new NotYet(SITE_SWAP));
+test("a form's payment, move and swap become the SDK's one request: a public address is its HD index", () => {
+  const ask = (draft: Parameters<typeof payRequestOf>[0], to = '', n: typeof sepolia | undefined = sepolia, b: AccountsState | null = book) => payRequestOf(draft, to, b, n);
+  const hidden = { network: 'sepolia', at: 'private' };
+  const pay = { kind: 'send', from: 'public', to: 'typed', token: null, amount: '0.5', network: 'sepolia', address: SECOND.toUpperCase().replace('0X', '0x') } as const;
+  expect(ask(pay, TO)).toEqual({ from: { network: 'sepolia', at: 3 }, to: { network: 'sepolia', at: TO }, token: null, amount: '0.5' });
+  expect(ask({ ...pay, max: true }, TO).amount).toBe('max');
+  expect(ask({ ...pay, from: 'private' }, ZK)).toEqual({ from: hidden, to: { network: 'sepolia', at: ZK }, token: null, amount: '0.5' });
+  // From the address of a site, or with a locked book: not yet.
+  expect(() => ask({ ...pay, address: SITE }, TO)).toThrow(new NotYet(SITE_PAYMENT));
+  expect(() => ask(pay, TO, sepolia, null)).toThrow(SITE_PAYMENT);
+
+  const move = { kind: 'move', to: 'private', token: WETH, amount: '0.02', network: 'sepolia', address: ME } as const;
+  expect(ask(move)).toEqual({ from: { network: 'sepolia', at: 0 }, to: hidden, token: WETH, amount: '0.02' });
+  expect(() => ask({ ...move, address: SITE })).toThrow(new NotYet(SITE_SHIELD));
+  // Make public, also to the address of a site.
+  expect(ask({ ...move, to: 'public', address: SITE })).toEqual({ from: hidden, to: { network: 'sepolia', at: SITE }, token: WETH, amount: '0.02' });
+
+  const swap = { kind: 'swap', side: 'private', from: null, to: USDC, amount: '0.01', network: 'sepolia' } as const;
+  expect(ask(swap)).toEqual({ from: hidden, to: hidden, token: null, amount: '0.01', buy: USDC });
+  expect(ask({ ...swap, from: USDC.toUpperCase().replace('0X', '0x'), to: null })).toMatchObject({ token: USDC, buy: null });
+  expect(ask({ ...swap, side: 'public', address: SECOND })).toMatchObject({ from: { at: 3 }, to: { at: 3 } });
+  for (const pair of [{ from: WETH }, { to: WETH }, { from: USDC }, { to: null }]) expect(() => ask({ ...swap, ...pair })).toThrow(NotYet);
+  expect(() => ask({ ...swap, to: WETH })).toThrow('Only ETH and USDC can be swapped on Sepolia now.');
+  expect(() => ask(swap, '', { ...sepolia, builtIn: false })).toThrow(new NotYet('Swaps on Sepolia are not available yet.'));
+  expect(() => payRequestOf(swap, '', book, undefined)).toThrow(NotYet);
+  expect(() => ask({ ...swap, side: 'public', address: SITE })).toThrow(new NotYet(SITE_SWAP));
 });
 
 const details = { buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '25000000', minOut: '24750000', deadline: 2_000_000_000, calls: [], shield: [] };
@@ -321,7 +230,7 @@ const details = { buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '25000000
 test("the review of a private swap: the quote, the least, and RAILGUN's fees on the way out and back", () => {
   const spend = { token: WETH, gasEstimate: '1', session: 's', swap: details };
   const p = preview({ kind: 'swap', from: 'sponsor', fromAddress: null, to: ONE_TIME, amount: '10000000000000000', railgunFee: '25000000000000', maxFee: '0', spend });
-  expect(reviewOf('w', p, 18, 25)).toEqual({
+  expect(reviewOf('w', payPreviewOf(p, 'private-swap', 1n, 25), 18)).toEqual({
     id: 'w',
     kind: 'swap',
     to: ONE_TIME,
@@ -333,15 +242,15 @@ test("the review of a private swap: the quote, the least, and RAILGUN's fees on 
     // 24.75 USDC less 0.25%, rounded down as RAILGUN's contract takes it.
     swap: { token: USDC, quote: '25', least: '24.75', backFee: 25, arrives: '24.688125' },
   });
-  expect(reviewOf('w', { ...p, from: 0, fromAddress: ME, maxFee: '50400000000000' }, 18, 25)).toMatchObject({ from: ME, fee: '0.0000504' });
+  expect(reviewOf('w', { ...p, from: 0, fromAddress: ME, maxFee: '50400000000000' }, 18)).toMatchObject({ from: ME, fee: '0.0000504' });
 });
 
 test('the review of a public swap: no RAILGUN fee; a swap of USDC has the approve of Permit2 and its approve of the router first', () => {
   const swap = preview({ kind: 'public-swap', to: ROUTER, amount: '10000000000000000', swap: details });
-  expect(reviewOf('p', swap, 18, 25)).toMatchObject({ kind: 'swap', from: ME, railgunFee: null, left: 1, swap: { quote: '25', least: '24.75', backFee: null, arrives: '24.75' } });
+  expect(reviewOf('p', payPreviewOf(swap, 'public-swap', 1n), 18)).toMatchObject({ kind: 'swap', from: ME, railgunFee: null, left: 1, swap: { quote: '25', least: '24.75', backFee: null, arrives: '24.75' } });
   const toPermit2 = preview({ kind: 'approve', to: PERMIT2, token: USDC, symbol: 'USDC', decimals: 6, amount: '5000000' });
-  expect(reviewOf('a', toPermit2, 18)).toMatchObject({ kind: 'approve', amount: '5', left: 3 });
-  expect(reviewOf('a', { ...toPermit2, to: ROUTER }, 18)).toMatchObject({ kind: 'approve', amount: '5', left: 2 });
+  expect(reviewOf('a', payPreviewOf(toPermit2, 'public-swap', 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 3 });
+  expect(reviewOf('a', payPreviewOf({ ...toPermit2, to: ROUTER }, 'public-swap', 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 2 });
   expect(reviewOf('a', toPermit2, 18).swap).toBeUndefined();
 });
 

@@ -15,6 +15,8 @@ export { RAILGUN_ADDRESS, checkAddress, isName, nameLookups, normalizeName, pars
 export type { AddressCheck, EnsProvider, NameLookups, NameRoute, ScanResult } from './recipients';
 export { providerFor } from './rpc';
 export { SendError, createSend } from './send';
+export { createPay } from './pay';
+export type { PayPreview, PayRequest, PayService, Place } from './pay';
 export { createShield } from './shield';
 export { createSites, siteKey } from './sites';
 export { ProviderError, SITE_METHODS, createSiteRequests } from './site-requests';
