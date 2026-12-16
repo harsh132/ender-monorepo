@@ -633,14 +633,16 @@ test('balances: the engine gets the RPCs for the scan when a network has them, e
       return Promise.reject(new Error('not loaded'));
     },
   };
-  const svc = balancesOn(memorySql([]), { engine, networks: networksOf([network('ethereum'), network('polygon'), network('arbitrum')]) });
+  const svc = balancesOn(memorySql([]), { engine, networks: networksOf([network('ethereum'), network('polygon'), network('arbitrum'), network('sepolia')]) });
   void svc.openWith(phrase());
-  for (let i = 0; i < 2000 && !urls.Arbitrum; i++) await Bun.sleep(1);
+  for (let i = 0; i < 2000 && !urls.Ethereum_Sepolia; i++) await Bun.sleep(1);
   svc.close();
   expect(urls).toEqual({
     Ethereum: ['https://mainnet.gateway.tenderly.co'],
     Polygon: ['https://polygon.gateway.tenderly.co'],
-    Arbitrum: network('arbitrum').rpcUrls,
+    Arbitrum: ['https://arb1.arbitrum.io/rpc'],
+    // No RPC for the scan alone.
+    Ethereum_Sepolia: network('sepolia').rpcUrls,
   });
 });
 
