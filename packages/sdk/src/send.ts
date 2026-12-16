@@ -238,7 +238,7 @@ const REFUSALS =
  * gas or funds, too low a fee): it is not on the network. Anything else (no answer, an internal
  * error, a rate limit) may have reached the network, so the record stays.
  */
-const refused = (e: unknown): boolean => {
+export const refused = (e: unknown): boolean => {
   if (isError(e, 'INSUFFICIENT_FUNDS') || isError(e, 'NONCE_EXPIRED') || isError(e, 'REPLACEMENT_UNDERPRICED')) return true;
   const x = e as { info?: { error?: { message?: unknown } }; error?: { message?: unknown } };
   const m = x?.info?.error?.message ?? x?.error?.message;
@@ -251,7 +251,7 @@ const refused = (e: unknown): boolean => {
  * accept). It ends at the first RPC that accepts; it rejects with every error only when each RPC
  * has failed.
  */
-const broadcast = (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, signed: string): Promise<void> => {
+export const broadcast = (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, signed: string): Promise<void> => {
   const list = n.rpcUrls.map((u) => new JsonRpcProvider(u, n.chainId, { staticNetwork: true }));
   if (!list.length) return Promise.reject([new Error('The network has no RPC.')]);
   const sends = list.map((p) => p.send('eth_sendRawTransaction', [signed]));

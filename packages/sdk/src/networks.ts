@@ -48,7 +48,7 @@ export type NetworkInfo = {
 
 /**
  * Ender's built-in networks: the four RAILGUN chains. Each RPC was checked by Ender's
- * `scripts/check-networks.ts`. The RAILGUN scan asks for 499 blocks in one `eth_getLogs`, which many
+ * `scripts/check-networks.ts`. The RAILGUN scan asks for 500 blocks in one `eth_getLogs`, which many
  * free RPCs refuse. A host can replace a network's RPCs, the scan's too (`rpcOverrides`).
  */
 export const BUILT_IN_NETWORKS: readonly NetworkInfo[] = [

@@ -154,7 +154,7 @@ const RETRY_MAX_MS = 5 * 60_000;
  * RAILGUN's fallback provider config. The ethers quorum is half the total weight: with one or two
  * RPCs, one answer is enough; with three or more, most of them must agree. The next RPC is asked
  * only when one stalls for 2.5 s: ethers counts an error as an answer, so an RPC that refuses a
- * call (many free ones refuse the scan's 499-block `eth_getLogs`) fails it: such a network has RPCs
+ * call (many free ones refuse the scan's 500-block `eth_getLogs`) fails it: such a network has RPCs
  * for the scan alone (`scanRpcUrls`).
  */
 // ponytail: no failover on an error. RAILGUN builds the provider from this config; a keyed RPC for

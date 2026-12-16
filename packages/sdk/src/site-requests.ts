@@ -1,4 +1,4 @@
-import { JsonRpcProvider, TypedDataEncoder, VoidSigner, getAddress, getBytes, hexlify, isHexString, randomBytes, toUtf8String, type TransactionRequest } from 'ethers';
+import { JsonRpcProvider, Transaction, TypedDataEncoder, VoidSigner, getAddress, getBytes, hexlify, isHexString, randomBytes, toUtf8String, type TransactionRequest } from 'ethers';
 
 import { SIMPLE_7702_ACCOUNT, delegationOf, priceBatch, type PricedBatch } from './batch';
 
@@ -6,7 +6,7 @@ import type { SharedSql } from './db';
 import { BUILT_IN_NETWORKS, shownNetworks, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
-import { SendError, type SendService } from './send';
+import { SendError, broadcast, refused, type SendService } from './send';
 import type { WalletService } from './session';
 import { siteKey, type SitesService, type Verification } from './sites';
 import { previewCalls, type TxPreview } from './tx-preview';
@@ -310,7 +310,7 @@ export const createSiteRequests = ({
   let sending = new Map<string, Promise<unknown>>();
   /**
    * By `chainId:address`: the nonces that a broadcast took (or is taking), the site's own ones too,
-   * each with its number of broadcasts that the RPC did not refuse. An automatic nonce is the RPC's
+   * each with its number of broadcasts that run, or that an RPC accepted. An automatic nonce is the RPC's
    * pending count, or the first one above it that is not here (the RPC's count can be late, or lower
    * than before). Kept across a lock: a broadcast that started before it can still be on its way.
    */
@@ -690,20 +690,25 @@ export const createSiteRequests = ({
             // Taken before the broadcast, with no wait after the check: a lock now cannot let another unlock take it.
             const nonces = batch ? [Number(tx.nonce), Number(tx.nonce) + 1] : [Number(tx.nonce)];
             for (const nonce of nonces) taken.set(nonce, (taken.get(nonce) ?? 0) + 1);
+            const hash = Transaction.from(signed).hash!;
             try {
-              return await provider.broadcastTransaction(signed);
-            } catch (e) {
-              // The RPC refused it: this broadcast's count only (another broadcast of the nonce keeps it).
+              await broadcast(n, signed);
+            } catch (errors) {
+              // No RPC took it: this broadcast's count only (another broadcast of the nonce keeps it).
               for (const nonce of nonces) {
                 const left = taken.get(nonce)! - 1;
                 if (left > 0) taken.set(nonce, left);
                 else taken.delete(nonce);
               }
-              throw e;
+              // Every RPC refused it for a reason in the transaction: it is on none of them. Else it can
+              // still arrive: the site gets its hash, and the history shows it as pending, so that nobody
+              // sends it again after an error.
+              if ((errors as unknown[]).every(refused)) throw (errors as unknown[])[0];
             }
+            return hash;
           });
           queue.set(key, run.catch(() => {}));
-          let sent: Awaited<typeof run>;
+          let sent: string;
           try {
             sent = await run;
           } catch (e) {
@@ -711,19 +716,19 @@ export const createSiteRequests = ({
             if (batch && book.get(slot) === reserved) book.delete(slot);
             throw e;
           }
-          reserved.hash = sent.hash;
+          reserved.hash = sent;
           // In the history, with the site as the kind's detail: the wallet signed it for a site.
           // ponytail: a lock during the broadcast leaves it out of the history (the next wallet's database); keep a queue for the next unlock of this wallet if that matters.
           if (generation === mine)
             await send
               .track(
                 { chainId: request.chainId, kind: 'site', to: batch ? request.address : (request as { to: string | null }).to, token: null, symbol: n.nativeCurrency.symbol, decimals: n.nativeCurrency.decimals, amount: batch ? batch.priced.value.toString() : (request as { value: string }).value },
-                sent.hash,
+                sent,
                 request.address,
                 'site',
               )
               .catch(() => {});
-          p.resolve(batch ? { id: batch.id } : sent.hash);
+          p.resolve(batch ? { id: batch.id } : sent);
           return null;
         } finally {
           provider.destroy();

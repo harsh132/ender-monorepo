@@ -409,7 +409,10 @@ it("site requests: a site's calls (EIP-5792) in one transaction through its addr
   await w.requests.approve(shown.id);
   const { id } = (await sending) as { id: string };
   expect(id).toMatch(/^0x[0-9a-f]{64}$/);
-  const status = (await w.requests.request(SITE, { method: 'wallet_getCallsStatus', params: [id] })) as { receipts: Array<{ transactionHash: string; status: string }> };
+  type Status = { status: number; receipts: Array<{ transactionHash: string; status: string }> };
+  const readStatus = async () => (await w.requests.request(SITE, { method: 'wallet_getCallsStatus', params: [id] })) as Status;
+  let status = await readStatus();
+  for (let i = 0; i < 100 && status.status === 100; i++) (await Bun.sleep(20), (status = await readStatus()));
   expect(status).toMatchObject({ version: '2.0.0', id, chainId: '0x7a69', atomic: true, status: 200, receipts: [{ status: '0x1' }] });
   const hash = status.receipts[0]!.transactionHash;
   const tx = (await chain.getTransaction(hash))!;
@@ -627,7 +630,7 @@ it("site requests: an RPC whose pending count is late does not give a nonce that
 });
 
 it("site requests: an approval of calls that fails after a lock does not remove the next unlock's calls of the same ID", async () => {
-  // A proxy that holds the first broadcast until `release`, then sends it and answers with an error (as an RPC that timed out after it sent).
+  // A proxy that holds the first broadcast until `release`, then refuses it.
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   let held = false;
@@ -642,8 +645,7 @@ it("site requests: an approval of calls that fails after a lock does not remove 
         if (call.method === 'eth_sendRawTransaction' && !held) {
           held = true;
           await gate;
-          await forward();
-          return { jsonrpc: '2.0', id: call.id, error: { code: -32000, message: 'request timed out' } };
+          return { jsonrpc: '2.0', id: call.id, error: { code: -32000, message: 'transaction underpriced' } };
         }
         return forward();
       };
@@ -672,11 +674,10 @@ it("site requests: an approval of calls that fails after a lock does not remove 
     await approving;
     const failed = await refused(old);
     expect(failed?.code).toBe(-32603);
-    expect(failed?.message).toContain('request timed out');
-    // The old one was sent (nonce 0, its authorization 1): the new one took 2, which anvil's pool
-    // keeps waiting for a 1 that the authorization used (a node reads the account's nonce again).
-    expect(await chain.getTransactionCount(site.address)).toBe(2);
-    expect(await chain.getBalance(to)).toBe(1n);
+    expect(failed?.message).toContain('underpriced');
+    // The new one took the nonce 2, as the old one (0, its authorization 1) was still on its way: it waits in anvil's pool.
+    expect(await chain.getTransactionCount(site.address)).toBe(0);
+    expect(await chain.getBalance(to)).toBe(0n);
     const status = (await w.requests.request(SITE, { method: 'wallet_getCallsStatus', params: ['same'] })) as { status: number };
     expect(status.status).toBe(100);
   } finally {
@@ -803,6 +804,53 @@ it('site requests: the approval of a transaction that the network refuses gives 
   await until(() => w.requests.getState().requests.length === 1);
   expect(await w.requests.approve(w.requests.getState().requests[0]!.id)).toBeNull();
   await signing;
+});
+
+it('site requests: with two RPCs, one refusal does not hide what the other accepts, and no answer is not a refusal', async () => {
+  type Call = { id: number; method: string };
+  /** An RPC that passes everything on, but for a broadcast that `hook` answers. */
+  const rpc = (hook: (b: Call) => Promise<Response | null>) =>
+    Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        // The priced calls can come in a batch; a broadcast is alone.
+        const body = (await req.json()) as Call | Call[];
+        const own = !Array.isArray(body) && body.method === 'eth_sendRawTransaction' ? await hook(body) : null;
+        return own ?? Response.json(await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json());
+      },
+    });
+  const refuses = rpc(async (b) => Response.json({ jsonrpc: '2.0', id: b.id, error: { code: -32000, message: 'insufficient funds for gas * price + value' } }));
+  const slow = rpc(async () => (await Bun.sleep(300), null));
+  const silent = rpc(async () => new Response('', { status: 502 }));
+  const url = (s: { port?: number }) => `http://127.0.0.1:${s.port}`;
+  /** A site's payment of 1 wei, approved, on a network with these RPCs: what the host and the site got, and the history. */
+  const pay = async (rpcUrls: string[]) => {
+    const w = await setup([{ ...ANVIL_NET, rpcUrls }]);
+    const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+    await chain.send('anvil_setBalance', [site.address, `0x${parseEther('1').toString(16)}`]);
+    const to = Wallet.createRandom().address;
+    const sending = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, value: '0x1' }] }).then(
+      (hash) => ({ hash: hash as string }),
+      (e: ProviderError) => ({ error: e.message }),
+    );
+    await until(() => w.requests.getState().requests.length === 1);
+    const error = await w.requests.approve(w.requests.getState().requests[0]!.id);
+    return { error, got: await sending, history: w.send.getState().transactions.map((t) => t.hash), paid: await chain.getBalance(to) };
+  };
+  try {
+    const accepted = await pay([url(refuses), url(slow)]);
+    expect(accepted).toMatchObject({ error: null, got: { hash: expect.any(String) }, paid: 1n });
+    expect(accepted.history).toEqual([(accepted.got as { hash: string }).hash]);
+    // One refuses and one does not answer: it can still arrive, so the site gets its hash, and the history has it.
+    const unknown = await pay([url(refuses), url(silent)]);
+    expect(unknown).toMatchObject({ error: null, got: { hash: expect.any(String) }, paid: 0n });
+    expect(unknown.history).toEqual([(unknown.got as { hash: string }).hash]);
+    // Both refuse: an error, and no history.
+    const none = await pay([url(refuses), url(refuses)]);
+    expect(none).toMatchObject({ error: expect.any(ProviderError), got: { error: expect.stringContaining('insufficient funds') }, history: [], paid: 0n });
+  } finally {
+    for (const s of [refuses, slow, silent]) s.stop(true);
+  }
 });
 
 test('site requests: a network that does not show is not a site network', async () => {
