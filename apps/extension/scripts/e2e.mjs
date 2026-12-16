@@ -943,14 +943,8 @@ try {
   await payForm(zk, 'Anvil ETH');
   await page.locator(amountField).fill('0.1');
   await click('Review');
-  // The wallet's own private address: the payment is a make private, which this network does not have. The wallet knows the address when its private balance is open.
-  for (let i = 0; i < 60; i++) {
-    await page.waitForSelector('[data-problem]', { timeout: 30_000 });
-    if ((await text('[data-problem]')) !== 'The private balance is not open yet.') break;
-    await Bun.sleep(1000);
-    await click('Review');
-    await Bun.sleep(200);
-  }
+  // The wallet's own private address: the payment is a make private, which this network does not have.
+  await page.waitForSelector('[data-problem]', { timeout: 30_000 });
   check((await text('[data-problem]')) === 'RAILGUN does not run on that network.', `a payment to the own private address says: ${await text('[data-problem]')}`);
   check(!(await page.$(review)), 'the review opened for a payment to a private address');
   await shoot('pay-own-private');
@@ -1909,7 +1903,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   };
   const noncesBefore = [await nonceOf(ANVIL_ADDRESS), await nonceOf(empty)];
   await openSend('Harbor #1');
-  await page.type(nftTo, '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9');
+  await page.type(nftTo, '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pqqqw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9');
   await page.waitForFunction(() => document.querySelector('[data-screen="send-nft"] .send-hint.bad')?.textContent.includes('An NFT cannot go to a private address.'), { timeout: 10_000 }).catch(() => check(false, 'the form does not refuse a private receiver of an NFT'));
   check(!(await page.$('[data-screen="send-nft"] ~ .actions button[type="submit"]:not([disabled])')), 'the send of an NFT to a private address can go to its review');
   await shoot('send-nft-private');

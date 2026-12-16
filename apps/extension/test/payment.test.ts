@@ -116,10 +116,10 @@ test('the review of a spend: no fee when the sponsor pays; the account that pays
 });
 
 test('the review of a make private says how many transactions are left, with RAILGUN\'s fee on the shield only', () => {
-  const approve = preview({ kind: 'approve', to: RAILGUN, token: WETH, symbol: 'WETH', amount: '20000000000000000', call: { to: WETH, data: '0x', value: '0' } });
+  const approve = preview({ kind: 'approve', to: RAILGUN, token: WETH, symbol: 'WETH', amount: '20000000000000000', left: 2, call: { to: WETH, data: '0x', value: '0' } });
   expect(reviewOf('a', payPreviewOf(approve, 1n), 18)).toMatchObject({ kind: 'approve', to: RAILGUN, amount: '0.02', railgunFee: null, left: 2 });
   // A token such as USDT with an old allowance: an approve of 0 first, then the approve, then the shield.
-  expect(reviewOf('a', payPreviewOf({ ...approve, amount: '0' }, 1n), 18)).toMatchObject({ kind: 'approve', amount: '0', left: 3 });
+  expect(reviewOf('a', payPreviewOf({ ...approve, amount: '0', left: 3 }, 1n), 18)).toMatchObject({ kind: 'approve', amount: '0', left: 3 });
   const shield = preview({ kind: 'shield', to: RAILGUN, token: WETH, symbol: 'WETH', amount: '20000000000000000', railgunFee: '50000000000000' });
   expect(reviewOf('s', shield, 18)).toMatchObject({ kind: 'shield', from: ME, amount: '0.02', railgunFee: '0.00005', fee: '0.0000504', left: 1 });
 });
@@ -252,11 +252,11 @@ test("the review of a private swap: the quote, the least, and RAILGUN's fees on 
 test('the review of a public swap: no RAILGUN fee; a swap of USDC has the approve of Permit2 and its approve of the router first', () => {
   const swap = preview({ kind: 'public-swap', to: ROUTER, amount: '10000000000000000', swap: details });
   expect(reviewOf('p', payPreviewOf(swap, 1n), 18)).toMatchObject({ kind: 'swap', from: ME, railgunFee: null, left: 1, swap: { quote: '25', least: '24.75', backFee: null, arrives: '24.75' } });
-  const toPermit2 = preview({ kind: 'approve', to: PERMIT2, token: USDC, symbol: 'USDC', decimals: 6, amount: '5000000', buy: null });
+  const toPermit2 = preview({ kind: 'approve', to: PERMIT2, token: USDC, symbol: 'USDC', decimals: 6, amount: '5000000', left: 3, buy: null });
   expect(reviewOf('a', payPreviewOf(toPermit2, 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 3, spender: 'Permit2' });
-  expect(reviewOf('a', payPreviewOf({ ...toPermit2, to: ROUTER }, 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 2, spender: "Uniswap's router" });
+  expect(reviewOf('a', payPreviewOf({ ...toPermit2, to: ROUTER, left: 2 }, 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 2, spender: "Uniswap's router" });
   // A swap service takes the token itself: one approve.
-  expect(reviewOf('a', payPreviewOf({ ...toPermit2, to: getAddress(CONTRACTS.KyberSwap) }, 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 2, spender: 'KyberSwap' });
+  expect(reviewOf('a', payPreviewOf({ ...toPermit2, to: getAddress(CONTRACTS.KyberSwap), left: 2 }, 1n), 18)).toMatchObject({ kind: 'approve', amount: '5', left: 2, spender: 'KyberSwap' });
   expect(reviewOf('a', payPreviewOf({ ...toPermit2, to: RAILGUN, buy: undefined }, 1n), 18).spender).toBeUndefined();
   expect(reviewOf('a', toPermit2, 18).swap).toBeUndefined();
 });

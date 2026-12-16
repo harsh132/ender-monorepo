@@ -215,7 +215,7 @@ test('the mock: NFTs on two networks and two addresses, an add with its refusals
   const tickets = list().find((x) => x.count === '5')!;
   const draft = { kind: 'nft' as const, to: TO, contract: tickets.contract, tokenId: tickets.tokenId, amount: '2', name: 'Harbor Tickets', network: tickets.network, address: tickets.owner };
   await expect(wallet.transfers.review({ ...draft, amount: '6' })).rejects.toThrow('The address holds 5 of it.');
-  await expect(wallet.transfers.review({ ...draft, to: '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9' })).rejects.toThrow('An NFT cannot go to a private address.');
+  await expect(wallet.transfers.review({ ...draft, to: '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pqqqw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9' })).rejects.toThrow('An NFT cannot go to a private address.');
   const review = await wallet.transfers.review(draft);
   expect(review).toMatchObject({ kind: 'nft', to: TO, from: tickets.owner, amount: '2', left: 1 });
   await wallet.transfers.send(review.id);
