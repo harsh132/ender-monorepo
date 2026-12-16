@@ -96,3 +96,28 @@ test('refunds: a failed read keeps what was found, and says so; a recovery that 
   w.send.set({ phase: 'ready', error: null, transactions: [{ ...row, status: 'confirmed', confirmedAt: 2, blockNumber: 1 }] });
   await until(() => w.refunds.getState().refunds.length === 0);
 });
+
+test('refunds: after a recovery, a failed read is tried again; when none answers, the state says so', async () => {
+  const address = ADDRESS(5);
+  held = { [address]: 5n };
+  const w = setup([{ address, time: NOW }]);
+  await w.refunds.open({} as never, '');
+  w.scanned();
+  await until(() => !w.refunds.getState().checking);
+  const row = { chainId: 11155111, hash: '0x1', account: '0zk-own', kind: 'recover', to: address, token: null, symbol: 'ETH', decimals: 18, amount: '5', submittedAt: 1 };
+  const ends = (id: string, status: 'confirmed' | 'failed') => w.send.set({ phase: 'ready', error: null, transactions: [{ ...row, id, status, confirmedAt: 2, blockNumber: status === 'failed' ? null : 1 }] });
+  fail.add(address);
+  ends('r', 'failed');
+  await until(() => !w.refunds.getState().checking);
+  expect(w.refunds.getState()).toMatchObject({ refunds: [{ address, raw: '5' }], errors: { sepolia: 'The network did not answer for each one-time address.' } });
+  // It was lost, and then it arrived: its address is read again. One failed read is no end.
+  held = {};
+  const before = requests.length;
+  ends('r', 'confirmed');
+  await until(() => requests.length > before);
+  fail.clear();
+  await until(() => w.refunds.getState().refunds.length === 0);
+  // The error is for all of the network's addresses: a whole look takes it away.
+  await w.refunds.check();
+  expect(w.refunds.getState().errors).toEqual({});
+});

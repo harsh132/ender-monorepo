@@ -38,7 +38,7 @@ export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 export const NATIVE = '0x0000000000000000000000000000000000000000';
 /** The least that a swap may give, below its quote. */
 export const SLIPPAGE_BPS = 100n;
-/** The router refuses the swap after this: the proof commits to the calls, with this time in them. */
+/** The router refuses the swap after this. The time is in the calls, and the address that swaps signs them: no one can change it. */
 export const DEADLINE_S = 20 * 60;
 /** A preview older than this is not sent: its deadline is too near. */
 export const FRESH_S = 15 * 60;

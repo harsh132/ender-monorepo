@@ -46,7 +46,17 @@ export const usedIndexes = (key: (index: number) => { address: string }, receive
   return used;
 };
 
-/** The calls of a run, in order: its own, then the payment, then the shield of what is left to the wallet itself. */
+/**
+ * The index of the next address after a proof at `index`. A proof that is never sent leaves its address
+ * unused, and a wallet that has only the phrase stops its search after `GAP` of them in a row. So the index
+ * stays where that search still looks: then the address of a proof that was not sent is used again.
+ */
+export const nextIndex = (used: ReadonlyMap<string, number>, index: number): number => Math.min(index + 1, Math.max(-1, ...used.values()) + GAP);
+
+/**
+ * The calls of a run, in order: its own, then the payment, then the shield to the wallet itself. `notes`:
+ * the public keys of the notes that the shield makes, each with its own random part.
+ */
 const callsOf = async (run: PrivateRun, from: string, railgunAddress: string) => {
   const own = (name: string, args: unknown[]) => ({ to: from, data: RELAY.encodeFunctionData(name, args), value: 0n });
   const calls = [...run.calls];
@@ -58,11 +68,12 @@ const callsOf = async (run: PrivateRun, from: string, railgunAddress: string) =>
     calls.push(own('transfer', [[{ token: getTokenDataERC20(token ?? ZeroAddress), to, value: 0n }]]));
   }
   for (const c of calls) assertNotBlockedAddress(c.to);
-  if (run.shield.length) {
-    const requests = await RelayAdapt7702Helper.generateRelayShieldRequests(ByteUtils.randomHex(16), run.shield.map((tokenAddress) => ({ tokenAddress, recipientAddress: railgunAddress })), []);
-    calls.push(own('shield', [requests]));
-  }
-  return calls;
+  if (!run.shield.length) return { calls, notes: [] };
+  const made = await RelayAdapt7702Helper.generateRelayShieldRequests(ByteUtils.randomHex(16), run.shield.map((s) => ({ tokenAddress: s.token, recipientAddress: railgunAddress })), []);
+  // 0: the whole balance. RAILGUN takes only a token that arrives whole, so a token with a fee on transfers is never here.
+  const requests = made.map((r, i) => ({ ...r, preimage: { ...r.preimage, value: run.shield[i]!.amount ?? 0n } }));
+  calls.push(own('shield', [requests]));
+  return { calls, notes: requests.map((r) => String(r.preimage.npk)) };
 };
 
 /**
@@ -77,13 +88,14 @@ export const buildRun = async (
   run: PrivateRun,
   transactions: TransactionStructV2[],
   railgunAddress: string,
-): Promise<{ to: string; data: string; value: bigint; authorizationList: SpendAuthorization[] }> => {
+): Promise<{ call: { to: string; data: string; value: bigint; authorizationList: SpendAuthorization[] }; notes: string[] }> => {
   const { chain, relayAdapt7702Contract, relayAdapt7702SupportsExecuteNonce } = NETWORK_CONFIG[network];
   // Without the nonce in the signature, someone could run an old call again.
   if (!relayAdapt7702Contract || !relayAdapt7702SupportsExecuteNonce) throw new Error('RAILGUN has no one-time addresses on this network.');
   const chainId = BigInt(chain.id);
   const from = signer.address;
-  const action = RelayAdapt7702Helper.getActionData(true, await callsOf(run, from, railgunAddress), 0n);
+  const { calls, notes } = await callsOf(run, from, railgunAddress);
+  const action = RelayAdapt7702Helper.getActionData(true, calls, 0n);
   const [nonce, code] = await Promise.all([provider.getTransactionCount(from, 'latest'), provider.getCode(from)]);
   // The relay's own nonce: 0 until the address has its code.
   const executeNonce = code === '0x' ? 0n : ((await new Contract(from, RELAY, provider).getFunction('nonce')()) as bigint);
@@ -91,9 +103,12 @@ export const buildRun = async (
   const a = await RelayAdapt7702Helper.signEIP7702Authorization(signer, relayAdapt7702Contract, chainId, nonce);
   const signature = await RelayAdapt7702Helper.signExecutionAuthorization(signer, transactions, action, chainId, details);
   return {
-    to: getAddress(from),
-    data: RelayAdapt7702Helper.encodeExecute(RELAY, transactions, action, signature, details),
-    value: 0n,
-    authorizationList: [{ address: a.address, nonce: a.nonce, chainId: a.chainId, r: a.signature.r, s: a.signature.s, yParity: a.signature.yParity }],
+    call: {
+      to: getAddress(from),
+      data: RelayAdapt7702Helper.encodeExecute(RELAY, transactions, action, signature, details),
+      value: 0n,
+      authorizationList: [{ address: a.address, nonce: a.nonce, chainId: a.chainId, r: a.signature.r, s: a.signature.s, yParity: a.signature.yParity }],
+    },
+    notes,
   };
 };

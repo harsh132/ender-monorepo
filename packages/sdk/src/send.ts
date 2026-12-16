@@ -149,7 +149,7 @@ export type TxRecord = {
   tokenId?: string;
   /** A private spend that another sends (`expect`): the nullifiers of the notes that it spends, which the chain shows with its transaction. */
   nullifiers?: string[];
-  /** With `nullifiers`: what the spend makes, as in its call. Another spend of the same notes has other ones. */
+  /** With `nullifiers`: what the transaction makes, as in its call. Another spend of the same notes has other ones. A recovery has no nullifiers, and is found by these. */
   commitments?: string[];
 };
 
@@ -181,10 +181,10 @@ export type SendService = Store<SendState> &
      */
     submit(n: NetworkInfo, signed: string, entry: TrackEntry, account: string, source: 'site'): Promise<{ hash: string; answered: boolean }>;
     /**
-     * Records a private spend before another sends it (Ender's sponsor, a broadcaster): its hash is
+     * Records a private spend or a recovery before another sends it (Ender's sponsor, a broadcaster): its hash is
      * not known until they answer, so the row keeps the spent notes' nullifiers, by which the next
      * scan of the private balance finds it, and its commitments, which tell it from another spend of
-     * the same notes. It fails while the history is not open: a spend that waits is not known then. `account`: the wallet's 0zk address. Gives the row's ID.
+     * the same notes (a recovery has only these: the notes that it makes). It fails while the history is not open: a spend that waits is not known then. `account`: the wallet's 0zk address. Gives the row's ID.
      */
     expect(entry: TrackEntry, spent: { nullifiers: string[]; commitments: string[] }, account: string, source: 'sponsor' | 'broadcaster'): Promise<string>;
     /**
@@ -194,8 +194,6 @@ export type SendService = Store<SendState> &
      * does nothing: the row stays, and the next unlock finds its end.
      */
     settle(id: string, end: { hash: string } | 'refused' | 'lost'): Promise<void>;
-    /** Records and watches a transaction that Ender's sponsor sent and that spends no notes (a recovery). `account`: the wallet's 0zk address. */
-    track(entry: TrackEntry, hash: string, account: string): Promise<void>;
   };
 
 export class SendError extends Error {
@@ -706,14 +704,6 @@ export const createSend = ({
       const r = rowOf({ ...entry, nullifiers, commitments }, null, account);
       await track(recordFirst(s, r, source));
       return r.id;
-    },
-
-    track: async (entry, hash, account) => {
-      const s = session;
-      if (!s) return;
-      const r = rowOf(entry, hash, account);
-      await track(recordFirst(s, r, 'sponsor'));
-      watchNow(s, r);
     },
 
     settle: (id, end) => {
