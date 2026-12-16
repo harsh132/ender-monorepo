@@ -83,7 +83,7 @@ const network = (key: string, chainId: number): NetworkInfo => ({
 const ANVIL_NET = network('custom-31337', 31337);
 const OTHER = network('custom-9', 9);
 
-const setup = async (list = [ANVIL_NET, OTHER]) => {
+const setup = async (list = [ANVIL_NET, OTHER], watchMs?: number) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   let active = list[0]!;
@@ -96,7 +96,7 @@ const setup = async (list = [ANVIL_NET, OTHER]) => {
   await accounts.open(db, words);
   const sites = createSites();
   await sites.open(db, words);
-  const send = createSend({ networks, accounts, tokens, pollMs: 50 });
+  const send = createSend({ networks, accounts, tokens, pollMs: 50, watchMs });
   await send.open(db, words);
   const requests = createSiteRequests({ sites, networks, send });
   await requests.open(db, words);
@@ -850,6 +850,44 @@ it('site requests: with two RPCs, one refusal does not hide what the other accep
     expect(none).toMatchObject({ error: expect.any(ProviderError), got: { error: expect.stringContaining('insufficient funds') }, history: [], paid: 0n });
   } finally {
     for (const s of [refuses, slow, silent]) s.stop(true);
+  }
+});
+
+it('site requests: a broadcast that an RPC lost takes no nonce, and the status of its calls ends', async () => {
+  // Answers the first two broadcasts with no hash and with another one, and passes neither on.
+  const answers: unknown[] = [null, `0x${'0'.repeat(64)}`];
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const body = (await req.json()) as { id: number; method: string };
+      if (body.method === 'eth_sendRawTransaction' && answers.length) return Response.json({ jsonrpc: '2.0', id: body.id, result: answers.shift() });
+      return Response.json(await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json());
+    },
+  });
+  try {
+    const w = await setup([{ ...ANVIL_NET, rpcUrls: [`http://127.0.0.1:${proxy.port}`] }], 500);
+    const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+    await chain.send('anvil_setBalance', [site.address, `0x${parseEther('1').toString(16)}`]);
+    const to = Wallet.createRandom().address;
+    const approved = async (method: string, param: unknown) => {
+      const sending = w.requests.request(SITE, { method, params: [param] });
+      await until(() => w.requests.getState().requests.length === 1);
+      expect(await w.requests.approve(w.requests.getState().requests[0]!.id)).toBeNull();
+      return sending;
+    };
+    const { id } = (await approved('wallet_sendCalls', { version: '2.0.0', chainId: '0x7a69', from: site.address, atomicRequired: true, calls: [{ to, value: '0x1' }] })) as { id: string };
+    const status = async () => ((await w.requests.request(SITE, { method: 'wallet_getCallsStatus', params: [id] })) as { status: number }).status;
+    expect(await status()).toBe(100);
+    await approved('eth_sendTransaction', { to, value: '0x1' });
+    expect(await chain.getBalance(to)).toBe(0n);
+    // The nonces are free again: the next payment takes the first one, and is mined.
+    await approved('eth_sendTransaction', { to, value: '0x1' });
+    for (let i = 0; i < 100 && (await chain.getBalance(to)) === 0n; i++) await Bun.sleep(20);
+    expect(await chain.getBalance(to)).toBe(1n);
+    for (let i = 0; i < 100 && (await status()) === 100; i++) await Bun.sleep(50);
+    expect(await status()).toBe(400);
+  } finally {
+    proxy.stop(true);
   }
 });
 

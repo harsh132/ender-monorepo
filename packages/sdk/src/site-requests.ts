@@ -289,7 +289,7 @@ export const createSiteRequests = ({
 }: {
   sites: Pick<SitesService, 'getState' | 'preview' | 'connect' | 'disconnect' | 'signer'>;
   networks: Store<NetworksState>;
-  send: Pick<SendService, 'track'>;
+  send: Pick<SendService, 'track' | 'getState'>;
 }): SiteRequestsService => {
   let state: SiteRequestsState = { phase: 'locked', requests: [] };
   const listeners = new Set<() => void>();
@@ -594,13 +594,15 @@ export const createSiteRequests = ({
           if (!n) throw new ProviderError(4902, 'Ender does not have the network of those calls.');
           // No hash yet: the approval is still signing or sending it.
           const r = b.hash ? ((await read(n, 'eth_getTransactionReceipt', [b.hash])) as RpcReceipt | null) : null;
-          // 100: pending; 200: confirmed; 500: the transaction reverted, and with it every call.
+          // The history's watch found that no RPC knows the transaction: it will not be mined.
+          const dropped = !r && send.getState().transactions.some((t) => t.hash === b.hash && t.status === 'failed' && t.blockNumber === null);
+          // 100: pending; 200: confirmed; 400: not on the chain, and not sent again; 500: the transaction reverted, and with it every call.
           return {
             version: '2.0.0',
             id,
             chainId: `0x${b.chainId.toString(16)}`,
             atomic: true,
-            status: !r ? 100 : r.status === '0x1' ? 200 : 500,
+            status: dropped ? 400 : !r ? 100 : r.status === '0x1' ? 200 : 500,
             ...(r ? { receipts: [{ logs: r.logs.map((l) => ({ address: l.address, data: l.data, topics: l.topics })), status: r.status, blockHash: r.blockHash, blockNumber: r.blockNumber, gasUsed: r.gasUsed, transactionHash: r.transactionHash }] } : {}),
           };
         }
