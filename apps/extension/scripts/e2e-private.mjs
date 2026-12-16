@@ -26,9 +26,8 @@
 // amounts are read from the fork and from the core's state. The sponsor's build has the stand-in's
 // URL; the build stops the check at once if it has the real sponsor's URL.
 //
-// RAILGUN's circuit files come from a local server (port 18548), which takes each one from RAILGUN's
-// public gateway one time and keeps it in `.cache/circuits`: the gateway is at times too slow for the
-// 45 seconds that RAILGUN gives a circuit. RAILGUN still checks the hash of each file.
+// RAILGUN's circuit files come from a local server (port 18548), which takes each one from Ender's R2
+// copy one time and keeps it in `.cache/circuits`. RAILGUN still checks the hash of each file.
 //
 // RAILGUN's Squid still gives the history: a real RAILGUN event on Sepolia after the fork's block can
 // make the fork's merkletree wrong. Run it again then.
@@ -81,7 +80,9 @@ const USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
 const SPONSOR_PORT = 18547;
 const SPONSOR_URL = `http://127.0.0.1:${SPONSOR_PORT}`;
 /** RAILGUN's gateway for its circuit files, and the local server that keeps them. */
-const GATEWAY = 'https://ipfs-lb.com';
+/** The two sources of the proving files in the engine (`packages/engine/src/circuits.ts`). */
+const GATEWAY = 'https://ipfs-lb.com/ipfs/';
+const CIRCUITS_COPY = 'https://sync.ender.money/circuits/';
 const CIRCUITS_PORT = 18548;
 /** anvil's last test account: the stand-in sends the relayed calls from it, and pays their gas. */
 const RELAYER_KEY = '0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6';
@@ -178,7 +179,7 @@ const startCircuits = async () => {
   const download = async (path, file) => {
     for (let i = 0; ; i++) {
       try {
-        const res = await fetch(`${GATEWAY}${path}`, { signal: AbortSignal.timeout(600_000) });
+        const res = await fetch(`${CIRCUITS_COPY}${path.slice('/ipfs/'.length)}`, { signal: AbortSignal.timeout(600_000) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         writeFileSync(`${file}.part`, Buffer.from(await res.arrayBuffer()));
         renameSync(`${file}.part`, file);
@@ -248,8 +249,11 @@ try {
   if (bundle.includes(SPONSOR_URL) !== (PAY === 'sponsor')) throw new Error(`the fork build ${PAY === 'sponsor' ? 'does not have' : 'has'} the stand-in's URL`);
   if (PAY === 'sponsor') sponsor = await startSponsor();
   const frame = readFileSync(join(dist, 'engine-frame.js'), 'utf8');
-  if (!frame.includes(GATEWAY)) throw new Error("the fork build does not have RAILGUN's gateway");
-  writeFileSync(join(dist, 'engine-frame.js'), frame.replaceAll(GATEWAY, `http://127.0.0.1:${CIRCUITS_PORT}`));
+  // RAILGUN's own code has the gateway's host alone: both forms must change.
+  const host = new URL(GATEWAY).origin;
+  if (!frame.includes(host) || !frame.includes(CIRCUITS_COPY)) throw new Error('the fork build does not have the two sources of the circuit files');
+  const local = `http://127.0.0.1:${CIRCUITS_PORT}`;
+  writeFileSync(join(dist, 'engine-frame.js'), frame.replaceAll(host, local).replaceAll(CIRCUITS_COPY, `${local}/ipfs/`));
   circuits = await startCircuits();
 
   /** Chromium with the fork's build, in a profile of its own. Its core's page errors fail the check. */

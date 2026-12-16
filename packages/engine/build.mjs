@@ -68,6 +68,7 @@ export default () => __init(__bytes());
 //   work again (`src/fast-trees.ts`).
 const trees = JSON.stringify(join(here, 'src', 'fast-trees.ts'));
 const r2 = JSON.stringify(join(here, 'src', 'quick-sync-r2.ts'));
+const circuits = JSON.stringify(join(here, 'src', 'circuits.ts'));
 const PATCHES = [
   [/quick-sync[\\/]graph-query\.js$/, ", 20000, new Error('Timeout querying Graph", ", 300000, new Error('Timeout querying Graph"],
   [
@@ -111,6 +112,23 @@ const PATCHES = [
       ['                if (isPreV2) {', '                if (!isPreV2 && utxoMerkletree.linkedUnshields?.has(railgunTxid)) {\n                }\n                else if (isPreV2) {'],
       ['const position = utxoBatchStartPositionOut + i;', 'const position = utxoBatchStartPositionOut + i;\n                if (utxoMerkletree.isLinked(tree, position, railgunTxid))\n                    continue;'],
     ],
+  ],
+  // The proving files: Ender's R2 copy, then RAILGUN's gateway. A circuit's 45 s were for all of it.
+  [
+    /artifacts[\\/]artifact-downloader\.js$/,
+    [
+      [
+        'downloadArtifact = async (artifactName, artifactVariantString) => {',
+        `downloadArtifact = (artifactName, artifactVariantString) => require(${circuits}).fromEach((source) => this.downloadFrom(source, artifactName, artifactVariantString));\n    downloadFrom = async (source, artifactName, artifactVariantString) => {`,
+      ],
+      ['await axios_1.default.get(url, {', 'await source.get(url, {'],
+      [']), 45000, new Error(`Timed out', ']), 600000, new Error(`Timed out'],
+    ],
+  ],
+  [
+    /artifacts[\\/]artifact-hash\.js$/,
+    'if (artifactName === shared_models_1.ArtifactName.VKEY) {\n        return true;',
+    `if (artifactName === shared_models_1.ArtifactName.VKEY) {\n        return require(${circuits}).isRightVkey(data, artifactVariantString);`,
   ],
   // The engine does not export these two classes.
   [/merkletree[\\/]utxo-merkletree\.js$/, 'exports.UTXOMerkletree = UTXOMerkletree;', `exports.UTXOMerkletree = UTXOMerkletree;\nrequire(${trees}).patchUtxoTree(UTXOMerkletree);`],
