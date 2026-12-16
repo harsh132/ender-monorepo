@@ -943,8 +943,14 @@ try {
   await payForm(zk, 'Anvil ETH');
   await page.locator(amountField).fill('0.1');
   await click('Review');
-  // The wallet's own private address: the payment is a make private, which this network does not have.
-  await page.waitForSelector('[data-problem]', { timeout: 30_000 });
+  // The wallet's own private address: the payment is a make private, which this network does not have. The wallet knows the address when its private balance is open.
+  for (let i = 0; i < 60; i++) {
+    await page.waitForSelector('[data-problem]', { timeout: 30_000 });
+    if ((await text('[data-problem]')) !== 'The private balance is not open yet.') break;
+    await Bun.sleep(1000);
+    await click('Review');
+    await Bun.sleep(200);
+  }
   check((await text('[data-problem]')) === 'RAILGUN does not run on that network.', `a payment to the own private address says: ${await text('[data-problem]')}`);
   check(!(await page.$(review)), 'the review opened for a payment to a private address');
   await shoot('pay-own-private');
