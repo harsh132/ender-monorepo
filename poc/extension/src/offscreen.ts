@@ -289,7 +289,8 @@ spend.subscribe(() => {
 const statuses = new Map<string, string>();
 send.subscribe(() => {
   for (const t of send.getState().transactions) {
-    if (statuses.get(t.hash) === t.status) continue;
+    // With no hash yet (a spend that the sponsor sends), it waits for one.
+    if (!t.hash || statuses.get(t.hash) === t.status) continue;
     statuses.set(t.hash, t.status);
     console.log('[poc]', `tx ${t.hash} ${t.status}`);
   }

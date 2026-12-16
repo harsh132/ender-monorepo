@@ -77,7 +77,7 @@ export const Transfer = () => {
             ? sent
               ? 'The amount did not leave your wallet. The network fee can be spent.'
               : unclear
-                ? 'It can still arrive. Check the private balance before you send it again.'
+                ? 'It can still arrive. The activity shows the result.'
                 : 'Nothing left your wallet.'
             : next
               ? // The amount above is the allowance. The next step has its own review.

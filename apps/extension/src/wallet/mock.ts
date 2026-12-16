@@ -12,6 +12,7 @@ import { fromUnits, sumAmounts, toUnits } from '@ender/design';
 import { colorForChainId } from '@ender/sdk';
 import type { Account, SessionState, VaultState } from '@ender/sdk';
 
+import { createLocker } from '../core/lock';
 import { NotYet, PRIVATE } from './index';
 import type { AccountsState, Activity, Holding, Network, NetworksState, Nft, NftsState, Place, PortfolioState, Review, RpcState, Side, Site, SiteRequest, SitesState, SwapDraft, TokenInfo, Transfer, TransferState, TxPreview, Wallet } from './index';
 import { PRIVATE_NFT, SITE_NFT, nftKey } from './nfts';
@@ -350,6 +351,12 @@ export const createMockWallet = (pace = 1): Wallet => {
   const nfts = cell<NftsState>(nftsOf());
   const IDLE: TransferState = { draft: null, phase: 'idle', progress: null, error: null, unclear: false, activity: null, approve: null };
   const transfers = cell<TransferState>(IDLE);
+  /** The sites' transactions that the user approved and that are on their way. */
+  const siteSends = cell({ sending: 0 });
+  const lock = (): void => {
+    if (saved.status === 'unlocked') save({ status: 'locked' });
+  };
+  const locker = createLocker({ own: transfers, sites: siteSends, vault: { ...vault, lock } });
 
   const setVault = (patch: Partial<VaultState>): void => vault.set({ ...vault.getState(), ...patch });
   /** Shows `saved` in every store. */
@@ -539,9 +546,7 @@ export const createMockWallet = (pace = 1): Wallet => {
           mustExist();
           save({ quickUnlock: false });
         }),
-      lock: () => {
-        if (saved.status === 'unlocked') save({ status: 'locked' });
-      },
+      lock,
       changePassword: (current, _next) =>
         run('change-password', 900, () => {
           mustExist();
@@ -556,6 +561,7 @@ export const createMockWallet = (pace = 1): Wallet => {
         }),
       destroy: () => run('destroy', 300, () => save(sample())),
     },
+    locker,
     session: { getState: session.getState, subscribe: session.subscribe },
     newPhrase: async () => SAMPLE_PHRASE,
     walletName: {
@@ -666,12 +672,14 @@ export const createMockWallet = (pace = 1): Wallet => {
           // The question goes at once; the network's answer comes a moment later. The site's own
           // address paid: no balance of the sample changes.
           save({ requests: saved.requests.filter((r) => r.id !== id) });
+          siteSends.set({ sending: siteSends.getState().sending + 1 });
           await sleep(800);
           reread();
           const value = request.kind === 'transaction' ? request.value : sumAmounts(request.calls.map((c) => c.value));
           const to = request.kind === 'transaction' ? request.to : null;
           const row: Activity = { id: `s${Date.now()}`, kind: 'site', side: 'public', site: { origin: request.origin, to, calls: request.kind === 'calls' }, token: null, amount: value, usd: null, network: request.network, address: request.address, at: Date.now(), hash: randomHash(), status: 'confirmed' };
           save({ activity: [row, ...saved.activity] });
+          siteSends.set({ sending: siteSends.getState().sending - 1 });
           return;
         }
         const connects = approve && request.kind === 'connect';

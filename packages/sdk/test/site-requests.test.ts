@@ -575,7 +575,7 @@ it('site requests: refusals, a network switch, and a lock', async () => {
   await until(() => w.requests.getState().requests.length === 1);
   w.requests.close();
   expect(await refused(waiting)).toEqual({ code: 4100, message: 'Ender locked.' });
-  expect(w.requests.getState()).toEqual({ phase: 'locked', requests: [] });
+  expect(w.requests.getState()).toEqual({ phase: 'locked', requests: [], sending: 0 });
   expect((await refused(w.requests.request('https://c.example', { method: 'eth_requestAccounts' })))?.code).toBe(4100);
   expect(await w.requests.request(SITE, { method: 'eth_accounts' })).toEqual([]);
 });
@@ -886,6 +886,52 @@ it('site requests: a broadcast that an RPC lost takes no nonce, and the status o
     expect(await chain.getBalance(to)).toBe(1n);
     for (let i = 0; i < 100 && (await status()) === 100; i++) await Bun.sleep(50);
     expect(await status()).toBe(400);
+  } finally {
+    proxy.stop(true);
+  }
+});
+
+it('site requests: a lock during the broadcast of a transaction leaves it in the history', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let held = 0;
+  const proxy = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const body = await req.text();
+      if (body.includes('eth_sendRawTransaction')) {
+        held += 1;
+        await gate;
+      }
+      return Response.json(await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).json());
+    },
+  });
+  try {
+    const w = await setup([{ ...ANVIL_NET, rpcUrls: [`http://127.0.0.1:${proxy.port}`] }]);
+    const site = await w.sites.connect(SITE, { verification: 'BROWSER' });
+    await chain.send('anvil_setBalance', [site.address, `0x${parseEther('1').toString(16)}`]);
+    const to = Wallet.createRandom().address;
+    const sending = w.requests.request(SITE, { method: 'eth_sendTransaction', params: [{ to, value: '0x1' }] });
+    await until(() => w.requests.getState().requests.length === 1);
+    expect(w.requests.getState().sending).toBe(0);
+    const approving = w.requests.approve(w.requests.getState().requests[0]!.id);
+    await until(() => held === 1);
+    // A host asks before a lock while this is not 0.
+    expect(w.requests.getState().sending).toBe(1);
+    // The lock waits for the broadcast's end before the session closes the database.
+    w.requests.close();
+    const closed = w.send.close();
+    expect(w.requests.getState().sending).toBe(0);
+    await w.requests.open(w.db, w.words);
+    release();
+    await closed;
+    expect(await approving).toBeNull();
+    const hash = (await sending) as string;
+    expect(w.requests.getState().sending).toBe(0);
+    await w.send.open(w.db, w.words);
+    expect(w.send.getState().transactions).toMatchObject([{ hash, kind: 'site', to: to.toLowerCase(), account: site.address.toLowerCase(), amount: '1' }]);
+    await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+    expect(await chain.getBalance(to)).toBe(1n);
   } finally {
     proxy.stop(true);
   }

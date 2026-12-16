@@ -483,8 +483,9 @@ export const createEngineHost = (
           ...(auth?.length
             ? { authorizationList: auth.map((a) => ({ address: a.address, nonce: BigInt(a.nonce), chainId: BigInt(a.chainId), r: a.signature.r, s: a.signature.s, yParity: a.signature.yParity })) }
             : {}),
-          // For a broadcaster: what its request carries (it finds the transaction by its nullifiers).
-          ...(command.broadcaster ? { broadcast: { nullifiers: populated.nullifiers ?? [], pois: populated.preTransactionPOIsPerTxidLeafPerList, minGasPrice: min! } } : {}),
+          nullifiers: populated.nullifiers ?? [],
+          // For a broadcaster: what its request carries.
+          ...(command.broadcaster ? { broadcast: { pois: populated.preTransactionPOIsPerTxidLeafPerList, minGasPrice: min! } } : {}),
         } satisfies SpendCall;
       }
       case 'findBroadcaster': {
@@ -517,7 +518,7 @@ export const createEngineHost = (
       case 'broadcast': {
         const network = command.networkName as NetworkName;
         const { call, broadcaster } = command;
-        if (!call.broadcast?.nullifiers.length) throw new Error('The proved spend has no nullifiers: a broadcaster finds its transaction by them.');
+        if (!call.broadcast || !call.nullifiers.length) throw new Error('The proved spend has no nullifiers: a broadcaster finds its transaction by them.');
         const { BroadcasterTransaction } = await wakuClient();
         const tx = await BroadcasterTransaction.create(
           V2,
@@ -526,12 +527,16 @@ export const createEngineHost = (
           broadcaster.railgunAddress,
           broadcaster.feesID,
           NETWORK_CONFIG[network].chain,
-          call.broadcast.nullifiers,
+          call.nullifiers,
           call.broadcast.minGasPrice,
           false,
           call.broadcast.pois as never,
         );
-        return await tx.send();
+        return await tx.send().catch((e: unknown) => {
+          // The client's message for the broadcaster's own "no": the reason is its cause.
+          if (e instanceof Error && e.message.startsWith('Received response error') && e.cause instanceof Error) throw new Error(`The broadcaster refused it: ${e.cause.message}`);
+          throw e;
+        });
       }
       case 'railgunFees': {
         const fees = await RailgunVersionedSmartContracts.fees(V2, NETWORK_CONFIG[command.networkName as NetworkName].chain);
@@ -562,8 +567,8 @@ export const createEngineHost = (
         // In broadcaster mode a failed inner call does not revert the transaction: the relay
         // contract logs `CallError`, and shields back what it holds (the send service reads that).
         await generateCrossContractCallsProof(V2, network, w.walletId, command.encryptionKey, unshields, [], shields, [], w.calls, mode?.fee, !mode, mode?.minGasPrice, undefined, progress);
-        const { transaction } = await populateProvedCrossContractCalls(V2, network, w.walletId, unshields, [], shields, [], w.calls, mode?.fee, !mode, mode?.minGasPrice, gas);
-        return { to: String(transaction.to), data: transaction.data, value: BigInt(transaction.value ?? 0) } satisfies SpendCall;
+        const { transaction, nullifiers } = await populateProvedCrossContractCalls(V2, network, w.walletId, unshields, [], shields, [], w.calls, mode?.fee, !mode, mode?.minGasPrice, gas);
+        return { to: String(transaction.to), data: transaction.data, value: BigInt(transaction.value ?? 0), nullifiers: nullifiers ?? [] } satisfies SpendCall;
       }
       case 'pendingNotes': {
         const network = command.networkName as NetworkName;
@@ -580,6 +585,15 @@ export const createEngineHost = (
               return { shield, at: t.timestamp || (shield ? await blockTime(network, t.blockNumber) : 0) };
             }),
         );
+      }
+      case 'findSpend': {
+        // Not RAILGUN's `getCompletedTxidFromNullifiers`: it finds no spend of notes from two trees.
+        const plain = (hex: string): string => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
+        const asked = new Set(command.nullifiers.map(plain));
+        const txos = await walletForID(command.walletId).TXOs(V2, NETWORK_CONFIG[command.networkName as NetworkName].chain);
+        const spent = txos.filter((t) => asked.has(plain(t.nullifier)) && t.spendtxid);
+        const txids = new Set(spent.map((t) => plain(t.spendtxid as string)));
+        return asked.size && spent.length === asked.size && txids.size === 1 ? `0x${[...txids][0]}` : null;
       }
       case 'history': {
         const network = command.networkName as NetworkName;

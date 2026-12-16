@@ -9,7 +9,7 @@ import { publicAddresses } from '../wallet/addresses';
 import { ReviewLine } from './form';
 import { sentTitle } from '../wallet/nfts';
 import { APPROVE_SHOWS, APPROVE_SWAP_SHOWS, CopyButton, NFT_SHOWS, TokenNote } from './parts';
-import { STATUS, claimed, dayOf, describe, iconOf, tokensIn } from './rows';
+import { claimed, dayOf, describe, iconOf, statusOf, tokensIn } from './rows';
 import { siteName } from './SiteRequest';
 
 const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public', approve: 'Approve', site: 'Sent for a site', nft: 'NFT sent' };
@@ -84,7 +84,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
       {/* `data-status`: a confirmed transaction has no "Status" line, and the checks read its state here. */}
       <div className="part" data-sheet="activity" data-status={item.status}>
         {/* Only the exception: a confirmed transaction is the usual case. */}
-        {item.status !== 'confirmed' && <ReviewLine label="Status">{STATUS[item.status]}</ReviewLine>}
+        {item.status !== 'confirmed' && <ReviewLine label="Status">{statusOf(item)}</ReviewLine>}
         <ReviewLine label="Time">{item.at === null ? 'Not known' : new Date(item.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</ReviewLine>
         {/* The title of a move names both balances already. */}
         {item.kind !== 'shield' && item.kind !== 'unshield' && <ReviewLine label="Balance">{item.side === 'private' ? 'Private' : 'Public'}</ReviewLine>}
@@ -146,9 +146,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
         )}
         {item.nfts && <ReviewLine label="NFTs">Moved too, not shown here</ReviewLine>}
         <ReviewLine label="Network">{networks.find((n) => n.key === item.network)?.name ?? item.network}</ReviewLine>
-        <ReviewLine label="Transaction">
-          <span className="mono">{short(item.hash)}</span>
-        </ReviewLine>
+        <ReviewLine label="Transaction">{item.hash ? <span className="mono">{short(item.hash)}</span> : 'Not known yet'}</ReviewLine>
       </div>
       {claim && (item.counterparty || item.memo) && (
         // React writes the text as text: no link and no markup.
@@ -171,11 +169,13 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
           <OnChain facts={shows} />
         </div>
       )}
-      <div className="sheet-pad">
-        <CopyButton text={item.hash} variant="secondary" block>
-          Copy the transaction hash
-        </CopyButton>
-      </div>
+      {item.hash && (
+        <div className="sheet-pad">
+          <CopyButton text={item.hash} variant="secondary" block>
+            Copy the transaction hash
+          </CopyButton>
+        </div>
+      )}
     </Sheet>
   );
 };

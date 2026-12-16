@@ -104,7 +104,7 @@ const row = (raw: string, bucket = 'Spendable', token = WETH): Balance => ({ net
  * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
  * cannot use). `hold`: the proof waits for `release`.
  */
-const setup = async (opts: { broadcaster?: Broadcaster | null; broadcast?: () => Promise<string>; sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Pick<ReturnType<typeof createSend>, 'getState' | 'send'> } = {}) => {
+const setup = async (opts: { found?: () => string | null; lostMs?: number; broadcaster?: Broadcaster | null; broadcast?: () => Promise<string>; sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Parameters<typeof createSpend>[0]['send'] } = {}) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   const accounts = createAccounts();
@@ -127,6 +127,7 @@ const setup = async (opts: { broadcaster?: Broadcaster | null; broadcast?: () =>
         // With a broadcaster: its fee at this estimate, 0.003 of its token.
         return { gasEstimate: 100_000n, feeBasisPoints: c.spend.kind === 'unshield' ? 25 : 0, ...(c.broadcaster ? { broadcasterFee: 3n * 10n ** 15n } : {}) } as T;
       }
+      if (c.type === 'findSpend') return (opts.found?.() ?? null) as T;
       if (c.type === 'findBroadcaster') return (opts.broadcaster ?? null) as T;
       if (c.type === 'broadcast') return (opts.broadcast ? await opts.broadcast() : `0x${'b0'.repeat(32)}`) as T;
       if (c.type === 'railgunFees') return { shield: 25, unshield: opts.swapFee ?? 25 } as T;
@@ -142,7 +143,7 @@ const setup = async (opts: { broadcaster?: Broadcaster | null; broadcast?: () =>
       if (c.type === 'proveSpend' || c.type === 'proveSwap') {
         for (const progress of [0.5, 1]) listeners.forEach((l) => l({ event: 'proof', progress }));
         if (opts.hold) await held;
-        return (opts.proved ? await opts.proved() : { to: PROXY, data: '0x7a11', value: 0n }) as T;
+        return (opts.proved ? await opts.proved() : { to: PROXY, data: '0x7a11', value: 0n, nullifiers: ['0x0a'] }) as T;
       }
       throw new Error(`unexpected ${c.type}`);
     },
@@ -151,23 +152,36 @@ const setup = async (opts: { broadcaster?: Broadcaster | null; broadcast?: () =>
   };
   const loads: string[] = [];
   let updatedAt: number | null = null;
+  let checkedAt = 1;
+  const changed = new Set<() => void>();
+  let refreshes = 0;
   const balances = {
     getState: (): BalancesState => ({
       phase: 'ready',
       railgunAddress: '0zk-own',
       balances: [row('2000000000000000000'), row('7000000000000000000', 'ShieldPending'), row('50000000', 'Spendable', USDC)],
-      scans: [{ network: 'sepolia', status: 'done', progress: 1, checkedAt: 1, updatedAt, error: null }],
+      scans: [{ network: 'sepolia', status: 'done', progress: 1, checkedAt, updatedAt, error: null, failures: 0, readyAt: null, txidPaused: false }],
       error: null,
       msPerHash: null,
     }),
     loadNetwork: async (key: string) => void loads.push(key),
     walletId: () => 'w1',
+    subscribe: (l: () => void) => (changed.add(l), () => changed.delete(l)),
+    // A scan that ends at once.
+    refresh: async () => {
+      refreshes += 1;
+      scanned();
+    },
+  };
+  const scanned = () => {
+    checkedAt = Date.now();
+    changed.forEach((l) => l());
   };
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
-  const spend = createSpend({ engine, networks, tokens, accounts, balances, send: opts.send ? opts.send(send) : send, sponsor: opts.sponsor });
+  const spend = createSpend({ engine, networks, tokens, accounts, balances, send: opts.send ? opts.send(send) : send, sponsor: opts.sponsor, lostMs: opts.lostMs });
   await spend.open(db, words);
-  return { words, db, address, accounts, send, spend, commands, loads, release, setUpdated: (t: number) => (updatedAt = t) };
+  return { words, db, address, accounts, send, spend, commands, scanned, refreshes: () => refreshes, loads, release, setUpdated: (t: number) => (updatedAt = t) };
 };
 
 const it = ANVIL ? test : test.skip;
@@ -262,6 +276,7 @@ it('spend: a proved call with an EIP-7702 authorization is sent as a type 4 tran
       to: ephemeral.address,
       data: '0x7a11',
       value: 0n,
+      nullifiers: [],
       authorizationList: [{ address: auth.address, nonce: auth.nonce, chainId: auth.chainId, r: auth.signature.r, s: auth.signature.s, yParity: auth.signature.yParity }],
     }),
   });
@@ -277,7 +292,7 @@ it('spend: a proved call that reverts on chain is not sent, and records nothing'
   // INVALID: every call to this address reverts, as a spend over notes that are spent already does.
   const reverting = Wallet.createRandom().address;
   await chain.send('anvil_setCode', [reverting, '0xfe']);
-  const w = await setup({ proved: async () => ({ to: reverting, data: '0x7a11', value: 0n }) });
+  const w = await setup({ proved: async () => ({ to: reverting, data: '0x7a11', value: 0n, nullifiers: [] }) });
   const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK });
   expect(await refused(w.spend.send(p))).toBe('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.');
   expect(w.send.getState().transactions).toEqual([]);
@@ -299,6 +314,7 @@ it('spend: no new spend while one is being sent, or while one is pending however
   let transactions: SendState['transactions'] = [];
   const w = await setup({
     send: (real) => ({
+      ...real,
       getState: () => ({ ...real.getState(), transactions }),
       send: async () => {
         await gate;
@@ -523,17 +539,17 @@ it('spend: a sponsored draft is refused with no sponsor for the network, without
     expect(await refused(w.spend.send(all))).toBe('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.');
     reply = Response.json({ error: 'Relay busy; try later' }, { status: 429 });
     expect(await refused(w.spend.send(all))).toBe("Ender's sponsor did not send the spend (Relay busy; try later). Nothing was sent.");
-    // An answer that is not clear: the sponsor may have sent it.
-    const unclear = "Ender's sponsor gave no clear answer. The spend may still arrive: the private balance shows it after the next scan.";
-    reply = Response.json({ hash: 'not a hash' });
-    expect(await refused(w.spend.send(all))).toBe(unclear);
-    reply = new Response('<html>bad gateway</html>', { status: 502 });
-    expect(await refused(w.spend.send(all))).toBe(unclear);
-    reply = Response.json(null);
-    expect(await refused(w.spend.send(all))).toBe(unclear);
-    reply = Response.json(null, { status: 400 });
-    expect(await refused(w.spend.send(all))).toBe(unclear);
+    // Refused: no row stays, and the next one can start.
     expect(w.send.getState().transactions).toEqual([]);
+    // An answer that is not clear: the sponsor may have sent it. The history has it, with no hash, and it holds a second one.
+    for (const answer of [Response.json({ hash: 'not a hash' }), new Response('<html>bad gateway</html>', { status: 502 }), Response.json(null), Response.json(null, { status: 400 })]) {
+      const one = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] } });
+      const p = await one.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: null, amount: '2', to: OTHER_ZK });
+      reply = answer;
+      expect(await refused(one.spend.send(p))).toBe("Ender's sponsor gave no clear answer. The spend may still arrive: the private balance shows it after the next scan.");
+      expect(one.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending', kind: 'transfer', account: '0zk-own', nullifiers: ['0x0a'] }]);
+      expect(await refused(one.spend.send(p))).toBe('A private spend on this network is not settled yet. Try again in a minute.');
+    }
   } finally {
     sponsor.stop();
   }
@@ -545,7 +561,7 @@ it('swap: through the sponsor, a failed call of the relay contract makes the swa
   await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
   const sponsor = sponsorServer();
   try {
-    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n }) });
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n, nullifiers: [] }) });
     const p = await w.spend.previewSwap({ network: 'sepolia', from: 'sponsor', sell: null, amount: '1' });
     expect(p).toMatchObject({ kind: 'swap', from: 'sponsor', fromAddress: null, maxFee: '0' });
     expect(w.commands.find((c) => c.type === 'estimateSwap')).toMatchObject({ sponsored: true });
@@ -610,7 +626,7 @@ it('send: an unshield whose relay call failed is failed', async () => {
   await chain.send('anvil_setCode', [logger, CALL_ERROR_CODE]);
   const sponsor = sponsorServer();
   try {
-    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n }) });
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n, nullifiers: [] }) });
     const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: Wallet.createRandom().address });
     const hash = await w.spend.send(p);
     expect((await chain.getTransactionReceipt(hash))!.status).toBe(1);
@@ -683,16 +699,21 @@ it('spend: a broadcaster is refused for ETH made public, with none online, witho
   let w = await setup({ broadcaster: null });
   expect(await refused(w.spend.preview(draft))).toBe('No RAILGUN broadcaster takes its fee in WETH on this network now. Try again in a minute, or pay the gas another way.');
   expect(await refused(w.spend.preview({ ...draft, kind: 'unshield', token: null, to: PROXY }))).toBe('A broadcaster cannot make public as ETH. Make it public as WETH, or pay the gas another way.');
-  w = await setup({ broadcaster: BROADCASTER, broadcast: async () => Promise.reject(new Error('Could not validate Proof of Innocence')) });
+  w = await setup({ broadcaster: BROADCASTER, broadcast: async () => Promise.reject(new Error('The broadcaster refused it: Could not validate Proof of Innocence')) });
   // 2 WETH are spendable: 1.999 and the fee of 0.003 is more.
   expect(await refused(w.spend.preview({ ...draft, amount: '1.999' }))).toBe("There is not enough spendable WETH for the broadcaster's fee in the private balance.");
   // A token's spend: the fee in WETH beside it.
   expect((await w.spend.preview({ ...draft, token: USDC, amount: '10' })).spend?.broadcaster?.fee).toBe((3n * 10n ** 15n).toString());
   const p = await w.spend.preview(draft);
-  expect(await refused(w.spend.send(p))).toBe('The broadcaster did not send the spend (Could not validate Proof of Innocence). Nothing was sent, or it shows in the private balance after the next scan.');
+  expect(await refused(w.spend.send(p))).toBe('The broadcaster did not send the spend (Could not validate Proof of Innocence). Nothing was sent.');
   expect(await w.db.all('SELECT source FROM transactions')).toEqual([]);
   // After the refusal, a spend with the gas from index 0 previews as before.
   expect((await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 0, token: WETH, amount: '0.002', to: PROXY })).kind).toBe('unshield');
+  // No answer in time is no refusal: it can still arrive.
+  w = await setup({ broadcaster: BROADCASTER, broadcast: async () => Promise.reject(new Error('Request timed out.')) });
+  const late = await w.spend.send(await w.spend.preview(draft)).then(() => null, (e: Error) => e);
+  expect(mayStillArrive(late)).toBe(true);
+  expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending' }]);
 });
 
 it("spend: a broadcaster that asks too much is refused, and a quote that ends too soon needs a new preview", async () => {
@@ -705,4 +726,63 @@ it("spend: a broadcaster that asks too much is refused, and a quote that ends to
   const p = await w.spend.preview(draft);
   expect(await refused(w.spend.send(p))).toBe("The broadcaster's fee quote ends too soon. Preview it again.");
   expect(w.commands.filter((c) => c.type === 'proveSpend' || c.type === 'broadcast')).toEqual([]);
+});
+
+it('spend: a lock while the sponsor sends keeps the spend: the next unlock finds its hash by its nullifiers, and it holds new ones until then', async () => {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  let hash = '';
+  const sponsor = sponsorServer(async (body, key) => {
+    hash = (await key.sendTransaction({ to: String(body.to), data: String(body.data), type: 0, gasPrice: BigInt(String(body.minGasPrice)) * 2n })).hash;
+    await gate;
+    return Response.json({ hash });
+  });
+  let found: string | null = null;
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, found: () => found });
+    const draft = { kind: 'transfer' as const, network: 'sepolia', from: 'sponsor' as const, token: null, amount: '1', to: OTHER_ZK };
+    const sending = w.spend.send(await w.spend.preview(draft));
+    await until(() => hash !== '');
+    w.spend.close();
+    await w.send.close();
+    release();
+    expect(await sending).toBe(hash);
+
+    await w.send.open(w.db, w.words);
+    await w.spend.open(w.db, w.words);
+    expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending', kind: 'transfer', to: OTHER_ZK, amount: '1000000000000000000', nullifiers: ['0x0a'] }]);
+    expect(await refused(w.spend.preview(draft))).toBe('A private spend on this network is not settled yet. Try again in a minute.');
+    // A scan that has not seen it yet ends nothing.
+    w.scanned();
+    await Bun.sleep(50);
+    expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending' }]);
+    found = hash;
+    w.scanned();
+    await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+    expect(w.commands.at(-1)).toEqual({ type: 'findSpend', networkName: 'Ethereum_Sepolia', walletId: 'w1', nullifiers: ['0x0a'] });
+    expect(w.send.getState().transactions).toMatchObject([{ hash, kind: 'transfer' }]);
+    expect(await w.db.all<{ hash: string; status: string }>('SELECT hash, status FROM transactions')).toEqual([{ hash, status: 'confirmed' }]);
+  } finally {
+    sponsor.stop();
+  }
+});
+
+it('spend: a spend with no clear answer that a late scan does not find is lost, and holds no new one', async () => {
+  const sponsor = sponsorServer(() => new Response('bad gateway', { status: 502 }));
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, lostMs: 400 });
+    const draft = { kind: 'transfer' as const, network: 'sepolia', from: 'sponsor' as const, token: null, amount: '1', to: OTHER_ZK };
+    await refused(w.spend.send(await w.spend.preview(draft)));
+    w.scanned();
+    await Bun.sleep(50);
+    expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending' }]);
+    // The wallet starts that scan by itself.
+    await until(() => w.send.getState().transactions[0]?.status === 'failed');
+    expect(w.refreshes()).toBe(1);
+    expect(await w.db.all<{ status: string }>('SELECT status FROM transactions')).toEqual([{ status: 'failed' }]);
+    w.setUpdated(Date.now() + 1000);
+    expect(await w.spend.preview(draft)).toMatchObject({ kind: 'transfer' });
+  } finally {
+    sponsor.stop();
+  }
 });

@@ -104,8 +104,8 @@ export const claimed = (a: Activity): boolean => a.kind === 'receive' && a.side 
 export const UNKNOWN_TIME = 'Time unknown';
 export const dayOf = (a: Activity): string => (a.at === null ? UNKNOWN_TIME : day(a.at));
 
-/** The state of an activity on the chain, in words for the user. */
-export const STATUS: Record<Activity['status'], string> = { pending: 'Waiting for a block', confirmed: 'Confirmed', failed: 'Failed' };
+/** The state of an activity on the chain, in words for the user. With no hash, the wallet cannot see whether the network has it. */
+export const statusOf = (a: Activity): string => (a.status === 'confirmed' ? 'Confirmed' : a.status === 'failed' ? 'Failed' : a.hash ? 'Waiting for a block' : 'Sent, waiting for the result');
 
 /** The icon of an activity that has no other side to draw. */
 export const iconOf = (a: Activity) =>
@@ -133,7 +133,7 @@ export const ActivityRow = ({ activity, grouped, own, onClick }: { activity: Act
       title={nft ? d.title : (own ?? (other && addressKind(other) !== 'name' ? <span className="addr">{d.title}</span> : d.title))}
       meta={
         <>
-          {`${d.what}${activity.nfts ? ' · NFTs too' : ''}${activity.status === 'confirmed' ? '' : ` · ${STATUS[activity.status]}`}${time ? ` · ${time}` : ''}`}
+          {`${d.what}${activity.nfts ? ' · NFTs too' : ''}${activity.status === 'confirmed' ? '' : ` · ${statusOf(activity)}`}${time ? ` · ${time}` : ''}`}
           {!token.builtIn && activity.kind !== 'nft' && (
             <>
               <br />

@@ -217,6 +217,8 @@ button { cursor: pointer; }
 .bell-ring circle:first-child { stroke: var(--surface-2); }
 .bell-ring circle:last-child { stroke: var(--accent); transition: stroke-dasharray var(--time-state); }
 .bell-dot { position: absolute; top: 7px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--negative); box-shadow: 0 0 0 2px var(--bg); }
+.bell-dot.is-calm { background: var(--accent); }
+.lock-text { margin: 0; font: 400 14px/21px var(--font-ui); color: var(--fg-2); }
 .notes { display: grid; gap: 4px; margin: 0; padding: 2px 20px 8px; list-style: none; }
 .note { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; }
 .note > .net-dot { margin-top: 6px; }

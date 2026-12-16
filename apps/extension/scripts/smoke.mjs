@@ -1315,6 +1315,51 @@ try {
   const stays = await page.$eval(amountField, (el) => el.value);
   if (stays !== '') errors.push(`the source of a form went, and the form gives the amount ${stays} to ${await text('[data-pick="source"] .row-title')}`);
   await back();
+
+  // A lock while a transaction runs asks first. Escape keeps the wallet open; "Lock when it ends"
+  // shows on the lock button, can be taken back, and locks after the send.
+  const lockButton = () => page.locator('.bar-top button[aria-label*="lock" i]').click();
+  await click('Send', 'button', '.acts');
+  await screen('send');
+  await click('Payroll', 'button', '[aria-label="Your addresses"]');
+  await page.waitForSelector('.send-rest');
+  await typeTokens('0.01');
+  await click('Review');
+  await sheetIs('review');
+  await hold();
+  await click('Send', 'button', sheet);
+  await screen('send-running');
+  await click('Back to the wallet');
+  await screen('home');
+  await lockButton();
+  await sheetIs('lock');
+  await page.waitForSelector(`${sheet} [data-running="sending"]`, { timeout: 10_000 });
+  await shoot('lock-asks');
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  if (await page.$('[data-lock="waits"]')) errors.push('the lock waits after its question was closed');
+  await lockButton();
+  await sheetIs('lock');
+  await click('Lock when it ends', 'button', sheet);
+  await sheetGone();
+  await page.waitForSelector('[data-lock="waits"]');
+  await shoot('lock-waits');
+  await lockButton();
+  await sheetIs('lock');
+  await shoot('lock-waits-sheet');
+  await click('Keep it open', 'button', sheet);
+  await sheetGone();
+  await page.waitForFunction(() => !document.querySelector('[data-lock="waits"]'));
+  await lockButton();
+  await sheetIs('lock');
+  await click('Lock when it ends', 'button', sheet);
+  await sheetGone();
+  await release();
+  await screen('unlock');
+  await page.locator('input[type="password"]').fill(password);
+  await click('Unlock');
+  await screen('home');
+  if (await page.$('[data-lock="waits"]')) errors.push('the lock still waits after the unlock');
   await view('Settings', 'settings');
 
   // Step 8a: a network that the user adds, with its RPC. The form, the SDK's refusals in plain

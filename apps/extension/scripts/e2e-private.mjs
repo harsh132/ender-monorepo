@@ -19,7 +19,8 @@
 // swaps on Sepolia's Uniswap v4 pools: 0.002 ETH for USDC and 1 USDC back in the private balance,
 // each with its proof, and what each gave in its row and its details, from the private history; 0.002 ETH for USDC from Account 1, and 5 USDC for ETH from Account 1 (an
 // approve of Permit2, Permit2's approve of the router, then the swap; the page closes while the
-// second approve waits); a pair that the wallet cannot swap. Then "Max" of a payment, and the
+// second approve waits); a pair that the wallet cannot swap. Then "Max" of a payment (with the sponsor: the wallet locks
+// before the sponsor's answer, and finds the spend after the unlock), and the
 // activity before and after a lock: each private transaction is in the private history and one time
 // in the list. Then the second wallet's activity: the receive, from its private history alone. The
 // amounts are read from the fork and from the core's state. The sponsor's build has the stand-in's
@@ -121,6 +122,8 @@ const railgunFeeOf = (amount) => (amount * 25n) / 10_000n;
 const startSponsor = async () => {
   const relayer = new Wallet(RELAYER_KEY, fork);
   const sent = [];
+  // While `held` is a promise, an answer waits for it: the call is on the chain, and the wallet does not know its hash.
+  const self = { sent, held: null };
   const server = createServer(async (req, res) => {
     const head = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' };
     const answer = (status, body) => {
@@ -145,13 +148,14 @@ const startSponsor = async () => {
       }
       const out = await relayer.sendTransaction(tx);
       sent.push(out.hash);
+      await self.held;
       answer(200, { hash: out.hash });
     } catch (e) {
       answer(500, { error: String(e?.message ?? e).slice(0, 200) });
     }
   });
   await new Promise((done) => server.listen(SPONSOR_PORT, '127.0.0.1', done));
-  return { server, sent, address: relayer.address.toLowerCase() };
+  return Object.assign(self, { server, address: relayer.address.toLowerCase() });
 };
 const allowanceOf = async (owner, spender) => BigInt(await fork.call({ to: WETH, data: ERC20.encodeFunctionData('allowance', [owner, spender]) }));
 const ethOf = (address) => fork.getBalance(address);
@@ -628,12 +632,28 @@ try {
     await page.waitForSelector(`[data-screen="${kind}-running"][data-phase="proving"]`, { timeout: 30_000 });
     check(/\d+%/.test((await text('.run .stages')) ?? ''), `the proof of ${name} shows no progress: ${await text('.run .stages')}`);
     await shoot(`${name}-proving`);
-    return spendDone(kind, name);
+    return spendDone(label, kind, name);
   };
-  const spendDone = async (kind, name) => {
-    await screen(`${kind}-done`, 300_000).catch(async () => {
-      throw new Error(`${name} did not end in a block: the screen says "${await text('.run')}"`);
-    });
+  /**
+   * Waits until `end` of a spend that runs. RAILGUN's public gateway for the circuits' files can be
+   * slower than RAILGUN's limit (45 s for each circuit): then it goes on as a user does, with "Try
+   * again". The engine keeps each file that came. Any other failure stops the check.
+   */
+  const spendUntil = async (end, label, kind, name) => {
+    for (let tries = 1; ; tries++) {
+      const how = await until(async () => ((await end()) ? 'end' : (await page.$(`[data-screen="${kind}-failed"]`)) ? 'failed' : false), 300_000);
+      if (how === 'end') return;
+      const says = await text('.run');
+      if (how !== 'failed' || tries === 4 || !says?.includes('Timed out downloading artifact')) throw new Error(`${name} did not end in a block: the screen says "${says}"`);
+      log(`${name}: the download of a circuit took too long, again`);
+      await click('Try again');
+      await spendReview();
+      await click(label, 'button', sheet);
+      await page.waitForSelector(`[data-screen="${kind}-running"]`, { timeout: 30_000 });
+    }
+  };
+  const spendDone = async (label, kind, name) => {
+    await spendUntil(() => page.$(`[data-screen="${kind}-done"]`), label, kind, name);
     await shoot(`${name}-done`);
     const r = await newest();
     await click('Done');
@@ -701,7 +721,7 @@ try {
   check(core1?.phase !== 'proving' || typeof core1.progress === 'number', `the core's transaction during the proof: ${JSON.stringify(core1)}`);
   await shoot('unshield-eth-reopened', '[data-progress]');
   await page.locator('[data-progress] .prog-top').click();
-  let r = await spendDone('move', 'unshield-eth');
+  let r = await spendDone('Make public', 'move', 'unshield-eth');
   await spendRecord(r, 'unshield', second, 'make public 0.005 ETH');
   check((await ethOf(me.address)) === spent - railgunFeeOf(spent), `Account 1 has ${await ethOf(me.address)} wei after make public, not what the review said arrives`);
   if (!sponsored) {
@@ -974,7 +994,37 @@ try {
   await shoot('unshield-max-review');
   const max = units(/^([\d.]+) ETH/.exec(shown ?? '')?.[1] ?? '0');
   check(max === wethLeft - (sponsored ? 1n : 0n), `"Max" of ${wethLeft} wei of private WETH shows ${max} wei`);
-  r = await spendConfirm('Send', 'send', 'unshield-max');
+  if (sponsored) {
+    // A lock after the sponsor sent it, and before its answer: the lock asks first. After the unlock the
+    // record is there with no hash, and the wallet finds the hash on the chain, by the spend's nullifiers.
+    let letGo;
+    sponsor.held = new Promise((done) => (letGo = done));
+    await click('Send', 'button', sheet);
+    await page.waitForSelector('[data-screen="send-running"]', { timeout: 30_000 });
+    await spendUntil(async () => sponsor.sent.length === 7, 'Send', 'send', 'unshield-max');
+    await click('Back to the wallet');
+    await screen('home');
+    await page.locator('button[aria-label="Lock the wallet"]').click();
+    await sheetIs('lock');
+    check(!!(await page.$(`${sheet} [data-running="sending"]`)), `the question before the lock says: ${await text(sheet)}`);
+    await shoot('lock-asks');
+    const kept = await newest();
+    check(kept?.kind === 'unshield' && kept.status === 'pending' && kept.hash === null, `the record before the sponsor's answer: ${JSON.stringify(kept)}`);
+    await click('Lock now', 'button', sheet);
+    await screen('unlock');
+    letGo();
+    sponsor.held = null;
+    await page.locator('input[type="password"]').fill(PASSWORD);
+    await page.locator('[data-screen="unlock"] button[type="submit"]:not([disabled])').click();
+    await screen('home', 180_000);
+    const found = await until(async () => {
+      const x = await newest();
+      return x?.id === kept?.id && x.hash !== null && x.status === 'confirmed' ? x : false;
+    }, 5 * 60_000);
+    check(found && found.hash.toLowerCase() === sponsor.sent[6].toLowerCase(), `after the unlock, the record of the interrupted spend: ${JSON.stringify(await newest())}; the stand-in sent ${sponsor.sent[6]}`);
+    log('the wallet found a spend that a lock interrupted');
+  }
+  r = sponsored ? await newest() : await spendConfirm('Send', 'send', 'unshield-max');
   await spendRecord(r, 'unshield', address, '"Max"');
   check((await ethOf(OUTSIDE)) === outside + max - railgunFeeOf(max), `after "Max", the address outside has ${await ethOf(OUTSIDE)} wei, not ${outside + max - railgunFeeOf(max)}`);
   await privateTokenIs(WETH, sponsored ? 1n : 0n, 'after "Max"');

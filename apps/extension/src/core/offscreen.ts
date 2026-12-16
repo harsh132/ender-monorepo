@@ -15,6 +15,7 @@ import { ask, expose, serve, type Port } from '../link';
 import type { PageNfts } from '../wallet/adapt';
 import type { RpcMode, RpcState } from '../wallet/index';
 import { nftImageSrc } from '../wallet/nfts';
+import { createLocker } from './lock';
 import { draftError, hideQuestions, hostOf, keyHider, serveSites } from './site';
 import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
 
@@ -280,6 +281,8 @@ send.subscribe(() => {
   previews.clear();
   if (running !== IDLE) setRunning(IDLE);
 });
+
+const locker = createLocker({ own: runningStore, sites: siteRequests, vault });
 
 /** A network as a page gets it: no RPC URL, and for a network that the user added, the host that it reads from. */
 const forPage = (n: NetworkInfo) => ({ ...n, rpcUrls: [], scanRpcUrls: undefined, rpcHost: n.builtIn ? null : hostOf(n.rpcUrls[0] ?? '') });
@@ -688,6 +691,8 @@ const registry = (page: Port) => ({
   }),
   // The transaction that runs: its errors name a keyed RPC by its host only.
   transfer: expose(runningStore, { clear: () => clearRunning() }),
+  // The lock that waits for the end of what runs: the pages ask the user before a lock interrupts it.
+  locker: expose(locker, { whenDone: () => locker.whenDone(), keepOpen: () => locker.keepOpen() }),
 });
 /** The registry's type, for the pages' side of the link. */
 export type CoreServices = ReturnType<typeof registry>;

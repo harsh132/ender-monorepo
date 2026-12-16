@@ -14,6 +14,7 @@ import { addressKind } from '@ender/design';
 import { checkAddress, generateMnemonic, isName, type SessionState, type Store, type VaultState } from '@ender/sdk';
 
 import type { CoreServices, PasskeyAsk } from '../core/offscreen';
+import type { LockState } from '../core/lock';
 import { IDLE } from '../core/payment';
 import { connect } from '../link';
 import { PRIVATE_RECEIVER, accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, nftDraftOf, nftsOf, portfolioOf, sdkDraftOf, shieldDraftOf, siteOrigin, sitesOf, spendAskOf, swapAskOf, tokenInfoOf } from './adapt';
@@ -23,6 +24,7 @@ import { PRIVATE_NFT, nftImageSrc, nftKey } from './nfts';
 import { answerPasskey } from './passkey';
 
 const LOADING: VaultState = { status: 'loading', address: null, quickUnlock: false, busy: null, progress: null, error: null };
+const NOT_LOCKING: LockState = { running: null, waits: false };
 const LOCKED: SessionState = { status: 'locked', error: null };
 const NO_NAME = { name: null };
 /** The SDK's mode until it reads the user's choice. */
@@ -73,6 +75,7 @@ export const createRemoteWallet = (): Wallet => {
   const siteAsks = core.service('siteRequests');
   const payments = core.service('send');
   const running = core.service('transfer');
+  const locker = core.service('locker');
   const privateHistory = core.service('privateHistory');
   const nftList = core.service('nfts');
 
@@ -245,6 +248,12 @@ export const createRemoteWallet = (): Wallet => {
       changePassword: (current, next) => vault.call('changePassword', current, next),
       revealPhrase: (password) => vault.call('revealPhrase', password),
       destroy: () => session.call('reset'),
+    },
+    locker: {
+      getState: () => locker.getState() ?? NOT_LOCKING,
+      subscribe: locker.subscribe,
+      whenDone: () => void locker.call('whenDone').catch(() => {}),
+      keepOpen: () => void locker.call('keepOpen').catch(() => {}),
     },
     session: { getState: () => session.getState() ?? LOCKED, subscribe: session.subscribe },
     // In this page: the phrase leaves it only for `vault.create`.

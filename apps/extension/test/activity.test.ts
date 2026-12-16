@@ -129,7 +129,7 @@ test('one row for one transaction: a private transaction that the wallet sent is
     item('0xcc', { time: 3_000, received: [move(USDC, '1000000', { address: SENDER })] }),
   );
   const rows = joinActivity(records, history);
-  expect(rows.map((r) => r.hash.toLowerCase())).toEqual(['0xaa', '0xbb', '0xcc']);
+  expect(rows.map((r) => r.hash?.toLowerCase())).toEqual(['0xaa', '0xbb', '0xcc']);
   // The record's kind, time, amount (what was asked) and state; the history's amount out of the swap.
   expect(rows[0]).toEqual({ ...records[0]!, toAmount: '4.2' });
   expect(rows[0]!.at).toBe(5_000);
@@ -148,6 +148,16 @@ test('a swap that failed, or that no block has yet, gave nothing that the wallet
   // The relay contract shields back what it sold: the history has no other token, so no swap.
   const [failed] = joinActivity(activityOf(sent(record({ hash: '0xaa', status: 'failed' })), networks, book), rowsOf(item('0xaa', { kind: 'other', unshielded: [move(WETH, '2000', { address: RELAY })], received: [move(WETH, '1999')] })));
   expect(failed).not.toHaveProperty('toAmount');
+});
+
+test('a spend whose hash is not known yet is a row of its own, also next to another one and the history', () => {
+  const waits = (id: string) => record({ id, hash: null, kind: 'unshield', to: OUTSIDE, status: 'pending' });
+  const rows = joinActivity(activityOf(sent(waits('a'), waits('b')), networks, book), rowsOf(item('0xaa', { received: [move(USDC, '1')] })));
+  expect(rows.map((r) => [r.id.slice(0, 1), r.hash]).slice(0, 2)).toEqual([
+    ['a', null],
+    ['b', null],
+  ]);
+  expect(rows).toHaveLength(3);
 });
 
 test('a row of an unknown time is not new: it comes after every row with a time, in the history\'s order', () => {

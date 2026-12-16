@@ -70,7 +70,7 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
         </button>
         {failed ? (
           <p className="prog-note">
-            {state.unclear ? 'It can still arrive: check the private balance before you send it again.' : `${state.activity ? 'It failed on the chain.' : 'Nothing left your wallet.'} Open it to try again.`}
+            {state.unclear ? 'It can still arrive: the activity shows the result.' : `${state.activity ? 'It failed on the chain.' : 'Nothing left your wallet.'} Open it to try again.`}
           </p>
         ) : next ? (
           // `data-next`: the flow that the next step continues (the title of the row names it too), for the checks.

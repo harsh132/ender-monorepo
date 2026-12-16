@@ -78,6 +78,13 @@ export type SpendService = Store<SpendState> &
  */
 const SETTLE_MS = 60_000;
 
+/**
+ * How long after its send a spend with no hash (the sponsor or the broadcaster gave no clear answer, or
+ * a lock came first) holds new ones of its network. A scan of the private balance that ends after this
+ * and does not find it ends it as failed.
+ */
+const LOST_MS = 15 * 60_000;
+
 /** Different for each unlock in this process: a preview from an earlier unlock is not sent. */
 let unlocks = 0;
 
@@ -88,12 +95,13 @@ let unlocks = 0;
  */
 export type SponsorOptions = { url: string; chainIds: readonly number[] };
 
-/** The end of each error after which the sponsor may have sent the spend. */
+/** The end of each error after which the sponsor or the broadcaster may have sent the spend. */
 const MAY_ARRIVE = 'The spend may still arrive: the private balance shows it after the next scan.';
 
 /**
  * Whether an error of `spend.send` leaves the spend able to arrive, with no hash to watch: the
- * sponsor got the request and gave no clear answer. A host must not show it as "nothing was sent",
+ * sponsor or the broadcaster got the request and gave no clear answer. The history has it, as pending,
+ * until a scan finds it or it is lost. A host must not show it as "nothing was sent",
  * or offer a second try at once: a second spend can use other notes, and pay two times.
  */
 export const mayStillArrive = (e: unknown): boolean => e instanceof SendError && e.message.endsWith(MAY_ARRIVE);
@@ -125,18 +133,21 @@ export const createSpend = ({
   send,
   sponsor,
   broadcasterMaxFeeRatio = 2,
+  lostMs = LOST_MS,
   fetch: request = (url, init) => fetch(url, init),
 }: {
   engine: Engine;
   networks: Store<NetworksState>;
   tokens: Store<TokensState>;
   accounts: AccountsService;
-  balances: Pick<BalancesService, 'getState' | 'loadNetwork' | 'walletId'>;
-  send: Pick<SendService, 'getState' | 'send' | 'track'>;
+  balances: Pick<BalancesService, 'getState' | 'subscribe' | 'loadNetwork' | 'walletId' | 'refresh'>;
+  send: Pick<SendService, 'getState' | 'subscribe' | 'send' | 'expect' | 'settle'>;
   /** Ender's sponsor. Without it, only a public address can pay the gas. */
   sponsor?: SponsorOptions;
   /** The most that a RAILGUN broadcaster may ask, as a multiple of the gas's cost (default 2). */
   broadcasterMaxFeeRatio?: number;
+  /** How long a spend with no clear answer holds new ones (default 15 minutes). */
+  lostMs?: number;
   /** How the sponsor is reached: the transport's `fetch` sends it through Nox, as the RPC requests. */
   fetch?: HttpFetch;
 }): SpendService => {
@@ -171,6 +182,58 @@ export const createSpend = ({
           (t.kind === 'unshield' || t.kind === 'transfer' || t.kind === 'swap') &&
           (t.status === 'pending' || (t.confirmedAt != null && updatedAt <= t.confirmedAt && now < t.confirmedAt + SETTLE_MS)),
       );
+  };
+
+  /** By row ID: the network's times (`updatedAt`, `checkedAt`) at the last look for a spend that waits for its hash, and the timer of its last scan. */
+  let looks = new Map<string, { at: string; timer: ReturnType<typeof setTimeout> | null }>();
+  let stops: Array<() => void> = [];
+
+  /**
+   * Looks for each spend that waits for its hash, after each change of its network's private balance:
+   * the engine knows the transaction that spent its notes. One that a scan does not find after
+   * `lostMs` is lost; that scan starts by itself.
+   */
+  const look = (): void => {
+    const walletId = balances.walletId();
+    if (!walletId) return;
+    for (const t of send.getState().transactions) {
+      if (t.hash !== null || t.status !== 'pending') continue;
+      const n = networks.getState().networks.find((m) => m.builtIn && m.chainId === t.chainId);
+      const networkName = n && RAILGUN_NETWORKS[n.key];
+      const scan = n && balances.getState().scans.find((s) => s.network === n.key);
+      // No time: the engine did not load the network yet.
+      if (!networkName || !scan || (scan.updatedAt ?? scan.checkedAt) == null) continue;
+      const last = looks.get(t.id);
+      const at = `${scan.updatedAt} ${scan.checkedAt}`;
+      if (last?.at === at) continue;
+      const left = t.submittedAt + lostMs - Date.now();
+      looks.set(t.id, { at, timer: last?.timer ?? (left > 0 ? setTimeout(() => void balances.refresh().catch(() => {}), left) : null) });
+      const late = scan.checkedAt != null && scan.checkedAt >= t.submittedAt + lostMs;
+      void engine
+        .send<string | null>({ type: 'findSpend', networkName, walletId, nullifiers: t.nullifiers ?? [] })
+        .then((hash) => (hash ? send.settle(t.id, { hash }) : late ? send.settle(t.id, 'lost') : undefined))
+        // A failed look ends nothing: the next change of the balance looks again.
+        .catch(() => {});
+    }
+  };
+
+  /**
+   * Gives a proved spend to another that sends it (`go`: the sponsor, a broadcaster). The record comes
+   * first: after it, a lock, a crash or no clear answer leaves a row that the next scan ends, and that
+   * holds new spends until then. An error after which the spend cannot arrive takes the row away.
+   */
+  const handOver = async (p: SendPreview, call: SpendCall, account: string, source: 'sponsor' | 'broadcaster', go: () => Promise<string>): Promise<string> => {
+    const id = await send.expect(p, call.nullifiers, account, source);
+    let hash: string;
+    try {
+      hash = await go();
+    } catch (e) {
+      if (!mayStillArrive(e)) await send.settle(id, 'refused').catch(() => {});
+      throw e;
+    }
+    // It is sent: a write that fails leaves the row to the next scan.
+    await send.settle(id, { hash }).catch(() => {});
+    return hash;
   };
 
   /** A sponsored draft needs a sponsor that serves its network. */
@@ -253,10 +316,18 @@ export const createSpend = ({
       unlock = `${Date.now()}-${++unlocks}`;
       key = engineKey(normaliseMnemonic(phrase));
       set({ phase: 'ready', proving: null });
+      for (const stop of stops) stop();
+      // The rows can open after the first scan, and the other way round.
+      stops = [balances.subscribe(look), send.subscribe(look)];
+      look();
     },
     close: () => {
       session += 1;
       key = null;
+      for (const stop of stops) stop();
+      stops = [];
+      for (const { timer } of looks.values()) if (timer) clearTimeout(timer);
+      looks = new Map();
       set({ phase: 'locked', proving: null });
     },
 
@@ -589,16 +660,13 @@ export const createSpend = ({
         if (!account || !b) throw new SendError('Unlock the wallet first.', 'invalid');
         // The proof took long: an ended quote is refused by the broadcaster, so nothing is sent.
         if (b.expiration <= Date.now()) throw new SendError("The broadcaster's fee quote ended during the proof. Nothing was sent. Preview it again.", 'invalid');
-        let hash: string;
-        try {
-          // Over Waku, encrypted to the broadcaster: it checks the fee and the proof of innocence, then sends it.
-          hash = await engine.send<string>({ type: 'broadcast', networkName, call, broadcaster: b });
-        } catch (e) {
-          const why = e instanceof Error ? e.message : String(e);
-          throw new SendError(`The broadcaster did not send the spend (${why.slice(0, 160)}). Nothing was sent, or it shows in the private balance after the next scan.`, 'network');
-        }
-        if (mine === session) await send.track(p, hash, account, 'broadcaster');
-        return hash;
+        // Over Waku, encrypted to the broadcaster: it checks the fee and the proof of innocence, then sends it.
+        return handOver(p, call, account, 'broadcaster', () =>
+          engine.send<string>({ type: 'broadcast', networkName, call, broadcaster: b }).catch((e: unknown) => {
+            const why = /^The broadcaster refused it: ([\s\S]*)/.exec(e instanceof Error ? e.message : '')?.[1];
+            throw new SendError(why === undefined ? `The broadcaster gave no clear answer. ${MAY_ARRIVE}` : `The broadcaster did not send the spend (${why.slice(0, 160)}). Nothing was sent.`, 'network');
+          }),
+        );
       }
       if (p.from === 'sponsor') {
         // The sponsor simulates it at the real gas price before it sends: the same check as below.
@@ -616,10 +684,7 @@ export const createSpend = ({
           // A lock during that read: nothing goes to the sponsor.
           if (mine !== session) throw new SendError('The wallet was locked. Nothing was sent.', 'invalid');
         }
-        const hash = await relay(n.chainId, proved, p.gasPrice!);
-        // A lock now: the spend is on its way; the next unlock sees it in the balances, not in the history.
-        if (mine === session) await send.track(p, hash, account);
-        return hash;
+        return handOver(p, call, account, 'sponsor', () => relay(n.chainId, proved, p.gasPrice!));
       }
       // The chain's own check before any broadcast: a spend over notes that are spent already (the
       // engine had not seen them yet) reverts here, and costs nothing.

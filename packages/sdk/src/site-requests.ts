@@ -1,4 +1,4 @@
-import { JsonRpcProvider, Transaction, TypedDataEncoder, VoidSigner, getAddress, getBytes, hexlify, isHexString, randomBytes, toUtf8String, type TransactionRequest } from 'ethers';
+import { JsonRpcProvider, TypedDataEncoder, VoidSigner, getAddress, getBytes, hexlify, isHexString, randomBytes, toUtf8String, type TransactionRequest } from 'ethers';
 
 import { SIMPLE_7702_ACCOUNT, delegationOf, priceBatch, type PricedBatch } from './batch';
 
@@ -6,7 +6,7 @@ import type { SharedSql } from './db';
 import { BUILT_IN_NETWORKS, shownNetworks, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
-import { SendError, broadcast, refused, type SendService } from './send';
+import { SendError, type SendService, type TrackEntry } from './send';
 import type { WalletService } from './session';
 import { siteKey, type SitesService, type Verification } from './sites';
 import { previewCalls, type TxPreview } from './tx-preview';
@@ -77,6 +77,8 @@ export type SiteRequestsState = {
   phase: 'locked' | 'ready';
   /** Oldest first. */
   requests: SiteRequest[];
+  /** How many approved transactions are on their way to the network: a host asks before a lock while there are some. */
+  sending: number;
 };
 
 export type SiteRequestsService = Store<SiteRequestsState> &
@@ -289,9 +291,9 @@ export const createSiteRequests = ({
 }: {
   sites: Pick<SitesService, 'getState' | 'preview' | 'connect' | 'disconnect' | 'signer'>;
   networks: Store<NetworksState>;
-  send: Pick<SendService, 'track' | 'getState'>;
+  send: Pick<SendService, 'submit' | 'getState'>;
 }): SiteRequestsService => {
-  let state: SiteRequestsState = { phase: 'locked', requests: [] };
+  let state: SiteRequestsState = { phase: 'locked', requests: [], sending: 0 };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<SiteRequestsState>): void => {
     state = { ...state, ...patch };
@@ -419,7 +421,7 @@ export const createSiteRequests = ({
       chains = new Map();
       sending = new Map();
       bundles = new Map();
-      set({ phase: 'ready', requests: [] });
+      set({ phase: 'ready', requests: [], sending: 0 });
     },
     close: () => {
       // A lock: every waiting request ends, and an approval that has not sent yet stops (`live`).
@@ -429,7 +431,7 @@ export const createSiteRequests = ({
       chains = new Map();
       sending = new Map();
       bundles = new Map();
-      set({ phase: 'locked', requests: [] });
+      set({ phase: 'locked', requests: [], sending: 0 });
     },
     chainOf: (url) => {
       const origin = siteKey(url);
@@ -650,6 +652,7 @@ export const createSiteRequests = ({
         const n = network(request.chainId);
         if (!n) throw new ProviderError(4902, 'Ender does not have the site’s network.');
         const provider = providerFor(n);
+        set({ sending: state.sending + 1 });
         try {
           const wallet = signer.connect(provider);
           const batch = request.kind === 'calls' ? (p.payload as { id: string; priced: PricedBatch }) : null;
@@ -692,21 +695,23 @@ export const createSiteRequests = ({
             // Taken before the broadcast, with no wait after the check: a lock now cannot let another unlock take it.
             const nonces = batch ? [Number(tx.nonce), Number(tx.nonce) + 1] : [Number(tx.nonce)];
             for (const nonce of nonces) taken.set(nonce, (taken.get(nonce) ?? 0) + 1);
-            const hash = Transaction.from(signed).hash!;
-            try {
-              await broadcast(n, signed);
-            } catch (errors) {
-              // No RPC took it: this broadcast's count only (another broadcast of the nonce keeps it).
+            /** No RPC took it: this broadcast's count only (another broadcast of the nonce keeps it). */
+            const free = (): void => {
               for (const nonce of nonces) {
                 const left = taken.get(nonce)! - 1;
                 if (left > 0) taken.set(nonce, left);
                 else taken.delete(nonce);
               }
-              // Every RPC refused it for a reason in the transaction: it is on none of them. Else it can
-              // still arrive: the site gets its hash, and the history shows it as pending, so that nobody
-              // sends it again after an error.
-              if ((errors as unknown[]).every(refused)) throw (errors as unknown[])[0];
-            }
+            };
+            // In the history before its broadcast, with the site as the kind's detail: the wallet signed it for a site.
+            const entry: TrackEntry = { chainId: request.chainId, kind: 'site', to: batch ? request.address : (request as { to: string | null }).to, token: null, symbol: n.nativeCurrency.symbol, decimals: n.nativeCurrency.decimals, amount: batch ? batch.priced.value.toString() : (request as { value: string }).value };
+            const { hash, answered } = await send.submit(n, signed, entry, request.address, 'site').catch((e: unknown) => {
+              free();
+              throw e;
+            });
+            // No clear answer: it can still arrive. The site gets its hash, and the history shows it as
+            // pending, so that nobody sends it again after an error.
+            if (!answered) free();
             return hash;
           });
           queue.set(key, run.catch(() => {}));
@@ -719,21 +724,12 @@ export const createSiteRequests = ({
             throw e;
           }
           reserved.hash = sent;
-          // In the history, with the site as the kind's detail: the wallet signed it for a site.
-          // ponytail: a lock during the broadcast leaves it out of the history (the next wallet's database); keep a queue for the next unlock of this wallet if that matters.
-          if (generation === mine)
-            await send
-              .track(
-                { chainId: request.chainId, kind: 'site', to: batch ? request.address : (request as { to: string | null }).to, token: null, symbol: n.nativeCurrency.symbol, decimals: n.nativeCurrency.decimals, amount: batch ? batch.priced.value.toString() : (request as { value: string }).value },
-                sent,
-                request.address,
-                'site',
-              )
-              .catch(() => {});
           p.resolve(batch ? { id: batch.id } : sent);
           return null;
         } finally {
           provider.destroy();
+          // A lock set it to 0, and a later unlock counts its own.
+          if (generation === mine) set({ sending: state.sending - 1 });
         }
       } catch (e) {
         const error = e instanceof ProviderError ? e : new ProviderError(-32603, (e instanceof Error ? e.message : String(e)).slice(0, 200));
