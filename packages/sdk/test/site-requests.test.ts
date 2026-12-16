@@ -2,7 +2,7 @@
 // Without anvil (Foundry) on the PATH, these tests are skipped.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { AbiCoder, Interface, JsonRpcProvider, TypedDataEncoder, Wallet, parseEther, recoverAddress, verifyMessage, verifyTypedData } from 'ethers';
+import { AbiCoder, Interface, JsonRpcProvider, Transaction, TypedDataEncoder, Wallet, parseEther, recoverAddress, verifyMessage, verifyTypedData } from 'ethers';
 
 import {
   ProviderError,
@@ -960,6 +960,38 @@ it('send: the same signed transaction again keeps its row, also when every RPC r
   await expect(w.send.submit(ANVIL_NET, signed, entry, signer.address, 'site')).rejects.toBeDefined();
   expect(w.send.getState().transactions).toEqual([row!]);
   expect(await w.db.all<{ hash: string; status: string; amount: string }>('SELECT t.hash, t.status, a.amount FROM transactions t JOIN transaction_assets a ON a.tx_id = t.id')).toEqual([{ hash, status: 'confirmed', amount: '1' }]);
+});
+
+it('send: a dropped transaction that was mined after all is not failed: after a refusal of the same one again, and after an unlock', async () => {
+  for (const again of [true, false]) {
+    const w = await setup();
+    const signer = Wallet.createRandom().connect(chain);
+    await chain.send('anvil_setBalance', [signer.address, `0x${parseEther('1').toString(16)}`]);
+    const to = Wallet.createRandom().address;
+    const signed = await signer.signTransaction({ to, value: 1n, nonce: 0, gasLimit: 21_000n, gasPrice: 10n ** 10n, chainId: 31337 });
+    const { hash } = Transaction.from(signed);
+    const id = `31337:${hash}`;
+    await w.db.run(
+      `INSERT INTO transactions (id, chain_id, hash, wallet_address, kind, status, to_address, submitted_at, confirmed_at, source, metadata) VALUES (?, 31337, ?, ?, 'site', 'failed', ?, ?, ?, 'site', '{}')`,
+      [id, hash!, signer.address.toLowerCase(), to, Date.now(), Date.now()],
+    );
+    const row = () => w.send.getState().transactions.find((t) => t.id === id);
+    await w.send.open(w.db, w.words);
+    // Not on the chain: the look at the unlock changes nothing.
+    await Bun.sleep(300);
+    expect(row()).toMatchObject({ status: 'failed', blockNumber: null });
+    await chain.send('eth_sendRawTransaction', [signed]);
+    await chain.waitForTransaction(hash!);
+    if (again) {
+      const entry = { chainId: 31337, kind: 'site', to, token: null, symbol: 'ETH', decimals: 18, amount: '1' };
+      await expect(w.send.submit(ANVIL_NET, signed, entry, signer.address, 'site')).rejects.toBeDefined();
+    } else {
+      await w.send.close();
+      await w.send.open(w.db, w.words);
+    }
+    await until(() => row()?.status === 'confirmed');
+    expect(await w.db.all<{ status: string }>('SELECT status FROM transactions WHERE id = ? AND block_number IS NOT NULL', [id])).toEqual([{ status: 'confirmed' }]);
+  }
 });
 
 test('site requests: a network that does not show is not a site network', async () => {

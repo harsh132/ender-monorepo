@@ -3,12 +3,12 @@
 // wait, and where a question shows.
 import { expect, test } from 'bun:test';
 
-import type { SiteRequest as SdkSiteRequest } from '@ender/sdk';
+import type { SiteRequest as SdkSiteRequest, SiteRequestsState } from '@ender/sdk';
 
-import { BUILT_IN_NETWORKS } from '@ender/sdk';
+import { BUILT_IN_NETWORKS, ProviderError } from '@ender/sdk';
 import type { NetworksState } from '@ender/sdk';
 
-import { MAX_WAITING, hideQuestions, keyHider, narrow, questionLimit, showIn, siteOf, surfaceOf } from '../src/core/site';
+import { MAX_WAITING, hideQuestions, keyHider, narrow, questionLimit, serveSites, showIn, siteOf, surfaceOf } from '../src/core/site';
 import { MAX_MESSAGE, PAGE_TOKEN } from '../src/link';
 import { requestOf, sitesOf } from '../src/wallet/adapt';
 
@@ -97,16 +97,61 @@ test("site: the questions that go to a wallet page name a keyed RPC by its host 
     fee: '1',
     preview: { status: 'done', simulated: false, ok: null, calls: [], changes: [], warnings: [{ text: `Could not simulate: request to ${KEYED}/ failed (status 500)`, danger: false }] },
   };
-  const hidden = hideQuestions({ phase: 'ready', requests: [question], held: [] }, hide);
+  const hidden = hideQuestions({ phase: 'ready', requests: [question], held: [], failed: [] }, hide);
   expect(JSON.stringify(hidden)).not.toContain('s3cr3tK3y');
   expect((hidden.requests[0] as { preview: { warnings: { text: string }[] } }).preview.warnings[0]!.text).toBe('Could not simulate: request to eth-sepolia.example-rpc.io/ failed (status 500)');
   // The rest stays as it was.
   expect(hidden.requests[0]).toMatchObject({ id: 'q1', kind: 'transaction', fee: '1' });
   // A connect goes to a page without the URL of the site's icon: the site chose it, and a page must not load it.
   const connect: SdkSiteRequest = { id: 'q2', origin: 'app.example.org', address: '0xabc', chainId: 1, kind: 'connect', name: 'Example', iconUri: 'https://tracker.example.org/pixel.png', verification: 'BROWSER', known: false };
-  const forPage = hideQuestions({ phase: 'ready', requests: [connect], held: [] }, hide);
+  const forPage = hideQuestions({ phase: 'ready', requests: [connect], held: [], failed: [] }, hide);
   expect(JSON.stringify(forPage)).not.toContain('tracker.example.org');
   expect(forPage.requests[0]).toMatchObject({ id: 'q2', kind: 'connect', name: 'Example', iconUri: null });
+});
+
+test('site: a transaction that was not sent waits in the core until the user closes it, or a lock', async () => {
+  const tx = (id: string): SdkSiteRequest => ({ id, origin: 'app.example.org', address: '0xabc', chainId: 1, kind: 'transaction', to: null, value: '0', data: '0x', fee: '1', preview: { status: 'pending' } });
+  let state: SiteRequestsState = { phase: 'ready', requests: [], sending: 0 };
+  const listeners = new Set<() => void>();
+  const set = (patch: Partial<SiteRequestsState>): void => {
+    state = { ...state, ...patch };
+    for (const l of listeners) l();
+  };
+  const store = { getState: () => state, subscribe: (l: () => void) => (listeners.add(l), () => void listeners.delete(l)) };
+  let error: ProviderError | null = null;
+  const siteRequests = {
+    ...store,
+    approve: async (id: string) => {
+      set({ requests: state.requests.filter((x) => x.id !== id) });
+      await Promise.resolve();
+      return error;
+    },
+  };
+  // The web build: no Chrome port, and no request window.
+  Object.assign(globalThis, { __WEB__: true });
+  try {
+    const served = serveSites({ siteRequests, sites: store, vault: store, networks: store, hideKeys: (t: string) => t } as never);
+    const failed = () => served.questions.getState().failed.map((f) => [f.request.id, f.error]);
+    const answer = async (id: string, e: ProviderError | null) => {
+      set({ requests: [tx(id)] });
+      error = e;
+      await served.approve(id);
+    };
+    await answer('sent', null);
+    await answer('lock', new ProviderError(4100, 'Ender locked.'));
+    expect(failed()).toEqual([]);
+    // Two refusals, also one that comes while the other shows; with no signed transaction in the words.
+    await answer('a', new ProviderError(-32603, 'insufficient funds (transaction="0x02", code=INSUFFICIENT_FUNDS)'));
+    await answer('b', new ProviderError(-32603, 'nonce too low'));
+    expect(failed()).toEqual([['a', 'insufficient funds'], ['b', 'nonce too low']]);
+    expect(sitesOf(null, served.questions.getState()).failed[0]).toMatchObject({ request: { id: 'a', origin: 'https://app.example.org' }, error: 'insufficient funds' });
+    served.dismiss('a');
+    expect(failed()).toEqual([['b', 'nonce too low']]);
+    set({ phase: 'locked' });
+    expect(failed()).toEqual([]);
+  } finally {
+    Object.assign(globalThis, { __WEB__: false });
+  }
 });
 
 test('site: a question shows in the side panel, else in one request window', () => {
@@ -145,8 +190,8 @@ test("site: the SDK's questions as the screens show them", () => {
   expect(requestOf({ ...base, kind: 'sign', method: 'eth_signTypedData_v4', message: JSON.stringify({ ...nested, primaryType: 'Person' }) })).toMatchObject({ typed: { primaryType: 'Person' } });
 
   // A locked wallet shows no question; the sites that wait for the unlock are URLs.
-  expect(sitesOf(null, { phase: 'locked', requests: [connect], held: ['app.example.org'] })).toEqual({ sites: [], requests: [], held: ['https://app.example.org'] });
-  expect(sitesOf(null, { phase: 'ready', requests: [connect], held: [] }).requests).toHaveLength(1);
+  expect(sitesOf(null, { phase: 'locked', requests: [connect], held: ['app.example.org'], failed: [] })).toEqual({ sites: [], requests: [], held: ['https://app.example.org'], failed: [] });
+  expect(sitesOf(null, { phase: 'ready', requests: [connect], held: [], failed: [] }).requests).toHaveLength(1);
 });
 
 const networks: NetworksState = { phase: 'ready', networks: [...BUILT_IN_NETWORKS], active: BUILT_IN_NETWORKS[0]!, showTestnets: true, error: null };
@@ -193,5 +238,5 @@ test("site: a transaction and a batch as the screens show them: whole ETH, the n
   });
   // A second batch of the same address delegates no more.
   expect(requestOf({ ...calls, delegates: false }, networks)).toMatchObject({ delegates: false });
-  expect(sitesOf(null, { phase: 'ready', requests: [tx, calls], held: [] }, networks).requests.map((r) => r.kind)).toEqual(['transaction', 'calls']);
+  expect(sitesOf(null, { phase: 'ready', requests: [tx, calls], held: [], failed: [] }, networks).requests.map((r) => r.kind)).toEqual(['transaction', 'calls']);
 });

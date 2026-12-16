@@ -11,7 +11,7 @@
  * A site never reaches the registry of the wallet's own pages (`../link.ts`): its port can only make
  * provider requests. The questions wait in the SDK; a wallet page answers them by their IDs.
  */
-import { ProviderError, parsePageMessage, siteKey, type PageRequest, type SiteRequestsService, type SiteRequestsState, type SitesService, type Store, type VaultState } from '@ender/sdk';
+import { ProviderError, parsePageMessage, siteKey, type PageRequest, type SiteRequestsService, type SiteRequest as SdkRequest, type SiteRequestsState, type SitesService, type Store, type VaultState } from '@ender/sdk';
 
 import { MAX_ICON_URL, MAX_MESSAGE, PAGE_TOKEN, SITE_PORT, type Port, type ToSite } from '../link';
 
@@ -101,8 +101,12 @@ export const questionLimit = () => {
  */
 export const hideQuestions = (q: SiteQuestions, hideKeys: (text: string) => string): SiteQuestions => {
   const hidden = JSON.parse(hideKeys(JSON.stringify(q))) as SiteQuestions;
+  // `failed` has only transactions: no icon.
   return { ...hidden, requests: hidden.requests.map((r) => (r.kind === 'connect' ? { ...r, iconUri: null } : r)) };
 };
+
+/** An error's own words: ethers puts its whole request after them, as ` (key=value, …)`, with the signed transaction. */
+export const words = (text: string): string => text.replace(/ \(\w+=[\s\S]*$/, '');
 
 /**
  * The host of an RPC's URL: what a page may know of it. A key is in the path or the query most of
@@ -151,8 +155,12 @@ export const showIn = (open: Iterable<Surface>): Surface | 'open-window' => {
 /** The core asks the service worker for the request window (the core has no `chrome.windows`). */
 export type OpenRequestWindow = { type: 'open-request-window' };
 
-/** The questions as a wallet page gets them: the SDK's, and the sites whose connect waits for an unlock. */
-export type SiteQuestions = SiteRequestsState & { held: string[] };
+/**
+ * The questions as a wallet page gets them: the SDK's, the sites whose connect waits for an unlock,
+ * and the approved transactions that were not sent, each with the reason, until the user closes it. They are the
+ * core's: the page that approved one can close before the network's answer.
+ */
+export type SiteQuestions = SiteRequestsState & { held: string[]; failed: { request: SdkRequest; error: string }[] };
 
 type Page = { port: chrome.runtime.Port; url: string; key: string; ends: AbortController; running: number; accounts: string; chain: number | null };
 type Held = { at: number; go: () => void; fail: (e: ProviderError) => void };
@@ -185,18 +193,21 @@ export const serveSites = ({
   const arrived = new Map<string, number>();
   let asked = 0;
 
-  const heldListeners = new Set<() => void>();
+  let failed: SiteQuestions['failed'] = [];
+
+  /** Of `held` and `failed`. */
+  const ownListeners = new Set<() => void>();
   const changed = (): void => {
-    for (const l of heldListeners) l();
+    for (const l of ownListeners) l();
   };
   const questions: Store<SiteQuestions> = {
-    getState: () => ({ ...siteRequests.getState(), held: [...held.keys()] }),
+    getState: () => ({ ...siteRequests.getState(), held: [...held.keys()], failed }),
     subscribe: (l) => {
       const off = siteRequests.subscribe(l);
-      heldListeners.add(l);
+      ownListeners.add(l);
       return () => {
         off();
-        heldListeners.delete(l);
+        ownListeners.delete(l);
       };
     },
   };
@@ -242,6 +253,8 @@ export const serveSites = ({
 
   let count = 0;
   siteRequests.subscribe(() => {
+    // A lock: the next unlock can be of another wallet.
+    if (siteRequests.getState().phase === 'locked') failed = [];
     const now = siteRequests.getState().requests;
     for (const r of now) if (!arrived.has(r.id)) arrived.set(r.id, Date.now());
     for (const id of arrived.keys()) if (!now.some((r) => r.id === id)) arrived.delete(id);
@@ -371,6 +384,25 @@ export const serveSites = ({
 
   return {
     questions,
+    /**
+     * The user's yes. It gives the error that the site got, or null. A lock is not news, and the
+     * next unlock can be of another wallet.
+     */
+    approve: async (id: string): Promise<ProviderError | null> => {
+      const request = siteRequests.getState().requests.find((r) => r.id === id);
+      const error = await siteRequests.approve(id);
+      if (!error || error.code === 4100) return null;
+      if (request?.kind === 'transaction' || request?.kind === 'calls') {
+        failed = [...failed, { request, error: words(error.message) }];
+        changed();
+      }
+      return error;
+    },
+    /** The user closed a transaction that was not sent. */
+    dismiss: (id: string): void => {
+      failed = failed.filter((f) => f.request.id !== id);
+      changed();
+    },
     /** A wallet page's port: a side panel or a request window shows the questions while it is open. */
     surface: (port: Port): void => {
       // A Chrome port names its page. The web build's page is not a surface: it has no site to answer.

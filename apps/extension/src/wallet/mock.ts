@@ -344,7 +344,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const shown = <T extends { network: string }>(list: T[]): T[] => list.filter((x) => allNetworks().some((n) => n.key === x.network));
   const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), allTokens: allTokens(true), holdings: shown(saved.holdings), pending: [], blocked: saved.blocked ?? [], loading: false, scans: saved.scans ?? [] });
   const networks = cell<NetworksState>({ networks: allNetworks(), active: networkOf(), showTestnets: !!saved.showTestnets });
-  const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [] });
+  const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [], failed: [] });
   const portfolio = cell<PortfolioState>(portfolioOf());
   const activity = cell<Activity[]>(shown(saved.activity));
   const nftsOf = (): NftsState => ({ nfts: shown(saved.nfts), loading: false, error: null });
@@ -369,7 +369,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     portfolio.set(portfolioOf());
     activity.set(shown(saved.activity));
     nfts.set(nftsOf());
-    sites.set({ sites: saved.sites, requests: saved.requests, held: [] });
+    sites.set({ sites: saved.sites, requests: saved.requests, held: [], failed: [] });
   };
   // The payments that this page made. Their receivers were typed: they stay in this page's memory,
   // and the stored copy has the payment without its receiver.
@@ -694,6 +694,8 @@ export const createMockWallet = (pace = 1): Wallet => {
               : [...saved.sites, { origin: request.origin, address: request.address, since: Date.now(), connected: true }],
         });
       },
+      // The sample network refuses nothing.
+      dismiss: async () => {},
       disconnect: async (origin) => {
         reread();
         // The site keeps its address: it can have funds, and the site gets it again at its next connect.

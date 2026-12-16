@@ -16,7 +16,7 @@ import type { PageNfts } from '../wallet/adapt';
 import type { RpcMode, RpcState } from '../wallet/index';
 import { nftImageSrc } from '../wallet/nfts';
 import { createLocker } from './lock';
-import { draftError, hideQuestions, hostOf, keyHider, serveSites } from './site';
+import { draftError, hideQuestions, hostOf, keyHider, serveSites, words } from './site';
 import { IDLE, candidatesOf, clearable, maxCall, maxPreview, maxSpend, outcomeOf, payerOf, reviewOf, richest, roomFor, runningOf, type Kept, type Running, type SwapAsk } from './payment';
 
 /**
@@ -239,12 +239,11 @@ const siteQuestions = serveSites({ siteRequests, sites, vault, networks, hideKey
 
 /**
  * The user's yes to a site's question. The site gets its answer from the SDK; the page that said yes
- * gets the same error, to show it: a network that refused the transaction. A lock is not news.
+ * gets the same error. A transaction that was not sent also waits in the questions (`failed`), for each page.
  */
 const approveSite = async (id: string): Promise<void> => {
-  const error = await siteRequests.approve(id);
-  // ethers puts its whole request after its words, as ` (key=value, …)` (the signed transaction too): the page gets the words.
-  if (error && error.code !== 4100) throw new Error(hideKeyed(error.message.replace(/ \(\w+=[\s\S]*$/, '')));
+  const error = await siteQuestions.approve(id);
+  if (error) throw new Error(hideKeyed(words(error.message)));
 };
 
 /** The errors of the payment's actions: an RPC's error can quote its URL. */
@@ -599,7 +598,7 @@ const registry = (page: Port) => ({
   // question's ID: the SDK signs only what it kept when the site asked. First: a page gets the states
   // in this order, and the request window closes when the wallet is open and no question waits. A
   // transaction's preview can quote an RPC's error.
-  siteRequests: expose(view(siteQuestions.questions, (q) => hideQuestions(q, hideKeyed)), { approve: (id: string) => approveSite(id), reject: (id: string) => siteRequests.reject(id) }),
+  siteRequests: expose(view(siteQuestions.questions, (q) => hideQuestions(q, hideKeyed)), { approve: (id: string) => approveSite(id), reject: (id: string) => siteRequests.reject(id), dismiss: (id: string) => siteQuestions.dismiss(id) }),
   vault: expose(vault, {
     create: (phrase: string, password: string) => vault.create(phrase, password),
     unlock: (password: string) => vault.unlock(password),

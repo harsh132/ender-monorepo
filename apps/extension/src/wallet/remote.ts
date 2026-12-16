@@ -179,6 +179,7 @@ export const createRemoteWallet = (): Wallet => {
     ...derive([siteList, siteAsks, nets], () => sitesOf(siteList.getState(), siteAsks.getState(), nets.getState())),
     // The core gives the network's refusal of a transaction; its words have no key.
     answer: (id, approve) => siteAsks.call(approve ? 'approve' : 'reject', id),
+    dismiss: (id) => siteAsks.call('dismiss', id),
     disconnect: (origin) => siteList.call('disconnect', siteOrigin(origin)),
     // Only a `data:image/…` URL, also from the core. The page keeps no copy: the core has the icons of
     // this unlock, and a new connect of the site can name another one.

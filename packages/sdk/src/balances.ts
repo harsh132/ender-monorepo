@@ -28,7 +28,7 @@ export type NetworkScan = {
   network: string;
   status: 'waiting' | 'scanning' | 'done' | 'error';
   progress: number;
-  /** When a scan of this network last ended. Null: not checked yet, and its balances are the ones that the database kept. */
+  /** When the last scan of this network that ended well started: the balances have all of the chain up to then. Null: not checked yet, and its balances are the ones that the database kept. */
   checkedAt: number | null;
   /** When the engine last gave this network's balances in this unlock (a scan, or its poller). */
   updatedAt: number | null;
@@ -274,7 +274,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
   /** By chain ID: the newest TXID check. An older answer that comes later is dropped. */
   let txidTurns = new Map<number, number>();
   /** By chain ID: the count of stops when its newest TXID check started. A stop after it needs another check. */
-  let checkedAt = new Map<number, number>();
+  let txidChecks = new Map<number, number>();
   /** When the last sweep of the trees ran, and the sweep that waits. */
   let sweepAt = 0;
   let sweepTimer: ReturnType<typeof setTimeout> | null = null;
@@ -422,7 +422,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
   const checkTxid = async (n: NetworkInfo, mine: number): Promise<void> => {
     const turn = (txidTurns.get(n.chainId) ?? 0) + 1;
     txidTurns.set(n.chainId, turn);
-    checkedAt.set(n.chainId, stalls);
+    txidChecks.set(n.chainId, stalls);
     const s = await engine.send<TxidStatus>({ type: 'txidStatus', networkName: RAILGUN_NETWORKS[n.key]! }).catch(() => null);
     if (mine !== attempt || txidTurns.get(n.chainId) !== turn || s?.local == null || s.validated == null) return;
     if (s.local < s.validated) paused.add(n.chainId);
@@ -446,7 +446,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
         if (mine !== attempt) return;
         sweepAt = Date.now();
         for (const n of wanted() ?? []) {
-          if (synced.has(n.chainId) && n.chainId !== inFlight && (checkedAt.get(n.chainId) ?? 0) < stalls) void checkTxid(n, mine);
+          if (synced.has(n.chainId) && n.chainId !== inFlight && (txidChecks.get(n.chainId) ?? 0) < stalls) void checkTxid(n, mine);
         }
       },
       Math.max(0, sweepAt + sweepMs - Date.now()),
@@ -589,6 +589,8 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
       incomplete.delete(n.chainId);
       // Before the command: the event can come before its answer.
       const complete = completion(n.chainId);
+      // Not the time of its end: a scan can take minutes, and it does not read what came after its start.
+      const checkedAt = Date.now();
       inFlight = n.chainId;
       const command = engine.send({ type: 'refreshBalances', chain: { type: 0, id: n.chainId }, walletIds: [r.id] }).finally(() => {
         if (inFlight === n.chainId) inFlight = null;
@@ -601,7 +603,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
         await writes;
         if (!ended && r.mine === attempt && !writeFailure && scans.get(n.key)?.status === 'scanning') {
           waits.delete(n.key);
-          setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now(), failures: 0 });
+          setScan(n.key, { status: 'done', progress: 1, checkedAt, failures: 0 });
         }
       });
       await command;
@@ -610,13 +612,13 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
       // A stop since the network's last check (during this scan, or before it, while a sweep waited
       // and then skipped the scanning network), or a pause: check its tree against the node's. The
       // event names no network: another network's poller can stop too, and the check tells them apart.
-      if ((checkedAt.get(n.chainId) ?? 0) < stalls || paused.has(n.chainId)) void checkTxid(n, r.mine);
+      if ((txidChecks.get(n.chainId) ?? 0) < stalls || paused.has(n.chainId)) void checkTxid(n, r.mine);
       if (incomplete.has(n.chainId)) throw new Error('The scan did not finish.');
       if (!(await complete.arm())) throw new Error('The scan ended, but its balances did not come.');
       await writes;
       alive(r.mine);
       waits.delete(n.key);
-      setScan(n.key, { status: 'done', progress: 1, checkedAt: Date.now(), failures: 0 });
+      setScan(n.key, { status: 'done', progress: 1, checkedAt, failures: 0 });
     } catch (e) {
       // A lock, a fatal error and a failed write end the queue: they are the wallet's.
       if (e === STALE || r.mine !== attempt || fatal || writeFailure) throw e;
@@ -722,7 +724,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     etaDirty = new Set();
     synced = new Set();
     txidTurns = new Map();
-    checkedAt = new Map();
+    txidChecks = new Map();
     stalls = 0;
     if (sweepTimer) clearTimeout(sweepTimer);
     sweepTimer = null;
@@ -828,7 +830,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     etaDirty = new Set();
     synced = new Set();
     txidTurns = new Map();
-    checkedAt = new Map();
+    txidChecks = new Map();
     stalls = 0;
     if (sweepTimer) clearTimeout(sweepTimer);
     sweepTimer = null;

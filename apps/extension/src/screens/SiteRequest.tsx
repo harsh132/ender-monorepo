@@ -28,35 +28,34 @@ const sends = (r: SiteRequest): r is Transaction => r.kind === 'transaction' || 
 
 /**
  * The question that a surface shows, and the user's answer. The question leaves the list at the
- * answer. A transaction that the user approved stays on the screen until the network takes it
- * (`sending`), or with the network's refusal (`error`) until the user closes it: else the screen
- * would close with no word of the result.
+ * answer. A transaction that the user approved here stays on the screen until the network's answer
+ * (`sending`), or until the user closes it. One that was not sent shows with the reason (`error`)
+ * before the next question, in each surface, also one that opens later: the core keeps it.
  */
 export const useQuestion = () => {
   const wallet = useWallet();
-  const waiting = useStore(wallet.sites).requests[0];
-  const [sent, setSent] = useState<{ request: Transaction; error: string | null } | null>(null);
-  const request = sent?.request ?? waiting;
+  const { requests, failed } = useStore(wallet.sites);
+  const [sent, setSent] = useState<Transaction | null>(null);
+  const refusal = sent ? undefined : failed[0];
+  const request = sent ?? refusal?.request ?? requests[0];
   const answer = (approve: boolean): void => {
-    if (!request || sent) return;
+    if (!request || sent || refusal) return;
     // A question that is not there any more (answered in another page) has nothing to answer.
     if (!approve || !sends(request)) return void wallet.sites.answer(request.id, approve).catch(() => {});
-    setSent({ request, error: null });
-    wallet.sites.answer(request.id, true).then(
-      () => setSent((s) => (s?.request === request ? null : s)),
-      // A refusal shows also after `leave`. ponytail: not over another transaction that is on its way.
-      (e: unknown) => setSent((s) => (s && s.request !== request ? s : { request, error: e instanceof Error ? e.message : String(e) })),
-    );
+    setSent(request);
+    // The core's list has a refusal before this ends.
+    const done = (): void => setSent((s) => (s === request ? null : s));
+    wallet.sites.answer(request.id, true).then(done, done);
   };
   return {
     request,
-    sending: !!sent && sent.error === null,
-    error: sent?.error ?? null,
+    sending: !!sent,
+    error: refusal?.error ?? null,
     answer,
     /** Closes the network's refusal. */
-    dismiss: () => setSent((s) => (s?.error === null ? s : null)),
+    dismiss: () => void (refusal && wallet.sites.dismiss(refusal.request.id).catch(() => {})),
     /** Closes a transaction that is on its way: the core goes on with it. */
-    leave: () => setSent((s) => (s?.error === null ? null : s)),
+    leave: () => setSent(null),
   };
 };
 export type Question = ReturnType<typeof useQuestion>;

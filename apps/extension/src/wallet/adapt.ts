@@ -114,6 +114,7 @@ export const sitesOf = (s: SdkSites | null, q: SiteQuestions | null = null, netw
   sites: s && s.phase !== 'locked' ? s.sites.map((x) => ({ origin: asUrl(x.origin), address: x.address, since: x.firstSeenAt, connected: x.connected })) : [],
   requests: q?.phase === 'ready' ? q.requests.map((r) => requestOf(r, networks)) : [],
   held: (q?.held ?? []).map(asUrl),
+  failed: q?.phase === 'ready' ? q.failed.map((f) => ({ request: requestOf(f.request, networks), error: f.error })) : [],
 });
 
 const pretty = (value: unknown): string => JSON.stringify(value ?? {}, null, 2);

@@ -381,6 +381,10 @@ export const createSend = ({
     set({ transactions: [r, ...state.transactions.filter((t) => t.id !== r.id)].sort((a, b) => b.submittedAt - a.submittedAt) });
   };
 
+  /** No RPC knew it at the end of its watch. It can still be mined: another node can have kept it. */
+  const isDropped = (r: TxRecord): boolean => r.status === 'failed' && r.blockNumber === null && r.hash !== null;
+
+  /** Asks for the receipt until `watchMs` ends; for a dropped transaction, one time. */
   const watch = (s: Session, r: TxRecord): void => {
     // No hash yet: the private balance's scan finds it (`spend.ts`), and then it is watched.
     const { hash } = r;
@@ -391,7 +395,8 @@ export const createSend = ({
     if (!n || s.watching.has(r.id)) return;
     s.watching.add(r.id);
     const provider = providerFor(n);
-    const until = Date.now() + watchMs;
+    const dropped = isDropped(r);
+    const until = Date.now() + (dropped ? 0 : watchMs);
     /** Writes the transaction's end, and shows it. */
     const end = async (done: TxRecord) => {
       await track(
@@ -401,7 +406,7 @@ export const createSend = ({
     };
     void (async () => {
       try {
-        while (session === s && Date.now() < until) {
+        do {
           await new Promise((ok) => setTimeout(ok, pollMs));
           // A dropped connection is not a failed transaction: ask again.
           const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
@@ -411,11 +416,11 @@ export const createSend = ({
           const callFailed = (r.kind === 'swap' || r.kind === 'unshield') && receipt.logs.some((l) => l.topics[0] === CALL_ERROR);
           await end({ ...r, status: receipt.status === 1 && !callFailed ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() });
           return;
-        }
+        } while (session === s && Date.now() < until);
         // No receipt in the window. If no RPC of the network knows the transaction either, it is on
         // no chain: dropped. If one knows it, or does not answer, it stays pending, and the next
         // unlock watches it again.
-        if (session === s && (await unknownEverywhere(n, hash))) {
+        if (!dropped && session === s && (await unknownEverywhere(n, hash))) {
           await end({ ...r, status: 'failed', blockNumber: null, confirmedAt: Date.now() });
         }
       } catch {
@@ -424,6 +429,9 @@ export const createSend = ({
         // A row that waits again (the same transaction sent again, or found by a scan) is watched again.
         s.watching.delete(r.id);
         provider.destroy();
+        // It waits again since this one look at a dropped one started.
+        const now = dropped && session === s ? state.transactions.find((t) => t.id === r.id) : undefined;
+        if (now?.status === 'pending') watch(s, now);
       }
     })();
   };
@@ -451,7 +459,7 @@ export const createSend = ({
 
   /** Writes the state of a row with no block: its hash, its status and its end. */
   const restate = async (s: Session, r: TxRecord): Promise<void> => {
-    await s.db.run('UPDATE transactions SET hash = ?, status = ?, confirmed_at = ? WHERE id = ?', [r.hash ?? '', r.status, r.confirmedAt, r.id]);
+    await s.db.run('UPDATE transactions SET hash = ?, status = ?, confirmed_at = ? WHERE id = ? AND block_number IS NULL', [r.hash ?? '', r.status, r.confirmedAt, r.id]);
     show(s, r);
   };
 
@@ -500,7 +508,7 @@ export const createSend = ({
     const created = await recordFirst(s, fresh, source);
     // The same transaction was sent before: its row stays, with its own end. A dropped one waits again.
     const old = created ? undefined : state.transactions.find((t) => t.id === fresh.id);
-    const dropped = old?.status === 'failed' && old.blockNumber === null;
+    const dropped = !!old && isDropped(old);
     const r: TxRecord = dropped ? { ...old, status: 'pending', confirmedAt: null } : (old ?? fresh);
     if (dropped) await restate(s, r);
     const follow = (): void => {
@@ -516,7 +524,12 @@ export const createSend = ({
         // ponytail: if this delete fails, the row stays pending for good (no receipt comes);
         // mark it failed at the next unlock if that is ever seen.
         if (created) await forget(s, r).catch(() => {});
-        else if (dropped) await restate(s, old).catch(() => {});
+        // Not when its look has found it in a block by now. After a lock it stays pending, and the next unlock asks.
+        else if (dropped && state.transactions.find((t) => t.id === r.id)?.status === 'pending') {
+          await restate(s, old).catch(() => {});
+          // A used nonce can be its own: it was mined after its watch ended.
+          watch(s, old);
+        }
         throw (errors as unknown[])[0];
       }
       follow();
@@ -594,11 +607,12 @@ export const createSend = ({
           }),
         );
         set({ phase: 'ready', transactions });
-        const watchPending = () => {
-          if (session === s) for (const r of state.transactions) if (r.status === 'pending') watch(s, r);
+        // The dropped ones too: one that was mined after its watch ended must not stay failed.
+        const watchOpen = () => {
+          if (session === s) for (const r of state.transactions) if (r.status === 'pending' || isDropped(r)) watch(s, r);
         };
-        s.off = networks.subscribe(watchPending);
-        watchPending();
+        s.off = networks.subscribe(watchOpen);
+        watchOpen();
       } catch (e) {
         if (session === s) set({ phase: 'error', error: `The transactions did not open: ${e instanceof Error ? e.message : String(e)}` });
       }

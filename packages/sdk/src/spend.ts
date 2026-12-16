@@ -80,13 +80,23 @@ const SETTLE_MS = 60_000;
 
 /**
  * How long after its send a spend with no hash (the sponsor or the broadcaster gave no clear answer, or
- * a lock came first) holds new ones of its network. A scan of the private balance that ends after this
+ * a lock came first) holds new ones of its network. A scan of the private balance that starts after this
  * and does not find it ends it as failed.
  */
 const LOST_MS = 15 * 60_000;
 
 /** After a look for a spend that failed (an RPC gave no answer): how long until the next one. */
 const LOOK_AGAIN_MS = 15_000;
+
+/** How often, and how many times, the RPC is asked for the transaction that a broadcaster names: it can come to the RPC a moment after the answer. */
+const ANSWER_POLL_MS = 1_000;
+const ANSWER_POLLS = 20;
+
+/** Whether a transaction's calldata has all that a spend makes: the proof binds it to these commitments. */
+const makes = (data: string, commitments: readonly string[] | undefined): boolean => {
+  const hex = data.toLowerCase();
+  return !!commitments?.length && commitments.every((c) => hex.includes(c.replace(/^0x/, '').toLowerCase()));
+};
 
 /** Different for each unlock in this process: a preview from an earlier unlock is not sent. */
 let unlocks = 0;
@@ -211,8 +221,7 @@ export const createSpend = ({
       for (const hash of hashes) {
         const tx = await provider.getTransaction(hash);
         if (!tx) throw new Error('The RPC does not give the transaction that spent the notes.');
-        const data = tx.data.toLowerCase();
-        if (t.commitments?.every((c) => data.includes(c.replace(/^0x/, '').toLowerCase()))) return { hash };
+        if (makes(tx.data, t.commitments)) return { hash };
       }
       return 'lost';
     } finally {
@@ -222,8 +231,8 @@ export const createSpend = ({
 
   /**
    * Looks for each spend that another sent and that has no end on the chain, after each change of its
-   * network's private balance. One that a scan does not find after `lostMs` is lost; that scan starts
-   * by itself. A lost one is looked for too: it can still arrive, and the history must then show it.
+   * network's private balance. One that a scan that started after `lostMs` does not find is lost; that
+   * scan starts by itself. A lost one is looked for too: it can still arrive, and the history must then show it.
    */
   const look = (): void => {
     const walletId = balances.walletId();
@@ -238,9 +247,12 @@ export const createSpend = ({
       const last = looks.get(t.id);
       const at = `${scan.updatedAt} ${scan.checkedAt}`;
       if (last?.at === at) continue;
-      const left = t.submittedAt + lostMs - Date.now();
+      const due = t.submittedAt + lostMs;
+      const left = due - Date.now();
       looks.set(t.id, { at, timer: last?.timer ?? (left > 0 && t.status === 'pending' ? setTimeout(() => void balances.refresh().catch(() => {}), left) : null) });
-      const late = scan.checkedAt != null && scan.checkedAt >= t.submittedAt + lostMs;
+      const late = scan.checkedAt != null && scan.checkedAt >= due;
+      // The scan that ended started too early to prove the loss (it ran when the timer asked for one): one more.
+      if (left <= 0 && !late && t.status === 'pending' && scan.status === 'done') void balances.refresh().catch(() => {});
       const mine = session;
       void endOf(n, networkName, walletId, t)
         .then((end) => (mine === session && (end ?? late) ? send.settle(t.id, end ?? 'lost') : undefined))
@@ -274,6 +286,27 @@ export const createSpend = ({
     // It is sent: a write that fails leaves the row to the next scan.
     await send.settle(id, { hash }).catch(() => {});
     return hash;
+  };
+
+  /**
+   * Whether the transaction that a broadcaster named is this spend. RAILGUN's client gives the hash
+   * of any transaction that spent the same notes when the broadcaster does not answer, and that one
+   * can be another payment (the same phrase on another device); a broadcaster can also name any hash.
+   * False when the RPC does not know it in time, too: then the scan finds the end.
+   */
+  const isSpend = async (n: NetworkInfo, hash: string, call: SpendCall): Promise<boolean> => {
+    const mine = session;
+    const provider = providerFor(n);
+    try {
+      for (let i = 0; i < ANSWER_POLLS && mine === session; i++) {
+        if (i) await new Promise((ok) => setTimeout(ok, ANSWER_POLL_MS));
+        const tx = await provider.getTransaction(hash).catch(() => null);
+        if (tx) return tx.to?.toLowerCase() === call.to.toLowerCase() && makes(tx.data, call.commitments);
+      }
+      return false;
+    } finally {
+      provider.destroy();
+    }
   };
 
   /** A sponsored draft needs a sponsor that serves its network. */
@@ -704,12 +737,14 @@ export const createSpend = ({
         // The proof took long: an ended quote is refused by the broadcaster, so nothing is sent.
         if (b.expiration <= Date.now()) throw new SendError("The broadcaster's fee quote ended during the proof. Nothing was sent. Preview it again.", 'invalid');
         // Over Waku, encrypted to the broadcaster: it checks the fee and the proof of innocence, then sends it.
-        return handOver(p, call, account, 'broadcaster', () =>
-          engine.send<string>({ type: 'broadcast', networkName, call, broadcaster: b }).catch((e: unknown) => {
+        return handOver(p, call, account, 'broadcaster', async () => {
+          const hash = await engine.send<string>({ type: 'broadcast', networkName, call, broadcaster: b }).catch((e: unknown) => {
             const why = /^The broadcaster refused it: ([\s\S]*)/.exec(e instanceof Error ? e.message : '')?.[1];
             throw new SendError(why === undefined ? `The broadcaster gave no clear answer. ${MAY_ARRIVE}` : `The broadcaster did not send the spend (${why.slice(0, 160)}). Nothing was sent.`, 'network');
-          }),
-        );
+          });
+          if (!(await isSpend(n, hash, call))) throw new SendError(`The broadcaster gave no clear answer. ${MAY_ARRIVE}`, 'network');
+          return hash;
+        });
       }
       if (p.from === 'sponsor') {
         // The sponsor simulates it at the real gas price before it sends: the same check as below.

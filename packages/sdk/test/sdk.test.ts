@@ -1266,6 +1266,7 @@ test('balances: a network is checked at Complete while its command still runs, a
   e.emit({ event: 'merkletreeScan', chain: SEPOLIA_CHAIN, status: 'Complete', progress: 0 });
   await until(() => svc.getState().scans[1]?.status === 'done');
   expect(svc.getState().scans[1]).toMatchObject({ network: 'sepolia', progress: 1 });
+  const { checkedAt } = svc.getState().scans[1]!;
   expect(svc.getState().balances.map((b) => b.raw)).toEqual(['5']);
   await Bun.sleep(5);
   expect(e.log).not.toContain('load Ethereum');
@@ -1275,6 +1276,8 @@ test('balances: a network is checked at Complete while its command still runs, a
   await opening;
   expect(statuses(svc)).toEqual(['ethereum:done', 'sepolia:done']);
   expect(e.most()).toBe(1);
+  // The end of the command is no newer read of the balances.
+  expect(svc.getState().scans[1]!.checkedAt).toBe(checkedAt);
 });
 
 test('balances: the late Complete of a failed scan does not mark the next scan of the network done', async () => {

@@ -3,7 +3,7 @@
 // extension's e2e on a fork of Sepolia. Without anvil (Foundry) on the PATH, these tests are skipped.
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { AbiCoder, Interface, JsonRpcProvider, Wallet, getAddress, parseEther } from 'ethers';
+import { AbiCoder, Interface, JsonRpcProvider, Transaction, Wallet, getAddress, parseEther } from 'ethers';
 
 import {
   BUILT_IN_NETWORKS,
@@ -159,6 +159,7 @@ const setup = async (opts: { found?: () => string[]; lostMs?: number; broadcaste
   let checkedAt = 1;
   const changed = new Set<() => void>();
   let refreshes = 0;
+  let holds = false;
   const balances = {
     getState: (): BalancesState => ({
       phase: 'ready',
@@ -174,18 +175,19 @@ const setup = async (opts: { found?: () => string[]; lostMs?: number; broadcaste
     // A scan that ends at once.
     refresh: async () => {
       refreshes += 1;
-      scanned();
+      if (!holds) scanned();
     },
   };
-  const scanned = () => {
-    checkedAt = Date.now();
+  /** A scan that started at `at` ends. */
+  const scanned = (at = Date.now()) => {
+    checkedAt = at;
     changed.forEach((l) => l());
   };
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
   const spend = createSpend({ engine, networks, tokens, accounts, balances, send: opts.send ? opts.send(send) : send, sponsor: opts.sponsor, lostMs: opts.lostMs });
   await spend.open(db, words);
-  return { words, db, address, accounts, send, spend, commands, scanned, refreshes: () => refreshes, loads, release, setUpdated: (t: number) => (updatedAt = t) };
+  return { words, db, address, accounts, send, spend, commands, scanned, hold: () => void (holds = true), refreshes: () => refreshes, loads, release, setUpdated: (t: number) => (updatedAt = t) };
 };
 
 const it = ANVIL ? test : test.skip;
@@ -679,7 +681,8 @@ it('spend: a lock during the receiver check at the send sends nothing to the spo
 const BROADCASTER: Broadcaster = { railgunAddress: '0zk-broadcaster', tokenAddress: WETH, feePerUnitGas: 10n ** 18n, feesID: 'fees-1', expiration: Date.now() + 300_000 };
 
 it('spend: through a RAILGUN broadcaster: its fee in WETH, the proof for it, and the send over Waku', async () => {
-  const w = await setup({ broadcaster: BROADCASTER });
+  let sent = '';
+  const w = await setup({ broadcaster: BROADCASTER, broadcast: async () => (sent = (await (await chain.getSigner(0)).sendTransaction({ to: PROXY, data: CALL })).hash) });
   const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'broadcaster', token: WETH, amount: '0.25', to: OTHER_ZK });
   expect(p).toMatchObject({
     from: 'broadcaster',
@@ -692,7 +695,7 @@ it('spend: through a RAILGUN broadcaster: its fee in WETH, the proof for it, and
   expect(w.commands[0]).toMatchObject({ networkName: 'Ethereum_Sepolia', tokenAddress: WETH });
   expect(w.commands[1]).toMatchObject({ broadcaster: BROADCASTER });
   const hash = await w.spend.send(p);
-  expect(hash).toBe(`0x${'b0'.repeat(32)}`);
+  expect(hash).toBe(sent);
   expect(w.commands.find((c) => c.type === 'proveSpend')).toMatchObject({ broadcaster: BROADCASTER, sponsored: false });
   expect(w.commands.find((c) => c.type === 'broadcast')).toMatchObject({ networkName: 'Ethereum_Sepolia', broadcaster: BROADCASTER, call: { to: PROXY } });
   expect(await w.db.all<{ source: string; wallet_address: string }>('SELECT source, wallet_address FROM transactions')).toEqual([{ source: 'broadcaster', wallet_address: '0zk-own' }]);
@@ -719,6 +722,32 @@ it('spend: a broadcaster is refused for ETH made public, with none online, witho
   const late = await w.spend.send(await w.spend.preview(draft)).then(() => null, (e: Error) => e);
   expect(mayStillArrive(late)).toBe(true);
   expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending' }]);
+});
+
+it('spend: a hash from a broadcaster that is not this spend confirms nothing: the scan finds the end', async () => {
+  const draft = { kind: 'transfer' as const, network: 'sepolia', from: 'broadcaster' as const, token: WETH, amount: '0.25', to: OTHER_ZK };
+  const other = { to: PROXY, data: `0x7a11${'c1'.repeat(32)}` };
+  // Another payment with the same notes, as RAILGUN's client gives it; and this call's data to another contract.
+  for (const tx of [other, { to: Wallet.createRandom().address, data: CALL }]) {
+    let found: string[] = [];
+    const { hash } = await (await chain.getSigner(0)).sendTransaction(tx);
+    const w = await setup({ broadcaster: BROADCASTER, broadcast: async () => hash, found: () => found });
+    expect(mayStillArrive(await w.spend.send(await w.spend.preview(draft)).catch((e: Error) => e))).toBe(true);
+    expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending' }]);
+    if (tx !== other) continue;
+    found = [hash];
+    w.scanned();
+    await until(() => w.send.getState().transactions[0]?.status === 'failed');
+    expect(w.send.getState().transactions).toMatchObject([{ hash: null }]);
+  }
+  // The RPC gets this spend a moment after the broadcaster's answer.
+  const signer = Wallet.createRandom().connect(chain);
+  await chain.send('anvil_setBalance', [signer.address, `0x${parseEther('1').toString(16)}`]);
+  const signed = await signer.signTransaction({ to: PROXY, data: CALL, nonce: 0, gasLimit: 100_000n, gasPrice: 10n ** 11n, chainId: 11155111 });
+  const { hash } = Transaction.from(signed);
+  const w = await setup({ broadcaster: BROADCASTER, broadcast: async () => (setTimeout(() => void chain.send('eth_sendRawTransaction', [signed]), 500), hash!) });
+  expect(await w.spend.send(await w.spend.preview(draft))).toBe(hash!);
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
 });
 
 it("spend: a broadcaster that asks too much is refused, and a quote that ends too soon needs a new preview", async () => {
@@ -793,6 +822,28 @@ it('spend: a spend with no clear answer that a late scan does not find is lost, 
     w.scanned();
     await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
     expect(await w.db.all<{ hash: string; status: string }>('SELECT hash, status FROM transactions')).toEqual([{ hash: found[0]!, status: 'confirmed' }]);
+  } finally {
+    sponsor.stop();
+  }
+});
+
+it('spend: a scan that started before the end of the wait does not prove the loss: the wallet scans again', async () => {
+  const sponsor = sponsorServer(() => new Response('bad gateway', { status: 502 }));
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, lostMs: 300 });
+    await refused(w.spend.send(await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: OTHER_ZK })));
+    const { submittedAt } = w.send.getState().transactions[0]!;
+    // The scan that the timer asks for does not run: another one runs already, and it ends late.
+    w.hold();
+    w.scanned(submittedAt);
+    await Bun.sleep(400);
+    expect(w.refreshes()).toBe(1);
+    w.scanned(submittedAt + 1);
+    await Bun.sleep(100);
+    expect(w.refreshes()).toBe(2);
+    expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending' }]);
+    w.scanned();
+    await until(() => w.send.getState().transactions[0]?.status === 'failed');
   } finally {
     sponsor.stop();
   }

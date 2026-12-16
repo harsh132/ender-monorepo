@@ -158,6 +158,8 @@ export type SitesState = {
   requests: SiteRequest[];
   /** The sites whose connect waits for an unlock: each one's question comes after it. */
   held: string[];
+  /** The approved transactions that were not sent, each with the network's words, the oldest first. Each one stays until `dismiss` or a lock. */
+  failed: { request: SiteRequest; error: string }[];
 };
 
 export type Sites = Store<SitesState> & {
@@ -165,9 +167,11 @@ export type Sites = Store<SitesState> & {
    * The user's answer: the question leaves the list at once. A `connect` that is approved adds the
    * site, or connects it again. A `sign` that is approved signs with the site's address. A
    * `transaction` or `calls` that is approved is signed and sent: it ends when the network took it,
-   * and fails with the network's words when the network refused it.
+   * and fails with the network's words when the network refused it. Then it is in `failed` too.
    */
   answer(id: string, approve: boolean): Promise<void>;
+  /** Closes a transaction of `failed`. */
+  dismiss(id: string): Promise<void>;
   disconnect(origin: string): Promise<void>;
   /**
    * The icon of a site of the list, as a `data:image/…` URL that the wallet made, or null: the site
