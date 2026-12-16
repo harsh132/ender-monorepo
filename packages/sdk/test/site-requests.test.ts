@@ -980,10 +980,36 @@ it('send: a dropped transaction that was mined after all is not failed: after a 
   }
 });
 
+/** An RPC in front of anvil's that holds the first answer to `method` until `release`: the answer is from before. */
+const lateRpc = (method: string) => {
+  let asks = 0;
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const server = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const body = await req.text();
+      const answer = await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text();
+      if (body.includes(method) && ++asks === 1) await gate;
+      return new Response(answer, { headers: { 'content-type': 'application/json' } });
+    },
+  });
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    release,
+    /** The held answer is made. */
+    held: async () => {
+      await until(() => asks === 1);
+      await Bun.sleep(100);
+    },
+    stop: () => (release(), server.stop(true)),
+  };
+};
+
 /** A signed transaction whose row is `failed` with no block (dropped), and the send service open on it, through `rpc`. */
-const droppedRow = async (rpc = RPC) => {
+const droppedRow = async (rpc = RPC, watchMs?: number) => {
   const net = { ...ANVIL_NET, rpcUrls: [rpc] };
-  const w = await setup([net]);
+  const w = await setup([net], watchMs);
   const signer = Wallet.createRandom().connect(chain);
   await chain.send('anvil_setBalance', [signer.address, `0x${parseEther('1').toString(16)}`]);
   const to = Wallet.createRandom().address;
@@ -1007,55 +1033,80 @@ const droppedRow = async (rpc = RPC) => {
 };
 
 it('send: a look at a dropped transaction that started before it was mined does not hide a later one', async () => {
-  let asks = 0;
-  let release = () => {};
-  const gate = new Promise<void>((r) => (release = r));
-  const proxy = Bun.serve({
-    port: 0,
-    fetch: async (req) => {
-      const body = await req.text();
-      const answer = await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text();
-      // The first answer is from before the block, and it comes late.
-      if (body.includes('eth_getTransactionReceipt') && ++asks === 1) await gate;
-      return new Response(answer, { headers: { 'content-type': 'application/json' } });
-    },
-  });
+  const rpc = lateRpc('eth_getTransactionReceipt');
   try {
-    const w = await droppedRow(`http://127.0.0.1:${proxy.port}`);
+    const w = await droppedRow(rpc.url);
     await w.send.open(w.db, w.words);
-    await until(() => asks === 1);
-    await Bun.sleep(100);
+    await rpc.held();
     await w.mine();
     await expect(w.again()).rejects.toBeDefined();
-    release();
+    rpc.release();
     await until(() => w.row()?.status === 'confirmed');
   } finally {
-    release();
-    proxy.stop(true);
+    rpc.stop();
   }
 });
 
-it('send: a receipt that is written before the end of a refusal stays, also on the screen', async () => {
+it('send: an old receipt does not end a row that has another hash now', async () => {
+  const rpc = lateRpc('eth_getTransactionReceipt');
+  try {
+    const w = await droppedRow(rpc.url);
+    await w.mine();
+    await w.send.open(w.db, w.words);
+    await rpc.held();
+    const other = (await (await (await chain.getSigner(0)).sendTransaction({ to: Wallet.createRandom().address, value: 1n })).wait())!;
+    await w.send.settle(w.id, { hash: other.hash });
+    rpc.release();
+    await until(() => w.row()?.status === 'confirmed');
+    expect(w.row()).toMatchObject({ hash: other.hash, blockNumber: other.blockNumber });
+    expect(await w.db.all<{ hash: string; block_number: number }>('SELECT hash, block_number FROM transactions')).toEqual([{ hash: other.hash, block_number: other.blockNumber }]);
+  } finally {
+    rpc.stop();
+  }
+});
+
+it('send: a transaction that is sent again while its watch ends is not dropped, and is watched again', async () => {
+  const rpc = lateRpc('eth_getTransactionByHash');
+  await chain.send('evm_setAutomine', [false]);
+  try {
+    const w = await droppedRow(rpc.url, 2_000);
+    await w.db.run("UPDATE transactions SET status = 'pending', confirmed_at = NULL");
+    await w.send.open(w.db, w.words);
+    await rpc.held();
+    expect((await w.again()).answered).toBe(true);
+    rpc.release();
+    await Bun.sleep(300);
+    expect(w.row()?.status).toBe('pending');
+    await chain.send('evm_mine', []);
+    await until(() => w.row()?.status === 'confirmed');
+  } finally {
+    rpc.stop();
+    await chain.send('evm_setAutomine', [true]);
+  }
+});
+
+it('send: a receipt whose write is slow stays when the same transaction is refused in the meantime', async () => {
   const w = await droppedRow();
-  const shown: string[] = [];
-  await w.send.open(
-    {
-      ...w.db,
-      run: async (sql, p) => {
-        // The refusal puts the row back: just before it, a look writes the block.
-        if (sql.startsWith('UPDATE transactions SET hash') && p?.[1] === 'failed') {
-          await w.db.run("UPDATE transactions SET status = 'confirmed', block_number = 55 WHERE id = ?", [w.id]);
-          w.send.subscribe(() => shown.push(w.row()?.status ?? ''));
-        }
-        return w.db.run(sql, p);
-      },
-    },
-    w.words,
-  );
   await w.mine();
-  await expect(w.again()).rejects.toBeDefined();
-  await until(() => w.row()?.status === 'confirmed');
-  expect(shown).not.toContain('failed');
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  let writing = false;
+  const run: typeof w.db.run = async (sql, p) => {
+    // The end of the watch: it has a block.
+    if (sql.startsWith('UPDATE transactions SET hash') && p?.[2] != null) {
+      writing = true;
+      await gate;
+    }
+    return w.db.run(sql, p);
+  };
+  await w.send.open({ ...w.db, run }, w.words);
+  await until(() => writing);
+  const again = w.again().then(() => null, (e: unknown) => e);
+  await Bun.sleep(100);
+  release();
+  expect(await again).not.toBeNull();
+  expect(w.row()?.status).toBe('confirmed');
+  expect(await w.db.all<{ status: string }>('SELECT status FROM transactions WHERE block_number IS NOT NULL')).toEqual([{ status: 'confirmed' }]);
 });
 
 test('site requests: a network that does not show is not a site network', async () => {

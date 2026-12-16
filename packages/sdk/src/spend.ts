@@ -267,6 +267,7 @@ export const createSpend = ({
   const endOf = async (n: NetworkInfo, networkName: string, walletId: string, t: TxRecord): Promise<{ hash: string } | 'lost' | null> => {
     const hashes = await engine.send<string[]>({ type: 'findSpend', networkName, walletId, nullifiers: t.nullifiers ?? [], commitments: t.commitments ?? [] });
     if (!hashes.length) return null;
+    if (t.hash && hashes.includes(t.hash)) return { hash: t.hash };
     const provider = providerFor(n);
     try {
       for (const hash of hashes) {
@@ -281,15 +282,17 @@ export const createSpend = ({
   };
 
   /**
-   * Looks for each spend that another sent and that has no end on the chain, after each change of its
+   * Looks for each spend that another sent and that is not confirmed, after each change of its
    * network's private balance. One that a scan that started after `lostMs` does not find is lost; that
    * scan starts by itself. A lost one is looked for too: it can still arrive, and the history must then show it.
+   * One whose transaction reverted too: the same call can have gone through in another transaction,
+   * which spent the notes first.
    */
   const look = (): void => {
     const walletId = balances.walletId();
     if (!walletId) return;
     for (const t of send.getState().transactions) {
-      if (!(t.nullifiers?.length || t.commitments?.length) || t.blockNumber !== null || t.status === 'confirmed' || (t.hash && t.status === 'pending')) continue;
+      if (!(t.nullifiers?.length || t.commitments?.length) || t.status === 'confirmed' || (t.hash && t.status === 'pending')) continue;
       const n = networks.getState().networks.find((m) => m.builtIn && m.chainId === t.chainId);
       const networkName = n && RAILGUN_NETWORKS[n.key];
       const scan = n && balances.getState().scans.find((s) => s.network === n.key);
