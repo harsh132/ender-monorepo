@@ -102,6 +102,8 @@ export type SendPreview = {
   tokenId?: string;
   /** A swap, and an approve before one: the token that it buys, lower case; null for the native currency. */
   buy?: string | null;
+  /** A swap whose result goes to another balance than the one that pays: `private` (the wallet's private balance), or a 0x address, lower case. */
+  receiver?: string;
 };
 
 /** A private swap's quote and calls. Amounts are base units; a call's `value` is in wei. */
@@ -123,7 +125,7 @@ export type SwapDetails = {
 };
 
 /** What `submit` and `expect` record of a transaction: a preview has these fields. */
-export type TrackEntry = Pick<TxRecord, 'chainId' | 'kind' | 'to' | 'token' | 'symbol' | 'decimals' | 'amount'> & Pick<TxRecord, 'buy'>;
+export type TrackEntry = Pick<TxRecord, 'chainId' | 'kind' | 'to' | 'token' | 'symbol' | 'decimals' | 'amount'> & Pick<TxRecord, 'buy' | 'receiver'>;
 
 /** A transaction that this wallet sent. The wallet database keeps it: no indexer knows of it. */
 export type TxRecord = {
@@ -153,6 +155,8 @@ export type TxRecord = {
   tokenId?: string;
   /** A swap, and an approve before one: the token that it buys; null for the native currency. */
   buy?: string | null;
+  /** A swap whose result went to another balance than the one that paid: `private`, or a 0x address. */
+  receiver?: string;
   /** A private spend that another sends (`expect`): the nullifiers of the notes that it spends, which the chain shows with its transaction. */
   nullifiers?: string[];
   /** With `nullifiers`: what the transaction makes, as in its call. Another spend of the same notes has other ones. A recovery has no nullifiers, and is found by these. */
@@ -217,12 +221,13 @@ export class SendError extends Error {
 const ERC20 = new Interface(['function transfer(address to, uint256 amount) returns (bool)']);
 
 /** What `transactions.metadata` keeps of a row: an NFT send's ID, what a swap buys, and a spend's nullifiers until its hash is known. */
-const metadataOf = (metadata: string): Pick<TxRecord, 'tokenId' | 'buy' | 'nullifiers' | 'commitments'> => {
+const metadataOf = (metadata: string): Pick<TxRecord, 'tokenId' | 'buy' | 'receiver' | 'nullifiers' | 'commitments'> => {
   try {
-    const { tokenId, buy, nullifiers, commitments } = JSON.parse(metadata) as { tokenId?: unknown; buy?: unknown; nullifiers?: unknown; commitments?: unknown };
+    const { tokenId, buy, receiver, nullifiers, commitments } = JSON.parse(metadata) as { tokenId?: unknown; buy?: unknown; receiver?: unknown; nullifiers?: unknown; commitments?: unknown };
     return {
       ...(typeof tokenId === 'string' ? { tokenId } : {}),
       ...(typeof buy === 'string' || buy === null ? { buy } : {}),
+      ...(typeof receiver === 'string' ? { receiver } : {}),
       ...(Array.isArray(nullifiers) ? { nullifiers: nullifiers.filter((x) => typeof x === 'string') } : {}),
       ...(Array.isArray(commitments) ? { commitments: commitments.filter((x) => typeof x === 'string') } : {}),
     };
@@ -451,7 +456,7 @@ export const createSend = ({
       await tx.run(
         `INSERT INTO transactions (id, chain_id, hash, wallet_address, kind, status, to_address, submitted_at, source, metadata)
          VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
-        [r.id, r.chainId, r.hash ?? '', r.account, r.kind, r.to, r.submittedAt, source, JSON.stringify({ tokenId: r.tokenId, buy: r.buy, nullifiers: r.nullifiers, commitments: r.commitments })],
+        [r.id, r.chainId, r.hash ?? '', r.account, r.kind, r.to, r.submittedAt, source, JSON.stringify({ tokenId: r.tokenId, buy: r.buy, receiver: r.receiver, nullifiers: r.nullifiers, commitments: r.commitments })],
       );
       await tx.run(
         `INSERT INTO transaction_assets (tx_id, leg, direction, chain_id, token_address, symbol, decimals, amount)
@@ -494,6 +499,7 @@ export const createSend = ({
     blockNumber: null,
     ...(entry.tokenId ? { tokenId: entry.tokenId } : {}),
     ...(entry.buy !== undefined ? { buy: entry.buy } : {}),
+    ...(entry.receiver ? { receiver: entry.receiver } : {}),
     ...(entry.nullifiers ? { nullifiers: entry.nullifiers } : {}),
     ...(entry.commitments ? { commitments: entry.commitments } : {}),
   });

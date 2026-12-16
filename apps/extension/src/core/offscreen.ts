@@ -426,7 +426,7 @@ send.subscribe(() => {
   const ended = all.filter((t) => t.status !== 'pending' && waiting.has(t.id));
   if (ended.length) void publicBalances.refresh().catch(() => {});
   // A spend also lets the next one start: the SDK waits for the engine's next balances after it.
-  if (ended.some((t) => ['shield', 'unshield', 'transfer', 'swap', 'recover'].includes(t.kind) && t.status === 'confirmed')) void balances.refresh().catch(() => {});
+  if (ended.some((t) => (['shield', 'unshield', 'transfer', 'swap', 'recover'].includes(t.kind) || t.receiver === 'private') && t.status === 'confirmed')) void balances.refresh().catch(() => {});
   waiting = new Set(all.filter((t) => t.status === 'pending').map((t) => t.id));
 });
 

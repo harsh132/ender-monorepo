@@ -199,7 +199,8 @@ export type SpendCall = {
 /**
  * What runs at one of the wallet's one-time addresses (`from`), in one transaction. In order: the
  * private balance gives `unshield` to the address; `calls`, which the address makes; `pay`: exactly
- * this much of the token goes to a 0x address (null: the native currency, from its wrapped token); then
+ * this much of the token (`amount` null: its whole balance, what a swap gave) goes to a 0x address
+ * (`token` null: the native currency, from its wrapped token); then
  * each token of `shield` goes back to the wallet's own private balance (`amount` null: its whole balance). A call
  * that fails makes the whole transaction fail. With no `unshield`, no proof: the recovery of money
  * that came to a used address.
@@ -211,7 +212,7 @@ export type PrivateRun = {
   from: string;
   unshield: { token: string; amount: bigint } | null;
   calls: { to: string; data: string; value: bigint }[];
-  pay: { token: string | null; to: string; amount: bigint } | null;
+  pay: { token: string | null; to: string; amount: bigint | null } | null;
   shield: { token: string; amount: bigint | null }[];
 };
 

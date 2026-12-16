@@ -29,6 +29,12 @@ export type ShieldService = {
    * `approve` of 0. Throws a `SendError`.
    */
   preview(draft: ShieldDraft): Promise<SendPreview>;
+  /**
+   * The call that moves exactly `amount` of a token from the address into the wallet's own private
+   * balance, for a batch of that address. RAILGUN's contract takes the token from the address itself,
+   * with an allowance: a deposit that RAILGUN's proof of innocence refuses can go back to the address.
+   */
+  callOf(draft: { network: string; from: number; token: string; amount: bigint }): Promise<ShieldCall>;
 };
 
 /** RAILGUN's message: keccak256 of a public account's signature of it is the shield's private key. */
@@ -60,28 +66,37 @@ export const createShield = ({
   accounts: AccountsService;
   balances: Pick<BalancesService, 'getState' | 'loadNetwork'>;
 }): ShieldService => {
+  /** The network with RAILGUN's name of it, when the private balance is open. */
+  const ready = (key: string) => {
+    if (networks.getState().phase !== 'ready') throw new SendError('The network list is not open yet.', 'invalid');
+    const n = networks.getState().networks.find((m) => m.key === key);
+    if (!n) throw new SendError('That network is not in the list.', 'invalid');
+    const networkName = n.builtIn ? RAILGUN_NETWORKS[n.key] : undefined;
+    if (!networkName) throw new SendError('RAILGUN does not run on that network.', 'invalid');
+    const { phase, railgunAddress } = balances.getState();
+    if (!railgunAddress || (phase !== 'syncing' && phase !== 'ready')) throw new SendError('The private balance is not open yet.', 'invalid');
+    return { n, networkName, railgunAddress };
+  };
+  const populate = async (key: string, from: number, token: string | null, amount: bigint): Promise<ShieldCall> => {
+    const { networkName, railgunAddress } = ready(key);
+    await balances.loadNetwork(key);
+    const shieldPrivateKey = keccak256(await accounts.signer(from).signMessage(SHIELD_MESSAGE));
+    return engine.send<ShieldCall>({ type: 'populateShield', networkName, shieldPrivateKey, railgunAddress, token, amount });
+  };
   return {
+    callOf: ({ network, from, token, amount }) => populate(network, from, token.toLowerCase(), amount),
     preview: async (draft) => {
-      if (networks.getState().phase !== 'ready') throw new SendError('The network list is not open yet.', 'invalid');
       if (tokens.getState().phase !== 'ready') throw new SendError('The token list is not open yet.', 'invalid');
-      const n = networks.getState().networks.find((m) => m.key === draft.network);
-      if (!n) throw new SendError('That network is not in the list.', 'invalid');
-      const networkName = n.builtIn ? RAILGUN_NETWORKS[n.key] : undefined;
-      if (!networkName) throw new SendError('RAILGUN does not run on that network.', 'invalid');
-      const { phase, railgunAddress } = balances.getState();
-      if (!railgunAddress || (phase !== 'syncing' && phase !== 'ready')) throw new SendError('The private balance is not open yet.', 'invalid');
+      const { n } = ready(draft.network);
       const token = draft.token?.toLowerCase() ?? null;
       const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
       const amount = parseAmount(draft.amount, asset.decimals);
-      const signer = accounts.signer(draft.from);
-      const fromAddress = signer.address;
+      const fromAddress = accounts.signer(draft.from).address;
 
       const provider = providerFor(n);
       try {
-        await balances.loadNetwork(n.key);
-        const shieldPrivateKey = keccak256(await signer.signMessage(SHIELD_MESSAGE));
-        const shield = await engine.send<ShieldCall>({ type: 'populateShield', networkName, shieldPrivateKey, railgunAddress, token, amount });
+        const shield = await populate(n.key, draft.from, token, amount);
         // The RAILGUN contract that the call goes to: for a token, the one that moves it.
         const contract = getAddress(shield.to);
         let kind: 'approve' | 'shield' = 'shield';

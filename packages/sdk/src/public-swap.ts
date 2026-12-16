@@ -2,10 +2,11 @@ import { Contract, Interface, getAddress, isError } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { BatchService } from './batch';
-import type { NetworksState } from './networks';
+import { RAILGUN_WRAPPED, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import { SendError, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails } from './send';
+import type { ShieldService } from './shield';
 import { checkedRoute, type SwapRouter } from './swap-router';
 import type { TokensState } from './tokens';
 import { DEADLINE_S, ERC20, FRESH_S, NATIVE, PERMIT, PERMIT2, POOLS, QUOTER, ROUTER, SLIPPAGE_BPS, SWAPS, abi, v4Swap } from './uniswap';
@@ -25,7 +26,9 @@ import { DEADLINE_S, ERC20, FRESH_S, NATIVE, PERMIT, PERMIT2, POOLS, QUOTER, ROU
  * Each approve is a transaction of its own (`kind: 'approve'`); the next preview gives the next step,
  * as a shield's approve does. With `oneTransaction`, the approves and the swap are one batch (`batch`):
  * one transaction, all or none, whose calls use the allowances whole. The address delegates to
- * Simple7702Account for it, and stays delegated.
+ * Simple7702Account for it, and stays delegated. `into: 'private'` is such a batch too, with RAILGUN's
+ * shield at its end, from the address itself: through RAILGUN's shared relay contract, a deposit that
+ * RAILGUN refuses could not go back to the address.
  */
 
 export type PublicSwapDraft = {
@@ -36,6 +39,12 @@ export type PublicSwapDraft = {
   sell: string | null;
   buy?: string | null;
   amount: string;
+  /**
+   * `private`: what the swap gives goes into the wallet's own private balance, in the same transaction
+   * (a batch): exactly the least result, as RAILGUN's contract takes an amount that is signed now. What
+   * the swap gives above it stays at the address. The native currency arrives as its wrapped token.
+   */
+  into?: 'private';
   /** A token: its approves and the swap in one transaction, through the address's EIP-7702 account (it delegates, and stays delegated). */
   oneTransaction?: boolean;
 };
@@ -60,15 +69,18 @@ export const createPublicSwap = ({
   send,
   batch,
   swaps,
+  shield,
 }: {
   networks: Store<NetworksState>;
   tokens: Store<TokensState>;
   accounts: Pick<AccountsService, 'signer'>;
   send: Pick<SendService, 'send'>;
-  /** For `oneTransaction`. */
+  /** For `oneTransaction` and `into`. */
   batch?: Pick<BatchService, 'preview'>;
   /** The swap services. */
   swaps?: SwapRouter;
+  /** For `into`. */
+  shield?: Pick<ShieldService, 'callOf'>;
 }): PublicSwapService => ({
   preview: async (draft) => {
     if (networks.getState().phase !== 'ready') throw new SendError('The network list is not open yet.', 'invalid');
@@ -80,9 +92,14 @@ export const createPublicSwap = ({
     if (!venue && !services.length) throw new SendError('A swap does not run on that network.', 'invalid');
     const sell = draft.sell?.toLowerCase() ?? null;
     const buy = draft.buy === undefined ? (sell === null && venue ? venue.usdc : null) : (draft.buy?.toLowerCase() ?? null);
-    const pool = !!venue && ((sell === null && buy === venue.usdc) || (sell === venue.usdc && buy === null));
+    const into = draft.into === 'private';
+    // Into the private balance, the native currency is its wrapped token.
+    const got = into ? (buy ?? RAILGUN_WRAPPED[n.key] ?? null) : buy;
+    // The pools give ETH, not WETH: they serve USDC only into the private balance.
+    const pool = !!venue && ((sell === null && buy === venue.usdc) || (!into && sell === venue.usdc && buy === null));
     if (!services.length && !pool) throw new SendError(`Only ${n.nativeCurrency.symbol} and USDC can be swapped on ${n.shortName}.`, 'invalid');
-    if (sell === buy) throw new SendError('A swap needs two different tokens.', 'invalid');
+    if (sell === buy || (into && (sell ?? RAILGUN_WRAPPED[n.key]) === got)) throw new SendError('A swap needs two different tokens.', 'invalid');
+    if (into && (!got || !shield)) throw new SendError('RAILGUN does not run on that network.', 'invalid');
     const assetOf = (token: string | null) => {
       const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
@@ -92,7 +109,7 @@ export const createPublicSwap = ({
     const bought = assetOf(buy);
     const amount = parseAmount(draft.amount, sold.decimals);
     const fromAddress = accounts.signer(draft.from).address;
-    const batched = sell !== null && draft.oneTransaction === true;
+    const batched = into || (sell !== null && draft.oneTransaction === true);
     if (batched && !batch) throw new SendError('A swap in one transaction needs batches, which this wallet does not have.', 'invalid');
 
     const provider = providerFor(n);
@@ -109,6 +126,12 @@ export const createPublicSwap = ({
       calls,
       shield: [],
     });
+    /** Exactly `amount` of what the swap gave, from the address itself into the private balance. */
+    const shielded = async (amount: bigint): Promise<SwapDetails['calls']> => {
+      if (!into) return [];
+      const c = await shield!.callOf({ network: n.key, from: draft.from, token: got!, amount });
+      return [{ to: getAddress(got!), data: ERC20.encodeFunctionData('approve', [c.to, amount]), value: 0n }, c].map(callOf);
+    };
     const callOf = (tx: Step['tx']) => ({ to: tx.to, data: tx.data, value: tx.value.toString() });
     // No code at the address answers '0x': nothing held, nothing allowed.
     const read = async (data: string) => BigInt((await provider.call({ to: sell!, data })).replace(/^0x$/, '0x0'));
@@ -118,7 +141,7 @@ export const createPublicSwap = ({
     /** The next step by the best route of these services. */
     const routed = async (names: string[]): Promise<Step> => {
       const deadline = Math.floor(Date.now() / 1000) + DEADLINE_S;
-      const r = await checkedRoute(swaps!, { chainId: n.chainId, sell: { token: sell, decimals: sold.decimals }, buy: { token: buy, decimals: bought.decimals }, amount, taker: fromAddress.toLowerCase(), slippageBps: SLIPPAGE_BPS, deadline, services: names });
+      const r = await checkedRoute(swaps!, { chainId: n.chainId, sell: { token: sell, decimals: sold.decimals }, buy: { token: got, decimals: bought.decimals }, amount, taker: fromAddress.toLowerCase(), slippageBps: SLIPPAGE_BPS, deadline, services: names });
       const tx = { to: getAddress(r.to), data: r.data, value: r.value };
       if (sell && !batched) {
         const allowed = await allowance(r.to);
@@ -137,7 +160,7 @@ export const createPublicSwap = ({
           return refused ? { to: tx.to, tx: approve(tx.to, 0n), allowed: 0n } : step;
         }
       }
-      const calls = batched ? [callOf(approve(tx.to, amount)), callOf(tx), callOf(approve(tx.to, 0n))] : [callOf(tx)];
+      const calls = [...(batched && sell ? [callOf(approve(tx.to, amount)), callOf(tx), callOf(approve(tx.to, 0n))] : [callOf(tx)]), ...(await shielded(r.least))];
       return { to: tx.to, tx, details: detailsOf(r.service, r.quote, r.least, deadline, calls) };
     };
 
@@ -185,11 +208,11 @@ export const createPublicSwap = ({
       // Each allowance exactly the amount, and both set to 0 after the swap: a partial fill takes
       // less than the amount (SETTLE_ALL pays what the swap owes), and nothing may stay allowed.
       // Permit2's expiration 0 is the block's time.
-      const calls = batched ? [approve(PERMIT2, amount), permit(amount, deadline), tx, approve(PERMIT2, 0n), permit(0n, 0)].map(callOf) : [callOf(tx)];
+      const calls = [...(batched && sell ? [approve(PERMIT2, amount), permit(amount, deadline), tx, approve(PERMIT2, 0n), permit(0n, 0)] : [tx]).map(callOf), ...(await shielded(minOut))];
       return { to: tx.to, tx, details: detailsOf('Uniswap', best.out, minOut, deadline, calls) };
     };
 
-    const common = { to: '', token: sell, symbol: sold.symbol, builtIn: sold.builtIn, decimals: sold.decimals, buy };
+    const common = { to: '', token: sell, symbol: sold.symbol, builtIn: sold.builtIn, decimals: sold.decimals, buy, ...(into ? { receiver: 'private' } : {}) };
     /** A step, estimated and priced. */
     const priced = async (step: Step): Promise<SendPreview> => {
       const { tx, details } = step;

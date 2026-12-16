@@ -41,10 +41,12 @@ export type PayPreview = SendPreview & {
   left: number;
   /**
    * What arrives, in base units, after RAILGUN's fees: `quote` as of now, and `least`, which the
-   * chain enforces. They differ for a swap only. Null at an approve: the next preview gives it.
+   * chain enforces. They differ for a swap only, but not for one from a public address into the
+   * private balance: exactly the least arrives, and the rest stays at the address. Null at an approve:
+   * the next preview gives it.
    */
   arrives: { token: string | null; symbol: string; decimals: number; quote: string; least: string } | null;
-  /** A private swap: RAILGUN's fee on what comes back, in parts of 10 000. `arrives` is less it. */
+  /** A swap into the private balance: RAILGUN's fee on what arrives there, in parts of 10 000. `arrives` is less it. */
   backFee: number | null;
 };
 
@@ -68,9 +70,12 @@ export const routeOf = ({ from, to, token, buy }: PayRequest, own: string | null
   const zk = typeof at === 'string' && /^0zk/i.test(at);
   const home = at === 'private' || (zk && own !== null && at.toLowerCase() === own.toLowerCase());
   if (buy !== undefined && (buy?.toLowerCase() ?? null) !== (token?.toLowerCase() ?? null)) {
-    if (hidden && home) return 'private-swap';
-    if (!hidden && at === from.at) return 'public-swap';
-    throw invalid('What a swap gives goes to the balance that pays for it. Another receiver is not available yet.');
+    if (hidden) {
+      if (zk && !home) throw invalid('A swap cannot give to the private balance of someone else. Swap in your private balance first, then send it from there.');
+      return 'private-swap';
+    }
+    if (at === from.at || home) return 'public-swap';
+    throw invalid('A swap from a public address gives to the same address, or to your own private balance.');
   }
   if (hidden) {
     if (home) throw invalid('That is the same private balance.');
@@ -172,7 +177,7 @@ const leftOf = (p: SendPreview): number => (p.kind !== 'approve' ? 1 : p.amount 
 /** RAILGUN's fee on an amount, in parts of 10 000, as its contract takes it on a shield: rounded down. */
 const lessFee = (units: bigint, bps: number): string => (units - (units * BigInt(bps)) / 10_000n).toString();
 
-/** A transaction's preview, with what its review needs of the payment. `paid`: in base units. `backFee`: of a private swap. */
+/** A transaction's preview, with what its review needs of the payment. `paid`: in base units. `backFee`: of a swap into the private balance. */
 export const payPreviewOf = (p: SendPreview, paid: bigint, backFee: number | null = null): PayPreview => {
   const swap = p.kind === 'swap' ? p.spend?.swap : p.kind === 'public-swap' ? p.swap : undefined;
   const asset = { token: p.token, symbol: p.symbol, decimals: p.decimals };
@@ -185,7 +190,7 @@ export const payPreviewOf = (p: SendPreview, paid: bigint, backFee: number | nul
       p.kind === 'approve'
         ? null
         : swap
-          ? { token: swap.buy, symbol: swap.buySymbol, decimals: swap.buyDecimals, quote: lessFee(BigInt(swap.quote), backFee ?? 0), least: lessFee(BigInt(swap.minOut), backFee ?? 0) }
+          ? { token: swap.buy, symbol: swap.buySymbol, decimals: swap.buyDecimals, quote: lessFee(BigInt(p.kind === 'public-swap' && p.receiver ? swap.minOut : swap.quote), backFee ?? 0), least: lessFee(BigInt(swap.minOut), backFee ?? 0) }
           : { ...asset, quote: net, least: net },
     backFee,
   };
@@ -306,6 +311,9 @@ export const createPay = ({
     }
   };
 
+  /** RAILGUN's fee on what goes into the private balance. The preview loaded the network in the engine. */
+  const shieldFee = async (n: NetworkInfo): Promise<number> => (await engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName: RAILGUN_NETWORKS[n.key]! })).shield;
+
   return {
     preview: async (request) => {
       const route = routeOf(request, balances.getState().railgunAddress);
@@ -333,10 +341,10 @@ export const createPay = ({
         const amount = max ? formatUnits(spendableOf(n, token), asset.decimals) : request.amount;
         const draft = { network: n.key, amount };
         if (route === 'private-swap') {
-          const p = await withPayer(n, null, (from) => spend.previewSwap({ ...draft, sell: token, buy, from }));
-          // The preview loaded the network in the engine.
-          const { shield: backFee } = await engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName: RAILGUN_NETWORKS[n.key]! });
-          return payPreviewOf(p, BigInt(p.amount), backFee);
+          // To a 0x address: one of the wallet's accounts, or someone's. Else it comes back.
+          const out = typeof request.to.at === 'number' ? addressOf(request.to.at) : /^(private$|0zk)/i.test(request.to.at.trim()) ? undefined : request.to.at.trim();
+          const p = await withPayer(n, out?.toLowerCase() ?? null, (from) => spend.previewSwap({ ...draft, sell: token, buy, from, ...(out ? { to: out } : {}) }));
+          return payPreviewOf(p, BigInt(p.amount), out ? null : await shieldFee(n));
         }
         const kind = route === 'transfer' ? 'transfer' : 'unshield';
         const to = typeof request.to.at === 'number' ? addressOf(request.to.at) : request.to.at.trim();
@@ -356,10 +364,12 @@ export const createPay = ({
           : await send.preview({ ...draft, to, token, amount });
         return payPreviewOf(p, BigInt(p.amount));
       }
-      const step = (text: string) => (route === 'shield' ? shield.preview({ ...draft, token, amount: text }) : publicSwap.preview({ ...draft, sell: token, buy, amount: text }));
+      // The rules gave 'public-swap' for the same address, or for the own private balance.
+      const into = route === 'public-swap' && request.to.at !== at ? ('private' as const) : null;
+      const step = (text: string) => (route === 'shield' ? shield.preview({ ...draft, token, amount: text }) : publicSwap.preview({ ...draft, sell: token, buy, amount: text, ...(into ? { into } : {}) }));
       // A swap's sample is half the balance: a quote of one base unit can be 0, and the pool refuses it.
       const p = whole ? await maxOfCall(n, address, (b) => (route === 'shield' ? 1n : b / 2n), step) : await step(amount);
-      return payPreviewOf(p, p.kind === 'approve' ? parseAmount(amount, asset.decimals) : BigInt(p.amount));
+      return payPreviewOf(p, p.kind === 'approve' ? parseAmount(amount, asset.decimals) : BigInt(p.amount), into && (await shieldFee(n)));
     },
 
     send: (p) => {

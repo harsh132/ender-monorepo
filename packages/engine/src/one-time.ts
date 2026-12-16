@@ -75,8 +75,10 @@ const callsOf = async (run: PrivateRun, from: string, railgunAddress: string) =>
     assertNotBlockedAddress(to);
     // The native currency leaves the private balance as its wrapped token. The exact amount: less at the
     // address (a token that takes a fee on a transfer) makes the transaction fail.
-    if (token === null) calls.push(own('unwrapBase', [amount]));
-    calls.push(own('transfer', [[{ token: getTokenDataERC20(token ?? ZeroAddress), to, value: amount }]]));
+    // 0 is the whole balance in the contract: a payment of exactly 0 is not one.
+    if (amount !== null && amount <= 0n) throw new Error('A payment of nothing.');
+    if (token === null) calls.push(own('unwrapBase', [amount ?? 0n]));
+    calls.push(own('transfer', [[{ token: getTokenDataERC20(token ?? ZeroAddress), to, value: amount ?? 0n }]]));
   }
   for (const c of calls) assertNotBlockedAddress(c.to);
   if (!run.shield.length) return { calls, notes: [] };

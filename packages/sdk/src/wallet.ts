@@ -81,7 +81,6 @@ export const createWallet = (o: WalletOptions) => {
   const batch = createBatch({ networks, accounts });
   // Through the transport: a swap service learns the trade, not the device's IP.
   const swaps = o.swaps?.(transport.fetch);
-  const publicSwap = createPublicSwap({ networks, tokens, accounts, send, batch, swaps });
   const siteRequests = createSiteRequests({ sites, networks, send });
   // Sites' icons through the transport (Nox): what a request shows of the site.
   const icons = createIcons({ transport });
@@ -91,6 +90,7 @@ export const createWallet = (o: WalletOptions) => {
   const nftImages = createIcons({ transport, maxBytes: 2_000_000 });
   const walletConnect = o.walletConnect ? createWalletConnect({ ...o.walletConnect, sites, siteRequests, networks }) : null;
   const shield = createShield({ engine, networks, tokens, accounts, balances });
+  const publicSwap = createPublicSwap({ networks, tokens, accounts, send, batch, swaps, shield });
   // The sponsor through the transport too: it sees the calldata, which goes on chain anyway, not the device's IP.
   const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: o.sponsor, swaps, fetch: transport.fetch });
   const refunds = createRefunds({ engine, networks, tokens, balances, send });
