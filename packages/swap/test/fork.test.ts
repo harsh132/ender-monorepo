@@ -29,6 +29,14 @@ let chain: JsonRpcProvider;
 const funder = Wallet.createRandom();
 const num = async (to: string, name: string, args: unknown[]) => BigInt(await chain.call({ to, data: ERC20.encodeFunctionData(name, args) }));
 const held = (token: string, at: string) => num(token, 'balanceOf', [at]);
+/** Not ethers' wait: it misses a transaction whose block comes between its first look and its first poll, and no other block follows here. */
+const mined = async (hash: string) => {
+  for (;;) {
+    const receipt = await chain.getTransactionReceipt(hash);
+    if (receipt) return receipt;
+    await Bun.sleep(100);
+  }
+};
 
 beforeAll(async () => {
   if (!ANVIL || !FORK) return;
@@ -48,11 +56,11 @@ afterAll(() => {
 on('a private swap at a one-time address: the approve, the route, the least result on chain, the shield; nothing stays', async () => {
   const payer = funder.connect(chain);
   const amount = parseEther('0.02');
-  await (await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('deposit'), value: amount * 8n })).wait();
+  await mined((await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('deposit'), value: amount * 8n })).hash);
   for (const [i, service] of SERVICES.entries()) {
     const signer = oneTimeKeys(Wallet.createRandom().mnemonic!.phrase, CHAIN)(i);
     const from = signer.address.toLowerCase();
-    await (await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('transfer', [from, amount]) })).wait();
+    await mined((await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('transfer', [from, amount]) })).hash);
     const r = await router.route({ chainId: CHAIN, sell: { token: WETH, decimals: 18 }, buy: { token: USDC, decimals: 6 }, amount, taker: from, slippageBps: 100n, deadline: Math.floor(Date.now() / 1000) + 1200, services: [service] });
     expect(r.service).toBe(service);
     const run = (least: bigint, pay: { token: string; to: string; amount: null } | null) => ({
@@ -72,7 +80,7 @@ on('a private swap at a one-time address: the approve, the route, the least resu
       const { call } = await buildRun(NetworkName.Arbitrum, chain, signer, run(least, pay), [], OWN);
       const tx = { to: call.to, data: call.data, type: 4, gasLimit: 8_000_000n, authorizationList: call.authorizationList.map(({ address, nonce, chainId, r, s, yParity }) => ({ address, nonce, chainId, signature: { r, s, yParity: yParity as 0 | 1 } })) };
       const { hash } = await payer.sendTransaction(tx);
-      return (await chain.waitForTransaction(hash))!;
+      return mined(hash);
     };
     const before = await held(USDC, PROXY);
     // More than the swap gives: the transfer to itself fails, and with it the whole transaction.
@@ -86,7 +94,7 @@ on('a private swap at a one-time address: the approve, the route, the least resu
     expect(got >= (least * 9975n) / 10_000n).toBe(true);
     expect([await held(WETH, from), await held(USDC, from), await num(WETH, 'allowance', [from, r.to])]).toEqual([0n, 0n, 0n]);
     // The same to a 0x address: all that the swap gave, and nothing of the sold token is left to shield.
-    await (await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('transfer', [from, amount]) })).wait();
+    await mined((await payer.sendTransaction({ to: WETH, data: ERC20.encodeFunctionData('transfer', [from, amount]) })).hash);
     const receiver = Wallet.createRandom().address;
     expect((await send(least, { token: USDC, to: receiver, amount: null })).status).toBe(1);
     expect((await held(USDC, receiver)) >= least).toBe(true);
@@ -122,7 +130,7 @@ on('a public swap: ETH for a token; the token back with an approve of exactly th
     const swap = createPublicSwap({ networks, tokens, accounts, send, batch, swaps: only });
     const go = async (draft: Partial<PublicSwapDraft>) => {
       const p = await swap.preview({ network: 'arbitrum', from: 0, sell: null, buy: USDC, amount: '0.01', ...draft });
-      const receipt = (await chain.waitForTransaction(await swap.send(p)))!;
+      const receipt = await mined(await swap.send(p));
       expect(receipt.status).toBe(1);
       return p;
     };
