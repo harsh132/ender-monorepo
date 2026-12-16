@@ -30,12 +30,13 @@ export type SendPreview = {
   /**
    * `send`: a payment. `approve`: lets RAILGUN move the token, before a shield. `shield`: make
    * private. `unshield`: make public, to `to`. `transfer`: a private send, to the 0zk address `to`.
-   * `swap`: a private swap through RAILGUN's relay contract `to`. `public-swap`: a swap on Uniswap's
+   * `swap`: a private swap, which runs at the wallet's one-time address `to`. `recover`: money that came
+   * back to the used one-time address `to` goes to the private balance. `public-swap`: a swap on Uniswap's
    * router `to`, from the public address (`swap` has its quote). `batch`: calls that the address
    * makes at once, through its own EIP-7702 account (`to` is the address). `nft`: an NFT's send
    * (`token` is its contract, `tokenId` its ID, `amount` how many; `decimals` 0).
    */
-  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap' | 'public-swap' | 'batch' | 'nft';
+  kind: 'send' | 'approve' | 'shield' | 'unshield' | 'transfer' | 'swap' | 'recover' | 'public-swap' | 'batch' | 'nft';
   network: string;
   chainId: number;
   /** The HD index of the public address that pays the gas; `sponsor` or `broadcaster`: another sends a private spend and pays its gas. */
@@ -77,17 +78,18 @@ export type SendPreview = {
      */
     delegateTo?: string;
   } | null;
-  /** A shield or an unshield: RAILGUN's fee, in base units of the token; the receiver gets `amount` less it. */
+  /** A shield, an unshield or a recovery: RAILGUN's fee, in base units of the token; the receiver gets `amount` less it. */
   railgunFee: string | null;
   /**
-   * An unshield or a transfer: the token that leaves the private balance (the wrapped token for the
-   * native currency), whether an unshield pays out the native currency, RAILGUN's gas estimate, and
+   * A spend, or a recovery: the token that leaves the private balance, or comes back to it (the wrapped
+   * token for the native currency), the one-time address where it runs (lower case; none for a
+   * private send, or a spend through a broadcaster), RAILGUN's gas estimate, and
    * the unlock that made the preview: a preview from an earlier unlock is not sent. The call comes
    * from the proof, at the send.
    */
   spend: {
     token: string;
-    unwrap: boolean;
+    oneTime?: string;
     gasEstimate: string;
     session: string;
     swap?: SwapDetails;
@@ -112,7 +114,7 @@ export type SwapDetails = {
   /** Unix seconds: the router refuses the swap after this. */
   deadline: number;
   calls: { to: string; data: string; value: string }[];
-  /** The tokens that the relay contract shields back, whole balances. */
+  /** The tokens that go from the one-time address to the private balance, whole balances. */
   shield: string[];
 };
 
@@ -132,9 +134,7 @@ export type TxRecord = {
   /**
    * `failed`: it reverted on chain (it has a block number), or it was dropped: no receipt came while
    * it was watched, and the RPC then knew nothing of it (no block number; with no hash, the private
-   * balance's scan did not find it). A swap or an unshield is
-   * failed too when RAILGUN's relay contract logged that its call failed: in broadcaster mode
-   * (sponsored) the transaction goes on (a swap's relay contract shields back what it holds).
+   * balance's scan did not find it).
    */
   status: 'pending' | 'confirmed' | 'failed';
   to: string | null;
@@ -149,7 +149,7 @@ export type TxRecord = {
   tokenId?: string;
   /** A private spend that another sends (`expect`): the nullifiers of the notes that it spends, which the chain shows with its transaction. */
   nullifiers?: string[];
-  /** With `nullifiers`: what the spend makes, as in its call. Another spend of the same notes has other ones. */
+  /** With `nullifiers`: what the transaction makes, as in its call. Another spend of the same notes has other ones. A recovery has no nullifiers, and is found by these. */
   commitments?: string[];
 };
 
@@ -181,10 +181,10 @@ export type SendService = Store<SendState> &
      */
     submit(n: NetworkInfo, signed: string, entry: TrackEntry, account: string, source: 'site'): Promise<{ hash: string; answered: boolean }>;
     /**
-     * Records a private spend before another sends it (Ender's sponsor, a broadcaster): its hash is
+     * Records a private spend or a recovery before another sends it (Ender's sponsor, a broadcaster): its hash is
      * not known until they answer, so the row keeps the spent notes' nullifiers, by which the next
      * scan of the private balance finds it, and its commitments, which tell it from another spend of
-     * the same notes. It fails while the history is not open: a spend that waits is not known then. `account`: the wallet's 0zk address. Gives the row's ID.
+     * the same notes (a recovery has only these: the notes that it makes). It fails while the history is not open: a spend that waits is not known then. `account`: the wallet's 0zk address. Gives the row's ID.
      */
     expect(entry: TrackEntry, spent: { nullifiers: string[]; commitments: string[] }, account: string, source: 'sponsor' | 'broadcaster'): Promise<string>;
     /**
@@ -210,9 +210,6 @@ export class SendError extends Error {
 }
 
 const ERC20 = new Interface(['function transfer(address to, uint256 amount) returns (bool)']);
-
-/** RAILGUN's relay contract: `CallError(uint256 callIndex, bytes revertReason)`, logged when one of its calls fails. */
-const CALL_ERROR = '0xb8d4413b1c94556140ea4dc9a1208b4ca5a780b4057e9dcaca7046449881c392';
 
 /** What `transactions.metadata` keeps of a row: an NFT send's ID, and a private spend's nullifiers and commitments. */
 const metadataOf = (metadata: string): Pick<TxRecord, 'tokenId' | 'nullifiers' | 'commitments'> => {
@@ -432,10 +429,7 @@ export const createSend = ({
           const receipt = await provider.getTransactionReceipt(hash).catch(() => null);
           if (!same()) return;
           if (!receipt) continue;
-          // Through RAILGUN's relay contract (a swap, a make public to the native currency): in
-          // broadcaster mode its failed call does not revert the transaction.
-          const callFailed = (r.kind === 'swap' || r.kind === 'unshield') && receipt.logs.some((l) => l.topics[0] === CALL_ERROR);
-          await end({ ...r, status: receipt.status === 1 && !callFailed ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() });
+          await end({ ...r, status: receipt.status === 1 ? 'confirmed' : 'failed', blockNumber: receipt.blockNumber, confirmedAt: Date.now() });
           return;
         } while (Date.now() < until);
         // No receipt in the window. If no RPC of the network knows the transaction either, it is on

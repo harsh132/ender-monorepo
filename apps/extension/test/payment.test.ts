@@ -169,11 +169,10 @@ test('who pays the network fee of a private spend: the sponsor where it serves; 
   expect(richest(candidatesOf(accounts, null), {})).toBeNull();
 });
 
-test('"Max" of a spend is the whole spendable balance, less 1 wei for a sponsored make public to the native currency', () => {
-  expect(maxSpend(123_456_789n, false)).toBe(123_456_789n);
-  expect(maxSpend(123_456_789n, true)).toBe(123_456_788n);
-  expect(() => maxSpend(1n, true)).toThrow(SendError);
-  expect(() => maxSpend(0n, false)).toThrow('There is nothing to spend');
+test('"Max" of a spend is the whole spendable balance', () => {
+  expect(maxSpend(123_456_789n)).toBe(123_456_789n);
+  expect(maxSpend(1n)).toBe(1n);
+  expect(() => maxSpend(0n)).toThrow('There is nothing to spend');
 });
 
 test('the end of a start: a hash waits; a sponsor with no clear answer can still arrive; any other error sent nothing', () => {
@@ -188,7 +187,7 @@ test('the end of a start: a hash waits; a sponsor with no clear answer can still
 });
 
 test('the review of a spend: no fee when the sponsor pays; the account that pays when one does', () => {
-  const spend = { token: WETH, unwrap: true, gasEstimate: '1', session: 's' };
+  const spend = { token: WETH, gasEstimate: '1', session: 's' };
   const sponsored = preview({ kind: 'unshield', from: 'sponsor', fromAddress: null, maxFee: '0', gasPrice: '1', maxFeePerGas: null, maxPriorityFeePerGas: null, railgunFee: '250', amount: '100000', spend });
   expect(reviewOf('u', sponsored, 18)).toMatchObject({ kind: 'unshield', from: null, fee: null, railgunFee: '0.00000000000000025' });
   const paid = preview({ kind: 'transfer', from: 2, fromAddress: SECOND, to: ZK, spend });
@@ -299,6 +298,8 @@ test('a make private and its approve are activities of the public balance', () =
 
 const USDC = SWAPS.sepolia!.usdc;
 const ROUTER = SWAPS.sepolia!.router;
+/** The one-time address that a private swap runs at. */
+const ONE_TIME = '0x7702770277027702770277027702770277027702';
 const sepolia = BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!;
 
 test('a swap is the native currency and USDC of a network with Uniswap v4; any other is not available yet', () => {
@@ -322,12 +323,12 @@ test('a swap is the native currency and USDC of a network with Uniswap v4; any o
 const details = { buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '25000000', minOut: '24750000', deadline: 2_000_000_000, calls: [], shield: [] };
 
 test("the review of a private swap: the quote, the least, and RAILGUN's fees on the way out and back", () => {
-  const spend = { token: WETH, unwrap: false, gasEstimate: '1', session: 's', swap: details };
-  const p = preview({ kind: 'swap', from: 'sponsor', fromAddress: null, to: SWAPS.sepolia!.relayAdapt, amount: '10000000000000000', railgunFee: '25000000000000', maxFee: '0', spend });
+  const spend = { token: WETH, gasEstimate: '1', session: 's', swap: details };
+  const p = preview({ kind: 'swap', from: 'sponsor', fromAddress: null, to: ONE_TIME, amount: '10000000000000000', railgunFee: '25000000000000', maxFee: '0', spend });
   expect(reviewOf('w', p, 18, 25)).toEqual({
     id: 'w',
     kind: 'swap',
-    to: SWAPS.sepolia!.relayAdapt,
+    to: ONE_TIME,
     from: null,
     amount: '0.01',
     fee: null,
@@ -349,8 +350,8 @@ test('the review of a public swap: no RAILGUN fee; a swap of USDC has the approv
 });
 
 test('what the screens show of a swap comes from the preview that the core keeps', () => {
-  const spend = { token: WETH, unwrap: false, gasEstimate: '1', session: 's', swap: details };
-  const own = preview({ kind: 'swap', from: 'sponsor', fromAddress: null, to: SWAPS.sepolia!.relayAdapt, amount: '10000000000000000', spend });
+  const spend = { token: WETH, gasEstimate: '1', session: 's', swap: details };
+  const own = preview({ kind: 'swap', from: 'sponsor', fromAddress: null, to: ONE_TIME, amount: '10000000000000000', spend });
   // A private swap has no public address of the wallet.
   expect(runningOf({ preview: own, amount: '0.01' }, [ME])).toEqual({ draft: { kind: 'swap', side: 'private', from: null, to: USDC, amount: '0.01', network: 'sepolia', address: '' }, approve: null });
   const sold = preview({ kind: 'public-swap', to: ROUTER, token: USDC, decimals: 6, amount: '5000000', swap: { ...details, buy: null } });
@@ -368,8 +369,8 @@ test("a swap's record is an activity with the pair and what it sold; an approve 
   const send: SendState = {
     phase: 'ready',
     transactions: [
-      record({ id: 'w', kind: 'swap', account: zk, to: SWAPS.sepolia!.relayAdapt, status: 'confirmed', amount: '10000000000000000' }),
-      record({ id: 'b', kind: 'swap', account: ME, to: SWAPS.sepolia!.relayAdapt, token: USDC, decimals: 6, amount: '1000000', status: 'failed' }),
+      record({ id: 'w', kind: 'swap', account: zk, to: ONE_TIME, status: 'confirmed', amount: '10000000000000000' }),
+      record({ id: 'b', kind: 'swap', account: ME, to: ONE_TIME, token: USDC, decimals: 6, amount: '1000000', status: 'failed' }),
       record({ id: 'p', kind: 'public-swap', to: ROUTER, token: USDC, decimals: 6, amount: '5000000' }),
       record({ id: 'r', kind: 'approve', to: ROUTER, token: USDC, decimals: 6, amount: '5000000' }),
       record({ id: 'a', kind: 'approve', to: PERMIT2, token: USDC, decimals: 6, amount: '5000000' }),

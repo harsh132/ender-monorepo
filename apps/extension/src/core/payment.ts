@@ -102,15 +102,10 @@ export const richest = (accounts: Pick<Account, 'index' | 'address'>[], native: 
   return best?.index ?? null;
 };
 
-/**
- * "Max" of a spend: the whole spendable balance of the token, in base units. A make public to the
- * native currency that the sponsor sends goes through RAILGUN's relay contract, with a fee note of
- * 1 wei of the wrapped token to the wallet itself beside the amount (the SDK's rule): it is 1 wei less.
- */
-export const maxSpend = (spendable: bigint, sponsoredUnwrap: boolean): bigint => {
-  const amount = spendable - (sponsoredUnwrap ? 1n : 0n);
-  if (amount <= 0n) throw new SendError('There is nothing to spend in the private balance.', 'insufficient-funds');
-  return amount;
+/** "Max" of a spend: the whole spendable balance of the token, in base units. */
+export const maxSpend = (spendable: bigint): bigint => {
+  if (spendable <= 0n) throw new SendError('There is nothing to spend in the private balance.', 'insufficient-funds');
+  return spendable;
 };
 
 /**

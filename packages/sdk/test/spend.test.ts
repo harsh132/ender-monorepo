@@ -45,6 +45,9 @@ const ADDED: NetworkInfo = { ...SEPOLIA, key: 'custom-31337', chainId: 31337, bu
 /** The RAILGUN contract of the fake proved call: an address with no code, so any call to it succeeds. */
 const PROXY = Wallet.createRandom().address;
 
+/** The wallet's one-time address, as the fake engine gives it. */
+const ONE_TIME = Wallet.createRandom().address.toLowerCase();
+
 /** What the fake spend makes, and its proved call, which has it. */
 const MADE = `0x${'c0'.repeat(32)}`;
 const CALL = `0x7a11${MADE.slice(2)}`;
@@ -129,22 +132,22 @@ const setup = async (opts: { found?: () => string[]; lostMs?: number; answerMs?:
       if (c.type === 'estimateSpend') {
         await opts.estimate?.();
         // With a broadcaster: its fee at this estimate, 0.003 of its token.
-        return { gasEstimate: 100_000n, feeBasisPoints: c.spend.kind === 'unshield' ? 25 : 0, ...(c.broadcaster ? { broadcasterFee: 3n * 10n ** 15n } : {}) } as T;
+        return { gasEstimate: 100_000n, feeBasisPoints: 0, ...(c.broadcaster ? { broadcasterFee: 3n * 10n ** 15n } : {}) } as T;
       }
       if (c.type === 'findSpend') return (opts.found?.() ?? []) as T;
       if (c.type === 'findBroadcaster') return (opts.broadcaster ?? null) as T;
       if (c.type === 'broadcast') return (opts.broadcast ? await opts.broadcast() : `0x${'b0'.repeat(32)}`) as T;
       if (c.type === 'railgunFees') return { shield: 25, unshield: opts.swapFee ?? 25 } as T;
-      if (c.type === 'estimateSwap') {
+      if (c.type === 'oneTimeAddress') return ONE_TIME as T;
+      if (c.type === 'estimateRun') {
         await opts.estimate?.();
-        // As RAILGUN's estimate: calls that spend more than the relay contract gets after the fee fail.
+        // As RAILGUN's estimate: calls that spend more than the one-time address gets after the fee fail.
         const fee = BigInt(opts.swapFee ?? 25);
-        const gets = c.swap.unshield.amount - (c.swap.unshield.amount * fee) / 10_000n;
-        const router = c.swap.calls.find((x) => x.to === SWAPS.sepolia!.router)!;
-        if (decodeSwap(router.data).amountIn > gets) throw new Error('RelayAdapt: insufficient balance');
-        return { gasEstimate: 200_000n, feeBasisPoints: Number(fee) } as T;
+        const router = c.run.calls.find((x) => x.to === SWAPS.sepolia!.router);
+        if (router && decodeSwap(router.data).amountIn > c.run.unshield!.amount - (c.run.unshield!.amount * fee) / 10_000n) throw new Error('RelayAdapt: insufficient balance');
+        return { gasEstimate: router ? 200_000n : 100_000n, feeBasisPoints: Number(fee) } as T;
       }
-      if (c.type === 'proveSpend' || c.type === 'proveSwap') {
+      if (c.type === 'proveSpend' || c.type === 'proveRun') {
         for (const progress of [0.5, 1]) listeners.forEach((l) => l({ event: 'proof', progress }));
         if (opts.hold) await held;
         return (opts.proved ? await opts.proved() : { to: PROXY, data: CALL, value: 0n, nullifiers: ['0x0a'], commitments: [MADE] }) as T;
@@ -206,22 +209,20 @@ it('spend: make public checks the spendable balance and gets the estimate; the s
     gasLimit: '120000',
     call: null,
     railgunFee: '3750000000000000',
-    spend: { token: WETH, unwrap: true, gasEstimate: '100000' },
+    spend: { token: WETH, oneTime: ONE_TIME, gasEstimate: '100000' },
   });
   // The native currency leaves as its wrapped token, and pays out as ETH.
   const key = engineKey(normaliseMnemonic(w.words));
-  expect(w.commands[0]).toMatchObject({
-    type: 'estimateSpend',
-    encryptionKey: key,
-    spend: { kind: 'unshield', networkName: 'Ethereum_Sepolia', walletId: 'w1', token: WETH, amount: 1_500_000_000_000_000_000n, to: getAddress(to), unwrap: true },
-  });
+  // It runs at the one-time address, which pays the receiver.
+  const run = { networkName: 'Ethereum_Sepolia', walletId: 'w1', from: ONE_TIME, unshield: { token: WETH, amount: 1_500_000_000_000_000_000n }, calls: [], pay: { token: null, to: getAddress(to), amount: 1_496_250_000_000_000_000n }, shield: [] };
+  expect(w.commands).toEqual([{ type: 'oneTimeAddress', networkName: 'Ethereum_Sepolia', walletId: 'w1' }, { type: 'railgunFees', networkName: 'Ethereum_Sepolia' }, { type: 'estimateRun', run, encryptionKey: key }]);
   expect(w.loads).toEqual(['sepolia']);
 
   const seen: (number | null)[] = [];
   w.spend.subscribe(() => seen.push(w.spend.getState().proving?.progress ?? null));
   const hash = await w.spend.send(p);
   expect(seen).toEqual([0, 0.5, 1, null]);
-  expect(w.commands[1]).toMatchObject({ type: 'proveSpend', encryptionKey: key, gasEstimate: 100_000n, spend: { kind: 'unshield', unwrap: true } });
+  expect(w.commands[3]).toEqual({ type: 'proveRun', run, encryptionKey: key });
   const tx = (await chain.getTransaction(hash))!;
   expect([tx.to, tx.data, tx.gasLimit]).toEqual([PROXY, CALL, 120_000n]);
   await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
@@ -231,8 +232,9 @@ it('spend: make public checks the spendable balance and gets the estimate; the s
 it('spend: a private send to a 0zk address, and the refusals', async () => {
   const w = await setup({ networks: [SEPOLIA, ADDED] });
   const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: WETH, amount: '0.25', to: ` ${OTHER_ZK} ` });
-  expect(p).toMatchObject({ kind: 'transfer', to: OTHER_ZK, token: WETH, symbol: 'WETH', railgunFee: null, spend: { token: WETH, unwrap: false } });
-  expect(w.commands[0]).toMatchObject({ type: 'estimateSpend', spend: { kind: 'transfer', to: OTHER_ZK, unwrap: false } });
+  expect(p).toMatchObject({ kind: 'transfer', to: OTHER_ZK, token: WETH, symbol: 'WETH', railgunFee: null, spend: { token: WETH } });
+  expect(p.spend!.oneTime).toBeUndefined();
+  expect(w.commands[0]).toMatchObject({ type: 'estimateSpend', spend: { kind: 'transfer', to: OTHER_ZK } });
 
   const draft = { kind: 'transfer' as const, network: 'sepolia', from: 0, token: WETH, amount: '0.25', to: OTHER_ZK };
   expect(await refused(w.spend.preview({ ...draft, to: '0x0000000000000000000000000000000000000001' }))).toBe('That is not a RAILGUN address (0zk…).');
@@ -274,7 +276,7 @@ it('spend: a lock during the proof signs nothing, and one proof runs at a time',
 });
 
 it('spend: a proved call with an EIP-7702 authorization is sent as a type 4 transaction with it', async () => {
-  // A native unshield runs from RAILGUN's ephemeral account, which delegates to its relay contract.
+  // As a run: from a one-time address, which delegates to RAILGUN's relay contract.
   const ephemeral = Wallet.createRandom();
   const auth = await ephemeral.authorize({ address: PROXY, nonce: 0n, chainId: 11155111n });
   const w = await setup({
@@ -384,19 +386,19 @@ it('swap: the native currency for USDC: the best quote, unwrap, swap, wrap, and 
   const swapped = 1_000_000_000_000_000_000n - 2_500_000_000_000_000n;
   expect(p).toMatchObject({
     kind: 'swap',
-    to: getAddress(venue.relayAdapt),
+    to: getAddress(ONE_TIME),
     token: null,
     symbol: 'ETH',
     amount: '1000000000000000000',
     railgunFee: '2500000000000000',
     gasLimit: '240000',
-    spend: { token: WETH, unwrap: false, swap: { buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '19000000', minOut: '18810000', shield: [USDC, WETH] } },
+    spend: { token: WETH, oneTime: ONE_TIME, swap: { buy: USDC, buySymbol: 'USDC', buyDecimals: 6, quote: '19000000', minOut: '18810000', shield: [USDC, WETH] } },
   });
   const calls = p.spend!.swap!.calls;
   expect(calls.map((c) => [c.to, c.data.slice(0, 10), c.value])).toEqual([
-    [venue.relayAdapt, RELAY.getFunction('unwrapBase')!.selector, '0'],
+    [ONE_TIME, RELAY.getFunction('unwrapBase')!.selector, '0'],
     [venue.router, ROUTER.getFunction('execute')!.selector, swapped.toString()],
-    [venue.relayAdapt, RELAY.getFunction('wrapBase')!.selector, '0'],
+    [ONE_TIME, RELAY.getFunction('wrapBase')!.selector, '0'],
   ]);
   // The router's native balance after the swap (a partial fill leaves some) goes back to the relay contract, which wraps and shields it.
   expect(decodeSwap(calls[1]!.data)).toEqual({
@@ -405,16 +407,13 @@ it('swap: the native currency for USDC: the best quote, unwrap, swap, wrap, and 
     zeroForOne: true,
     amountIn: swapped,
     minOut: 18_810_000n,
-    sweep: ['0x0000000000000000000000000000000000000000', venue.relayAdapt, 0n],
+    sweep: ['0x0000000000000000000000000000000000000000', ONE_TIME, 0n],
   });
-  expect(w.commands.find((c) => c.type === 'estimateSwap')).toMatchObject({
-    type: 'estimateSwap',
-    swap: { networkName: 'Ethereum_Sepolia', walletId: 'w1', unshield: { token: WETH, amount: 1_000_000_000_000_000_000n }, shield: [USDC, WETH], to: '0zk-own' },
-  });
+  const run = { networkName: 'Ethereum_Sepolia', walletId: 'w1', from: ONE_TIME, unshield: { token: WETH, amount: 1_000_000_000_000_000_000n }, calls: calls.map((c) => ({ ...c, value: BigInt(c.value) })), pay: null, shield: [{ token: USDC, amount: null }, { token: WETH, amount: null }] };
+  expect(w.commands.find((c) => c.type === 'estimateRun')).toMatchObject({ run });
 
   const hash = await w.spend.send(p);
-  expect(w.commands.find((c) => c.type === 'proveSwap')).toMatchObject({ type: 'proveSwap', gasEstimate: 200_000n, swap: { unshield: { token: WETH }, to: '0zk-own' } });
-  expect((w.commands.find((c) => c.type === 'proveSwap') as { swap: { calls: { value: bigint }[] } }).swap.calls.map((c) => c.value)).toEqual([0n, swapped, 0n]);
+  expect(w.commands.find((c) => c.type === 'proveRun')).toMatchObject({ run });
   expect((await chain.getTransaction(hash))!.to).toBe(PROXY);
   await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
   expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'swap', symbol: 'ETH', amount: '1000000000000000000' });
@@ -428,7 +427,7 @@ it('swap: USDC for the native currency goes through Permit2 for exactly the amou
   const swapped = 10_000_000n - 25_000n;
   expect(p).toMatchObject({ kind: 'swap', token: USDC, symbol: 'USDC', spend: { token: USDC, swap: { buy: null, buySymbol: 'ETH', shield: [WETH, USDC] } } });
   const calls = p.spend!.swap!.calls;
-  expect(calls.map((c) => c.to)).toEqual([USDC, '0x000000000022d473030f116ddee9f6b43ac78ba3', venue.router, venue.relayAdapt]);
+  expect(calls.map((c) => c.to)).toEqual([USDC, '0x000000000022d473030f116ddee9f6b43ac78ba3', venue.router, ONE_TIME]);
   expect(ERC20_APPROVE.decodeFunctionData('approve', calls[0]!.data).map(String)).toEqual([getAddress('0x000000000022d473030f116ddee9f6b43ac78ba3'), swapped.toString()]);
   const permit = PERMIT.decodeFunctionData('approve', calls[1]!.data);
   expect([permit[0].toLowerCase(), permit[1].toLowerCase(), permit[2], Number(permit[3])]).toEqual([USDC, venue.router, swapped, p.spend!.swap!.deadline]);
@@ -441,7 +440,7 @@ it('swap: USDC for the native currency goes through Permit2 for exactly the amou
   expect(await refused(w.spend.previewSwap({ network: 'custom-31337', from: 0, sell: null, amount: '1' }))).toBe('A private swap does not run on that network.');
   const old = { ...p, spend: { ...p.spend!, swap: { ...p.spend!.swap!, deadline: Math.floor(Date.now() / 1000) + 60 } } };
   expect(await refused(w.spend.send(old))).toBe("The swap's quote is too old. Preview it again.");
-  expect(w.commands.filter((c) => c.type === 'proveSwap')).toEqual([]);
+  expect(w.commands.filter((c) => c.type === 'proveRun')).toEqual([]);
 });
 
 it('swap: the calls spend what the relay contract gets after RAILGUN\'s real fee', async () => {
@@ -449,7 +448,7 @@ it('swap: the calls spend what the relay contract gets after RAILGUN\'s real fee
   const w = await setup({ swapFee: 30 });
   await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
   const p = await w.spend.previewSwap({ network: 'sepolia', from: 0, sell: null, amount: '1' });
-  expect(w.commands.map((c) => c.type)).toEqual(['railgunFees', 'estimateSwap']);
+  expect(w.commands.map((c) => c.type)).toEqual(['oneTimeAddress', 'railgunFees', 'estimateRun']);
   expect(p.railgunFee).toBe('3000000000000000');
   expect(p.spend!.swap!.calls[1]!.value).toBe((1_000_000_000_000_000_000n - 3_000_000_000_000_000n).toString());
 });
@@ -460,7 +459,7 @@ it('swap: a lock and an unlock during the estimate fail the swap preview', async
   const w = await setup({ estimate: () => gate });
   await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
   const previewing = refused(w.spend.previewSwap({ network: 'sepolia', from: 0, sell: null, amount: '1' }));
-  await until(() => w.commands.some((c) => c.type === 'estimateSwap'));
+  await until(() => w.commands.some((c) => c.type === 'estimateRun'));
   w.spend.close();
   await w.spend.open(w.db, w.words);
   release();
@@ -469,9 +468,6 @@ it('swap: a lock and an unlock during the estimate fail the swap preview', async
 
 /** Anvil's first funded account: the stand-in sponsor's key. */
 const FUNDER = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-/** Code that logs the relay contract's `CallError` and stops: a swap whose call failed, in broadcaster mode. */
-const CALL_ERROR_CODE = '0x7fb8d4413b1c94556140ea4dc9a1208b4ca5a780b4057e9dcaca7046449881c39260006000a100';
-
 /**
  * A stand-in for Ender's sponsor (`POST /relay`): it keeps each request and sends the call on anvil
  * from its own key, unless `answer` gives a reply first.
@@ -494,7 +490,7 @@ const sponsorServer = (answer?: (body: Record<string, unknown>, key: Wallet) => 
   return { url: `http://127.0.0.1:${server.port}`, bodies, stop: () => server.stop(true) };
 };
 
-it('spend: through the sponsor, the proof is in broadcaster mode, the sponsor sends it, and the record watches it', async () => {
+it('spend: through the sponsor, the sponsor sends it, and the record watches it', async () => {
   const sponsor = sponsorServer();
   try {
     const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] } });
@@ -503,10 +499,9 @@ it('spend: through the sponsor, the proof is in broadcaster mode, the sponsor se
     // No address of the user pays: no fee for the user, and a legacy gas price for the proof.
     expect(p).toMatchObject({ from: 'sponsor', fromAddress: null, maxFee: '0', maxFeePerGas: null, maxPriorityFeePerGas: null });
     expect(BigInt(p.gasPrice!)).toBeGreaterThan(0n);
-    expect(w.commands[0]).toMatchObject({ type: 'estimateSpend', sponsored: true, fees: { gasPrice: BigInt(p.gasPrice!) } });
 
     const hash = await w.spend.send(p);
-    expect(w.commands[1]).toMatchObject({ type: 'proveSpend', sponsored: true, fees: { gasPrice: BigInt(p.gasPrice!) }, spend: { unwrap: true } });
+    expect(w.commands.map((c) => c.type).slice(0, 4)).toEqual(['oneTimeAddress', 'railgunFees', 'estimateRun', 'proveRun']);
     expect(sponsor.bodies).toEqual([{ chainId: 11155111, to: PROXY, data: CALL, minGasPrice: p.gasPrice }]);
     // The sponsor's transaction: the user's address sent nothing.
     expect((await chain.getTransaction(hash))!.from).toBe(new Wallet(FUNDER).address);
@@ -521,7 +516,7 @@ it('spend: through the sponsor, the proof is in broadcaster mode, the sponsor se
   }
 });
 
-it('spend: a sponsored draft is refused with no sponsor for the network, without the fee note, and when the sponsor refuses', async () => {
+it('spend: a sponsored draft is refused with no sponsor for the network, and when the sponsor refuses', async () => {
   const none = await setup();
   expect(await refused(none.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: OTHER_ZK }))).toBe(
     "Ender's sponsor does not pay the gas on this network.",
@@ -535,15 +530,15 @@ it('spend: a sponsored draft is refused with no sponsor for the network, without
   const sponsor = sponsorServer(() => reply);
   try {
     const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] } });
-    const to = Wallet.createRandom().address;
-    // All 2 WETH to ETH needs 1 wei more, for the fee note; a private send of all of it has no fee note.
-    expect(await refused(w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '2', to }))).toBe(
-      'There is not enough spendable WETH in the private balance.',
-    );
+    // The whole balance: no fee note, also for a payment in ETH and for a swap.
+    expect(await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '2', to: PROXY })).toMatchObject({ amount: '2000000000000000000' });
     const all = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: null, amount: '2', to: OTHER_ZK });
 
     reply = Response.json({ error: 'Would revert: execution reverted' }, { status: 400 });
+    w.commands.length = 0;
     expect(await refused(w.spend.send(all))).toBe('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.');
+    // A private send is in RAILGUN's broadcaster mode: the proof has the least gas price.
+    expect(w.commands[0]).toMatchObject({ type: 'proveSpend', sponsored: true, fees: { gasPrice: BigInt(all.gasPrice!) } });
     reply = Response.json({ error: 'Relay busy; try later' }, { status: 429 });
     expect(await refused(w.spend.send(all))).toBe("Ender's sponsor did not send the spend (Relay busy; try later). Nothing was sent.");
     // Refused: no row stays, and the next one can start.
@@ -557,29 +552,6 @@ it('spend: a sponsored draft is refused with no sponsor for the network, without
       expect(one.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending', kind: 'transfer', account: '0zk-own', nullifiers: ['0x0a'] }]);
       expect(await refused(one.spend.send(p))).toContain('does not know yet if the last private spend on this network went through');
     }
-  } finally {
-    sponsor.stop();
-  }
-});
-
-it('swap: through the sponsor, a failed call of the relay contract makes the swap failed', async () => {
-  const logger = Wallet.createRandom().address;
-  await chain.send('anvil_setCode', [logger, CALL_ERROR_CODE]);
-  await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
-  const sponsor = sponsorServer();
-  try {
-    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n, nullifiers: [], commitments: [] }) });
-    const p = await w.spend.previewSwap({ network: 'sepolia', from: 'sponsor', sell: null, amount: '1' });
-    expect(p).toMatchObject({ kind: 'swap', from: 'sponsor', fromAddress: null, maxFee: '0' });
-    expect(w.commands.find((c) => c.type === 'estimateSwap')).toMatchObject({ sponsored: true });
-    const hash = await w.spend.send(p);
-    expect(w.commands.find((c) => c.type === 'proveSwap')).toMatchObject({ sponsored: true });
-    expect((await chain.getTransactionReceipt(hash))!.status).toBe(1);
-    // The transaction went through, but the relay contract's call failed: the swap did not happen.
-    await until(() => w.send.getState().transactions[0]?.status === 'failed');
-    // Selling all 2 WETH leaves no wei for the fee note (after the engine's next balances: settled).
-    w.setUpdated(Date.now() + 1000);
-    expect(await refused(w.spend.previewSwap({ network: 'sepolia', from: 'sponsor', sell: null, amount: '2' }))).toBe('A sponsored swap needs 1 wei of spendable WETH beside what it sells.');
   } finally {
     sponsor.stop();
   }
@@ -606,75 +578,89 @@ it('spend: a sponsor that sends and then gives no readable answer: the spend may
   }
 });
 
-it('spend: a sponsored make public to ETH refuses a receiver with code, at the preview and at the send', async () => {
+it('spend: a payment that the receiver refuses, and one at a one-time address that another took, say why', async () => {
+  const w = await setup({ estimate: () => Promise.reject(new Error('RelayAdapt7702 multicall failed at index 1')), proved: () => Promise.reject(new Error('The one-time address of this preview is used already. Preview it again.')) });
+  const draft = { kind: 'unshield' as const, network: 'sepolia', from: 0, token: null, amount: '1', to: PROXY };
+  expect(await refused(w.spend.preview(draft))).toBe('The payment would fail on chain: the receiver may refuse it, or the private balance may not be up to date yet.');
+  const other = await setup({ proved: () => Promise.reject(new Error('The one-time address of this preview is used already. Preview it again.')) });
+  expect(await refused(other.spend.send(await other.spend.preview(draft)))).toBe('The one-time address of this preview is used already. Preview it again.');
+  expect(other.send.getState().transactions).toEqual([]);
+});
+
+it('recover: the balance of a used one-time address goes back to the private balance, also while a spend waits', async () => {
   const sponsor = sponsorServer();
   try {
     const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] } });
-    const contract = Wallet.createRandom().address;
-    await chain.send('anvil_setCode', [contract, '0x00']);
-    const refusal = 'The receiver is a contract: a make public to ETH with the gas from the sponsor cannot give it back if the contract refuses it. Make it public as WETH, or pay the gas from a public address.';
-    expect(await refused(w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: contract }))).toBe(refusal);
-    // As WETH, or with the gas from index 0, it is no sponsored relay call: allowed.
-    await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: WETH, amount: '1', to: contract });
-    await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 0, token: null, amount: '1', to: contract });
-    // Code that comes after the preview: refused at the send, before the relay.
-    const later = Wallet.createRandom().address;
-    const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: later });
-    await chain.send('anvil_setCode', [later, '0x00']);
-    expect(await refused(w.spend.send(p))).toBe(refusal);
-    expect(sponsor.bodies).toEqual([]);
+    const address = Wallet.createRandom().address.toLowerCase();
+    const draft = { network: 'sepolia', from: 0, address, token: null };
+    expect(await refused(w.spend.previewRecover(draft))).toBe('There is no ETH at that one-time address.');
+    await chain.send('anvil_setBalance', [address, `0x${parseEther('0.4').toString(16)}`]);
+    w.commands.length = 0;
+    const p = await w.spend.previewRecover(draft);
+    expect(p).toMatchObject({ kind: 'recover', to: getAddress(address), token: null, symbol: 'ETH', amount: parseEther('0.4').toString(), railgunFee: parseEther('0.001').toString(), spend: { token: WETH, oneTime: address } });
+    const run = { networkName: 'Ethereum_Sepolia', walletId: 'w1', from: address, unshield: null, calls: [{ to: address, data: RELAY.encodeFunctionData('wrapBase', [parseEther('0.4')]), value: 0n }], pay: null, shield: [{ token: WETH, amount: parseEther('0.4') }] };
+    expect(w.commands).toMatchObject([{ type: 'estimateRun', run }, { type: 'railgunFees' }]);
+
+    // A private spend that waits for its block holds new spends, not a recovery.
+    await chain.send('evm_setAutomine', [false]);
+    const spent = await w.spend.send(await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK }));
+    const viaSponsor = await w.spend.previewRecover({ ...draft, from: 'sponsor' });
+    const hash = await w.spend.send(viaSponsor);
+    expect(w.commands.findLast((c) => c.type === 'proveRun')).toMatchObject({ run });
+    expect(w.send.getState().transactions.map((t) => [t.hash, t.kind, t.status, t.account])).toEqual([
+      [hash, 'recover', 'pending', '0zk-own'],
+      [spent, 'transfer', 'pending', w.address.toLowerCase()],
+    ]);
+    // A second one at the same address would have the same nonces: not a preview, and not one from before.
+    const waits = 'Other money from this one-time address is on its way to the private balance. Wait for that to end, then try again.';
+    expect(await refused(w.spend.previewRecover(draft))).toBe(waits);
+    expect(await refused(w.spend.send(p))).toBe(waits);
+    await chain.send('evm_setAutomine', [true]);
+    await chain.send('evm_mine', []);
+    await until(() => w.send.getState().transactions.every((t) => t.status === 'confirmed'));
   } finally {
+    await chain.send('evm_setAutomine', [true]);
     sponsor.stop();
   }
 });
 
-it('send: an unshield whose relay call failed is failed', async () => {
-  const logger = Wallet.createRandom().address;
-  await chain.send('anvil_setCode', [logger, CALL_ERROR_CODE]);
-  const sponsor = sponsorServer();
+it('recover: a sponsor with no clear answer leaves a row that holds no spend, and that a scan ends by the note that it makes', async () => {
+  const sponsor = sponsorServer(() => new Response('bad gateway', { status: 502 }));
+  let found: string[] = [];
   try {
-    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n, nullifiers: [], commitments: [] }) });
-    const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: Wallet.createRandom().address });
-    const hash = await w.spend.send(p);
-    expect((await chain.getTransactionReceipt(hash))!.status).toBe(1);
-    await until(() => w.send.getState().transactions[0]?.status === 'failed');
-  } finally {
-    sponsor.stop();
-  }
-});
-
-it('spend: a lock during the receiver check at the send sends nothing to the sponsor', async () => {
-  // An RPC in front of anvil that holds eth_getCode while `held` waits.
-  let held: Promise<void> | null = null;
-  let codeAsked = 0;
-  const proxy = Bun.serve({
-    port: 0,
-    fetch: async (req) => {
-      const text = await req.text();
-      const calls = [JSON.parse(text)].flat() as { method: string }[];
-      if (calls.some((c) => c.method === 'eth_getCode')) {
-        codeAsked += 1;
-        if (held) await held;
-      }
-      return new Response(await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text })).text(), { headers: { 'content-type': 'application/json' } });
-    },
-  });
-  const sponsor = sponsorServer();
-  try {
-    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, networks: [{ ...SEPOLIA, rpcUrls: [`http://127.0.0.1:${proxy.port}`] }] });
-    const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: Wallet.createRandom().address });
-    let release = () => {};
-    held = new Promise<void>((r) => (release = r));
-    const asked = codeAsked;
-    const sending = refused(w.spend.send(p));
-    await until(() => codeAsked > asked);
+    const w = await setup({
+      sponsor: { url: sponsor.url, chainIds: [11155111] },
+      found: () => found,
+      proved: async () => ({ to: PROXY, data: CALL, value: 0n, nullifiers: [], commitments: [MADE] }),
+    });
+    const address = Wallet.createRandom().address.toLowerCase();
+    await chain.send('anvil_setBalance', [address, '0x64']);
+    const draft = { network: 'sepolia', from: 'sponsor' as const, address, token: null };
+    const p = await w.spend.previewRecover(draft);
+    expect(mayStillArrive(await w.spend.send(p).catch((e: Error) => e))).toBe(true);
+    expect(w.send.getState().transactions).toMatchObject([{ kind: 'recover', hash: null, status: 'pending', commitments: [MADE] }]);
+    expect(await refused(w.spend.previewRecover(draft))).toContain('on its way to the private balance');
+    expect(await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK })).toMatchObject({ kind: 'transfer' });
+    // The next unlock still has it, and the scan finds it.
     w.spend.close();
-    release();
-    expect(await sending).toBe('The wallet was locked. Nothing was sent.');
-    expect(sponsor.bodies).toEqual([]);
+    await w.send.close();
+    await w.send.open(w.db, w.words);
+    await w.spend.open(w.db, w.words);
+    const key = await chain.getSigner(0);
+    // Someone else can shield to the same public key, at another place: that is not the recovery, and ends nothing.
+    found = [(await key.sendTransaction({ to: PROXY, data: CALL })).hash];
+    w.scanned();
+    await until(() => w.commands.some((c) => c.type === 'findSpend'));
+    await Bun.sleep(100);
+    expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending' }]);
+    found = [...found, (await key.sendTransaction({ to: address, data: CALL })).hash];
+    w.scanned();
+    await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+    expect(w.commands.findLast((c) => c.type === 'findSpend')).toMatchObject({ nullifiers: [], commitments: [MADE] });
+    expect(w.send.getState().transactions).toMatchObject([{ kind: 'recover', hash: found[1] }]);
+    expect(await w.spend.previewRecover(draft)).toMatchObject({ kind: 'recover' });
   } finally {
     sponsor.stop();
-    proxy.stop(true);
   }
 });
 
@@ -899,7 +885,7 @@ it('spend: a lock while the sponsor sends keeps the spend: the next unlock finds
     found = [hash];
     w.scanned();
     await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
-    expect(w.commands.at(-1)).toEqual({ type: 'findSpend', networkName: 'Ethereum_Sepolia', walletId: 'w1', nullifiers: ['0x0a'] });
+    expect(w.commands.at(-1)).toEqual({ type: 'findSpend', networkName: 'Ethereum_Sepolia', walletId: 'w1', nullifiers: ['0x0a'], commitments: [MADE] });
     expect(w.send.getState().transactions).toMatchObject([{ hash, kind: 'transfer' }]);
     expect(await w.db.all<{ hash: string; status: string }>('SELECT hash, status FROM transactions')).toEqual([{ hash, status: 'confirmed' }]);
   } finally {

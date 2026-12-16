@@ -170,6 +170,8 @@ const wallet = createWallet({
   sponsor: SPONSOR,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
 });
+// A test build on a local fork only: the check drives from here what no screen has yet. Every other build leaves this out.
+if (process.env.ENDER_FORK === '1') Object.assign(globalThis, { enderWallet: wallet });
 const { vault, session, walletName, accounts, networks, tokens, prices, publicBalances, balances, privateHistory, sites, siteRequests, send, shield, spend, publicSwap, nfts, nftImages, icons, transport } = wallet;
 /** The vault's first load. The web page waits for it, and shows that the wallet did not start when it fails. */
 export const started = vault.load();
@@ -402,7 +404,7 @@ const previewSpend = async (ask: SpendAsk, max: boolean) => {
   const token = ask.token?.toLowerCase() ?? null;
   const decimals = decimalsOf(n, token);
   const sponsored = !!SPONSOR?.chainIds.includes(n.chainId);
-  const amount = max ? fromUnits(maxSpend(spendableOf(n, token), sponsored && ask.kind === 'unshield' && token === null), decimals) : ask.amount;
+  const amount = max ? fromUnits(maxSpend(spendableOf(n, token)), decimals) : ask.amount;
   const draft = { ...ask, token, amount };
   if (sponsored) return keep(await spend.preview({ ...draft, from: 'sponsor' }), amount, n.nativeCurrency.decimals);
   const receiver = ask.kind === 'unshield' ? ask.to.trim().toLowerCase() : null;
@@ -413,8 +415,7 @@ const previewSpend = async (ask: SpendAsk, max: boolean) => {
  * A swap's preview: the next transaction of a public swap (for USDC, the approves first:
  * `publicSwap.preview` gives them), or a private swap, whose network fee `payerOf`'s rule pays, with
  * no receiver. "Max": of a public swap of the native currency, the balance less the most fee
- * (`maxCall`); of a private swap, the core's own spendable balance, and a sponsored swap of the
- * native currency keeps the 1 wei of its fee note (`maxSpend`).
+ * (`maxCall`); of a private swap, the core's own spendable balance (`maxSpend`).
  */
 const previewSwap = async (ask: SwapAsk, max: boolean) => {
   const n = networkOf(ask.network);
@@ -438,7 +439,7 @@ const previewSwap = async (ask: SwapAsk, max: boolean) => {
     return keep(p, p.kind === 'approve' ? ask.amount : fromUnits(BigInt(p.amount), p.decimals), native.decimals);
   }
   const sponsored = !!SPONSOR?.chainIds.includes(n.chainId);
-  const amount = max ? fromUnits(maxSpend(spendableOf(n, sell), sponsored && sell === null), decimals) : ask.amount;
+  const amount = max ? fromUnits(maxSpend(spendableOf(n, sell)), decimals) : ask.amount;
   const draft = { network: n.key, sell, amount };
   const p = sponsored ? await spend.previewSwap({ ...draft, from: 'sponsor' }) : await withPayer(n, null, (from) => spend.previewSwap({ ...draft, from }));
   // RAILGUN's fee on what comes back: the SDK's preview has the fee on the way out only. The preview
@@ -570,9 +571,8 @@ send.subscribe(() => {
   const all = send.getState().transactions;
   const ended = all.filter((t) => t.status !== 'pending' && waiting.has(t.id));
   if (ended.length) void publicBalances.refresh().catch(() => {});
-  // A spend also lets the next one start: the SDK waits for the engine's next balances after it. A
-  // private swap that failed in RAILGUN's relay contract brings its tokens back too.
-  if (ended.some((t) => ['shield', 'unshield', 'transfer', 'swap'].includes(t.kind) && (t.status === 'confirmed' || t.kind === 'swap'))) void balances.refresh().catch(() => {});
+  // A spend also lets the next one start: the SDK waits for the engine's next balances after it.
+  if (ended.some((t) => ['shield', 'unshield', 'transfer', 'swap', 'recover'].includes(t.kind) && t.status === 'confirmed')) void balances.refresh().catch(() => {});
   waiting = new Set(all.filter((t) => t.status === 'pending').map((t) => t.id));
 });
 

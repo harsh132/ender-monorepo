@@ -497,8 +497,7 @@ const privateRowOf = (item: PrivateActivity, network: NetworkInfo, tokens: Token
   const of = (m: PrivateMove): { token: string | null; amount: string } => ({ token: tokenOf(m), amount: text(tokenOf(m), BigInt(m.raw)) });
   const sum = (moves: PrivateMove[], token: string | null): bigint => moves.filter((m) => tokenOf(m) === token).reduce((s, m) => s + BigInt(m.raw), 0n);
   /**
-   * What the transaction changed of a token in the private balance: what came in less what left. A
-   * sponsored spend's fee note goes to the wallet itself, so it comes in and leaves.
+   * What the transaction changed of a token in the private balance: what came in less what left.
    */
   const net = (token: string | null): bigint => sum(item.received, token) - sum([...item.sent, ...item.unshielded, ...fee], token);
   const base = {
@@ -525,9 +524,10 @@ const privateRowOf = (item: PrivateActivity, network: NetworkInfo, tokens: Token
   if (unshielded) {
     const to = unshielded.address?.toLowerCase() ?? null;
     if (to && own.has(to)) return { ...base, kind: 'unshield', side: 'private', ...of(unshielded), address: to };
-    // RAILGUN pays the native currency out through its relay contract, and a call of a contract
-    // (`other`: a swap that failed gets back what it sold) pays each token out through it. The history
-    // names that contract: the receiver is not known, and a form must never offer the contract as a receiver.
+    // A payment runs at a one-time address of the wallet, which pays the receiver: the history does not
+    // have the receiver, and the SDK leaves that address out, so that no form offers it. A payment of
+    // another wallet app with the same phrase can go through RAILGUN's shared relay contract (the native
+    // currency, and each call of a contract, `other`): the history names that contract, which is no receiver either.
     return { ...base, kind: 'send', side: 'private', ...of(unshielded), ...(to && tokenOf(unshielded) !== null && item.kind !== 'other' && { counterparty: to }) };
   }
   const [sent] = item.sent;
@@ -554,7 +554,7 @@ export const joinActivity = (records: Activity[], history: Activity[]): Activity
   const rows = records.map((r) => {
     const h = chain.get(key(r));
     chain.delete(key(r));
-    // A swap that failed gave nothing: its relay contract shields back what it sold.
+    // A swap that failed gave nothing, and took nothing.
     return h && r.kind === 'swap' && r.status === 'confirmed' && h.kind === 'swap' && h.toToken === r.toToken ? { ...r, toAmount: h.toAmount } : r;
   });
   // A stable sort: rows of the same time keep their order, and so do the rows with no time.
