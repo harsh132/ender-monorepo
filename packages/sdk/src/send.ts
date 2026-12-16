@@ -364,8 +364,8 @@ export const createSend = ({
     for (const l of listeners) l();
   };
 
-  /** `watching`: the transactions watched in this session, once each. */
-  type Session = { db: SharedSql; watching: Set<string>; off: () => void };
+  /** `watching`: the transactions watched in this session, once each. `again`: the ones to watch again when that watch ends. */
+  type Session = { db: SharedSql; watching: Set<string>; again: Set<string>; off: () => void };
   let session: Session | null = null;
   /** The sends and the writes that run: a lock waits for them, or a sent transaction goes unrecorded. */
   let writes: Promise<unknown> = Promise.resolve();
@@ -429,11 +429,16 @@ export const createSend = ({
         // A row that waits again (the same transaction sent again, or found by a scan) is watched again.
         s.watching.delete(r.id);
         provider.destroy();
-        // It waits again since this one look at a dropped one started.
-        const now = dropped && session === s ? state.transactions.find((t) => t.id === r.id) : undefined;
-        if (now?.status === 'pending') watch(s, now);
+        const now = s.again.delete(r.id) && session === s ? state.transactions.find((t) => t.id === r.id) : undefined;
+        if (now && (now.status === 'pending' || isDropped(now))) watch(s, now);
       }
     })();
+  };
+
+  /** As `watch`, for a row that changed now: a watch that runs can have its answer from before the change, so another one comes after it. */
+  const watchNow = (s: Session, r: TxRecord): void => {
+    if (s.watching.has(r.id)) s.again.add(r.id);
+    else watch(s, r);
   };
 
   /** Gives false, and writes nothing, when the row is there. `source`: `local` (this service signed and broadcast it), `sponsor` (Ender's sponsor sent it) or `site` (a site's request). */
@@ -457,10 +462,10 @@ export const createSend = ({
     return created;
   };
 
-  /** Writes the state of a row with no block: its hash, its status and its end. */
+  /** Writes the state of a row with no block: its hash, its status and its end. A row whose watch wrote its block in the meantime keeps that end, also on the screen. */
   const restate = async (s: Session, r: TxRecord): Promise<void> => {
     await s.db.run('UPDATE transactions SET hash = ?, status = ?, confirmed_at = ? WHERE id = ? AND block_number IS NULL', [r.hash ?? '', r.status, r.confirmedAt, r.id]);
-    show(s, r);
+    if ((await s.db.all('SELECT id FROM transactions WHERE id = ? AND block_number IS NULL', [r.id])).length) show(s, r);
   };
 
   /** A send that the RPC refused: it is not on the network, so it is not history either. */
@@ -512,7 +517,7 @@ export const createSend = ({
     const r: TxRecord = dropped ? { ...old, status: 'pending', confirmedAt: null } : (old ?? fresh);
     if (dropped) await restate(s, r);
     const follow = (): void => {
-      if (r.status === 'pending') watch(s, r);
+      if (r.status === 'pending') watchNow(s, r);
     };
     try {
       // Not ethers' `broadcastTransaction`: it also asks for the block number, and a failure
@@ -528,7 +533,7 @@ export const createSend = ({
         else if (dropped && state.transactions.find((t) => t.id === r.id)?.status === 'pending') {
           await restate(s, old).catch(() => {});
           // A used nonce can be its own: it was mined after its watch ended.
-          watch(s, old);
+          watchNow(s, old);
         }
         throw (errors as unknown[])[0];
       }
@@ -559,7 +564,7 @@ export const createSend = ({
     },
     open: async (db) => {
       session?.off();
-      const s: Session = { db, watching: new Set(), off: () => {} };
+      const s: Session = { db, watching: new Set(), again: new Set(), off: () => {} };
       session = s;
       set({ phase: 'opening', transactions: [], error: null });
       try {
@@ -719,7 +724,7 @@ export const createSend = ({
           const found: TxRecord = { ...r, hash: end.hash, status: 'pending', confirmedAt: null };
           // The row keeps its ID: its asset row refers to it.
           await restate(s, found);
-          return watch(s, found);
+          return watchNow(s, found);
         }
         if (r.hash) return;
         if (end === 'refused') return forget(s, r);

@@ -108,7 +108,7 @@ const row = (raw: string, bucket = 'Spendable', token = WETH): Balance => ({ net
  * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
  * cannot use). `hold`: the proof waits for `release`.
  */
-const setup = async (opts: { found?: () => string[]; lostMs?: number; broadcaster?: Broadcaster | null; broadcast?: () => Promise<string>; sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Parameters<typeof createSpend>[0]['send'] } = {}) => {
+const setup = async (opts: { found?: () => string[]; lostMs?: number; answerMs?: number; broadcaster?: Broadcaster | null; broadcast?: () => Promise<string>; sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Parameters<typeof createSpend>[0]['send'] } = {}) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   const accounts = createAccounts();
@@ -185,7 +185,7 @@ const setup = async (opts: { found?: () => string[]; lostMs?: number; broadcaste
   };
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
-  const spend = createSpend({ engine, networks, tokens, accounts, balances, send: opts.send ? opts.send(send) : send, sponsor: opts.sponsor, lostMs: opts.lostMs });
+  const spend = createSpend({ engine, networks, tokens, accounts, balances, send: opts.send ? opts.send(send) : send, sponsor: opts.sponsor, lostMs: opts.lostMs, answerMs: opts.answerMs });
   await spend.open(db, words);
   return { words, db, address, accounts, send, spend, commands, scanned, hold: () => void (holds = true), refreshes: () => refreshes, loads, release, setUpdated: (t: number) => (updatedAt = t) };
 };
@@ -727,8 +727,8 @@ it('spend: a broadcaster is refused for ETH made public, with none online, witho
 it('spend: a hash from a broadcaster that is not this spend confirms nothing: the scan finds the end', async () => {
   const draft = { kind: 'transfer' as const, network: 'sepolia', from: 'broadcaster' as const, token: WETH, amount: '0.25', to: OTHER_ZK };
   const other = { to: PROXY, data: `0x7a11${'c1'.repeat(32)}` };
-  // Another payment with the same notes, as RAILGUN's client gives it; and this call's data to another contract.
-  for (const tx of [other, { to: Wallet.createRandom().address, data: CALL }]) {
+  // Another payment with the same notes, as RAILGUN's client gives it; this call's data to another contract; and the commitments after another call.
+  for (const tx of [other, { to: Wallet.createRandom().address, data: CALL }, { to: PROXY, data: `${other.data}${MADE.slice(2)}` }]) {
     let found: string[] = [];
     const { hash } = await (await chain.getSigner(0)).sendTransaction(tx);
     const w = await setup({ broadcaster: BROADCASTER, broadcast: async () => hash, found: () => found });
@@ -748,6 +748,29 @@ it('spend: a hash from a broadcaster that is not this spend confirms nothing: th
   const w = await setup({ broadcaster: BROADCASTER, broadcast: async () => (setTimeout(() => void chain.send('eth_sendRawTransaction', [signed]), 500), hash!) });
   expect(await w.spend.send(await w.spend.preview(draft))).toBe(hash!);
   await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+});
+
+it('spend: an RPC that stalls does not hold the check of a broadcaster\'s hash', async () => {
+  const { hash } = await (await chain.getSigner(0)).sendTransaction({ to: PROXY, data: CALL });
+  const proxy = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    fetch: async (req) => {
+      const body = await req.text();
+      if (body.includes('eth_getTransactionByHash')) await new Promise(() => {});
+      return fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    },
+  });
+  try {
+    const w = await setup({ broadcaster: BROADCASTER, broadcast: async () => hash, answerMs: 300, networks: [{ ...SEPOLIA, rpcUrls: [`http://127.0.0.1:${proxy.port}`] }] });
+    const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'broadcaster', token: WETH, amount: '0.25', to: OTHER_ZK });
+    const start = Date.now();
+    expect(mayStillArrive(await w.spend.send(p).catch((e: Error) => e))).toBe(true);
+    expect(Date.now() - start).toBeLessThan(3_000);
+    expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending' }]);
+  } finally {
+    proxy.stop(true);
+  }
 });
 
 it("spend: a broadcaster that asks too much is refused, and a quote that ends too soon needs a new preview", async () => {

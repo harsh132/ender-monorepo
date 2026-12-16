@@ -88,11 +88,11 @@ const LOST_MS = 15 * 60_000;
 /** After a look for a spend that failed (an RPC gave no answer): how long until the next one. */
 const LOOK_AGAIN_MS = 15_000;
 
-/** How often, and how many times, the RPC is asked for the transaction that a broadcaster names: it can come to the RPC a moment after the answer. */
+/** How long the RPC is asked for the transaction that a broadcaster names, and how often: it can come to the RPC a moment after the answer. A lock can wait for it. */
+const ANSWER_MS = 20_000;
 const ANSWER_POLL_MS = 1_000;
-const ANSWER_POLLS = 20;
 
-/** Whether a transaction's calldata has all that a spend makes: the proof binds it to these commitments. */
+/** Whether the calldata of a transaction that spent the notes has all that a spend makes: the proof binds it to these commitments. */
 const makes = (data: string, commitments: readonly string[] | undefined): boolean => {
   const hex = data.toLowerCase();
   return !!commitments?.length && commitments.every((c) => hex.includes(c.replace(/^0x/, '').toLowerCase()));
@@ -147,6 +147,7 @@ export const createSpend = ({
   sponsor,
   broadcasterMaxFeeRatio = 2,
   lostMs = LOST_MS,
+  answerMs = ANSWER_MS,
   fetch: request = (url, init) => fetch(url, init),
 }: {
   engine: Engine;
@@ -161,6 +162,8 @@ export const createSpend = ({
   broadcasterMaxFeeRatio?: number;
   /** How long a spend with no clear answer holds new ones (default 15 minutes). */
   lostMs?: number;
+  /** How long the RPC is asked for the transaction that a broadcaster names (default 20 s). */
+  answerMs?: number;
   /** How the sponsor is reached: the transport's `fetch` sends it through Nox, as the RPC requests. */
   fetch?: HttpFetch;
 }): SpendService => {
@@ -292,19 +295,28 @@ export const createSpend = ({
    * Whether the transaction that a broadcaster named is this spend. RAILGUN's client gives the hash
    * of any transaction that spent the same notes when the broadcaster does not answer, and that one
    * can be another payment (the same phrase on another device); a broadcaster can also name any hash.
+   * It must be the proved call itself: other calldata can have the same commitments in a place that does nothing.
    * False when the RPC does not know it in time, too: then the scan finds the end.
    */
   const isSpend = async (n: NetworkInfo, hash: string, call: SpendCall): Promise<boolean> => {
     const mine = session;
     const provider = providerFor(n);
-    try {
-      for (let i = 0; i < ANSWER_POLLS && mine === session; i++) {
-        if (i) await new Promise((ok) => setTimeout(ok, ANSWER_POLL_MS));
+    let ended = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const asked = async (): Promise<boolean> => {
+      while (!ended && mine === session) {
         const tx = await provider.getTransaction(hash).catch(() => null);
-        if (tx) return tx.to?.toLowerCase() === call.to.toLowerCase() && makes(tx.data, call.commitments);
+        if (tx) return tx.to?.toLowerCase() === call.to.toLowerCase() && tx.data.toLowerCase() === call.data.toLowerCase();
+        await new Promise((ok) => setTimeout(ok, ANSWER_POLL_MS));
       }
       return false;
+    };
+    try {
+      // The limit is on the whole: one request of an RPC that stalls can take minutes.
+      return await Promise.race([asked(), new Promise<boolean>((ok) => (timer = setTimeout(() => ok(false), answerMs)))]);
     } finally {
+      ended = true;
+      clearTimeout(timer);
       provider.destroy();
     }
   };

@@ -119,11 +119,13 @@ test('site: a transaction that was not sent waits in the core until the user clo
   };
   const store = { getState: () => state, subscribe: (l: () => void) => (listeners.add(l), () => void listeners.delete(l)) };
   let error: ProviderError | null = null;
+  let onEnd: (() => void) | null = null;
   const siteRequests = {
     ...store,
     approve: async (id: string) => {
       set({ requests: state.requests.filter((x) => x.id !== id) });
       await Promise.resolve();
+      onEnd?.();
       return error;
     },
   };
@@ -148,6 +150,12 @@ test('site: a transaction that was not sent waits in the core until the user clo
     served.dismiss('a');
     expect(failed()).toEqual([['b', 'nonce too low']]);
     set({ phase: 'locked' });
+    expect(failed()).toEqual([]);
+    // "Lock when it ends": the lock comes before the refusal gets here. The next unlock shows nothing of it.
+    set({ phase: 'ready' });
+    onEnd = () => set({ phase: 'locked' });
+    await answer('c', new ProviderError(-32603, 'nonce too low'));
+    set({ phase: 'ready' });
     expect(failed()).toEqual([]);
   } finally {
     Object.assign(globalThis, { __WEB__: false });

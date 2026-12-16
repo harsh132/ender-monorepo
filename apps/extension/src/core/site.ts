@@ -194,6 +194,8 @@ export const serveSites = ({
   let asked = 0;
 
   let failed: SiteQuestions['failed'] = [];
+  /** Moves at each lock: a refusal from before it is not for the next unlock. */
+  let locks = 0;
 
   /** Of `held` and `failed`. */
   const ownListeners = new Set<() => void>();
@@ -254,7 +256,10 @@ export const serveSites = ({
   let count = 0;
   siteRequests.subscribe(() => {
     // A lock: the next unlock can be of another wallet.
-    if (siteRequests.getState().phase === 'locked') failed = [];
+    if (siteRequests.getState().phase === 'locked') {
+      failed = [];
+      locks += 1;
+    }
     const now = siteRequests.getState().requests;
     for (const r of now) if (!arrived.has(r.id)) arrived.set(r.id, Date.now());
     for (const id of arrived.keys()) if (!now.some((r) => r.id === id)) arrived.delete(id);
@@ -390,8 +395,10 @@ export const serveSites = ({
      */
     approve: async (id: string): Promise<ProviderError | null> => {
       const request = siteRequests.getState().requests.find((r) => r.id === id);
+      const mine = locks;
       const error = await siteRequests.approve(id);
-      if (!error || error.code === 4100) return null;
+      // "Lock when it ends" locks before this goes on.
+      if (!error || error.code === 4100 || mine !== locks) return null;
       if (request?.kind === 'transaction' || request?.kind === 'calls') {
         failed = [...failed, { request, error: words(error.message) }];
         changed();
