@@ -151,6 +151,7 @@ export const createShield = ({
           decimals: asset.decimals,
           // An approve's amount is its allowance: 0 for a reset.
           amount: (kind === 'approve' ? approveAmount : amount).toString(),
+          ...(kind === 'approve' ? { left: approveAmount === 0n ? 3 : 2 } : {}),
           gasLimit: gasLimit.toString(),
           maxFeePerGas: maxFeePerGas?.toString() ?? null,
           maxPriorityFeePerGas: maxPriorityFeePerGas?.toString() ?? null,

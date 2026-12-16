@@ -12,7 +12,7 @@ import type { ShieldService } from './shield';
 import type { SpendService, SponsorOptions } from './spend';
 import type { SwapRouter } from './swap-router';
 import type { TokensState } from './tokens';
-import { PERMIT2, SWAPS } from './uniswap';
+import { SWAPS } from './uniswap';
 
 /**
  * A place that holds the wallet's money: the private balance of a network, or one of the wallet's
@@ -169,13 +169,6 @@ export const roomFor = (first: SendPreview): SendPreview => {
   return { ...first, gasLimit: gasLimit.toString(), maxFee: (gasLimit * BigInt(first.maxFeePerGas ?? first.gasPrice!)).toString() };
 };
 
-/**
- * The transactions that are left. A make private: a reset of the allowance to 0, an approve of the
- * amount, the shield. A public swap of a token by a swap service: the same. On Uniswap's pools: the
- * approve of Permit2, Permit2's approve of the router, the swap.
- */
-const leftOf = (p: SendPreview): number => (p.kind !== 'approve' ? 1 : p.amount === '0' || p.to.toLowerCase() === PERMIT2 ? 3 : 2);
-
 /** RAILGUN's fee on an amount, in parts of 10 000, as its contract takes it on a shield: rounded down. */
 const lessFee = (units: bigint, bps: number): string => (units - (units * BigInt(bps)) / 10_000n).toString();
 
@@ -187,7 +180,7 @@ export const payPreviewOf = (p: SendPreview, paid: bigint, backFee: number | nul
   return {
     ...p,
     paid: paid.toString(),
-    left: leftOf(p),
+    left: p.left ?? 1,
     arrives:
       p.kind === 'approve'
         ? null
@@ -316,6 +309,9 @@ export const createPay = ({
   /** RAILGUN's fee on what goes into the private balance. The preview loaded the network in the engine. */
   const shieldFee = async (n: NetworkInfo): Promise<number> => (await engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName: RAILGUN_NETWORKS[n.key]! })).shield;
 
+  /** A send from its start until it is broadcast. */
+  let sending = false;
+
   return {
     preview: async (request) => {
       const route = routeOf(request, balances.getState().railgunAddress);
@@ -374,9 +370,16 @@ export const createPay = ({
       return payPreviewOf(p, p.kind === 'approve' ? parseAmount(amount, asset.decimals) : BigInt(p.amount), into && (await shieldFee(n)));
     },
 
-    send: (p) => {
-      if (p.kind === 'unshield' || p.kind === 'transfer' || p.kind === 'swap' || p.kind === 'recover') return spend.send(p);
-      return p.kind === 'public-swap' ? publicSwap.send(p) : send.send(p);
+    send: async (p) => {
+      // Two at a time from one address would get the same nonce.
+      if (sending) throw invalid('Another transaction is being sent. Wait for it to end.');
+      sending = true;
+      try {
+        if (p.kind === 'unshield' || p.kind === 'transfer' || p.kind === 'swap' || p.kind === 'recover') return await spend.send(p);
+        return await (p.kind === 'public-swap' ? publicSwap : send).send(p);
+      } finally {
+        sending = false;
+      }
     },
   };
 };

@@ -138,9 +138,10 @@ const REFUSES = '0x5f5ffd';
   // Both have exactly the amount allowed: the swap, with no new approve.
   const whole = { ...draft, amount: '10' };
   expect(await w.swap.preview(whole)).toMatchObject({ kind: 'public-swap', to: list[0]!.contract, buy: WETH, amount: '10000000', swap: { service: 'A', quote: '1000000', minOut: '990000' }, call: { data: '0xabcd' } });
-  // One transaction: the approve, the swap, and the allowance back to 0.
+  // One transaction: a reset of the old allowance (USDT needs it), the approve, the swap, and the allowance back to 0.
   const one = await w.swap.preview({ ...draft, oneTransaction: true });
   expect(one.swap!.calls.map((c) => [c.to.toLowerCase(), c.data])).toEqual([
+    [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 0n])],
     [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 5_000_000n])],
     [list[0]!.contract, '0xabcd'],
     [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 0n])],
@@ -151,14 +152,16 @@ const REFUSES = '0x5f5ffd';
   expect(inside).toMatchObject({ kind: 'public-swap', buy: null, receiver: 'private', swap: { buy: null, minOut: '990000' }, call: { to: w.address, delegateTo: SIMPLE_7702_ACCOUNT } });
   // The native currency is its wrapped token there: the route buys that.
   expect(asked.at(-1)!.buy).toEqual({ token: WETH, decimals: 18 });
+  // The allowance of USDC is 10 already, of the swap's contract and of RAILGUN's: 0 first. WETH has none.
   expect(inside.swap!.calls.map((c) => [c.to.toLowerCase(), c.data, c.value])).toEqual([
+    [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 0n]), '0'],
     [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 5_000_000n]), '0'],
     [list[0]!.contract, '0xabcd', '0'],
     [USDC, approves.encodeFunctionData('approve', [list[0]!.contract, 0n]), '0'],
     [WETH, approves.encodeFunctionData('approve', [RAILGUN, 990_000n]), '0'],
     [RAILGUN, `0x5111${WETH.slice(2)}${(990_000).toString(16).padStart(64, '0')}`, '0'],
   ]);
-  expect((await w.swap.preview({ ...draft, sell: null, buy: USDC, amount: '0.1', into: 'private' })).swap!.calls.map((c) => [c.to.toLowerCase(), c.value])).toEqual([[list[0]!.contract, '100000000000000000'], [USDC, '0'], [RAILGUN, '0']]);
+  expect((await w.swap.preview({ ...draft, sell: null, buy: USDC, amount: '0.1', into: 'private' })).swap!.calls.map((c) => [c.to.toLowerCase(), c.value])).toEqual([[list[0]!.contract, '100000000000000000'], [USDC, '0'], [USDC, '0'], [RAILGUN, '0']]);
   expect(await refused(w.swap.preview({ ...draft, sell: WETH, buy: null, into: 'private' }))).toBe('A swap needs two different tokens.');
 
   // A's swap fails: B. Both fail: an error for this pair, as Uniswap's pools are of ETH and USDC only.

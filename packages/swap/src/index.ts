@@ -40,6 +40,8 @@ const PARTIAL_FILL = 1n;
 const VELORA = new Interface([
   'function swapExactAmountIn(address executor,(address srcToken,address destToken,uint256 fromAmount,uint256 toAmount,uint256 quotedAmount,bytes32 metadata,address beneficiary) swapData,uint256 partnerAndFee,bytes permit,bytes executorData) payable',
 ]);
+/** The part of `partnerAndFee` that is the fee, in parts of 10 000. */
+const VELORA_FEE = 0x3fffn;
 const STEP = '(address callTo,address approveTo,address sendingAssetId,address receivingAssetId,uint256 fromAmount,bytes callData,bool requiresDeposit)';
 const LIFI_HEAD = 'bytes32 transactionId,string integrator,string referrer,address receiver,uint256 minAmountOut';
 const LIFI = new Interface(
@@ -106,7 +108,7 @@ export const createSwapRouter = (fetch: HttpFetch, { timeoutMs = TIMEOUT_MS }: {
     const pair = { srcToken: ask.sell.token ?? NATIVE, destToken: ask.buy.token ?? NATIVE, srcDecimals: ask.sell.decimals, destDecimals: ask.buy.decimals };
     const query = new URLSearchParams({ ...pair, srcDecimals: String(pair.srcDecimals), destDecimals: String(pair.destDecimals), amount: String(ask.amount), side: 'SELL', network: String(ask.chainId), version: '6.2', includeContractMethods: 'swapExactAmountIn', excludeRFQ: 'true' });
     const { priceRoute } = await json<{ priceRoute: { destAmount: string; destAmountAfterFee?: string } }>('Velora', `https://api.paraswap.io/prices?${query}`);
-    const [before, after] = [BigInt(priceRoute.destAmount), BigInt(priceRoute.destAmountAfterFee ?? priceRoute.destAmount)];
+    const after = BigInt(priceRoute.destAmountAfterFee ?? priceRoute.destAmount);
     return {
       service: 'Velora',
       out: after,
@@ -114,10 +116,13 @@ export const createSwapRouter = (fetch: HttpFetch, { timeoutMs = TIMEOUT_MS }: {
         const body = { ...pair, srcAmount: String(ask.amount), slippage: Number(ask.slippageBps), priceRoute, userAddress: ask.taker, receiver: ask.taker, deadline: ask.deadline };
         // With no checks of the balance and the allowance: the address has neither yet.
         const tx = await json<{ to: string; data: string; value: string }>('Velora', `https://api.paraswap.io/transactions/${ask.chainId}?ignoreChecks=true`, body);
-        const d = VELORA.parseTransaction({ data: tx.data })?.args.swapData;
-        must(!!d, 'Velora', 'kind of call');
-        // Its contract compares the result before its own fee.
-        return routeOf(ask, 'Velora', tx, after, { sell: d.srcToken, buy: d.destToken, amount: d.fromAmount, receiver: d.beneficiary, least: (d.toAmount * after) / before }, NATIVE);
+        const call = VELORA.parseTransaction({ data: tx.data })?.args;
+        must(!!call && call.permit === '0x', 'Velora', 'kind of call');
+        const d = call!.swapData;
+        // Its contract compares the result with the least before its own fee, then keeps the fee, or what is above the quote in the call, and one unit.
+        must(d.quotedAmount >= d.toAmount, 'Velora', 'quote');
+        const fee = call!.partnerAndFee & VELORA_FEE;
+        return routeOf(ask, 'Velora', tx, after, { sell: d.srcToken, buy: d.destToken, amount: d.fromAmount, receiver: d.beneficiary, least: (d.toAmount * (10_000n - fee)) / 10_000n - 1n }, NATIVE);
       },
     };
   };
@@ -136,8 +141,12 @@ export const createSwapRouter = (fetch: HttpFetch, { timeoutMs = TIMEOUT_MS }: {
     const { estimate, transactionRequest: tx } = await json<{ estimate: { toAmount: string }; transactionRequest: { to: string; data: string; value: string } }>('LI.FI', `https://li.quest/v1/quote?${query}`);
     const call = LIFI.parseTransaction({ data: tx.data });
     must(!!call, 'LI.FI', 'kind of call');
+    // The contract pays out the native currency or a token by the function's name, not by the steps.
+    must(call!.name.endsWith(`${ask.sell.token ? 'ERC20' : 'Native'}To${ask.buy.token ? 'ERC20' : 'Native'}`), 'LI.FI', 'kind of call');
     const { receiver, minAmountOut, step, steps: list } = call!.args.toObject();
     const steps = step ? [step] : [...list];
+    // Each step with a deposit takes a token from the address: only the first one, which is the sold token.
+    must(steps.slice(1).every((s) => !s.requiresDeposit), 'LI.FI', 'deposit');
     return routeOf(ask, 'LI.FI', tx, BigInt(estimate.toAmount), { sell: steps[0].sendingAssetId, buy: steps.at(-1).receivingAssetId, amount: steps[0].fromAmount, receiver, least: minAmountOut }, ZERO);
   };
 

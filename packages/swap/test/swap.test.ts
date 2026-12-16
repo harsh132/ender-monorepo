@@ -19,10 +19,10 @@ const VELORA = new Interface([
   'function swapExactAmountIn(address executor,(address srcToken,address destToken,uint256 fromAmount,uint256 toAmount,uint256 quotedAmount,bytes32 metadata,address beneficiary) swapData,uint256 partnerAndFee,bytes permit,bytes executorData) payable',
 ]);
 const LIFI = new Interface([
-  'function swapTokensSingleV3ERC20ToERC20(bytes32 transactionId,string integrator,string referrer,address receiver,uint256 minAmountOut,(address callTo,address approveTo,address sendingAssetId,address receivingAssetId,uint256 fromAmount,bytes callData,bool requiresDeposit) step) payable',
+  ...['ERC20', 'Native'].map((out) => `function swapTokensMultipleV3ERC20To${out}(bytes32 transactionId,string integrator,string referrer,address receiver,uint256 minAmountOut,(address callTo,address approveTo,address sendingAssetId,address receivingAssetId,uint256 fromAmount,bytes callData,bool requiresDeposit)[] steps) payable`),
 ]);
 
-type Made = { sell: string; buy: string; amount: bigint; receiver: string; least: bigint; to: string; value: string; flags?: bigint };
+type Made = { sell: string; buy: string; amount: bigint; receiver: string; least: bigint; to: string; value: string; flags?: bigint; quoted?: bigint; fee?: bigint; permit?: string; pays?: 'Native'; deposits?: boolean };
 const good = (service: keyof typeof CONTRACTS, out: bigint): Made => ({ sell: WETH, buy: USDC, amount: 1000n, receiver: ME, least: (out * 99n) / 100n, to: CONTRACTS[service], value: '0' });
 /** The services as a script: what each one pays (null: no route), and its transaction, changed by `bad`. */
 const services = (pays: { kyber?: bigint | null; velora?: bigint | null; lifi?: bigint | null }, bad: Partial<Made> = {}, builds = true) => {
@@ -40,15 +40,15 @@ const services = (pays: { kyber?: bigint | null; velora?: bigint | null; lifi?: 
     }
     if (host === 'api.paraswap.io') {
       if (pays.velora == null) return no();
-      // 1% of its own fee: what arrives is less than `destAmount`.
-      const before = (pays.velora * 100n) / 99n;
+      // 0.01% of its own fee: what arrives is less than `destAmount`.
+      const before = (pays.velora * 10_000n) / 9_999n;
       if (pathname === '/prices') return Response.json({ priceRoute: { destAmount: String(before), destAmountAfterFee: String(pays.velora) } });
       const m = { ...good('Velora', before), ...bad };
-      return Response.json({ to: m.to, value: m.value, data: VELORA.encodeFunctionData('swapExactAmountIn', [THEM, [m.sell, m.buy, m.amount, m.least, before, ZeroHash, m.receiver], 0n, '0x', '0x']) });
+      return Response.json({ to: m.to, value: m.value, data: VELORA.encodeFunctionData('swapExactAmountIn', [THEM, [m.sell, m.buy, m.amount, m.least, m.quoted ?? before, ZeroHash, m.receiver], (BigInt(THEM) << 96n) | (1n << 95n) | (m.fee ?? 1n), m.permit ?? '0x', '0x']) });
     }
     if (pays.lifi == null) return no();
     const m = { ...good('LI.FI', pays.lifi), ...bad };
-    const data = LIFI.encodeFunctionData('swapTokensSingleV3ERC20ToERC20', [ZeroHash, 'x', '', m.receiver, m.least, [THEM, THEM, m.sell, m.buy, m.amount, '0x', true]]);
+    const data = LIFI.encodeFunctionData(`swapTokensMultipleV3ERC20To${m.pays ?? 'ERC20'}`, [ZeroHash, 'x', '', m.receiver, m.least, [[THEM, THEM, m.sell, m.sell, m.amount, '0x', true], [THEM, THEM, m.sell, m.buy, m.amount, '0x', m.deposits ?? false]]]);
     return Response.json({ estimate: { toAmount: String(pays.lifi) }, transactionRequest: { to: m.to, value: m.value, data } });
   };
   const fetch: HttpFetch = async (url, init) => (asked.push({ url, body: init.body ?? '' }), answer(url));
@@ -99,6 +99,14 @@ test('a transaction that is not the asked swap is refused, from each service', a
   for (const [pays, name] of [[{ kyber: 50_000n }, 'KyberSwap'], [{ velora: 50_000n }, 'Velora'], [{ lifi: 50_000n }, 'LI.FI']] as const) {
     expect((await services(pays).router.route(ask({ services: [name] }))).service).toBe(name);
     for (const [bad, what] of wrong) await expect(services(pays, bad).router.route(ask({ services: [name] }))).rejects.toThrow(`${name} gave a transaction with another ${what}.`);
+  }
+  // Velora takes its fee after its contract compared the result: 2% of it, or all above a low quote in the call.
+  for (const [bad, what] of [[{ fee: 200n }, 'least result'], [{ quoted: 1n }, 'quote'], [{ permit: '0x01' }, 'kind of call']] as const) {
+    await expect(services({ velora: 50_000n }, bad).router.route(ask({ services: ['Velora'] }))).rejects.toThrow(`Velora gave a transaction with another ${what}.`);
+  }
+  // LI.FI: the function that pays the native currency out, and a step that takes one more token from the address.
+  for (const [bad, what] of [[{ pays: 'Native' }, 'kind of call'], [{ deposits: true }, 'deposit']] as const) {
+    await expect(services({ lifi: 50_000n }, bad).router.route(ask({ services: ['LI.FI'] }))).rejects.toThrow(`LI.FI gave a transaction with another ${what}.`);
   }
   // A swap that may sell less than the amount.
   await expect(services({ kyber: 50_000n }, { flags: 1n }).router.route(ask({ services: ['KyberSwap'] }))).rejects.toThrow('another kind of call');

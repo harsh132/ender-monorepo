@@ -113,8 +113,8 @@ export const createPublicSwap = ({
     if (batched && !batch) throw new SendError('A swap in one transaction needs batches, which this wallet does not have.', 'invalid');
 
     const provider = providerFor(n);
-    /** One transaction of the swap. `to`: an approve's spender, or the contract of the swap. `allowed`: what an approve allows. */
-    type Step = { to: string; tx: { to: string; data: string; value: bigint }; allowed?: bigint; details?: SwapDetails };
+    /** One transaction of the swap. `to`: an approve's spender, or the contract of the swap. `allowed`: what an approve allows; `left`: the transactions that are left, this one too. */
+    type Step = { to: string; tx: { to: string; data: string; value: bigint }; allowed?: bigint; left?: number; details?: SwapDetails };
     const detailsOf = (service: string, quote: bigint, minOut: bigint, deadline: number, calls: SwapDetails['calls']): SwapDetails => ({
       service,
       buy,
@@ -130,13 +130,15 @@ export const createPublicSwap = ({
     const shielded = async (amount: bigint): Promise<SwapDetails['calls']> => {
       if (!into) return [];
       const c = await shield!.callOf({ network: n.key, from: draft.from, token: got!, amount });
-      return [{ to: getAddress(got!), data: ERC20.encodeFunctionData('approve', [c.to, amount]), value: 0n }, c].map(callOf);
+      return [...(await approves(got!, c.to, amount)), c].map(callOf);
     };
     const callOf = (tx: Step['tx']) => ({ to: tx.to, data: tx.data, value: tx.value.toString() });
     // No code at the address answers '0x': nothing held, nothing allowed.
-    const read = async (data: string) => BigInt((await provider.call({ to: sell!, data })).replace(/^0x$/, '0x0'));
-    const allowance = (spender: string) => read(ALLOWANCE.encodeFunctionData('allowance', [fromAddress, spender]));
-    const approve = (spender: string, value: bigint) => ({ to: getAddress(sell!), data: ERC20.encodeFunctionData('approve', [spender, value]), value: 0n });
+    const read = async (data: string, token = sell!) => BigInt((await provider.call({ to: token, data })).replace(/^0x$/, '0x0'));
+    const allowance = (spender: string, token = sell!) => read(ALLOWANCE.encodeFunctionData('allowance', [fromAddress, spender]), token);
+    const approve = (spender: string, value: bigint, token = sell!) => ({ to: getAddress(token), data: ERC20.encodeFunctionData('approve', [spender, value]), value: 0n });
+    /** In one transaction: exactly `amount`. USDT and some others refuse a change from one non-zero allowance to another: 0 first. */
+    const approves = async (token: string, spender: string, amount: bigint) => [...((await allowance(spender, token)) > 0n ? [approve(spender, 0n, token)] : []), approve(spender, amount, token)];
 
     /** The next step by the best route of these services. */
     const routed = async (names: string[]): Promise<Step> => {
@@ -147,7 +149,7 @@ export const createPublicSwap = ({
         const allowed = await allowance(r.to);
         // Exactly the amount, so that nothing stays approved after this swap.
         if (allowed !== amount) {
-          const step = { to: tx.to, tx: approve(tx.to, amount), allowed: amount };
+          const step = { to: tx.to, tx: approve(tx.to, amount), allowed: amount, left: 2 };
           if (allowed === 0n) return step;
           // USDT and some others refuse a change from one non-zero allowance to another: 0 first.
           const refused = await provider.estimateGas({ from: fromAddress, ...step.tx }).then(
@@ -157,10 +159,10 @@ export const createPublicSwap = ({
               throw e;
             },
           );
-          return refused ? { to: tx.to, tx: approve(tx.to, 0n), allowed: 0n } : step;
+          return refused ? { to: tx.to, tx: approve(tx.to, 0n), allowed: 0n, left: 3 } : step;
         }
       }
-      const calls = [...(batched && sell ? [callOf(approve(tx.to, amount)), callOf(tx), callOf(approve(tx.to, 0n))] : [callOf(tx)]), ...(await shielded(r.least))];
+      const calls = [...(batched && sell ? [...(await approves(sell, tx.to, amount)), tx, approve(tx.to, 0n)] : [tx]).map(callOf), ...(await shielded(r.least))];
       return { to: tx.to, tx, details: detailsOf(r.service, r.quote, r.least, deadline, calls) };
     };
 
@@ -176,11 +178,12 @@ export const createPublicSwap = ({
         const [allowed, expiration] = held === '0x' ? [0n, 0n] : (PERMIT2_ALLOWANCE.decodeFunctionResult('allowance', held) as unknown as [bigint, bigint]);
         // Exactly the amount, each: a larger one (an earlier, bigger swap's) is set again to the amount,
         // so that nothing stays approved after this swap.
-        if (toPermit2 !== amount) return { to: getAddress(PERMIT2), tx: approve(PERMIT2, amount), allowed: amount };
+        const ready = allowed === amount && Number(expiration) >= Math.floor(Date.now() / 1000) + FRESH_S;
+        if (toPermit2 !== amount) return { to: getAddress(PERMIT2), tx: approve(PERMIT2, amount), allowed: amount, left: ready ? 2 : 3 };
         // Permit2's allowance for the router, until this preview's deadline: none stays after it. An
         // earlier one serves while it outlasts the time in which a swap's preview may be sent (an
         // earlier preview's deadline is a little before this one's).
-        if (allowed !== amount || Number(expiration) < Math.floor(Date.now() / 1000) + FRESH_S) return { to: getAddress(router), tx: permit(amount, deadline), allowed: amount };
+        if (!ready) return { to: getAddress(router), tx: permit(amount, deadline), allowed: amount, left: 2 };
         // Permit2 refuses the swap after its allowance ends: the swap's deadline is no later, so the
         // send's freshness check keeps its margin before the allowance's end too.
         deadline = Math.min(deadline, Number(expiration));
@@ -238,6 +241,7 @@ export const createPublicSwap = ({
         to: step.to,
         // An approve's amount is its allowance: 0 for a reset.
         amount: (step.allowed ?? amount).toString(),
+        ...(step.left ? { left: step.left } : {}),
         gasLimit: gasLimit.toString(),
         maxFeePerGas: maxFeePerGas?.toString() ?? null,
         maxPriorityFeePerGas: maxPriorityFeePerGas?.toString() ?? null,
