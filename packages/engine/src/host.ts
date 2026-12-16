@@ -75,7 +75,7 @@ import type {
   TxidStatus,
 } from '@ender/sdk/protocol';
 
-import { CommitmentType, Database, POI, RailgunVersionedSmartContracts, WalletBalanceBucket, type SnarkJSGroth16 } from '@railgun-community/engine';
+import { ABIRailgunSmartWallet, ABIRelayAdapt, ABIRelayAdapt7702, ABIRelayAdapt7702_Legacy_PreExecuteNonce, CommitmentType, Database, POI, RailgunVersionedSmartContracts, WalletBalanceBucket, type SnarkJSGroth16 } from '@railgun-community/engine';
 
 import { createNox } from './nox';
 import { loadWaku, type WakuClient } from './waku';
@@ -173,6 +173,19 @@ const blobWorkersAllowed = (): boolean => {
 };
 
 /** RAILGUN's gas details for a spend, with the SDK's fees: self-signed, or sent by a sponsor (broadcaster mode). */
+/** RAILGUN's calls that carry proved transactions: to its contract, and through its relay contracts. */
+const PROVED_CALLS = [ABIRailgunSmartWallet, ABIRelayAdapt, ABIRelayAdapt7702, ABIRelayAdapt7702_Legacy_PreExecuteNonce].map((abi) => new ethersModule.Interface(abi as ethersModule.InterfaceAbi));
+
+/** The commitments that a proved call makes. It fails for a call that it cannot read: with none, any spend of the same notes would look like this one. */
+const commitmentsOf = (data: string): string[] => {
+  for (const abi of PROVED_CALLS) {
+    const transactions = abi.parseTransaction({ data })?.args.toObject()._transactions as { commitments: string[] }[] | undefined;
+    const made = transactions?.flatMap((t) => [...t.commitments]);
+    if (made?.length) return made;
+  }
+  throw new Error('The proved call has no commitments that Ender can read.');
+};
+
 const gasDetailsFor = (networkName: NetworkName, fees: SpendFees, gasEstimate: bigint, sponsored = false): TransactionGasDetails => {
   if (sponsored) {
     if (!('gasPrice' in fees)) throw new Error('A sponsored spend needs a gas price.');
@@ -484,6 +497,7 @@ export const createEngineHost = (
             ? { authorizationList: auth.map((a) => ({ address: a.address, nonce: BigInt(a.nonce), chainId: BigInt(a.chainId), r: a.signature.r, s: a.signature.s, yParity: a.signature.yParity })) }
             : {}),
           nullifiers: populated.nullifiers ?? [],
+          commitments: relayed ? commitmentsOf(transaction.data) : [],
           // For a broadcaster: what its request carries.
           ...(command.broadcaster ? { broadcast: { pois: populated.preTransactionPOIsPerTxidLeafPerList, minGasPrice: min! } } : {}),
         } satisfies SpendCall;
@@ -568,7 +582,7 @@ export const createEngineHost = (
         // contract logs `CallError`, and shields back what it holds (the send service reads that).
         await generateCrossContractCallsProof(V2, network, w.walletId, command.encryptionKey, unshields, [], shields, [], w.calls, mode?.fee, !mode, mode?.minGasPrice, undefined, progress);
         const { transaction, nullifiers } = await populateProvedCrossContractCalls(V2, network, w.walletId, unshields, [], shields, [], w.calls, mode?.fee, !mode, mode?.minGasPrice, gas);
-        return { to: String(transaction.to), data: transaction.data, value: BigInt(transaction.value ?? 0), nullifiers: nullifiers ?? [] } satisfies SpendCall;
+        return { to: String(transaction.to), data: transaction.data, value: BigInt(transaction.value ?? 0), nullifiers: nullifiers ?? [], commitments: mode ? commitmentsOf(transaction.data) : [] } satisfies SpendCall;
       }
       case 'pendingNotes': {
         const network = command.networkName as NetworkName;
@@ -591,9 +605,7 @@ export const createEngineHost = (
         const plain = (hex: string): string => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
         const asked = new Set(command.nullifiers.map(plain));
         const txos = await walletForID(command.walletId).TXOs(V2, NETWORK_CONFIG[command.networkName as NetworkName].chain);
-        const spent = txos.filter((t) => asked.has(plain(t.nullifier)) && t.spendtxid);
-        const txids = new Set(spent.map((t) => plain(t.spendtxid as string)));
-        return asked.size && spent.length === asked.size && txids.size === 1 ? `0x${[...txids][0]}` : null;
+        return [...new Set(txos.filter((t) => asked.has(plain(t.nullifier)) && t.spendtxid).map((t) => `0x${plain(t.spendtxid as string)}`))];
       }
       case 'history': {
         const network = command.networkName as NetworkName;

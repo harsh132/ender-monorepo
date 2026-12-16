@@ -147,8 +147,10 @@ export type TxRecord = {
   blockNumber: number | null;
   /** An NFT's send (`nft`): its ID; `token` is its contract. */
   tokenId?: string;
-  /** With no hash yet: the nullifiers of the notes that the spend spends, which the chain shows with its transaction. */
+  /** A private spend that another sends (`expect`): the nullifiers of the notes that it spends, which the chain shows with its transaction. */
   nullifiers?: string[];
+  /** With `nullifiers`: what the spend makes, as in its call. Another spend of the same notes has other ones. */
+  commitments?: string[];
 };
 
 export type SendState = {
@@ -174,19 +176,22 @@ export type SendService = Store<SendState> &
      * site's own address), then broadcasts it: the same order as `send`, so a lock or a crash during
      * the broadcast does not leave it out of the history. Nothing is broadcast if the record fails.
      * Rejects, with no record, when every RPC refused it. `answered`: an RPC accepted it. False: none
-     * gave a clear answer, it can still arrive, and it shows as pending.
+     * gave a clear answer, it can still arrive, and it shows as pending. The same signed transaction
+     * again (a site can ask for one with a nonce that is used) has one row: a refusal leaves that row.
      */
     submit(n: NetworkInfo, signed: string, entry: TrackEntry, account: string, source: 'site'): Promise<{ hash: string; answered: boolean }>;
     /**
      * Records a private spend before another sends it (Ender's sponsor, a broadcaster): its hash is
      * not known until they answer, so the row keeps the spent notes' nullifiers, by which the next
-     * scan of the private balance finds it. `account`: the wallet's 0zk address. Gives the row's ID.
+     * scan of the private balance finds it, and its commitments, which tell it from another spend of
+     * the same notes. It fails while the history is not open: a spend that waits is not known then. `account`: the wallet's 0zk address. Gives the row's ID.
      */
-    expect(entry: TrackEntry, nullifiers: string[], account: string, source: 'sponsor' | 'broadcaster'): Promise<string>;
+    expect(entry: TrackEntry, spent: { nullifiers: string[]; commitments: string[] }, account: string, source: 'sponsor' | 'broadcaster'): Promise<string>;
     /**
      * The end of the wait of an `expect`: its hash, which is then watched; `refused`: it was not sent,
-     * and the row goes; `lost`: it did not arrive, and the row is failed. After a lock it does nothing:
-     * the row stays, and the next unlock finds its end.
+     * and the row goes; `lost`: it did not arrive, and the row is failed. A hash also ends a row that
+     * was lost or dropped: what the chain shows is stronger than a wait that ended. After a lock it
+     * does nothing: the row stays, and the next unlock finds its end.
      */
     settle(id: string, end: { hash: string } | 'refused' | 'lost'): Promise<void>;
   };
@@ -209,12 +214,13 @@ const ERC20 = new Interface(['function transfer(address to, uint256 amount) retu
 const CALL_ERROR = '0xb8d4413b1c94556140ea4dc9a1208b4ca5a780b4057e9dcaca7046449881c392';
 
 /** What `transactions.metadata` keeps of a row: an NFT send's ID, and a spend's nullifiers until its hash is known. */
-const metadataOf = (metadata: string): Pick<TxRecord, 'tokenId' | 'nullifiers'> => {
+const metadataOf = (metadata: string): Pick<TxRecord, 'tokenId' | 'nullifiers' | 'commitments'> => {
   try {
-    const { tokenId, nullifiers } = JSON.parse(metadata) as { tokenId?: unknown; nullifiers?: unknown };
+    const { tokenId, nullifiers, commitments } = JSON.parse(metadata) as { tokenId?: unknown; nullifiers?: unknown; commitments?: unknown };
     return {
       ...(typeof tokenId === 'string' ? { tokenId } : {}),
       ...(Array.isArray(nullifiers) ? { nullifiers: nullifiers.filter((x) => typeof x === 'string') } : {}),
+      ...(Array.isArray(commitments) ? { commitments: commitments.filter((x) => typeof x === 'string') } : {}),
     };
   } catch {
     return {};
@@ -368,6 +374,8 @@ export const createSend = ({
     return p;
   };
 
+  let settling: Promise<unknown> = Promise.resolve();
+
   const show = (s: Session, r: TxRecord): void => {
     if (session !== s) return;
     set({ transactions: [r, ...state.transactions.filter((t) => t.id !== r.id)].sort((a, b) => b.submittedAt - a.submittedAt) });
@@ -413,26 +421,38 @@ export const createSend = ({
       } catch {
         // The write failed: the row stays pending, and the next unlock asks again.
       } finally {
+        // A row that waits again (the same transaction sent again, or found by a scan) is watched again.
+        s.watching.delete(r.id);
         provider.destroy();
       }
     })();
   };
 
-  /** `source`: `local` (this service signed and broadcast it), `sponsor` (Ender's sponsor sent it) or `site` (a site's request). */
-  const record = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' | 'site' | 'broadcaster' = 'local'): Promise<void> => {
+  /** Gives false, and writes nothing, when the row is there. `source`: `local` (this service signed and broadcast it), `sponsor` (Ender's sponsor sent it) or `site` (a site's request). */
+  const record = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' | 'site' | 'broadcaster'): Promise<boolean> => {
+    let created = false;
     // One transaction: a row without its asset would show as a send of nothing.
     await s.db.transaction(async (tx) => {
+      if ((await tx.all('SELECT id FROM transactions WHERE id = ?', [r.id])).length) return;
       await tx.run(
         `INSERT INTO transactions (id, chain_id, hash, wallet_address, kind, status, to_address, submitted_at, source, metadata)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-        [r.id, r.chainId, r.hash ?? '', r.account, r.kind, r.to, r.submittedAt, source, JSON.stringify({ tokenId: r.tokenId, nullifiers: r.nullifiers })],
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+        [r.id, r.chainId, r.hash ?? '', r.account, r.kind, r.to, r.submittedAt, source, JSON.stringify({ tokenId: r.tokenId, nullifiers: r.nullifiers, commitments: r.commitments })],
       );
       await tx.run(
         `INSERT INTO transaction_assets (tx_id, leg, direction, chain_id, token_address, symbol, decimals, amount)
-         VALUES (?, 0, 'out', ?, ?, ?, ?, ?) ON CONFLICT (tx_id, leg) DO NOTHING`,
+         VALUES (?, 0, 'out', ?, ?, ?, ?, ?)`,
         [r.id, r.chainId, r.token ?? NATIVE, r.symbol, r.decimals, r.amount],
       );
+      created = true;
     });
+    return created;
+  };
+
+  /** Writes the state of a row with no block: its hash, its status and its end. */
+  const restate = async (s: Session, r: TxRecord): Promise<void> => {
+    await s.db.run('UPDATE transactions SET hash = ?, status = ?, confirmed_at = ? WHERE id = ?', [r.hash ?? '', r.status, r.confirmedAt, r.id]);
+    show(s, r);
   };
 
   /** A send that the RPC refused: it is not on the network, so it is not history either. */
@@ -443,7 +463,7 @@ export const createSend = ({
   };
 
   /** A pending row of `entry`. */
-  const rowOf = (entry: TrackEntry & Pick<TxRecord, 'tokenId' | 'nullifiers'>, hash: string | null, account: string): TxRecord => ({
+  const rowOf = (entry: TrackEntry & Pick<TxRecord, 'tokenId' | 'nullifiers' | 'commitments'>, hash: string | null, account: string): TxRecord => ({
     id: `${entry.chainId}:${hash ?? hexlify(randomBytes(16))}`,
     chainId: entry.chainId,
     hash,
@@ -460,21 +480,32 @@ export const createSend = ({
     blockNumber: null,
     ...(entry.tokenId ? { tokenId: entry.tokenId } : {}),
     ...(entry.nullifiers ? { nullifiers: entry.nullifiers } : {}),
+    ...(entry.commitments ? { commitments: entry.commitments } : {}),
   });
 
-  /** The record first: if it fails, nothing is sent. A transaction on the network that the wallet does not know is the one result that must not happen. */
-  const recordFirst = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' | 'site' | 'broadcaster'): Promise<void> => {
+  /** The record first: if it fails, nothing is sent. A transaction on the network that the wallet does not know is the one result that must not happen. Gives false when the row was there. */
+  const recordFirst = async (s: Session, r: TxRecord, source: 'local' | 'sponsor' | 'site' | 'broadcaster'): Promise<boolean> => {
+    let created: boolean;
     try {
-      await record(s, r, source);
+      created = await record(s, r, source);
     } catch (e) {
       throw new SendError(`Nothing was sent: the wallet could not record the transaction. ${e instanceof Error ? e.message : String(e)}`);
     }
-    show(s, r);
+    if (created) show(s, r);
+    return created;
   };
 
   /** Records a signed transaction, broadcasts it and watches it. Rejects with the RPC's own error, and no record, when every RPC refused it. */
-  const launch = async (s: Session, n: NetworkInfo, signed: string, r: TxRecord, source: 'local' | 'site'): Promise<boolean> => {
-    await recordFirst(s, r, source);
+  const launch = async (s: Session, n: NetworkInfo, signed: string, fresh: TxRecord, source: 'local' | 'site'): Promise<boolean> => {
+    const created = await recordFirst(s, fresh, source);
+    // The same transaction was sent before: its row stays, with its own end. A dropped one waits again.
+    const old = created ? undefined : state.transactions.find((t) => t.id === fresh.id);
+    const dropped = old?.status === 'failed' && old.blockNumber === null;
+    const r: TxRecord = dropped ? { ...old, status: 'pending', confirmedAt: null } : (old ?? fresh);
+    if (dropped) await restate(s, r);
+    const follow = (): void => {
+      if (r.status === 'pending') watch(s, r);
+    };
     try {
       // Not ethers' `broadcastTransaction`: it also asks for the block number, and a failure
       // there says nothing about the transaction.
@@ -484,13 +515,14 @@ export const createSend = ({
       if ((errors as unknown[]).every(refused)) {
         // ponytail: if this delete fails, the row stays pending for good (no receipt comes);
         // mark it failed at the next unlock if that is ever seen.
-        await forget(s, r).catch(() => {});
+        if (created) await forget(s, r).catch(() => {});
+        else if (dropped) await restate(s, old).catch(() => {});
         throw (errors as unknown[])[0];
       }
-      watch(s, r);
+      follow();
       return false;
     }
-    watch(s, r);
+    follow();
     return true;
   };
 
@@ -652,30 +684,35 @@ export const createSend = ({
       return track(launch(s, n, signed, rowOf(entry, hash, account), source).then((answered) => ({ hash, answered })));
     },
 
-    expect: async (entry, nullifiers, account, source) => {
+    expect: async (entry, { nullifiers, commitments }, account, source) => {
       const s = session;
       if (!s) throw new SendError('The wallet was locked. Nothing was sent.', 'invalid');
-      const r = rowOf({ ...entry, nullifiers }, null, account);
+      if (state.phase !== 'ready') throw new SendError('The history of the transactions is not open. Nothing was sent.', 'invalid');
+      const r = rowOf({ ...entry, nullifiers, commitments }, null, account);
       await track(recordFirst(s, r, source));
       return r.id;
     },
 
-    settle: async (id, end) => {
+    settle: (id, end) => {
       const s = session;
-      const r = state.transactions.find((t) => t.id === id);
-      // Only a row that still waits: the scan and the sender's answer can both end it.
-      if (!s || !r || r.hash || r.status !== 'pending') return;
-      if (end === 'refused') return track(forget(s, r));
-      if (end === 'lost') {
-        const done: TxRecord = { ...r, status: 'failed', confirmedAt: Date.now() };
-        await track(s.db.run('UPDATE transactions SET status = ?, confirmed_at = ? WHERE id = ?', [done.status, done.confirmedAt, id]));
-        return show(s, done);
-      }
-      const found: TxRecord = { ...r, hash: end.hash };
-      // The row keeps its ID: its asset row refers to it.
-      await track(s.db.run('UPDATE transactions SET hash = ? WHERE id = ?', [end.hash, id]));
-      show(s, found);
-      watch(s, found);
+      // One at a time: the sender's answer and the scan can come together, and the row that each one reads must be the last one.
+      const done = settling.then(async () => {
+        const r = state.transactions.find((t) => t.id === id);
+        // In a block: the row has its end.
+        if (!s || session !== s || !r || r.blockNumber !== null || r.status === 'confirmed') return;
+        if (typeof end === 'object') {
+          if (r.status === 'pending' && r.hash) return;
+          const found: TxRecord = { ...r, hash: end.hash, status: 'pending', confirmedAt: null };
+          // The row keeps its ID: its asset row refers to it.
+          await restate(s, found);
+          return watch(s, found);
+        }
+        if (r.hash) return;
+        if (end === 'refused') return forget(s, r);
+        if (r.status === 'pending') await restate(s, { ...r, status: 'failed', confirmedAt: Date.now() });
+      });
+      settling = done.catch(() => {});
+      return track(done);
     },
 
     send: (p) => {

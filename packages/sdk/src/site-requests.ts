@@ -597,7 +597,7 @@ export const createSiteRequests = ({
           // No hash yet: the approval is still signing or sending it.
           const r = b.hash ? ((await read(n, 'eth_getTransactionReceipt', [b.hash])) as RpcReceipt | null) : null;
           // The history's watch found that no RPC knows the transaction: it will not be mined.
-          const dropped = !r && send.getState().transactions.some((t) => t.hash === b.hash && t.status === 'failed' && t.blockNumber === null);
+          const dropped = !r && !!b.hash && send.getState().transactions.some((t) => t.chainId === b.chainId && t.hash === b.hash && t.status === 'failed' && t.blockNumber === null);
           // 100: pending; 200: confirmed; 400: not on the chain, and not sent again; 500: the transaction reverted, and with it every call.
           return {
             version: '2.0.0',

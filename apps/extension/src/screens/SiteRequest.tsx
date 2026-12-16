@@ -43,8 +43,9 @@ export const useQuestion = () => {
     if (!approve || !sends(request)) return void wallet.sites.answer(request.id, approve).catch(() => {});
     setSent({ request, error: null });
     wallet.sites.answer(request.id, true).then(
-      () => setSent(null),
-      (e: unknown) => setSent({ request, error: e instanceof Error ? e.message : String(e) }),
+      () => setSent((s) => (s?.request === request ? null : s)),
+      // A refusal shows also after `leave`. ponytail: not over another transaction that is on its way.
+      (e: unknown) => setSent((s) => (s && s.request !== request ? s : { request, error: e instanceof Error ? e.message : String(e) })),
     );
   };
   return {
@@ -54,6 +55,8 @@ export const useQuestion = () => {
     answer,
     /** Closes the network's refusal. */
     dismiss: () => setSent((s) => (s?.error === null ? s : null)),
+    /** Closes a transaction that is on its way: the core goes on with it. */
+    leave: () => setSent((s) => (s?.error === null ? null : s)),
   };
 };
 export type Question = ReturnType<typeof useQuestion>;
@@ -67,7 +70,7 @@ const AGREE_DANGER = 'I read the warnings, and I want to send it';
  * whether to trust it. The lists of the sites that the user connected show the icon (`SiteMark`).
  */
 export const SiteRequestBody = ({ question }: { question: Question & { request: SiteRequest } }) => {
-  const { request, sending, error, answer, dismiss } = question;
+  const { request, sending, error, answer, dismiss, leave } = question;
   // A transaction whose check runs, or that has a warning with danger, takes a second step: the box.
   const care = sends(request) ? (request.preview.status === 'pending' ? AGREE_PENDING : request.preview.warnings.some((w) => w.danger) ? AGREE_DANGER : null) : null;
   const [agreed, setAgreed] = useState<string | null>(null);
@@ -145,14 +148,15 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
         </>
       ) : (
         <>
+          {sending && <p className="caption center">You can close this: it goes on.</p>}
           {care && !sending && (
             <Checkbox checked={agreed === care} onChange={(on) => setAgreed(on ? care : null)}>
               {care}
             </Checkbox>
           )}
           <div className="trio">
-            <Button variant="secondary" size="lg" disabled={sending} onClick={() => answer(false)}>
-              Reject
+            <Button variant="secondary" size="lg" onClick={() => (sending ? leave() : answer(false))}>
+              {sending ? 'Close' : 'Reject'}
             </Button>
             <Button size="lg" busy={sending} disabled={!!care && agreed !== care} onClick={() => answer(true)}>
               {request.kind === 'connect' ? 'Connect' : request.kind === 'sign' ? 'Sign' : sending ? 'Sending…' : 'Send'}

@@ -45,6 +45,10 @@ const ADDED: NetworkInfo = { ...SEPOLIA, key: 'custom-31337', chainId: 31337, bu
 /** The RAILGUN contract of the fake proved call: an address with no code, so any call to it succeeds. */
 const PROXY = Wallet.createRandom().address;
 
+/** What the fake spend makes, and its proved call, which has it. */
+const MADE = `0x${'c0'.repeat(32)}`;
+const CALL = `0x7a11${MADE.slice(2)}`;
+
 const store = <S>(state: S): Store<S> => ({ getState: () => state, subscribe: () => () => {} });
 
 const memorySql = (): OpenSql => {
@@ -104,7 +108,7 @@ const row = (raw: string, bucket = 'Spendable', token = WETH): Balance => ({ net
  * engine and of the private balances (2 WETH spendable, and 7 WETH still pending, which a spend
  * cannot use). `hold`: the proof waits for `release`.
  */
-const setup = async (opts: { found?: () => string | null; lostMs?: number; broadcaster?: Broadcaster | null; broadcast?: () => Promise<string>; sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Parameters<typeof createSpend>[0]['send'] } = {}) => {
+const setup = async (opts: { found?: () => string[]; lostMs?: number; broadcaster?: Broadcaster | null; broadcast?: () => Promise<string>; sponsor?: SponsorOptions; networks?: NetworkInfo[]; hold?: boolean; estimate?: () => Promise<void>; swapFee?: number; proved?: () => Promise<SpendCall>; send?: (s: ReturnType<typeof createSend>) => Parameters<typeof createSpend>[0]['send'] } = {}) => {
   const words = Wallet.createRandom().mnemonic!.phrase;
   const db = await openWalletDb(memorySql(), words);
   const accounts = createAccounts();
@@ -127,7 +131,7 @@ const setup = async (opts: { found?: () => string | null; lostMs?: number; broad
         // With a broadcaster: its fee at this estimate, 0.003 of its token.
         return { gasEstimate: 100_000n, feeBasisPoints: c.spend.kind === 'unshield' ? 25 : 0, ...(c.broadcaster ? { broadcasterFee: 3n * 10n ** 15n } : {}) } as T;
       }
-      if (c.type === 'findSpend') return (opts.found?.() ?? null) as T;
+      if (c.type === 'findSpend') return (opts.found?.() ?? []) as T;
       if (c.type === 'findBroadcaster') return (opts.broadcaster ?? null) as T;
       if (c.type === 'broadcast') return (opts.broadcast ? await opts.broadcast() : `0x${'b0'.repeat(32)}`) as T;
       if (c.type === 'railgunFees') return { shield: 25, unshield: opts.swapFee ?? 25 } as T;
@@ -143,7 +147,7 @@ const setup = async (opts: { found?: () => string | null; lostMs?: number; broad
       if (c.type === 'proveSpend' || c.type === 'proveSwap') {
         for (const progress of [0.5, 1]) listeners.forEach((l) => l({ event: 'proof', progress }));
         if (opts.hold) await held;
-        return (opts.proved ? await opts.proved() : { to: PROXY, data: '0x7a11', value: 0n, nullifiers: ['0x0a'] }) as T;
+        return (opts.proved ? await opts.proved() : { to: PROXY, data: CALL, value: 0n, nullifiers: ['0x0a'], commitments: [MADE] }) as T;
       }
       throw new Error(`unexpected ${c.type}`);
     },
@@ -217,7 +221,7 @@ it('spend: make public checks the spendable balance and gets the estimate; the s
   expect(seen).toEqual([0, 0.5, 1, null]);
   expect(w.commands[1]).toMatchObject({ type: 'proveSpend', encryptionKey: key, gasEstimate: 100_000n, spend: { kind: 'unshield', unwrap: true } });
   const tx = (await chain.getTransaction(hash))!;
-  expect([tx.to, tx.data, tx.gasLimit]).toEqual([PROXY, '0x7a11', 120_000n]);
+  expect([tx.to, tx.data, tx.gasLimit]).toEqual([PROXY, CALL, 120_000n]);
   await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
   expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'unshield', to: getAddress(to), symbol: 'ETH', amount: '1500000000000000000' });
 });
@@ -277,6 +281,7 @@ it('spend: a proved call with an EIP-7702 authorization is sent as a type 4 tran
       data: '0x7a11',
       value: 0n,
       nullifiers: [],
+      commitments: [],
       authorizationList: [{ address: auth.address, nonce: auth.nonce, chainId: auth.chainId, r: auth.signature.r, s: auth.signature.s, yParity: auth.signature.yParity }],
     }),
   });
@@ -292,7 +297,7 @@ it('spend: a proved call that reverts on chain is not sent, and records nothing'
   // INVALID: every call to this address reverts, as a spend over notes that are spent already does.
   const reverting = Wallet.createRandom().address;
   await chain.send('anvil_setCode', [reverting, '0xfe']);
-  const w = await setup({ proved: async () => ({ to: reverting, data: '0x7a11', value: 0n, nullifiers: [] }) });
+  const w = await setup({ proved: async () => ({ to: reverting, data: '0x7a11', value: 0n, nullifiers: [], commitments: [] }) });
   const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK });
   expect(await refused(w.spend.send(p))).toBe('The spend would fail on chain: the private balance may not be up to date yet. Nothing was sent. Try again in a minute.');
   expect(w.send.getState().transactions).toEqual([]);
@@ -500,7 +505,7 @@ it('spend: through the sponsor, the proof is in broadcaster mode, the sponsor se
 
     const hash = await w.spend.send(p);
     expect(w.commands[1]).toMatchObject({ type: 'proveSpend', sponsored: true, fees: { gasPrice: BigInt(p.gasPrice!) }, spend: { unwrap: true } });
-    expect(sponsor.bodies).toEqual([{ chainId: 11155111, to: PROXY, data: '0x7a11', minGasPrice: p.gasPrice }]);
+    expect(sponsor.bodies).toEqual([{ chainId: 11155111, to: PROXY, data: CALL, minGasPrice: p.gasPrice }]);
     // The sponsor's transaction: the user's address sent nothing.
     expect((await chain.getTransaction(hash))!.from).toBe(new Wallet(FUNDER).address);
     expect(await chain.getTransactionCount(w.address)).toBe(0);
@@ -548,7 +553,7 @@ it('spend: a sponsored draft is refused with no sponsor for the network, without
       reply = answer;
       expect(await refused(one.spend.send(p))).toBe("Ender's sponsor gave no clear answer. The spend may still arrive: the private balance shows it after the next scan.");
       expect(one.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending', kind: 'transfer', account: '0zk-own', nullifiers: ['0x0a'] }]);
-      expect(await refused(one.spend.send(p))).toBe('A private spend on this network is not settled yet. Try again in a minute.');
+      expect(await refused(one.spend.send(p))).toContain('does not know yet if the last private spend on this network went through');
     }
   } finally {
     sponsor.stop();
@@ -561,7 +566,7 @@ it('swap: through the sponsor, a failed call of the relay contract makes the swa
   await chain.send('anvil_setCode', [SWAPS.sepolia!.quoter, QUOTE_CODE]);
   const sponsor = sponsorServer();
   try {
-    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n, nullifiers: [] }) });
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n, nullifiers: [], commitments: [] }) });
     const p = await w.spend.previewSwap({ network: 'sepolia', from: 'sponsor', sell: null, amount: '1' });
     expect(p).toMatchObject({ kind: 'swap', from: 'sponsor', fromAddress: null, maxFee: '0' });
     expect(w.commands.find((c) => c.type === 'estimateSwap')).toMatchObject({ sponsored: true });
@@ -626,7 +631,7 @@ it('send: an unshield whose relay call failed is failed', async () => {
   await chain.send('anvil_setCode', [logger, CALL_ERROR_CODE]);
   const sponsor = sponsorServer();
   try {
-    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n, nullifiers: [] }) });
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, proved: async () => ({ to: logger, data: '0x', value: 0n, nullifiers: [], commitments: [] }) });
     const p = await w.spend.preview({ kind: 'unshield', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: Wallet.createRandom().address });
     const hash = await w.spend.send(p);
     expect((await chain.getTransactionReceipt(hash))!.status).toBe(1);
@@ -737,7 +742,7 @@ it('spend: a lock while the sponsor sends keeps the spend: the next unlock finds
     await gate;
     return Response.json({ hash });
   });
-  let found: string | null = null;
+  let found: string[] = [];
   try {
     const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, found: () => found });
     const draft = { kind: 'transfer' as const, network: 'sepolia', from: 'sponsor' as const, token: null, amount: '1', to: OTHER_ZK };
@@ -751,12 +756,12 @@ it('spend: a lock while the sponsor sends keeps the spend: the next unlock finds
     await w.send.open(w.db, w.words);
     await w.spend.open(w.db, w.words);
     expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending', kind: 'transfer', to: OTHER_ZK, amount: '1000000000000000000', nullifiers: ['0x0a'] }]);
-    expect(await refused(w.spend.preview(draft))).toBe('A private spend on this network is not settled yet. Try again in a minute.');
+    expect(await refused(w.spend.preview(draft))).toContain('does not know yet if the last private spend on this network went through');
     // A scan that has not seen it yet ends nothing.
     w.scanned();
     await Bun.sleep(50);
     expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending' }]);
-    found = hash;
+    found = [hash];
     w.scanned();
     await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
     expect(w.commands.at(-1)).toEqual({ type: 'findSpend', networkName: 'Ethereum_Sepolia', walletId: 'w1', nullifiers: ['0x0a'] });
@@ -767,10 +772,11 @@ it('spend: a lock while the sponsor sends keeps the spend: the next unlock finds
   }
 });
 
-it('spend: a spend with no clear answer that a late scan does not find is lost, and holds no new one', async () => {
+it('spend: a spend with no clear answer that a late scan does not find is lost, and holds no new one, and a later one finds it', async () => {
   const sponsor = sponsorServer(() => new Response('bad gateway', { status: 502 }));
+  let found: string[] = [];
   try {
-    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, lostMs: 400 });
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, lostMs: 400, found: () => found });
     const draft = { kind: 'transfer' as const, network: 'sepolia', from: 'sponsor' as const, token: null, amount: '1', to: OTHER_ZK };
     await refused(w.spend.send(await w.spend.preview(draft)));
     w.scanned();
@@ -782,7 +788,48 @@ it('spend: a spend with no clear answer that a late scan does not find is lost, 
     expect(await w.db.all<{ status: string }>('SELECT status FROM transactions')).toEqual([{ status: 'failed' }]);
     w.setUpdated(Date.now() + 1000);
     expect(await w.spend.preview(draft)).toMatchObject({ kind: 'transfer' });
+    // It arrives after all: the next scan finds it, and the history shows it.
+    found = [(await (await chain.getSigner(0)).sendTransaction({ to: PROXY, data: CALL })).hash];
+    w.scanned();
+    await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+    expect(await w.db.all<{ hash: string; status: string }>('SELECT hash, status FROM transactions')).toEqual([{ hash: found[0]!, status: 'confirmed' }]);
   } finally {
     sponsor.stop();
   }
+});
+
+it('spend: another payment that spends the same notes, from another device, is not this one, and ends it', async () => {
+  const sponsor = sponsorServer(() => new Response('bad gateway', { status: 502 }));
+  let found: string[] = [];
+  try {
+    const w = await setup({ sponsor: { url: sponsor.url, chainIds: [11155111] }, found: () => found });
+    await refused(w.spend.send(await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 'sponsor', token: null, amount: '1', to: OTHER_ZK })));
+    found = [(await (await chain.getSigner(0)).sendTransaction({ to: PROXY, data: `0x7a11${'c1'.repeat(32)}` })).hash];
+    w.scanned();
+    await until(() => w.send.getState().transactions[0]?.status !== 'pending');
+    expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'failed' }]);
+  } finally {
+    sponsor.stop();
+  }
+});
+
+it('spend: the answer and the end of the wait together leave the hash, and a late answer too', async () => {
+  const w = await setup();
+  const entry = { chainId: 11155111, kind: 'transfer', to: OTHER_ZK, token: null, symbol: 'ETH', decimals: 18, amount: '1' };
+  const hash = (await (await chain.getSigner(0)).sendTransaction({ to: PROXY, data: CALL })).hash;
+  for (const ends of [['lost', { hash }], [{ hash }, 'lost']] as const) {
+    const id = await w.send.expect(entry, { nullifiers: ['0x0a'], commitments: [MADE] }, '0zk-own', 'sponsor');
+    await Promise.all(ends.map((end) => w.send.settle(id, end)));
+    expect(w.send.getState().transactions.find((t) => t.id === id)).toMatchObject({ hash });
+    await until(() => w.send.getState().transactions.find((t) => t.id === id)?.status === 'confirmed');
+    expect(await w.db.all<{ status: string; hash: string }>('SELECT status, hash FROM transactions WHERE id = ?', [id])).toEqual([{ status: 'confirmed', hash }]);
+  }
+});
+
+it('spend: with a history that did not open, no private spend starts', async () => {
+  const w = await setup();
+  await w.send.close();
+  await w.send.open({ ...w.db, all: () => Promise.reject(new Error('disk')) }, w.words);
+  expect(w.send.getState().phase).toBe('error');
+  expect(await refused(w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: null, amount: '1', to: OTHER_ZK }))).toContain('The history of the transactions is not open');
 });

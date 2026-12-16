@@ -886,6 +886,15 @@ it('site requests: a broadcast that an RPC lost takes no nonce, and the status o
     expect(await chain.getBalance(to)).toBe(1n);
     for (let i = 0; i < 100 && (await status()) === 100; i++) await Bun.sleep(50);
     expect(await status()).toBe(400);
+    // A lost private spend has no hash, as a batch that the user just approved: it says nothing of that batch.
+    const lost = await w.send.expect({ chainId: 31337, kind: 'transfer', to, token: null, symbol: 'ETH', decimals: 18, amount: '1' }, { nullifiers: ['0x0a'], commitments: ['0x0b'] }, '0zk', 'sponsor');
+    await w.send.settle(lost, 'lost');
+    const asks = w.requests.request(SITE, { method: 'wallet_sendCalls', params: [{ version: '2.0.0', id: 'on-its-way', chainId: '0x7a69', from: site.address, atomicRequired: true, calls: [{ to, value: '0x1' }] }] });
+    await until(() => w.requests.getState().requests.length === 1);
+    const approving = w.requests.approve(w.requests.getState().requests[0]!.id);
+    expect(((await w.requests.request(SITE, { method: 'wallet_getCallsStatus', params: ['on-its-way'] })) as { status: number }).status).toBe(100);
+    await approving;
+    await asks;
   } finally {
     proxy.stop(true);
   }
@@ -935,6 +944,22 @@ it('site requests: a lock during the broadcast of a transaction leaves it in the
   } finally {
     proxy.stop(true);
   }
+});
+
+it('send: the same signed transaction again keeps its row, also when every RPC refuses it', async () => {
+  const w = await setup();
+  const signer = Wallet.createRandom().connect(chain);
+  await chain.send('anvil_setBalance', [signer.address, `0x${parseEther('1').toString(16)}`]);
+  const to = Wallet.createRandom().address;
+  const signed = await signer.signTransaction({ to, value: 1n, nonce: 0, gasLimit: 21_000n, gasPrice: 10n ** 10n, chainId: 31337 });
+  const entry = { chainId: 31337, kind: 'site', to, token: null, symbol: 'ETH', decimals: 18, amount: '1' };
+  const { hash } = await w.send.submit(ANVIL_NET, signed, entry, signer.address, 'site');
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+  const [row] = w.send.getState().transactions;
+  // Its nonce is used: refused, and the history does not lose the payment that went through.
+  await expect(w.send.submit(ANVIL_NET, signed, entry, signer.address, 'site')).rejects.toBeDefined();
+  expect(w.send.getState().transactions).toEqual([row!]);
+  expect(await w.db.all<{ hash: string; status: string; amount: string }>('SELECT t.hash, t.status, a.amount FROM transactions t JOIN transaction_assets a ON a.tx_id = t.id')).toEqual([{ hash, status: 'confirmed', amount: '1' }]);
 });
 
 test('site requests: a network that does not show is not a site network', async () => {

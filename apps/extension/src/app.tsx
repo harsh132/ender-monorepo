@@ -251,8 +251,8 @@ const Wallet = () => {
         <LockSheet open={locking} onClose={() => setLocking(false)} />
         <NotificationsSheet open={notes} onClose={() => setNotes(false)} />
         {/* To close the sheet is to say no: a request does not stay open behind the wallet. */}
-        {/* A transaction that the user approved stays until the network's answer. */}
-        <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => (question.error !== null ? question.dismiss() : question.sending ? undefined : question.answer(false))}>
+        {/* A transaction that the user approved stays until the network's answer, or until the user closes it: it goes on, and the lock button is free. */}
+        <Sheet title={request ? requestTitle(request) : ''} open={!!request} onClose={() => (question.error !== null ? question.dismiss() : question.sending ? question.leave() : question.answer(false))}>
           {request && <SiteRequestBody key={request.id} question={{ ...question, request }} />}
         </Sheet>
       </HiddenProvider>

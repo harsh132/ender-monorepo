@@ -108,8 +108,8 @@ export type EngineCommand =
    */
   | { type: 'history'; networkName: string; walletId: string }
   /**
-   * The hash of the transaction that spent all the wallet's notes with these nullifiers, from what
-   * the engine has scanned, or null: how the SDK finds a spend that another sent. The network must be loaded.
+   * The hashes (`string[]`) of the transactions that spent the wallet's notes with these nullifiers,
+   * from what the engine has scanned: how the SDK finds a spend that another sent. The network must be loaded.
    */
   | { type: 'findSpend'; networkName: string; walletId: string; nullifiers: string[] }
   /**
@@ -172,7 +172,9 @@ export type SpendAuthorization = { address: string; nonce: bigint; chainId: bigi
  * the authorization that account has no code, and the transaction would do nothing.
  */
 /**
- * `nullifiers`: the spent notes', by which the chain shows the transaction (`findSpend`). `broadcast`:
+ * `nullifiers`: the spent notes', by which the chain shows the transaction (`findSpend`).
+ * `commitments`: what the call makes, which no other spend of these notes has; empty when an address
+ * of the wallet sends it, as its hash is known. `broadcast`:
  * for a broadcaster, what its request carries beside them: the notes' proofs of innocence (RAILGUN's
  * `preTransactionPOIsPerTxidLeafPerList`) and the proof's least gas price.
  */
@@ -182,6 +184,7 @@ export type SpendCall = {
   value: bigint;
   authorizationList?: SpendAuthorization[];
   nullifiers: string[];
+  commitments: string[];
   broadcast?: { pois: unknown; minGasPrice: bigint };
 };
 

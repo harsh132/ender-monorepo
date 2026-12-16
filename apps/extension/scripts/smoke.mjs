@@ -1091,12 +1091,22 @@ try {
   if (!(await page.$(`${sheet} .request .btn-primary[disabled]`))) errors.push('the batch with a danger warning takes a yes in one click');
   await shoot('site-calls');
   await click('I read the warnings', 'label', sheet);
+  await hold();
   await click('Send', 'button', sheet);
+  // On its way: the user can close the question, and a lock then asks first.
+  await click('Close', 'button', `${sheet} .trio`);
   await sheetGone();
   await back('settings');
+  await page.locator('.bar-top button[aria-label="Lock the wallet"]').click();
+  await sheetIs('lock');
+  await page.waitForSelector(`${sheet} [data-running="sending"]`, { timeout: 10_000 });
+  await page.keyboard.press('Escape');
+  await sheetGone();
+  await page.evaluate(() => window.release());
   await view('Home', 'home');
   await click('Activity', 'label');
   await page.waitForSelector('[data-list="activity"]', { visible: true });
+  await page.waitForFunction(() => document.querySelector('[data-list="activity"] .row')?.textContent.includes('Calls for a site'), { timeout: 10_000 }).catch(() => {});
   const sentRows = await page.$$eval('[data-list="activity"] .row', (rows) => rows.slice(0, 2).map((r) => r.textContent));
   if (!sentRows[0]?.includes('app.example.org') || !sentRows[0]?.includes('Calls for a site') || !sentRows[1]?.includes('For a site')) errors.push(`the activity does not show the two transactions of the site first: ${sentRows.join(' | ')}`);
   await view('Settings', 'settings');

@@ -673,7 +673,7 @@ export const createMockWallet = (pace = 1): Wallet => {
           // address paid: no balance of the sample changes.
           save({ requests: saved.requests.filter((r) => r.id !== id) });
           siteSends.set({ sending: siteSends.getState().sending + 1 });
-          await sleep(800);
+          await sleep(1000);
           reread();
           const value = request.kind === 'transaction' ? request.value : sumAmounts(request.calls.map((c) => c.value));
           const to = request.kind === 'transaction' ? request.to : null;

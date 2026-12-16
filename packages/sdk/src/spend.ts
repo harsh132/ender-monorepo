@@ -9,7 +9,7 @@ import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, type NetworkInfo, type NetworksState
 import type { Engine, Store } from './ports';
 import { RAILGUN_ADDRESS } from './recipients';
 import { providerFor } from './rpc';
-import { SendError, authorization, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails } from './send';
+import { SendError, authorization, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails, type TxRecord } from './send';
 import type { WalletService } from './session';
 import type { HttpFetch } from './transport';
 import type { TokensState } from './tokens';
@@ -84,6 +84,9 @@ const SETTLE_MS = 60_000;
  * and does not find it ends it as failed.
  */
 const LOST_MS = 15 * 60_000;
+
+/** After a look for a spend that failed (an RPC gave no answer): how long until the next one. */
+const LOOK_AGAIN_MS = 15_000;
 
 /** Different for each unlock in this process: a preview from an earlier unlock is not sent. */
 let unlocks = 0;
@@ -170,18 +173,25 @@ export const createSpend = ({
     if (e.event === 'proof' && state.proving) set({ proving: { ...state.proving, progress: e.progress } });
   });
 
-  /** No spend of this network is pending, and the engine has seen the last one that ended (or `SETTLE_MS` passed). */
-  const settled = (chainId: number, network: string): boolean => {
+  /**
+   * Why no new spend can start on this network, or null: one is pending, or the engine has not seen
+   * the last one that ended (and `SETTLE_MS` did not pass). With no history, a spend that waits is not known.
+   */
+  const blocked = (chainId: number, network: string): string | null => {
+    const { phase, transactions } = send.getState();
+    if (phase !== 'ready') return 'The history of the transactions is not open. Lock the wallet, unlock it, then try again.';
+    if (transactions.some((t) => t.chainId === chainId && t.hash === null && t.status === 'pending')) {
+      return 'The wallet does not know yet if the last private spend on this network went through. It looks after each read of the private balance: try again after the next one.';
+    }
     const updatedAt = balances.getState().scans.find((s) => s.network === network)?.updatedAt ?? 0;
     const now = Date.now();
-    return !send
-      .getState()
-      .transactions.some(
-        (t) =>
-          t.chainId === chainId &&
-          (t.kind === 'unshield' || t.kind === 'transfer' || t.kind === 'swap') &&
-          (t.status === 'pending' || (t.confirmedAt != null && updatedAt <= t.confirmedAt && now < t.confirmedAt + SETTLE_MS)),
-      );
+    const waits = transactions.some(
+      (t) =>
+        t.chainId === chainId &&
+        (t.kind === 'unshield' || t.kind === 'transfer' || t.kind === 'swap') &&
+        (t.status === 'pending' || (t.confirmedAt != null && updatedAt <= t.confirmedAt && now < t.confirmedAt + SETTLE_MS)),
+    );
+    return waits ? 'A private spend on this network is not settled yet. Try again in a minute.' : null;
   };
 
   /** By row ID: the network's times (`updatedAt`, `checkedAt`) at the last look for a spend that waits for its hash, and the timer of its last scan. */
@@ -189,15 +199,37 @@ export const createSpend = ({
   let stops: Array<() => void> = [];
 
   /**
-   * Looks for each spend that waits for its hash, after each change of its network's private balance:
-   * the engine knows the transaction that spent its notes. One that a scan does not find after
-   * `lostMs` is lost; that scan starts by itself.
+   * The end of a spend that another sent, from what the engine has scanned and the chain's own
+   * transaction. The notes alone do not prove it: the same phrase on another device can spend them
+   * in another payment. Such a transaction ends this spend: its notes are gone.
+   */
+  const endOf = async (n: NetworkInfo, networkName: string, walletId: string, t: TxRecord): Promise<{ hash: string } | 'lost' | null> => {
+    const hashes = await engine.send<string[]>({ type: 'findSpend', networkName, walletId, nullifiers: t.nullifiers! });
+    if (!hashes.length) return null;
+    const provider = providerFor(n);
+    try {
+      for (const hash of hashes) {
+        const tx = await provider.getTransaction(hash);
+        if (!tx) throw new Error('The RPC does not give the transaction that spent the notes.');
+        const data = tx.data.toLowerCase();
+        if (t.commitments?.every((c) => data.includes(c.replace(/^0x/, '').toLowerCase()))) return { hash };
+      }
+      return 'lost';
+    } finally {
+      provider.destroy();
+    }
+  };
+
+  /**
+   * Looks for each spend that another sent and that has no end on the chain, after each change of its
+   * network's private balance. One that a scan does not find after `lostMs` is lost; that scan starts
+   * by itself. A lost one is looked for too: it can still arrive, and the history must then show it.
    */
   const look = (): void => {
     const walletId = balances.walletId();
     if (!walletId) return;
     for (const t of send.getState().transactions) {
-      if (t.hash !== null || t.status !== 'pending') continue;
+      if (!t.nullifiers?.length || t.blockNumber !== null || t.status === 'confirmed' || (t.hash && t.status === 'pending')) continue;
       const n = networks.getState().networks.find((m) => m.builtIn && m.chainId === t.chainId);
       const networkName = n && RAILGUN_NETWORKS[n.key];
       const scan = n && balances.getState().scans.find((s) => s.network === n.key);
@@ -207,13 +239,21 @@ export const createSpend = ({
       const at = `${scan.updatedAt} ${scan.checkedAt}`;
       if (last?.at === at) continue;
       const left = t.submittedAt + lostMs - Date.now();
-      looks.set(t.id, { at, timer: last?.timer ?? (left > 0 ? setTimeout(() => void balances.refresh().catch(() => {}), left) : null) });
+      looks.set(t.id, { at, timer: last?.timer ?? (left > 0 && t.status === 'pending' ? setTimeout(() => void balances.refresh().catch(() => {}), left) : null) });
       const late = scan.checkedAt != null && scan.checkedAt >= t.submittedAt + lostMs;
-      void engine
-        .send<string | null>({ type: 'findSpend', networkName, walletId, nullifiers: t.nullifiers ?? [] })
-        .then((hash) => (hash ? send.settle(t.id, { hash }) : late ? send.settle(t.id, 'lost') : undefined))
-        // A failed look ends nothing: the next change of the balance looks again.
-        .catch(() => {});
+      const mine = session;
+      void endOf(n, networkName, walletId, t)
+        .then((end) => (mine === session && (end ?? late) ? send.settle(t.id, end ?? 'lost') : undefined))
+        // A failed look ends nothing: the wallet looks again.
+        .catch(() => {
+          const seen = looks.get(t.id);
+          if (mine !== session || seen?.at !== at) return;
+          setTimeout(() => {
+            if (mine !== session) return;
+            seen.at = '';
+            look();
+          }, LOOK_AGAIN_MS);
+        });
     }
   };
 
@@ -223,7 +263,7 @@ export const createSpend = ({
    * holds new spends until then. An error after which the spend cannot arrive takes the row away.
    */
   const handOver = async (p: SendPreview, call: SpendCall, account: string, source: 'sponsor' | 'broadcaster', go: () => Promise<string>): Promise<string> => {
-    const id = await send.expect(p, call.nullifiers, account, source);
+    const id = await send.expect(p, call, account, source);
     let hash: string;
     try {
       hash = await go();
@@ -344,7 +384,8 @@ export const createSpend = ({
       // This unlock's name, now: a lock during the estimate must not give the preview the next one's.
       const mine = session;
       const stamp = unlock;
-      if (sending || !settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
+      const why = sending ? 'A private spend on this network is not settled yet. Try again in a minute.' : blocked(n.chainId, n.key);
+      if (why) throw new SendError(why, 'invalid');
       const sponsored = sponsors(draft.from, n);
       const viaBroadcaster = draft.from === 'broadcaster';
       const token = draft.token?.toLowerCase() ?? null;
@@ -461,7 +502,8 @@ export const createSpend = ({
       const walletId = balances.walletId();
       const { phase, railgunAddress } = balances.getState();
       if (!key || !walletId || !railgunAddress || (phase !== 'syncing' && phase !== 'ready')) throw new SendError('The private balance is not open yet.', 'invalid');
-      if (sending || !settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
+      const why = sending ? 'A private spend on this network is not settled yet. Try again in a minute.' : blocked(n.chainId, n.key);
+      if (why) throw new SendError(why, 'invalid');
       const sponsored = sponsors(draft.from, n);
       // This unlock's name, now: a lock during the quote or the estimate must not give the preview the next one's.
       const mine = session;
@@ -598,7 +640,8 @@ export const createSpend = ({
       const n = networks.getState().networks.find((m) => m.key === p.network && m.chainId === p.chainId);
       const networkName = n?.builtIn ? RAILGUN_NETWORKS[n.key] : undefined;
       if (!n || !networkName) throw new SendError('The network of this preview is not in the list any more.', 'invalid');
-      if (!settled(n.chainId, n.key)) throw new SendError('A private spend on this network is not settled yet. Try again in a minute.', 'invalid');
+      const why = blocked(n.chainId, n.key);
+      if (why) throw new SendError(why, 'invalid');
       if (p.from === 'sponsor') sponsors(p.from, n);
       // The broadcaster's quote must outlive the proof: a quote that ends sooner needs a new preview.
       const quote = p.spend.broadcaster;
