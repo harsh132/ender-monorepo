@@ -93,8 +93,9 @@ export const createRefunds = ({
   let stops: Array<() => void> = [];
   /** The networks that this unlock looked at by itself. */
   let looked = new Set<string>();
-  /** The recoveries whose end was seen, with that end: a lost one can still arrive. */
+  /** The recoveries whose end was seen, with that end: a lost one can still arrive. `history`: the ends of earlier unlocks are in it, which need no read. */
   let ended = new Set<string>();
+  let history = false;
   /** One look at a time. */
   let queue: Promise<void> = Promise.resolve();
   let waiting = 0;
@@ -178,19 +179,24 @@ export const createRefunds = ({
 
   /** A recovery that ended changed its address: read that one again. */
   const onSend = (): void => {
-    if (!open) return;
-    for (const t of send.getState().transactions) {
+    const { phase, transactions } = send.getState();
+    if (!open || phase !== 'ready') return;
+    const fresh = history;
+    history = true;
+    for (const t of transactions) {
       if (t.kind !== 'recover' || t.status === 'pending' || !t.to || ended.has(`${t.id} ${t.status}`)) continue;
       ended.add(`${t.id} ${t.status}`);
+      if (!fresh) continue;
       const address = t.to.toLowerCase();
-      const row = state.refunds.find((r) => r.chainId === t.chainId && r.address === address);
-      if (!row) continue;
+      // Also with no row: a look that runs can have read the address before this end.
+      const key = networks.getState().networks.find((n) => n.builtIn && n.chainId === t.chainId)?.key;
+      if (!key) continue;
       void enqueue(async (mine) => {
         for (let i = 0; i < TRIES && mine === session; i++) {
-          if (await readAddress(row.network, address, mine)) return;
+          if (await readAddress(key, address, mine)) return;
           await new Promise((ok) => setTimeout(ok, pauseMs));
         }
-        if (mine === session) fail(row.network, NO_ANSWER);
+        if (mine === session) fail(key, NO_ANSWER);
       });
     }
   };
@@ -206,6 +212,7 @@ export const createRefunds = ({
       open = true;
       for (const stop of stops) stop();
       stops = [balances.subscribe(onBalances), tokens.subscribe(onBalances), send.subscribe(onSend)];
+      onSend();
       onBalances();
     },
     close: () => {
@@ -215,6 +222,7 @@ export const createRefunds = ({
       stops = [];
       looked = new Set();
       ended = new Set();
+      history = false;
       waiting = 0;
       set({ refunds: [], checking: false, errors: {} });
     },

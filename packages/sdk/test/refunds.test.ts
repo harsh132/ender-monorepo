@@ -9,6 +9,8 @@ const NOW = Math.floor(Date.now() / 1000);
 /** By address: its balance of the native currency; `fail`: its reads fail. */
 let held: Record<string, bigint> = {};
 let fail = new Set<string>();
+/** While set, each answer waits for it, with the balances from before. */
+let waits: Promise<void> | null = null;
 /** The addresses of each HTTP request, in order. */
 let requests: string[][] = [];
 
@@ -25,6 +27,7 @@ const rpc = Bun.serve({
       if (fail.has(address)) return { jsonrpc: '2.0', id: c.id, error: { code: -32000, message: 'no' } };
       return { jsonrpc: '2.0', id: c.id, result: c.method === 'eth_getBalance' ? `0x${(held[address] ?? 0n).toString(16)}` : `0x${'0'.repeat(64)}` };
     });
+    await waits;
     return Response.json(Array.isArray(body) ? answers : answers[0]);
   },
 });
@@ -33,6 +36,7 @@ beforeEach(() => {
   held = {};
   fail = new Set();
   requests = [];
+  waits = null;
 });
 
 const until = async (check: () => boolean) => {
@@ -120,4 +124,25 @@ test('refunds: after a recovery, a failed read is tried again; when none answers
   // The error is for all of the network's addresses: a whole look takes it away.
   await w.refunds.check();
   expect(w.refunds.getState().errors).toEqual({});
+});
+
+test('refunds: a recovery that ends while its address is read for the first time reads it again; one from an earlier unlock does not', async () => {
+  const [address, old] = [ADDRESS(6), ADDRESS(7)];
+  held = { [address]: 5n };
+  const w = setup([{ address, time: NOW }]);
+  const row = { chainId: 11155111, hash: '0x1', account: '0zk-own', kind: 'recover', token: null, symbol: 'ETH', decimals: 18, amount: '5', submittedAt: 1, confirmedAt: 2, blockNumber: 1 };
+  const rows = (status: 'pending' | 'confirmed') => w.send.set({ phase: 'ready', error: null, transactions: [{ ...row, id: 'new', to: address, status }, { ...row, id: 'old', to: old, status: 'confirmed' }] });
+  rows('pending');
+  await w.refunds.open({} as never, '');
+  let answer = () => {};
+  waits = new Promise((ok) => (answer = ok));
+  w.scanned();
+  await until(() => requests.length > 0);
+  held = {};
+  rows('confirmed');
+  answer();
+  waits = null;
+  await until(() => !w.refunds.getState().checking);
+  expect(w.refunds.getState()).toMatchObject({ refunds: [], errors: {} });
+  expect(requests.flat()).not.toContain(old);
 });

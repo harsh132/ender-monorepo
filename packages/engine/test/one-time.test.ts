@@ -23,10 +23,10 @@ test("the keys are RAILGUN's own: another app with the phrase finds the same add
 test('the used addresses are found past a gap that is shorter than the limit, and past the stored index', () => {
   const key = (i: number) => ({ address: `0xA${i}` });
   expect(usedIndexes(key, new Set())).toEqual(new Map());
-  expect([...usedIndexes(key, new Set(['0xa0', '0xa19', '0xa38', '0xother'])).values()]).toEqual([0, 19, 38]);
-  // Index 60 is 60 after the start: only the stored index says that one can be there.
-  expect([...usedIndexes(key, new Set(['0xa60'])).values()]).toEqual([]);
-  expect([...usedIndexes(key, new Set(['0xa60']), 45).values()]).toEqual([60]);
+  expect([...usedIndexes(key, new Set(['0xa0', '0xa99', '0xa198', '0xother'])).values()]).toEqual([0, 99, 198]);
+  // Index 140 is 140 after the start: only the stored index says that one can be there.
+  expect([...usedIndexes(key, new Set(['0xa140'])).values()]).toEqual([]);
+  expect([...usedIndexes(key, new Set(['0xa140']), 45).values()]).toEqual([140]);
 });
 
 test('a row of proofs that were never sent: the index stops where a new device still finds the next payment', () => {
@@ -36,8 +36,8 @@ test('a row of proofs that were never sent: the index stops where a new device s
     let index = (paid.at(-1) ?? -1) + 1;
     for (let i = 0; i < 50; i++) index = Math.max(index, nextIndex(used, index));
     expect(index).toBe((paid.at(-1) ?? -1) + 20);
-    // The payment goes there; a new device has the phrase and the history only.
-    expect([...usedIndexes(key, new Set([...used.keys(), `0xa${index}`])).values()]).toEqual([...paid, index]);
+    // The payment goes there, or after some that reverted; a new device has the phrase and the history only.
+    for (const at of [index, index + 10]) expect([...usedIndexes(key, new Set([...used.keys(), `0xa${at}`])).values()]).toEqual([...paid, at]);
   }
   expect(nextIndex(new Map([['0xa7', 7]]), 8)).toBe(9);
 });
@@ -51,10 +51,10 @@ const chain = (nonce: number, executed: bigint | null) =>
     resolveName: async (x: string) => x,
   }) as unknown as AbstractProvider;
 
-test('a run: every call must succeed, the payment is the whole balance, and the address signs all of it with both nonces', async () => {
+test('a run: every call must succeed, the payment is exact, and the address signs all of it with both nonces', async () => {
   const signer = oneTimeKeys(WORDS, CHAIN)(3);
   const to = Wallet.createRandom().address;
-  const run: PrivateRun = { networkName: 'Ethereum_Sepolia', walletId: 'w', from: signer.address.toLowerCase(), unshield: null, calls: [], pay: { token: null, to }, shield: [] };
+  const run: PrivateRun = { networkName: 'Ethereum_Sepolia', walletId: 'w', from: signer.address.toLowerCase(), unshield: null, calls: [], pay: { token: null, to, amount: 9n }, shield: [] };
   const { call: built, notes } = await buildRun(NetworkName.EthereumSepolia, chain(2, 5n), signer, run, [], OWN);
   expect(notes).toEqual([]);
   expect([built.to, built.value]).toEqual([signer.address, 0n]);
@@ -62,8 +62,9 @@ test('a run: every call must succeed, the payment is the whole balance, and the 
   expect([transactions.length, action.requireSuccess, nonce]).toEqual([0, true, 5n]);
   const calls = action.calls.map((c: { to: string; data: string; value: bigint }) => [c.to, RELAY.parseTransaction({ data: c.data })!, c.value]);
   expect(calls.map(([at, c, value]: [string, { name: string }, bigint]) => [at, c.name, value])).toEqual([[signer.address, 'unwrapBase', 0n], [signer.address, 'transfer', 0n]]);
+  expect(calls[0][1].args[0]).toBe(9n);
   const [paid] = calls[1][1].args[0];
-  expect([paid.token.tokenAddress, paid.to, paid.value]).toEqual([ZeroAddress, to, 0n]);
+  expect([paid.token.tokenAddress, paid.to, paid.value]).toEqual([ZeroAddress, to, 9n]);
 
   const a = built.authorizationList[0]!;
   expect([a.address, a.nonce, a.chainId]).toEqual([NETWORK_CONFIG[NetworkName.EthereumSepolia].relayAdapt7702Contract!, 2n, BigInt(CHAIN)].map((x, i) => (i === 0 ? getAddress(x as string) : x)));
@@ -75,7 +76,7 @@ test('a run: every call must succeed, the payment is the whole balance, and the 
 test('a run: a token payment has no unwrap; a shield goes to the wallet itself, last; a blocked receiver is refused', async () => {
   const signer = oneTimeKeys(WORDS, CHAIN)(0);
   const to = Wallet.createRandom().address;
-  const base: PrivateRun = { networkName: 'Ethereum_Sepolia', walletId: 'w', from: signer.address, unshield: null, calls: [{ to: WETH, data: '0x1234', value: 1n }], pay: { token: WETH, to }, shield: [{ token: WETH, amount: null }] };
+  const base: PrivateRun = { networkName: 'Ethereum_Sepolia', walletId: 'w', from: signer.address, unshield: null, calls: [{ to: WETH, data: '0x1234', value: 1n }], pay: { token: WETH, to, amount: 9n }, shield: [{ token: WETH, amount: null }] };
   const { data } = (await buildRun(NetworkName.EthereumSepolia, chain(0, null), signer, base, [], OWN)).call;
   const [, action, nonce] = RELAY.decodeFunctionData('execute', data);
   expect(nonce).toBe(0n);
@@ -84,7 +85,7 @@ test('a run: a token payment has no unwrap; a shield goes to the wallet itself, 
   expect(RELAY.decodeFunctionData('shield', action.calls[2].data)[0][0].preimage.value).toBe(0n);
   // Tornado Cash's router: on RAILGUN's list of sanctioned addresses.
   const blocked = '0xd90e2f925da726b50c4ed8d0fb90ad053324f31b';
-  expect(await buildRun(NetworkName.EthereumSepolia, chain(0, null), signer, { ...base, pay: { token: null, to: blocked } }, [], OWN).catch((e: Error) => e.message)).toBe('Blocked address');
+  expect(await buildRun(NetworkName.EthereumSepolia, chain(0, null), signer, { ...base, pay: { token: null, to: blocked, amount: 9n } }, [], OWN).catch((e: Error) => e.message)).toBe('Blocked address');
 });
 
 test('a recovery shields exactly its amount, and gives the public key of the note that it makes: it is in the call, and new each time', async () => {

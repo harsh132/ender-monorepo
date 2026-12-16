@@ -214,15 +214,15 @@ it('spend: make public checks the spendable balance and gets the estimate; the s
   // The native currency leaves as its wrapped token, and pays out as ETH.
   const key = engineKey(normaliseMnemonic(w.words));
   // It runs at the one-time address, which pays the receiver.
-  const run = { networkName: 'Ethereum_Sepolia', walletId: 'w1', from: ONE_TIME, unshield: { token: WETH, amount: 1_500_000_000_000_000_000n }, calls: [], pay: { token: null, to: getAddress(to) }, shield: [] };
-  expect(w.commands).toEqual([{ type: 'oneTimeAddress', networkName: 'Ethereum_Sepolia', walletId: 'w1' }, { type: 'estimateRun', run, encryptionKey: key }]);
+  const run = { networkName: 'Ethereum_Sepolia', walletId: 'w1', from: ONE_TIME, unshield: { token: WETH, amount: 1_500_000_000_000_000_000n }, calls: [], pay: { token: null, to: getAddress(to), amount: 1_496_250_000_000_000_000n }, shield: [] };
+  expect(w.commands).toEqual([{ type: 'oneTimeAddress', networkName: 'Ethereum_Sepolia', walletId: 'w1' }, { type: 'railgunFees', networkName: 'Ethereum_Sepolia' }, { type: 'estimateRun', run, encryptionKey: key }]);
   expect(w.loads).toEqual(['sepolia']);
 
   const seen: (number | null)[] = [];
   w.spend.subscribe(() => seen.push(w.spend.getState().proving?.progress ?? null));
   const hash = await w.spend.send(p);
   expect(seen).toEqual([0, 0.5, 1, null]);
-  expect(w.commands[2]).toEqual({ type: 'proveRun', run, encryptionKey: key });
+  expect(w.commands[3]).toEqual({ type: 'proveRun', run, encryptionKey: key });
   const tx = (await chain.getTransaction(hash))!;
   expect([tx.to, tx.data, tx.gasLimit]).toEqual([PROXY, CALL, 120_000n]);
   await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
@@ -501,7 +501,7 @@ it('spend: through the sponsor, the sponsor sends it, and the record watches it'
     expect(BigInt(p.gasPrice!)).toBeGreaterThan(0n);
 
     const hash = await w.spend.send(p);
-    expect(w.commands.map((c) => c.type).slice(0, 3)).toEqual(['oneTimeAddress', 'estimateRun', 'proveRun']);
+    expect(w.commands.map((c) => c.type).slice(0, 4)).toEqual(['oneTimeAddress', 'railgunFees', 'estimateRun', 'proveRun']);
     expect(sponsor.bodies).toEqual([{ chainId: 11155111, to: PROXY, data: CALL, minGasPrice: p.gasPrice }]);
     // The sponsor's transaction: the user's address sent nothing.
     expect((await chain.getTransaction(hash))!.from).toBe(new Wallet(FUNDER).address);
@@ -646,11 +646,18 @@ it('recover: a sponsor with no clear answer leaves a row that holds no spend, an
     await w.send.close();
     await w.send.open(w.db, w.words);
     await w.spend.open(w.db, w.words);
-    found = [(await (await chain.getSigner(0)).sendTransaction({ to: PROXY, data: CALL })).hash];
+    const key = await chain.getSigner(0);
+    // Someone else can shield to the same public key, at another place: that is not the recovery, and ends nothing.
+    found = [(await key.sendTransaction({ to: PROXY, data: CALL })).hash];
+    w.scanned();
+    await until(() => w.commands.some((c) => c.type === 'findSpend'));
+    await Bun.sleep(100);
+    expect(w.send.getState().transactions).toMatchObject([{ hash: null, status: 'pending' }]);
+    found = [...found, (await key.sendTransaction({ to: address, data: CALL })).hash];
     w.scanned();
     await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
     expect(w.commands.findLast((c) => c.type === 'findSpend')).toMatchObject({ nullifiers: [], commitments: [MADE] });
-    expect(w.send.getState().transactions).toMatchObject([{ kind: 'recover', hash: found[0] }]);
+    expect(w.send.getState().transactions).toMatchObject([{ kind: 'recover', hash: found[1] }]);
     expect(await w.spend.previewRecover(draft)).toMatchObject({ kind: 'recover' });
   } finally {
     sponsor.stop();

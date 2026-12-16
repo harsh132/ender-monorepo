@@ -18,8 +18,13 @@ import { Contract, HDNodeWallet, Interface, ZeroAddress, getAddress, type Abstra
 
 const RELAY = new Interface(ABIRelayAdapt7702 as ConstructorParameters<typeof Interface>[0]);
 
-/** This many addresses in a row that the history does not show: the end of the used ones (as RAILGUN's own search). */
-const GAP = 20;
+/** The search for the used addresses ends after this many in a row that the history does not show. */
+const SEARCH = 100;
+/**
+ * At most this many addresses in a row stay behind proofs that were never sent. It is less than `SEARCH`,
+ * because an address whose transaction reverted is passed over too, and the history does not show it.
+ */
+const SPARE = 20;
 
 /** RAILGUN's own engine does the same for each key, with the phrase's slow hash each time: here, one time for a network. */
 export const oneTimeKeys = (mnemonic: string, chainId: number): ((index: number) => HDNodeWallet) => {
@@ -37,21 +42,21 @@ export const oneTimeKeys = (mnemonic: string, chainId: number): ((index: number)
 export const usedIndexes = (key: (index: number) => { address: string }, receivers: ReadonlySet<string>, from = 0): Map<string, number> => {
   const used = new Map<string, number>();
   if (!receivers.size) return used;
-  for (let i = 0, end = from + GAP; i < end; i++) {
+  for (let i = 0, end = from + SEARCH; i < end; i++) {
     const address = key(i).address.toLowerCase();
     if (!receivers.has(address)) continue;
     used.set(address, i);
-    end = Math.max(end, i + 1 + GAP);
+    end = Math.max(end, i + 1 + SEARCH);
   }
   return used;
 };
 
 /**
  * The index of the next address after a proof at `index`. A proof that is never sent leaves its address
- * unused, and a wallet that has only the phrase stops its search after `GAP` of them in a row. So the index
- * stays where that search still looks: then the address of a proof that was not sent is used again.
+ * unused, and a wallet that has only the phrase ends its search after `SEARCH` of them in a row. So the index
+ * stays in the first `SPARE` of them: then the address of a proof that was not sent is used again.
  */
-export const nextIndex = (used: ReadonlyMap<string, number>, index: number): number => Math.min(index + 1, Math.max(-1, ...used.values()) + GAP);
+export const nextIndex = (used: ReadonlyMap<string, number>, index: number): number => Math.min(index + 1, Math.max(-1, ...used.values()) + SPARE);
 
 /**
  * The calls of a run, in order: its own, then the payment, then the shield to the wallet itself. `notes`:
@@ -61,16 +66,17 @@ const callsOf = async (run: PrivateRun, from: string, railgunAddress: string) =>
   const own = (name: string, args: unknown[]) => ({ to: from, data: RELAY.encodeFunctionData(name, args), value: 0n });
   const calls = [...run.calls];
   if (run.pay) {
-    const { token, to } = run.pay;
+    const { token, to, amount } = run.pay;
     assertNotBlockedAddress(to);
-    // 0: the whole balance. The native currency leaves the private balance as its wrapped token.
-    if (token === null) calls.push(own('unwrapBase', [0n]));
-    calls.push(own('transfer', [[{ token: getTokenDataERC20(token ?? ZeroAddress), to, value: 0n }]]));
+    // The native currency leaves the private balance as its wrapped token. The exact amount: less at the
+    // address (a token that takes a fee on a transfer) makes the transaction fail.
+    if (token === null) calls.push(own('unwrapBase', [amount]));
+    calls.push(own('transfer', [[{ token: getTokenDataERC20(token ?? ZeroAddress), to, value: amount }]]));
   }
   for (const c of calls) assertNotBlockedAddress(c.to);
   if (!run.shield.length) return { calls, notes: [] };
   const made = await RelayAdapt7702Helper.generateRelayShieldRequests(ByteUtils.randomHex(16), run.shield.map((s) => ({ tokenAddress: s.token, recipientAddress: railgunAddress })), []);
-  // 0: the whole balance. RAILGUN takes only a token that arrives whole, so a token with a fee on transfers is never here.
+  // 0: the whole balance.
   const requests = made.map((r, i) => ({ ...r, preimage: { ...r.preimage, value: run.shield[i]!.amount ?? 0n } }));
   calls.push(own('shield', [requests]));
   return { calls, notes: requests.map((r) => String(r.preimage.npk)) };
