@@ -605,7 +605,7 @@ try {
   await shoot('networks-added');
   // An error of a payment on the keyed network, whose RPC fails: ethers quotes the URL, and the page gets its host.
   proxyDown = true;
-  const keyedError = (await fromCore([['send', 'preview', [{ network: 'custom-31338', from: 0, to: getAddress(OUTSIDE), token: null, amount: '0.001' }, false]]])).answers[1]?.error ?? '';
+  const keyedError = (await fromCore([['send', 'preview', [{ from: { network: 'custom-31338', at: 0 }, to: { network: 'custom-31338', at: getAddress(OUTSIDE) }, token: null, amount: '0.001' }]]])).answers[1]?.error ?? '';
   check(!!keyedError && ![MADE_UP_KEY, MADE_UP_QUERY].some((k) => keyedError.includes(k)), `the error of a payment on the keyed network: ${keyedError}`);
   proxyDown = false;
   // Its removal, through its sheet: it says what goes with it.
@@ -1528,7 +1528,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await shoot('site-calls-panel');
   // The earlier "Max" left Account 1 with almost nothing.
   await rpc('anvil_setBalance', [ANVIL_ADDRESS, '0xde0b6b3a7640000']);
-  const ownPreview = (await fromCore([['send', 'preview', [{ network: 'custom-31337', from: 0, to: getAddress(OUTSIDE), token: null, amount: '0.001' }, false]]])).answers[1];
+  const ownPreview = (await fromCore([['send', 'preview', [{ from: { network: 'custom-31337', at: 0 }, to: { network: 'custom-31337', at: getAddress(OUTSIDE) }, token: null, amount: '0.001' }]]])).answers[1];
   const ownReview = ownPreview?.value;
   check(!!ownReview?.id, `the wallet's own payment has no review: ${JSON.stringify(ownPreview)}`);
   // From here, a block waits for `evm_mine`: both transactions wait in anvil's pool.
