@@ -67,13 +67,14 @@ const RELAY = new Interface(['function unwrapBase(uint256)', 'function wrapBase(
 
 /** The run of a preview, or of what will be one: the same rule at the estimate and at the proof. */
 const runOf = (
-  p: { kind: SendPreview['kind']; to: string; token: string | null; amount: string; spend: { token: string; oneTime: string; swap?: { calls: SwapDetails['calls']; shield: string[] } } },
+  p: { kind: SendPreview['kind']; to: string; token: string | null; amount: string; railgunFee?: string | null; spend: { token: string; oneTime: string; swap?: { calls: SwapDetails['calls']; shield: string[] } } },
   networkName: string,
   walletId: string,
 ): PrivateRun => {
   const { token, oneTime: from, swap } = p.spend;
   const run: PrivateRun = { networkName, walletId, from, unshield: { token, amount: BigInt(p.amount) }, calls: [], pay: null, shield: [] };
-  if (p.kind === 'unshield') return { ...run, pay: { token: p.token, to: p.to } };
+  // What the review says that arrives: the amount less RAILGUN's fee.
+  if (p.kind === 'unshield') return { ...run, pay: { token: p.token, to: p.to, amount: BigInt(p.amount) - BigInt(p.railgunFee ?? '0') } };
   if (p.kind === 'swap') return { ...run, calls: swap!.calls.map((c) => ({ ...c, value: BigInt(c.value) })), shield: swap!.shield.map((t) => ({ token: t, amount: null })) };
   // A recovery: the money is at the address already. Exactly the amount that the user saw: what came later, or is there in the wrapped token, is another one.
   const amount = BigInt(p.amount);
@@ -260,7 +261,8 @@ export const createSpend = ({
   /**
    * The end of a spend that another sent, from what the engine has scanned and the chain's own
    * transaction. The notes alone do not prove it: the same phrase on another device can spend them
-   * in another payment. Such a transaction ends this spend: its notes are gone.
+   * in another payment. Such a transaction ends this spend: its notes are gone. For a recovery, another
+   * transaction proves nothing: anyone can copy its note's public key and shield something else to it. Its own goes to its one-time address.
    */
   const endOf = async (n: NetworkInfo, networkName: string, walletId: string, t: TxRecord): Promise<{ hash: string } | 'lost' | null> => {
     const hashes = await engine.send<string[]>({ type: 'findSpend', networkName, walletId, nullifiers: t.nullifiers ?? [], commitments: t.commitments ?? [] });
@@ -270,9 +272,9 @@ export const createSpend = ({
       for (const hash of hashes) {
         const tx = await provider.getTransaction(hash);
         if (!tx) throw new Error('The RPC does not give the transaction that spent the notes.');
-        if (makes(tx.data, t.commitments)) return { hash };
+        if (makes(tx.data, t.commitments) && (t.kind !== 'recover' || tx.to?.toLowerCase() === t.to?.toLowerCase())) return { hash };
       }
-      return 'lost';
+      return t.kind === 'recover' ? null : 'lost';
     } finally {
       provider.destroy();
     }
@@ -525,8 +527,9 @@ export const createSpend = ({
         }
         const oneTime = draft.kind === 'unshield' && !broadcaster ? await engine.send<string>({ type: 'oneTimeAddress', networkName, walletId }) : undefined;
         if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
+        const feeBps = oneTime ? BigInt((await engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName })).unshield) : 0n;
         const estimate = oneTime
-          ? await estimateRun(runOf({ kind: 'unshield', to, token, amount: amount.toString(), spend: { token: spent, oneTime } }, networkName, walletId), key, 'The payment would fail on chain: the receiver may refuse it, or the private balance may not be up to date yet.')
+          ? await estimateRun(runOf({ kind: 'unshield', to, token, amount: amount.toString(), railgunFee: ((amount * feeBps) / 10_000n).toString(), spend: { token: spent, oneTime } }, networkName, walletId), key, 'The payment would fail on chain: the receiver may refuse it, or the private balance may not be up to date yet.')
           : await engine.send<SpendEstimate>({ type: 'estimateSpend', spend: { kind: draft.kind, networkName, walletId, token: spent, amount, to }, encryptionKey: key, fees: spendFees, sponsored, ...(broadcaster ? { broadcaster } : {}) });
         if (broadcaster) {
           // Its fee leaves the private balance too, as a note to its 0zk address.
@@ -563,7 +566,7 @@ export const createSpend = ({
           gasPrice: f.gasPrice?.toString() ?? null,
           maxFee: maxFee.toString(),
           call: null,
-          railgunFee: draft.kind === 'unshield' ? ((amount * BigInt(estimate.feeBasisPoints)) / 10_000n).toString() : null,
+          railgunFee: draft.kind === 'unshield' ? ((amount * (oneTime ? feeBps : BigInt(estimate.feeBasisPoints))) / 10_000n).toString() : null,
           spend: {
             token: spent,
             ...(oneTime ? { oneTime } : {}),
