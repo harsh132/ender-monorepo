@@ -524,14 +524,32 @@ export const createSend = ({
     return created;
   };
 
-  /** Records a signed transaction, broadcasts it and watches it. Rejects with the RPC's own error, and no record, when every RPC refused it. */
-  const launch = async (s: Session, n: NetworkInfo, signed: string, fresh: TxRecord, source: 'local' | 'site'): Promise<boolean> => {
+  /** By row ID: the last launch of each transaction. */
+  const launches = new Map<string, Promise<unknown>>();
+  /**
+   * Records a signed transaction, broadcasts it and watches it. Rejects with the RPC's own error, and
+   * no record, when every RPC refused it. The same transaction a second time waits for the end of the
+   * first: a refusal of the first takes its row away, and the second must not go out without a row.
+   */
+  const launch = (s: Session, n: NetworkInfo, signed: string, fresh: TxRecord, source: 'local' | 'site'): Promise<boolean> => {
+    const go = () => launchNow(s, n, signed, fresh, source);
+    const last = launches.get(fresh.id);
+    const done = last ? last.then(go, go) : go();
+    launches.set(fresh.id, done);
+    const forgetIt = (): void => void (launches.get(fresh.id) === done && launches.delete(fresh.id));
+    done.then(forgetIt, forgetIt);
+    return done;
+  };
+
+  const launchNow = async (s: Session, n: NetworkInfo, signed: string, fresh: TxRecord, source: 'local' | 'site'): Promise<boolean> => {
     const created = await recordFirst(s, fresh, source);
     // The same transaction was sent before: its row stays, with its own end. One with no end waits
     // from now, and a watch that runs decides nothing with what it asked before.
     const before = created ? undefined : await turn(async () => {
       const old = rowNow(s, fresh.id);
-      if (old && isOpen(old)) await update(s, { ...old, status: 'pending', confirmedAt: null });
+      // A lock came: the row would keep its old end while the transaction goes out again.
+      if (!old) throw new SendError('The wallet was locked. Nothing was sent.', 'invalid');
+      if (isOpen(old)) await update(s, { ...old, status: 'pending', confirmedAt: null });
       return old;
     });
     const mine = rowNow(s, fresh.id);
@@ -547,7 +565,7 @@ export const createSend = ({
       // Every RPC refused it for a reason in the transaction: it is on none of them.
       if ((errors as unknown[]).every(refused)) {
         await turn(async () => {
-          // Not a row that changed since: its receipt came, or it was sent one more time.
+          // Not a row that changed since: its receipt came.
           const now = rowNow(s, fresh.id);
           if (now && now !== mine) return;
           // ponytail: if this delete fails, the row stays pending for good (no receipt comes);
