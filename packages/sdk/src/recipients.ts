@@ -22,8 +22,8 @@ export const checkAddress = (input: string): AddressCheck => {
   return { valid: true, checksummed: getAddress(text) };
 };
 
-/** A RAILGUN address: `0zk1` and bech32m characters, by its shape. The engine checks it in full at the spend. */
-export const RAILGUN_ADDRESS = /^0zk1[02-9ac-hj-np-z]{90,}$/;
+/** A RAILGUN address: `0zk1` and 123 bech32m characters, by its shape. The length is fixed: a form must not take a part of one that is still typed. The engine checks it in full at the spend. */
+export const RAILGUN_ADDRESS = /^0zk1[02-9ac-hj-np-z]{123}$/;
 
 export type ScanResult =
   | { kind: 'walletconnect'; uri: string }
