@@ -77,6 +77,8 @@ export const routeOf = ({ from, to, token, buy }: PayRequest, own: string | null
     return zk ? 'transfer' : 'unshield';
   }
   if (home) return 'shield';
+  // It can be the wallet's own: it is not known before the private balance opens.
+  if (zk && own === null) throw invalid('The private balance is not open yet.');
   // RAILGUN can refuse a deposit, and the money then goes back to the public address that sent it:
   // the receiver would lose it, and would see that address.
   if (zk) throw invalid('Public money can go to your own private balance only. Move it there first, then send it from there.');

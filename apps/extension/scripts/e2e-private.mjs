@@ -30,6 +30,10 @@
 // amounts are read from the fork and from the core's state. The sponsor's build has the stand-in's
 // URL; the build stops the check at once if it has the real sponsor's URL.
 //
+// RAILGUN's circuit files come from a local server (port 18548), which takes each one from RAILGUN's
+// public gateway one time and keeps it in `.cache/circuits`: the gateway is at times too slow for the
+// 45 seconds that RAILGUN gives a circuit. RAILGUN still checks the hash of each file.
+//
 // RAILGUN's Squid still gives the history: a real RAILGUN event on Sepolia after the fork's block can
 // make the fork's merkletree wrong. Run it again then.
 //
@@ -42,7 +46,7 @@
 // time of the receive is what the engine gives: on the fork it has none so far, and the check then
 // proves the row of an unknown time.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,6 +83,9 @@ const USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
 /** The local stand-in for Ender's sponsor. */
 const SPONSOR_PORT = Number(process.env.SPONSOR_PORT ?? 18547);
 const SPONSOR_URL = `http://127.0.0.1:${SPONSOR_PORT}`;
+/** RAILGUN's gateway for its circuit files, and the local server that keeps them. */
+const GATEWAY = 'https://ipfs-lb.com';
+const CIRCUITS_PORT = Number(process.env.CIRCUITS_PORT ?? 18548);
 /** anvil's last test account: the stand-in sends the relayed calls from it, and pays their gas. */
 const RELAYER_KEY = '0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6';
 /** A 0x address outside the wallet, new at each run: it has nothing on the fork before the payments. */
@@ -104,6 +111,7 @@ const rpc = (method, params = []) => fork.send(method, params);
 let browser;
 /** The stand-in for the sponsor, in the sponsor's run. */
 let sponsor = null;
+let circuits = null;
 const ERC20 = new Interface(['function balanceOf(address) view returns (uint256)', 'function allowance(address, address) view returns (uint256)']);
 /** Uniswap's Permit2 and Sepolia's Uniswap v4 router: a public swap of USDC approves both. */
 const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
@@ -159,8 +167,52 @@ const startSponsor = async () => {
       answer(500, { error: String(e?.message ?? e).slice(0, 200) });
     }
   });
-  await new Promise((done) => server.listen(SPONSOR_PORT, '127.0.0.1', done));
+  await new Promise((done, fail) => server.once('error', fail).listen(SPONSOR_PORT, '127.0.0.1', done));
   return Object.assign(self, { server, address: relayer.address.toLowerCase() });
+};
+/**
+ * RAILGUN's circuit files, kept between the runs. A file that takes longer than the wallet waits
+ * still arrives here, and the next try of the wallet gets it at once.
+ */
+const startCircuits = async () => {
+  const dir = join(app, '.cache', 'circuits');
+  mkdirSync(dir, { recursive: true });
+  const coming = new Map();
+  // While `held` is a promise, a file waits for it: the proof cannot end before the check looked at it.
+  const self = { held: null };
+  const download = async (path, file) => {
+    for (let i = 0; ; i++) {
+      try {
+        const res = await fetch(`${GATEWAY}${path}`, { signal: AbortSignal.timeout(600_000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        writeFileSync(`${file}.part`, Buffer.from(await res.arrayBuffer()));
+        renameSync(`${file}.part`, file);
+        log(`a circuit file arrived: ${path.split('/').slice(3).join('/')}`);
+        return;
+      } catch (e) {
+        if (i === 4) throw e;
+      }
+    }
+  };
+  const server = createServer(async (req, res) => {
+    const head = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    // The path becomes a file's name: only the form that RAILGUN's files have.
+    if (req.method !== 'GET' || !/^\/ipfs\/\w+(\/[\w-]+)+(\.\w+)+$/.test(req.url)) return res.writeHead(req.method === 'OPTIONS' ? 204 : 404, head), res.end();
+    const file = join(dir, req.url.slice(1).replaceAll('/', '_'));
+    try {
+      if (!existsSync(file)) {
+        if (!coming.has(file)) coming.set(file, download(req.url, file).finally(() => coming.delete(file)));
+        await coming.get(file);
+      }
+      await self.held;
+      res.writeHead(200, head).end(readFileSync(file));
+    } catch (e) {
+      log(`no circuit file: ${e?.message ?? e}`);
+      res.writeHead(502, head).end();
+    }
+  });
+  await new Promise((done, fail) => server.once('error', fail).listen(CIRCUITS_PORT, '127.0.0.1', done));
+  return Object.assign(self, { server });
 };
 const allowanceOf = async (owner, spender) => BigInt(await fork.call({ to: WETH, data: ERC20.encodeFunctionData('allowance', [owner, spender]) }));
 const ethOf = (address) => fork.getBalance(address);
@@ -200,24 +252,11 @@ try {
   if (bundle.includes(new URL(REAL_SPONSOR.url).host)) throw new Error("the fork build has the real sponsor's URL: the check stops");
   if (bundle.includes(SPONSOR_URL) !== (PAY === 'sponsor')) throw new Error(`the fork build ${PAY === 'sponsor' ? 'does not have' : 'has'} the stand-in's URL`);
   if (PAY === 'sponsor') sponsor = await startSponsor();
+  const frame = readFileSync(join(dist, 'engine-frame.js'), 'utf8');
+  if (!frame.includes(GATEWAY)) throw new Error("the fork build does not have RAILGUN's gateway");
+  writeFileSync(join(dist, 'engine-frame.js'), frame.replaceAll(GATEWAY, `http://127.0.0.1:${CIRCUITS_PORT}`));
+  circuits = await startCircuits();
 
-  /** While this is a promise, a circuit file waits for it: the proof then runs until the check lets it go. */
-  let circuitsHeld = null;
-  /**
-   * A file of RAILGUN's circuits, kept in `.cache/circuits`: its own gateway can take minutes for one,
-   * and each run starts with a new profile. The wallet checks the hash of each file, wherever it came from.
-   */
-  const circuitFile = async (path) => {
-    await circuitsHeld;
-    const kept = join(app, '.cache', 'circuits', path.replaceAll('/', '_'));
-    if (existsSync(kept)) return readFileSync(kept);
-    const res = await fetch(`https://gateway.pinata.cloud${path}`, { signal: AbortSignal.timeout(40_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const body = Buffer.from(await res.arrayBuffer());
-    mkdirSync(dirname(kept), { recursive: true });
-    writeFileSync(kept, body);
-    return body;
-  };
   /** The core's page (`offscreen.html`) of the browser that runs. */
   let core;
   /** Chromium with the fork's build, in a profile of its own. Its core's page errors fail the check. */
@@ -231,14 +270,6 @@ try {
     });
     const worker = await b.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20_000 });
     core = await (await b.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20_000 })).asPage();
-    const cdp = await core.createCDPSession();
-    cdp.on('Fetch.requestPaused', ({ requestId, request }) =>
-      circuitFile(new URL(request.url).pathname).then(
-        (body) => cdp.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'access-control-allow-origin', value: '*' }], body: body.toString('base64') }),
-        (e) => (log(`a circuit file did not come from the mirror: ${e?.message ?? e}`), cdp.send('Fetch.continueRequest', { requestId })),
-      ).catch(() => {}),
-    );
-    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://ipfs-lb.com/*' }] });
     // As in `e2e.mjs`: RAILGUN's engine starts its proof-of-innocence refresh with no `await`, and a
     // lock that stops it is an unhandled rejection of the engine's own. The check logs that one.
     core.on('pageerror', (e) => (e.message === 'Failed to refresh POIs' ? log(`the engine: ${e.message}`) : errors.push(`core page error: ${e.message}`)));
@@ -679,8 +710,9 @@ try {
       if (how !== 'failed' || tries === 4 || !says?.includes('Timed out downloading artifact')) throw new Error(`${name} did not end in a block: the screen says "${says}"`);
       log(`${name}: the download of a circuit took too long, again`);
       await click('Try again');
-      // The form opens at its review by itself: a click on "Review" could land on the review's own button.
-      await page.waitForSelector(review, { visible: true, timeout: 180_000 });
+      // The form opens its review by itself. A click on "Review" here could land on the sheet's button, which comes to the same place.
+      await page.waitForSelector(`${review}, [data-problem]`, { visible: true, timeout: 180_000 });
+      if (!(await page.$(review))) await spendReview();
       await click(label, 'button', sheet);
       await page.waitForSelector(`[data-screen="${kind}-running"]`, { timeout: 30_000 });
     }
@@ -740,9 +772,8 @@ try {
   await paysRight(shown, 'Account 2', 'make public 0.005 ETH');
   let fee = await feeIn();
   let before2 = await ethOf(second);
-  // The first proof of this profile needs a circuit: it waits while the page closes and a new one opens.
-  let letCircuitsGo;
-  circuitsHeld = new Promise((done) => (letCircuitsGo = done));
+  let giveCircuits;
+  circuits.held = new Promise((done) => (giveCircuits = done));
   await click('Make public', 'button', sheet);
   await page.waitForSelector('[data-screen="move-running"][data-phase="proving"]', { timeout: 30_000 });
   check(/\d+%/.test((await text('.run .stages')) ?? ''), `the proof shows no progress: ${await text('.run .stages')}`);
@@ -756,8 +787,8 @@ try {
   const core1 = (await states()).transfer;
   check(core1?.phase !== 'proving' || typeof core1.progress === 'number', `the core's transaction during the proof: ${JSON.stringify(core1)}`);
   await shoot('unshield-eth-reopened', '[data-progress]');
-  letCircuitsGo();
-  circuitsHeld = null;
+  circuits.held = null;
+  giveCircuits();
   await page.locator('[data-progress] .prog-top').click();
   let r = await spendDone('Make public', 'move', 'unshield-eth');
   await spendRecord(r, 'unshield', second, 'make public 0.005 ETH');
@@ -1290,6 +1321,7 @@ try {
 } finally {
   await browser?.close().catch(() => {});
   sponsor?.server.close();
+  circuits?.server.close();
   anvil.kill();
 }
 
