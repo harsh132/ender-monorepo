@@ -10,7 +10,7 @@ import type { Engine, Store } from './ports';
 import { read } from './public-balances';
 import { RAILGUN_ADDRESS } from './recipients';
 import { providerFor } from './rpc';
-import { SendError, authorization, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails, type TxRecord } from './send';
+import { SendError, authorization, checksummed, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails, type TxRecord } from './send';
 import type { WalletService } from './session';
 import { checkedRoute, type SwapRouter } from './swap-router';
 import type { HttpFetch } from './transport';
@@ -51,6 +51,8 @@ export type SwapDraft = {
   amount: string;
   /** A 0x address that gets what the swap gives, all of it. Not given: it goes back to the private balance. */
   to?: string;
+  /** A bridge, with `to`: the key of another network, where the result arrives. `buy` is then a token of that network. */
+  toNetwork?: string;
 };
 
 /**
@@ -71,7 +73,7 @@ const RELAY = new Interface(['function unwrapBase(uint256)', 'function wrapBase(
 
 /** The run of a preview, or of what will be one: the same rule at the estimate and at the proof. */
 const runOf = (
-  p: { kind: SendPreview['kind']; to: string; buy?: string | null; receiver?: string; token: string | null; amount: string; railgunFee?: string | null; spend: { token: string; oneTime: string; swap?: { calls: SwapDetails['calls']; shield: string[] } } },
+  p: { kind: SendPreview['kind']; to: string; buy?: string | null; receiver?: string; token: string | null; amount: string; railgunFee?: string | null; spend: { token: string; oneTime: string; swap?: Pick<SwapDetails, 'calls' | 'shield' | 'toNetwork'> } },
   networkName: string,
   walletId: string,
 ): PrivateRun => {
@@ -79,8 +81,8 @@ const runOf = (
   const run: PrivateRun = { networkName, walletId, from, unshield: { token, amount: BigInt(p.amount) }, calls: [], pay: null, shield: [] };
   // What the review says that arrives: the amount less RAILGUN's fee.
   if (p.kind === 'unshield') return { ...run, pay: { token: p.token, to: p.to, amount: BigInt(p.amount) - BigInt(p.railgunFee ?? '0') } };
-  // What the swap gave, all of it, goes to the receiver. Its last call checked the least.
-  if (p.kind === 'swap' && p.receiver) run.pay = { token: p.buy!, to: p.receiver, amount: null };
+  // What the swap gave, all of it, goes to the receiver. Its last call checked the least. A bridge pays the receiver itself, on the other network.
+  if (p.kind === 'swap' && p.receiver && !swap!.toNetwork) run.pay = { token: p.buy!, to: p.receiver, amount: null };
   if (p.kind === 'swap') return { ...run, calls: swap!.calls.map((c) => ({ ...c, value: BigInt(c.value) })), shield: swap!.shield.map((t) => ({ token: t, amount: null })) };
   // A recovery: the money is at the address already. Exactly the amount that the user saw: what came later, or is there in the wrapped token, is another one.
   const amount = BigInt(p.amount);
@@ -604,7 +606,10 @@ export const createSpend = ({
       if (!n) throw new SendError('That network is not in the list.', 'invalid');
       const networkName = n.builtIn ? RAILGUN_NETWORKS[n.key] : undefined;
       const venue = n.builtIn ? SWAPS[n.key] : undefined;
-      const services = swaps?.services(n.chainId).map((x) => x.name) ?? [];
+      const far = draft.toNetwork ? networks.getState().networks.find((m) => m.key === draft.toNetwork) : undefined;
+      if (draft.toNetwork && (!far || draft.to === undefined)) throw new SendError('That network is not in the list.', 'invalid');
+      const services = swaps?.services(n.chainId, far?.chainId).map((x) => x.name) ?? [];
+      if (far && !services.length) throw new SendError(`Money cannot go from ${n.shortName} to ${far.shortName} yet.`, 'invalid');
       if (!networkName || (!venue && !services.length)) throw new SendError('A private swap does not run on that network.', 'invalid');
       const walletId = balances.walletId();
       const { phase } = balances.getState();
@@ -619,25 +624,18 @@ export const createSpend = ({
       const buy = draft.buy === undefined ? (sell === null && venue ? venue.usdc : null) : (draft.buy?.toLowerCase() ?? null);
       const wrapped = RAILGUN_WRAPPED[n.key]!;
       // In the private balance the native currency is its wrapped token, on both sides.
-      const [spent, got] = [sell ?? wrapped, buy ?? wrapped];
-      const pool = !!venue && ((sell === null && buy === venue.usdc) || (sell === venue.usdc && buy === null));
+      const [spent, got] = [sell ?? wrapped, far ? buy : (buy ?? wrapped)];
+      const pool = !!venue && !far && ((sell === null && buy === venue.usdc) || (sell === venue.usdc && buy === null));
       if (!services.length && !pool) throw new SendError(`Only ${n.nativeCurrency.symbol} and USDC can be swapped privately on ${n.shortName}.`, 'invalid');
-      if (spent === got) throw new SendError('A swap needs two different tokens.', 'invalid');
-      const assetOf = (token: string | null) => {
-        const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
+      if (!far && spent === got) throw new SendError('A swap needs two different tokens.', 'invalid');
+      const assetOf = (token: string | null, on = n) => {
+        const asset = token ? tokens.getState().tokens.find((t) => t.chainId === on.chainId && t.address === token) : { ...on.nativeCurrency, builtIn: true };
         if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
         return asset;
       };
       const sold = assetOf(sell);
-      const bought = assetOf(buy);
-      let receiver: string | undefined;
-      if (draft.to !== undefined) {
-        try {
-          receiver = getAddress(draft.to.trim()).toLowerCase();
-        } catch {
-          throw new SendError('That is not a valid address.', 'invalid');
-        }
-      }
+      const bought = assetOf(buy, far);
+      const receiver = draft.to === undefined ? undefined : checksummed(draft.to).toLowerCase();
       const amount = parseAmount(draft.amount, sold.decimals);
       const spendable = balances
         .getState()
@@ -656,16 +654,17 @@ export const createSpend = ({
         const railgun = await engine.send<{ shield: number; unshield: number }>({ type: 'railgunFees', networkName });
         const feeBps = BigInt(railgun.unshield);
         const swapped = amount - (amount * feeBps) / 10_000n;
-        type Plan = Pick<SwapDetails, 'service' | 'deadline' | 'shield'> & { quote: bigint; minOut: bigint; calls: PrivateRun['calls'] };
+        type Plan = Pick<SwapDetails, 'service' | 'deadline' | 'shield' | 'toNetwork' | 'seconds'> & { quote: bigint; minOut: bigint; calls: PrivateRun['calls'] };
         /** The tokens whose whole balance goes back: the bought one, when no one else gets it, and the sold one, when the swap left some. */
-        const back = receiver ? [spent] : [got, spent];
+        const back = receiver ? [spent] : [got!, spent];
         const least = (quote: bigint): bigint => (quote * (10_000n - SLIPPAGE_BPS)) / 10_000n;
 
         /** A route of the swap services, between two tokens. The last call fails when less than the least arrived, whatever the service's contract does. */
         const routed = async (names: string[]): Promise<Plan> => {
           const deadline = Math.floor(Date.now() / 1000) + DEADLINE_S;
-          const r = await checkedRoute(swaps!, { chainId: n.chainId, sell: { token: spent, decimals: sold.decimals }, buy: { token: got, decimals: bought.decimals }, amount: swapped, taker: oneTime, slippageBps: SLIPPAGE_BPS, deadline, services: names });
-          const minOut = least(r.quote);
+          const r = await checkedRoute(swaps!, { chainId: n.chainId, sell: { token: spent, decimals: sold.decimals }, buy: { token: got, decimals: bought.decimals }, amount: swapped, taker: oneTime, slippageBps: SLIPPAGE_BPS, deadline, services: names, ...(far ? { arrives: { chainId: far.chainId, receiver: receiver! } } : {}) });
+          // A bridge's least is in the service's call: who pays out must give it. A swap's is checked by the last call.
+          const minOut = far ? r.least : least(r.quote);
           return {
             service: r.service,
             quote: r.quote,
@@ -675,9 +674,10 @@ export const createSpend = ({
               { to: spent, data: ERC20.encodeFunctionData('approve', [r.to, swapped]), value: 0n },
               { to: r.to, data: r.data, value: 0n },
               // To itself: it fails when the address has less. What someone put at the new address before counts too: the balance still gets the least.
-              { to: got, data: ERC20.encodeFunctionData('transfer', [oneTime, minOut]), value: 0n },
+              ...(far ? [] : [{ to: got!, data: ERC20.encodeFunctionData('transfer', [oneTime, minOut]), value: 0n }]),
             ],
             shield: back,
+            ...(far ? { toNetwork: far.key, ...(r.seconds ? { seconds: r.seconds } : {}) } : {}),
           };
         };
 
@@ -727,7 +727,7 @@ export const createSpend = ({
             plan = names.length ? await routed(names) : await pooled();
             if (mine !== session) throw new SendError('The wallet was locked. Preview it again.', 'invalid');
             const calls = plan.calls.map((c) => ({ ...c, value: c.value.toString() }));
-            const run = runOf({ kind: 'swap', to: oneTime, token: sell, buy, receiver, amount: amount.toString(), spend: { token: spent, oneTime, swap: { calls, shield: plan.shield } } }, networkName, walletId);
+            const run = runOf({ kind: 'swap', to: oneTime, token: sell, buy, receiver, amount: amount.toString(), spend: { token: spent, oneTime, swap: { calls, shield: plan.shield, toNetwork: plan.toNetwork } } }, networkName, walletId);
             return { plan, estimate: await estimateRun(run, key!, receiver ? 'The swap would fail on chain: the receiver may refuse it, the price may have moved, or the private balance may not be up to date yet.' : 'The swap would fail on chain: the price may have moved, or the private balance may not be up to date yet. Try again.') };
           } catch (e) {
             const others = plan ? names.filter((x) => x !== plan!.service) : [];
@@ -753,6 +753,8 @@ export const createSpend = ({
             deadline: plan.deadline,
             calls: plan.calls.map((c) => ({ to: c.to, data: c.data, value: c.value.toString() })),
             shield: plan.shield,
+            ...(plan.toNetwork ? { toNetwork: plan.toNetwork } : {}),
+            ...(plan.seconds ? { seconds: plan.seconds } : {}),
           };
           return {
             kind: 'swap',
@@ -766,6 +768,7 @@ export const createSpend = ({
             builtIn: sold.builtIn,
             buy,
             ...(receiver ? { receiver } : {}),
+            ...(far ? { toChainId: far.chainId } : {}),
             decimals: sold.decimals,
             amount: amount.toString(),
             gasLimit: gasLimit.toString(),

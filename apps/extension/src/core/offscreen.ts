@@ -7,7 +7,7 @@
  * Chrome API. Its files are next to the page, as the extension's are next to this document.
  */
 import { fromUnits } from '@ender/design';
-import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store } from '@ender/sdk';
+import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store, type TxRecord } from '@ender/sdk';
 import { createSwapRouter } from '@ender/swap';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
@@ -420,14 +420,16 @@ const clearRunning = (): void => {
 
 // A transaction's end changes the balances: read them again, also when no page is open. A make
 // private and a spend change the private balance too. No screen waits for these reads.
-let waiting = new Set<string>();
+// A bridge ends two times: where the money leaves, and where it arrives.
+const stage = (t: TxRecord): number => (t.status === 'pending' ? 2 : t.status === 'confirmed' && t.toChainId && !t.arrival ? 1 : 0);
+let waiting = new Map<string, number>();
 send.subscribe(() => {
   const all = send.getState().transactions;
-  const ended = all.filter((t) => t.status !== 'pending' && waiting.has(t.id));
+  const ended = all.filter((t) => stage(t) < (waiting.get(t.id) ?? 0));
   if (ended.length) void publicBalances.refresh().catch(() => {});
   // A spend also lets the next one start: the SDK waits for the engine's next balances after it.
   if (ended.some((t) => (['shield', 'unshield', 'transfer', 'swap', 'recover'].includes(t.kind) || t.receiver === 'private') && t.status === 'confirmed')) void balances.refresh().catch(() => {});
-  waiting = new Set(all.filter((t) => t.status === 'pending').map((t) => t.id));
+  waiting = new Map(all.map((t) => [t.id, stage(t)]));
 });
 
 /**

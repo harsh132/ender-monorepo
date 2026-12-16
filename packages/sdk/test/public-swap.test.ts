@@ -75,8 +75,8 @@ const setup = async (fork?: string, swaps?: SwapRouter) => {
   await chain.send('anvil_setBalance', [address, `0x${parseEther('1').toString(16)}`]);
   const sepolia: NetworkInfo = { ...BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!, rpcUrls: [rpc] };
   const custom: NetworkInfo = { ...sepolia, key: 'custom-11155111', builtIn: false };
-  const networks = store<NetworksState>({ phase: 'ready', networks: [sepolia, custom], active: sepolia, showTestnets: true, error: null });
-  const builtIns: ListedToken[] = BUILT_IN_TOKENS[11155111]!.map((t) => ({ ...t, chainId: 11155111, builtIn: true }));
+  const networks = store<NetworksState>({ phase: 'ready', networks: [sepolia, custom, ...BUILT_IN_NETWORKS.filter((n) => n.key === 'ethereum' || n.key === 'polygon')], active: sepolia, showTestnets: true, error: null });
+  const builtIns: ListedToken[] = [11155111, 1].flatMap((chainId) => BUILT_IN_TOKENS[chainId]!.map((t) => ({ ...t, chainId, builtIn: true })));
   const tokens = store<TokensState>({ phase: 'ready', tokens: builtIns, error: null });
   const send = createSend({ networks, accounts, tokens, pollMs: 50 });
   await send.open(db, words);
@@ -84,7 +84,8 @@ const setup = async (fork?: string, swaps?: SwapRouter) => {
   // RAILGUN's contract here: an address with no code, which takes each call.
   const shield = { callOf: async (d: { token: string; amount: bigint }) => ({ to: RAILGUN, data: `0x5111${d.token.slice(2)}${d.amount.toString(16).padStart(64, '0')}`, value: 0n, feeBasisPoints: 25 }) };
   const swap = createPublicSwap({ networks, tokens, accounts, send, batch, swaps, shield });
-  return { chain, address, send, swap, noBatch: createPublicSwap({ networks, tokens, accounts, send }) };
+  const reopen = async () => (await send.close(), send.open(db, words));
+  return { chain, address, send, swap, reopen, noBatch: createPublicSwap({ networks, tokens, accounts, send }) };
 };
 
 const RAILGUN = '0x3333333333333333333333333333333333333333';
@@ -115,12 +116,14 @@ const REFUSES = '0x5f5ffd';
   const asked: SwapAsk[] = [];
   const list = ['A', 'B'].map((name, i) => ({ name, contract: `0x${String(i + 1).repeat(40)}` }));
   const swaps: SwapRouter = {
-    services: () => list,
+    // B only goes to another network.
+    services: (_, toChainId) => (toChainId === undefined ? list : toChainId === 1 ? [list[1]!] : []),
     route: async (ask) => {
       asked.push(ask);
       const s = list.find((x) => ask.services.includes(x.name))!;
-      return { service: s.name, to: s.contract, data: '0xabcd', value: ask.sell.token === null ? ask.amount : 0n, quote: 1_000_000n, least: 990_000n };
+      return { service: s.name, to: s.contract, data: '0xabcd', value: ask.sell.token === null ? ask.amount : 0n, quote: 1_000_000n, least: 990_000n, ...(ask.arrives ? { seconds: 7 } : {}) };
     },
+    arrival: async () => null,
   };
   const w = await setup(undefined, swaps);
   const WETH = '0xfff9976782d46cc05630d1f6ebab18b2324d6b14';
@@ -163,6 +166,28 @@ const REFUSES = '0x5f5ffd';
   ]);
   expect((await w.swap.preview({ ...draft, sell: null, buy: USDC, amount: '0.1', into: 'private' })).swap!.calls.map((c) => [c.to.toLowerCase(), c.value])).toEqual([[list[0]!.contract, '100000000000000000'], [USDC, '0'], [USDC, '0'], [RAILGUN, '0']]);
   expect(await refused(w.swap.preview({ ...draft, sell: WETH, buy: null, into: 'private' }))).toBe('A swap needs two different tokens.');
+
+  // To another network: the approve, then the service's call. What arrives is a token of that network, at the receiver there.
+  const far = { ...draft, buy: BUILT_IN_TOKENS[1]![0]!.address, arrives: { network: 'ethereum', to: ` ${getAddress(RAILGUN)} ` } };
+  const bridge = { receiver: RAILGUN, toChainId: 1, buy: far.buy };
+  const step = await w.swap.preview(far);
+  expect(step).toMatchObject({ kind: 'approve', to: list[1]!.contract, ...bridge });
+  expect(asked.at(-1)).toMatchObject({ buy: { token: far.buy, decimals: 6 }, services: ['B'], arrives: { chainId: 1, receiver: RAILGUN } });
+  const over = await w.swap.preview({ ...far, amount: '10' });
+  expect(over).toMatchObject({ kind: 'public-swap', call: { data: '0xabcd' }, swap: { service: 'B', toNetwork: 'ethereum', seconds: 7, buySymbol: 'USDC' }, ...bridge });
+  await w.swap.send(over);
+  const id = () => w.send.getState().transactions[0]!;
+  for (let i = 0; i < 100 && id().status === 'pending'; i++) await Bun.sleep(50);
+  expect(id()).toMatchObject({ kind: 'public-swap', status: 'confirmed', ...bridge });
+  // Its end stays in the row, also after a lock; a second answer does not change it.
+  const arrival = { status: 'arrived', hash: `0x${'ab'.repeat(32)}`, amount: '995000' } as const;
+  await w.send.arrived(id().id, arrival);
+  await w.send.arrived(id().id, { status: 'failed' });
+  await w.reopen();
+  expect(id()).toMatchObject({ kind: 'public-swap', ...bridge, arrival });
+  expect(await refused(w.swap.preview({ ...far, buy: null, arrives: { network: 'polygon', to: RAILGUN } }))).toBe('Money cannot go from Sepolia to Polygon yet.');
+  expect(await refused(w.swap.preview({ ...far, arrives: { network: 'ethereum', to: 'x' } }))).toBe('That is not a valid address.');
+  expect(await refused(w.swap.preview({ ...far, into: 'private' }))).toBe('That network is not in the list.');
 
   // A's swap fails: B. Both fail: an error for this pair, as Uniswap's pools are of ETH and USDC only.
   await w.chain.send('anvil_setCode', [list[0]!.contract, REFUSES]);

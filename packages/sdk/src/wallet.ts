@@ -1,4 +1,5 @@
 import { createAccounts } from './accounts';
+import { createArrivals } from './arrivals';
 import { createBalances } from './balances';
 import { createBatch } from './batch';
 import { createBrowser } from './browser';
@@ -94,6 +95,7 @@ export const createWallet = (o: WalletOptions) => {
   // The sponsor through the transport too: it sees the calldata, which goes on chain anyway, not the device's IP.
   const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: o.sponsor, swaps, fetch: transport.fetch });
   const refunds = createRefunds({ engine, networks, tokens, balances, send });
+  if (swaps) createArrivals({ send, swaps, refunded: () => void refunds.check().catch(() => {}) });
   // The one way to pay, move and swap, for the screens: it chooses among the services above.
   const pay = createPay({ engine, networks, tokens, accounts, balances, send, shield, spend, publicSwap, sponsor: o.sponsor, swaps });
   // A price provider's requests through the transport too (Nox): it must not learn the device's IP.

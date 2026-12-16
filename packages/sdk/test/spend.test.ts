@@ -460,7 +460,8 @@ const routes = (change: Partial<Awaited<ReturnType<SwapRouter['route']>>> = {}) 
   const asked: SwapAsk[] = [];
   const list = ['A', 'B'].map((name, i) => ({ name, contract: `0x${String(i + 1).repeat(40)}` }));
   const router: SwapRouter = {
-    services: (chainId) => (chainId === 11155111 ? list : []),
+    services: (chainId, toChainId) => (chainId !== 11155111 ? [] : toChainId === undefined ? list : toChainId === 31337 ? [list[0]!] : []),
+    arrival: async () => null,
     route: async (ask) => {
       asked.push(ask);
       const s = list.find((x) => ask.services.includes(x.name));
@@ -509,6 +510,24 @@ it('swap: to a 0x address: all that the swap gives goes there, after the check o
   expect(w.commands.find((c) => c.type === 'proveRun')).toMatchObject({ run });
   await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
   expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'swap', buy: USDC, receiver: to.toLowerCase() });
+});
+
+it('swap: to another network: the approve and the bridge, with no payment here; what comes back here of the sold token is shielded', async () => {
+  const { router, asked, list } = routes({ least: 980_100n, quote: 985_000n, seconds: 7 });
+  const w = await setup({ swaps: router, networks: [SEPOLIA, ADDED] });
+  const to = Wallet.createRandom().address;
+  const draft = { network: 'sepolia', from: 0, sell: WETH, buy: null, amount: '1', to, toNetwork: ADDED.key };
+  const p = await w.spend.previewSwap(draft);
+  const swapped = 997_500_000_000_000_000n;
+  expect(asked[0]).toMatchObject({ buy: { token: null, decimals: 18 }, taker: ONE_TIME, services: ['A'], arrives: { chainId: 31337, receiver: to.toLowerCase() } });
+  expect(p).toMatchObject({ kind: 'swap', buy: null, receiver: to.toLowerCase(), toChainId: 31337, spend: { swap: { toNetwork: ADDED.key, seconds: 7, minOut: '980100', shield: [WETH] } } });
+  const run = { calls: [{ to: WETH, data: ERC20_APPROVE.encodeFunctionData('approve', [list[0]!.contract, swapped]), value: 0n }, { to: list[0]!.contract, data: '0xabcd', value: 0n }], pay: null, shield: [{ token: WETH, amount: null }] };
+  expect(w.commands.find((c) => c.type === 'estimateRun')).toMatchObject({ run });
+  await w.spend.send(p);
+  expect(w.commands.find((c) => c.type === 'proveRun')).toMatchObject({ run });
+  await until(() => w.send.getState().transactions[0]?.status === 'confirmed');
+  expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'swap', buy: null, receiver: to.toLowerCase(), toChainId: 31337 });
+  expect(await refused(w.spend.previewSwap({ ...draft, to: undefined }))).toBe('That network is not in the list.');
 });
 
 it('swap: a service whose swap fails in the estimate is left out; then Uniswap, for its pair only; a changed route is refused', async () => {
