@@ -63,8 +63,8 @@ test('the transaction of a request: from where, to where, and what arrives', () 
 test('where money cannot go: public money to another 0zk address, its own place, another network', () => {
   const route = (r: PayRequest, own: string | null = ZK) => () => routeOf(r, own);
   expect(route(ask(0, OTHER_ZK))).toThrow('Public money can go to your own private balance only.');
-  // With the private balance not open, no 0zk address is known as the wallet's.
-  expect(route(ask(0, ZK), null)).toThrow('your own private balance only');
+  // With the private balance not open, no 0zk address is known as the wallet's: the refusal says that.
+  expect(route(ask(0, ZK), null)).toThrow('The private balance is not open yet.');
   expect(route(ask('private', 'private'))).toThrow('the same private balance');
   expect(route(ask('private', ZK))).toThrow('the same private balance');
   expect(route({ ...ask(0, TO), to: { network: 'ethereum', at: TO } })).toThrow('another network');
