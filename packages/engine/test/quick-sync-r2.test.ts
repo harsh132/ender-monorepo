@@ -146,8 +146,9 @@ test('a later sync from a block asks only for the files after it', async () => {
   expect(asked).toEqual(['head.json', 'chunks/4', 'tail/59']);
 });
 
+// None for Sepolia: RAILGUN would store an array with 11 million places.
 test('a new wallet gets a block well before the cursor as its creation block, and none when the copy does not answer', async () => {
-  const networks = [{ name: 'Ethereum', chain: ETH }, { name: 'BNBChain', chain: { type: 0, id: 56 } }];
+  const networks = [{ name: 'Ethereum', chain: ETH }, { name: 'BNBChain', chain: { type: 0, id: 56 } }, { name: 'Ethereum_Sepolia', chain: { type: 0, id: 11155111 } }];
   cdn({ files: () => JSON.stringify({ ...head, cursor: 112_000 }) });
   expect(await copyCursors(networks)).toEqual({ Ethereum: 100_000 });
   cdn();
