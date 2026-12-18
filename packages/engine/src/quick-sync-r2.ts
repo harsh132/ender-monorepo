@@ -271,6 +271,12 @@ export const r2EventsSdk = async (chain: { type: number; id: number }, startingB
  * are 20 minutes at that speed. On a slower network they are some more notes to try.
  */
 const PHRASE_BLOCKS = 12_000;
+/**
+ * RAILGUN keeps these blocks in an array with the chain ID as the index, in the wallet's encrypted
+ * row. With Sepolia's ID (11155111) that row had 11 MB, and each read of it stopped the wallet's page
+ * for 4 to 8 s. So Sepolia has no creation block: its whole history is short.
+ */
+const MAX_CHAIN_ID = 100_000;
 
 /**
  * A block of each network, by RAILGUN's network name, that is older than a phrase made now: the last
@@ -279,7 +285,7 @@ const PHRASE_BLOCKS = 12_000;
 export const copyCursors = async (networks: { name: string; chain: { type: number; id: number } }[]): Promise<Record<string, number>> => {
   const found = await Promise.all(networks.map(async ({ name, chain }) => {
     const root = base(chain);
-    if (!root) return [];
+    if (!root || chain.id > MAX_CHAIN_ID) return [];
     try {
       const { cursor } = JSON.parse(await (await getOnce(`${root}/head.json`)).text()) as Head;
       return Number.isSafeInteger(cursor) && cursor > PHRASE_BLOCKS ? [[name, cursor - PHRASE_BLOCKS] as const] : [];
