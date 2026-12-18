@@ -146,10 +146,12 @@ test('a later sync from a block asks only for the files after it', async () => {
   expect(asked).toEqual(['head.json', 'chunks/4', 'tail/59']);
 });
 
-test('a new wallet gets the cursor as its creation block, and none when the copy does not answer', async () => {
+test('a new wallet gets a block well before the cursor as its creation block, and none when the copy does not answer', async () => {
   const networks = [{ name: 'Ethereum', chain: ETH }, { name: 'BNBChain', chain: { type: 0, id: 56 } }];
+  cdn({ files: () => JSON.stringify({ ...head, cursor: 112_000 }) });
+  expect(await copyCursors(networks)).toEqual({ Ethereum: 100_000 });
   cdn();
-  expect(await copyCursors(networks)).toEqual({ Ethereum: 59 });
+  expect(await copyCursors(networks)).toEqual({});
   cdn({ bad: ['head.json'] });
   expect(await copyCursors(networks)).toEqual({});
 });

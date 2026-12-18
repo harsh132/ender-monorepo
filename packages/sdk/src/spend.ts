@@ -185,7 +185,7 @@ const sponsorFees = async (provider: AbstractProvider) => {
  * chain to the private spend: the UI says so.
  */
 export const createSpend = ({
-  engine,
+  engine: host,
   networks,
   tokens,
   accounts,
@@ -217,6 +217,17 @@ export const createSpend = ({
   /** How the sponsor is reached: the transport's `fetch` sends it through Nox, as the RPC requests. */
   fetch?: HttpFetch;
 }): SpendService => {
+  const engine: Pick<Engine, 'send' | 'onEvent'> = {
+    onEvent: (listener) => host.onEvent(listener),
+    send: (command) =>
+      host.send<never>(command).catch((e: unknown) => {
+        // The engine checks a finished tree at the first payment when the scan could not
+        // (`packages/engine/src/fast-trees.ts`). Only a scan reads the notes again, so one starts now.
+        if (!/do not match the RAILGUN contract/.test(e instanceof Error ? e.message : String(e))) throw e;
+        void balances.refresh().catch(() => {});
+        throw Object.assign(new SendError('A check of the private balance failed, so the wallet reads it again. Try again when that is done.', 'invalid'), { cause: e });
+      }),
+  };
   let state: SpendState = { phase: 'locked', proving: null };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<SpendState>): void => {

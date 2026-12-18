@@ -16,7 +16,7 @@ import { CopyPhrase } from './parts';
 type Step = 'welcome' | 'phrase' | 'import' | 'password' | 'quick';
 const STEPS: Record<'create' | 'import', Step[]> = { create: ['phrase', 'password', 'quick'], import: ['import', 'password', 'quick'] };
 
-/** Less than the age of the newest block in our copies of RAILGUN's history on Ethereum (its finality). */
+/** The engine takes a block from well before this time as the wallet's first one (`PHRASE_BLOCKS` in `packages/engine/src/quick-sync-r2.ts`). */
 const NEW_PHRASE_MS = 10 * 60_000;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
