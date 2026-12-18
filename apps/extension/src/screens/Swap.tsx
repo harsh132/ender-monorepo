@@ -19,8 +19,12 @@ import { APPROVE_SWAP_SHOWS, Screen } from './parts';
 
 const SHEETS = { source: 'Swap in', asset: 'You pay', get: 'You get', review: 'Check the swap' } as const;
 
-/** The transactions of a public swap of a token, as the review shows them: `left` of them are left. */
-const STEPS = { 2: ['Permit2', 'Swap'], 3: ['Approve', 'Permit2', 'Swap'] } as const;
+/** The transactions that are left of a public swap of a token, as the review shows them. On Uniswap, Permit2 is between the token and the router. */
+const stepsOf = ({ left, spender, amount }: Review): string[] => {
+  if (spender === 'Permit2') return ['Approve', 'Permit2', 'Swap'];
+  if (spender === "Uniswap's router") return ['Permit2', 'Swap'];
+  return left === 3 && amount === '0' ? ['Approve 0', 'Approve', 'Swap'] : ['Approve', 'Swap'];
+};
 
 /** What the form has at its start: the asset to pay (`from`: an `assetKey`), or a whole swap to check again (`again`). */
 export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDraft }) => {
@@ -136,14 +140,14 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
       <Num value={count} round="down" /> {got?.symbol ?? ''}
     </>
   );
-  // What the pool swaps: the amount less RAILGUN's fee on the way out, exact, from the texts.
+  // What the route swaps: the amount less RAILGUN's fee on the way out, exact, from the texts.
   const decimals = asset?.token.decimals ?? 18;
   const swapped = review ? fromUnits((toUnits(review.amount, decimals) ?? 0n) - (toUnits(review.railgunFee ?? '0', decimals) ?? 0n), decimals) : '0';
   // A rate rounds to the nearest. Decimal text: no floating-point number.
   const rate = review?.swap && swapped !== '0' ? divide(review.swap.quote, swapped) : null;
   // The account that pays the network fee of a private swap: the chain links it to the swap.
   const feePayer = secret && review?.from ? (addressOf(review.from)?.label ?? short(review.from)) : undefined;
-  const steps = review && review.left > 1 ? STEPS[review.left as 2 | 3] : null;
+  const steps = review && review.left > 1 ? stepsOf(review) : null;
 
   return (
     <form style={{ display: 'contents' }} onSubmit={submit}>
@@ -216,14 +220,20 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
                 <p className="sheet-lead">
                   {review.left} transactions, each with its own fee.
                   <Help name="Why more than one">
-                    {review.left === 3 ? (
+                    {review.amount === '0' ? (
+                      <>{symbol} refuses a change of an allowance that is not 0. This transaction sets it to 0, the next one to the amount, and the last one swaps.</>
+                    ) : review.spender === 'Permit2' ? (
                       <>
                         This approve lets Permit2 move exactly <Signed value={review.amount} /> {symbol}. The next one lets Uniswap's router move it through Permit2 until the swap's deadline, and the
                         last one swaps.
                       </>
-                    ) : (
+                    ) : review.spender === "Uniswap's router" ? (
                       <>
                         This transaction lets Uniswap's router move exactly <Signed value={review.amount} /> {symbol} through Permit2 until the swap's deadline. The next one swaps.
+                      </>
+                    ) : (
+                      <>
+                        This transaction lets {review.spender} move exactly <Signed value={review.amount} /> {symbol}. The next one swaps.
                       </>
                     )}{' '}
                     You confirm each one.
@@ -235,9 +245,10 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
             <div className="part">
               {review.swap && (
                 <>
-                  {/* The quote: what the pool gives now. "At least": the least that the swap takes. */}
+                  {/* The quote: what the route gives now. "At least": the least that the swap takes. */}
                   <ReviewLine label="You get">{of(review.swap.quote)}</ReviewLine>
                   <ReviewLine label="At least">{of(review.swap.least)}</ReviewLine>
+                  <ReviewLine label="Through">{review.swap.service}</ReviewLine>
                   {rate && (
                     <ReviewLine label="Rate">
                       1 {symbol} = <Num value={rate} /> {got?.symbol ?? ''}
@@ -245,10 +256,10 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
                   )}
                 </>
               )}
-              {/* The amount is the allowance, just above. The first of three transactions lets Permit2 move the token; the next one, Uniswap's router. */}
+              {/* The amount is the allowance, just above. */}
               {review.kind === 'approve' && (
                 <ReviewLine label="Spender">
-                  {review.left === 3 ? 'Permit2' : "Uniswap's router"} · <span className="mono">{short(review.to)}</span>
+                  {review.spender} · <span className="mono">{short(review.to)}</span>
                 </ReviewLine>
               )}
               {/* RAILGUN takes its fee on the way out and on what comes back. A fee rounds up. */}

@@ -16,6 +16,7 @@
         "@ender/engine": "workspace:*",
         "@ender/react": "workspace:*",
         "@ender/sdk": "workspace:*",
+        "@ender/swap": "workspace:*",
         "@ender/web-sqlite": "workspace:*",
         "ethers": "6.14.3",
         "qrcode-generator": "^2.0.4",
@@ -127,6 +128,17 @@
       },
       "devDependencies": {
         "@walletconnect/sign-client": "2.26.0",
+        "typescript": "^6.0.0",
+      },
+    },
+    "packages/swap": {
+      "name": "@ender/swap",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ender/sdk": "workspace:*",
+        "ethers": "6.14.3",
+      },
+      "devDependencies": {
         "typescript": "^6.0.0",
       },
     },
@@ -392,6 +404,8 @@
     "@ender/sdk": ["@ender/sdk@workspace:packages/sdk"],
 
     "@ender/site": ["@ender/site@workspace:apps/site"],
+
+    "@ender/swap": ["@ender/swap@workspace:packages/swap"],
 
     "@ender/web-sqlite": ["@ender/web-sqlite@workspace:packages/web-sqlite"],
 

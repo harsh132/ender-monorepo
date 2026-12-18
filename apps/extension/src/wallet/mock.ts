@@ -86,7 +86,7 @@ const at = (symbol: string, network: string): string | null => TOKENS.find((t) =
 const SAMPLE_SITE = 'https://app.example.org';
 const SAMPLE_MESSAGE = 'app.example.org wants you to sign in.\n\nNonce: 8f3a1c\nIssued at: 2026-11-12T10:00:00Z';
 
-const PRIVATE_ADDRESS = '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9';
+const PRIVATE_ADDRESS = '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pqqqw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9';
 
 type Saved = {
   status: 'none' | 'locked' | 'unlocked';
@@ -264,7 +264,7 @@ const sample = (): Saved => {
     activity: [
       { id: 'a5', kind: 'send', side: 'private', counterparty: '0zk1qz7m4t9x2kd8w5ps0jc3vy6ha8ul4nf2re7gb5qx9d0wm3kt6sy8ph2cj4vn7la5zr9ex3gu6fd8wq2mb4tk7hs9yp5jc0vn3lx6ar8ze2gd4uf7wq9mk5tt7e2', token: at('USDC', 'ethereum'), amount: '250', usd: 250, network: 'ethereum', at: now - 2 * HOUR, hash: '0x9c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f69', status: 'confirmed' },
       // A private payment: its sender's 0zk address and text are what the sender wrote. The text has markup and a site's name, which must show as plain text.
-      { id: 'a4', kind: 'receive', side: 'private', counterparty: '0zk1qyn4x8w2ks6pj3vd9ha5ul7mf0re2gb8qt4zc6wy1sk3dh9pl5jf7xn2va8mr4ue6zq0ty3gc5kd7wh9sp1nb3lj6xa8vr2me4u7rv9', memo: 'Rent for June <b>thanks</b> example.com', token: at('USDC', 'arbitrum'), amount: '1200', usd: null, network: 'arbitrum', at: now - 5 * HOUR, hash: '0x3be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d2', status: 'confirmed' },
+      { id: 'a4', kind: 'receive', side: 'private', counterparty: '0zk1qyn4x8w2ks6pj3vd9ha5ul7mf0re2gb8qt4zc6wy1sk3dh9pl5jf7xn2qqqqqqqqqqqqqqqqqqqqva8mr4ue6zq0ty3gc5kd7wh9sp1nb3lj6xa8vr2me4u7rv9', memo: 'Rent for June <b>thanks</b> example.com', token: at('USDC', 'arbitrum'), amount: '1200', usd: null, network: 'arbitrum', at: now - 5 * HOUR, hash: '0x3be8d1f47a0c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d2', status: 'confirmed' },
       { id: 'a3', kind: 'swap', side: 'private', token: at('ETH', 'ethereum'), amount: '0.3', toToken: at('USDC', 'ethereum'), toAmount: '1021.4', usd: 1023.75, network: 'ethereum', at: now - 26 * HOUR, hash: '0x71f0a3c6e9b2d5f8a1c4e7b0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1be4', status: 'confirmed' },
       { id: 'a2', kind: 'shield', side: 'public', token: at('ETH', 'ethereum'), amount: '0.2148', usd: 733, network: 'ethereum', address: ACCOUNT_1, at: now - 30 * HOUR, hash: '0xe5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c47d23be8d1f47a0c2', status: 'confirmed' },
       { id: 'a1', kind: 'send', side: 'public', counterparty: 'mira.eth', token: at('DAI', 'ethereum'), amount: '40', usd: 40, network: 'ethereum', address: ACCOUNT_1, at: now - 74 * HOUR, hash: '0x0d3f69c41e07a5b2d8f3c6e1a4b7d0f2c5e8a1b4d7f0a3c6e9b2d5f8a1c4e7b8', status: 'confirmed' },
@@ -835,7 +835,7 @@ export const createMockWallet = (pace = 1): Wallet => {
             fee,
             railgunFee: null,
             left: 1,
-            swap: { token: draft.to, quote: toAmount, least: minimum, backFee: null, arrives: minimum },
+            swap: { token: draft.to, service: 'Uniswap', quote: toAmount, least: minimum, backFee: null, arrives: minimum },
           };
         }
         const info = tokenOf(network, draft.token);

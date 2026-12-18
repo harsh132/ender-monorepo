@@ -6,7 +6,7 @@ import { Interface, ZeroAddress, makeError } from 'ethers';
 import { BUILT_IN_NETWORKS, checkAddress, isName, nameLookups, normalizeName, parseScan, routeForName, type EnsProvider, type NameLookups } from '../src';
 
 const VITALIK = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
-const ZK = `0zk1${'q'.repeat(100)}`;
+const ZK = `0zk1${'q'.repeat(123)}`;
 
 test('recipients: an address is taken with its checksum or with none', () => {
   expect(checkAddress(` ${VITALIK.toLowerCase()} `)).toEqual({ valid: true, checksummed: VITALIK });
@@ -43,7 +43,7 @@ test('recipients: a scanned code', () => {
   // A 0zk address in lower or upper case (QR's alphanumeric mode); mixed case is no bech32m.
   expect(parseScan(ZK)).toEqual({ kind: 'shielded', address: ZK });
   expect(parseScan(ZK.toUpperCase())).toEqual({ kind: 'shielded', address: ZK });
-  expect(parseScan(`0zk1Q${'q'.repeat(99)}`).kind).toBe('unknown');
+  expect(parseScan(`0zk1Q${'q'.repeat(122)}`).kind).toBe('unknown');
   expect(parseScan('   ').kind).toBe('unknown');
   expect(parseScan('hello').kind).toBe('unknown');
 });

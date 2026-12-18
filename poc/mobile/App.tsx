@@ -768,7 +768,7 @@ export default function App() {
               {preview.kind === 'shield' &&
                 `Make ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} private${preview.token ? '' : ` as W${preview.symbol}`} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)}`}
               {preview.kind === 'unshield' &&
-                `Make ${formatUnits(preview.amount, preview.decimals)} ${preview.token ? preview.symbol : `W${preview.symbol}`} public to ${preview.to}${preview.spend?.unwrap ? ` as ${preview.symbol}` : ''} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)}`}
+                `Make ${formatUnits(preview.amount, preview.decimals)} ${preview.token ? preview.symbol : `W${preview.symbol}`} public to ${preview.to}${!preview.token ? ` as ${preview.symbol}` : ''} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)}`}
               {preview.kind === 'transfer' && `Send ${formatUnits(preview.amount, preview.decimals)} ${preview.token ? preview.symbol : `W${preview.symbol}`} privately to ${preview.to}`}
               {preview.kind === 'swap' && preview.spend?.swap &&
                 `Swap ${formatUnits(preview.amount, preview.decimals)} ${preview.symbol} privately for ${preview.spend.swap.buySymbol}: quote ${formatUnits(preview.spend.swap.quote, preview.spend.swap.buyDecimals)}, at least ${formatUnits(preview.spend.swap.minOut, preview.spend.swap.buyDecimals)} · RAILGUN fee ${formatUnits(preview.railgunFee ?? '0', preview.decimals)} ${preview.symbol}, and 0.25% of what comes back`}

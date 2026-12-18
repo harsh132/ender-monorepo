@@ -1,4 +1,5 @@
 import { createAccounts } from './accounts';
+import { createArrivals } from './arrivals';
 import { createBalances } from './balances';
 import { createBatch } from './batch';
 import { createBrowser } from './browser';
@@ -6,19 +7,22 @@ import { createIcons } from './icons';
 import { createNetworks } from './networks';
 import { createNftDiscovery, createNfts } from './nfts';
 import { createPrices, type PriceSource } from './prices';
+import { createPay } from './pay';
 import type { DeleteSql, Engine, OpenSql, PasswordGate, SecretStore } from './ports';
 import { createPrivateHistory } from './private-history';
 import { createPublicBalances } from './public-balances';
 import { createPublicSwap } from './public-swap';
+import { createRefunds } from './refunds';
 import { createSend } from './send';
 import { createSession, type AppService, type WalletService } from './session';
 import { createShield } from './shield';
 import { createSiteRequests } from './site-requests';
 import { createSites } from './sites';
 import { createSpend, type SponsorOptions } from './spend';
+import type { SwapRouter } from './swap-router';
 import { createTokenDiscovery } from './token-discovery';
 import { createTokens } from './tokens';
-import { createTransport } from './transport';
+import { createTransport, type HttpFetch } from './transport';
 import { createVault } from './vault';
 import { createWalletConnect, type WalletConnectOptions } from './walletconnect';
 import { createWalletName } from './wallet-name';
@@ -49,6 +53,8 @@ export type WalletOptions = {
   showTestnets?: boolean;
   /** Canon's sponsor for a private spend's gas; none: an address or a RAILGUN broadcaster pays it. */
   sponsor?: SponsorOptions;
+  /** The swap services (`@ender/swap`), over the wallet's own transport; none: only Uniswap's pools of the native currency and USDC. */
+  swaps?: (fetch: HttpFetch) => SwapRouter;
   /** WalletConnect, with the host's project ID, what sites see, its store and its log; none: no WalletConnect. */
   walletConnect?: Pick<WalletConnectOptions, 'projectId' | 'metadata' | 'log'>;
   /** The engine's log lines. */
@@ -74,7 +80,8 @@ export const createWallet = (o: WalletOptions) => {
   const tokenDiscovery = createTokenDiscovery({ networks, accounts, tokens });
   const send = createSend({ networks, accounts, tokens });
   const batch = createBatch({ networks, accounts });
-  const publicSwap = createPublicSwap({ networks, tokens, accounts, send, batch });
+  // Through the transport: a swap service learns the trade, not the device's IP.
+  const swaps = o.swaps?.(transport.fetch);
   const siteRequests = createSiteRequests({ sites, networks, send });
   // Sites' icons through the transport (Nox): what a request shows of the site.
   const icons = createIcons({ transport });
@@ -84,14 +91,19 @@ export const createWallet = (o: WalletOptions) => {
   const nftImages = createIcons({ transport, maxBytes: 2_000_000 });
   const walletConnect = o.walletConnect ? createWalletConnect({ ...o.walletConnect, sites, siteRequests, networks }) : null;
   const shield = createShield({ engine, networks, tokens, accounts, balances });
+  const publicSwap = createPublicSwap({ networks, tokens, accounts, send, batch, swaps, shield });
   // The sponsor through the transport too: it sees the calldata, which goes on chain anyway, not the device's IP.
-  const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: o.sponsor, fetch: transport.fetch });
+  const spend = createSpend({ engine, networks, tokens, accounts, balances, send, sponsor: o.sponsor, swaps, fetch: transport.fetch });
+  const refunds = createRefunds({ engine, networks, tokens, balances, send });
+  if (swaps) createArrivals({ send, swaps, refunded: () => void refunds.check().catch(() => {}) });
+  // The one way to pay, move and swap, for the screens: it chooses among the services above.
+  const pay = createPay({ engine, networks, tokens, accounts, balances, send, shield, spend, publicSwap, sponsor: o.sponsor, swaps });
   // A price provider's requests through the transport too (Nox): it must not learn the device's IP.
   const prices = createPrices({ networks, fetch: transport.fetch, source: o.prices?.source, refreshMs: o.prices?.refreshMs });
   const browser = createBrowser();
   const walletName = createWalletName();
   const app: AppService[] = [networks, transport, walletName];
-  const services: WalletService[] = [accounts, sites, balances, privateHistory, tokens, tokenDiscovery, publicBalances, send, spend, siteRequests, icons, nfts, nftDiscovery, nftImages, prices, browser, ...(walletConnect ? [walletConnect] : [])];
+  const services: WalletService[] = [accounts, sites, balances, privateHistory, tokens, tokenDiscovery, publicBalances, send, spend, refunds, siteRequests, icons, nfts, nftDiscovery, nftImages, prices, browser, ...(walletConnect ? [walletConnect] : [])];
   const session = createSession({ vault, openSql: o.openSql, deleteSql: o.deleteSql, services, app: o.appKey ? { key: o.appKey, services: app } : undefined });
   return {
     vault,
@@ -116,6 +128,8 @@ export const createWallet = (o: WalletOptions) => {
     walletConnect,
     shield,
     spend,
+    refunds,
+    pay,
     prices,
     browser,
     walletName,
