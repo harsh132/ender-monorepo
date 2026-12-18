@@ -6,7 +6,7 @@
 // FORK_PORT and SPONSOR_PORT change the ports, for two runs at the same time.
 //
 // It starts `anvil --fork-url <SEPOLIA_RPC>` on port 18546 (anvil must be on the PATH; SEPOLIA_RPC
-// from the environment or `.env`), and builds the wallet into `.cache/dist-fork` with Sepolia's RPC
+// from the environment or `.env`), and builds the wallet into `.cache/dist-fork-<mode>` with Sepolia's RPC
 // on the fork, a closed port for the other mainnets (their scans fail at once, so Sepolia's runs
 // first and alone), and no proof-of-innocence checks (`ENDER_FORK=1`: no aggregator watches a
 // fork). Two new wallets, each with a new random phrase at each run, a password and a profile of its
@@ -33,7 +33,7 @@
 // RAILGUN's circuit files come from a local server (port 18548), which takes each one from Ender's R2
 // copy one time and keeps it in `.cache/circuits`. RAILGUN still checks the hash of each file.
 //
-// RAILGUN's Squid still gives the history: a real RAILGUN event on Sepolia after the fork's block can
+// The real Sepolia's history still comes from the R2 copy (or RAILGUN's Squid): a real RAILGUN event after the fork's block can
 // make the fork's merkletree wrong. Run it again then.
 //
 // Not proved here: a swap that fills only in part (the pools of the fork fill these amounts whole,
