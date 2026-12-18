@@ -43,7 +43,8 @@ const MAX_FAILED = 3;
 /** Files that download at the same time. */
 const PARALLEL = 6;
 
-const getOnce = async (url: string): Promise<Blob> => {
+/** A whole file, stopped only when no byte comes for `IDLE_MS`. */
+export const getOnce = async (url: string): Promise<Blob> => {
   const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Not only the abort: the race ends the wait even when the stalled read does not see the abort.
@@ -52,14 +53,14 @@ const getOnce = async (url: string): Promise<Blob> => {
   const alive = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      stalled(new Error(`QuickSync R2: no data for ${IDLE_MS / 1000} s from ${url}`));
+      stalled(new Error(`no data for ${IDLE_MS / 1000} s from ${url}`));
       stop.abort();
     }, IDLE_MS);
   };
   alive();
   try {
     const res = await Promise.race([fetch(url, { signal: stop.signal }), stall]);
-    if (!res.ok || !res.body) throw new Error(`QuickSync R2: ${res.status} for ${url}`);
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} for ${url}`);
     const reader = res.body.getReader();
     const parts: BlobPart[] = [];
     for (;;) {

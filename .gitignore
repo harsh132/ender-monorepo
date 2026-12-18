@@ -20,6 +20,7 @@ graphify-out/
 
 # QuickSync copy (`scripts/quicksync-export.mjs`, `apps/quicksync`): output and generated files.
 quicksync-out/
+circuits-out/
 apps/quicksync/queries.json
 apps/quicksync/worker-configuration.d.ts
 .wrangler/
