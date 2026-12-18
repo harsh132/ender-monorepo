@@ -135,7 +135,7 @@ export const APPROVE_SHOWS: ChainFacts = { shows: ['Your address', 'Token', 'How
 /** What the chain shows of an NFT's send. */
 export const NFT_SHOWS: ChainFacts = { shows: ['Your address', 'Receiver', 'NFT', 'Contract'], hides: [] };
 /** What the chain shows of an approve before a public swap. */
-export const APPROVE_SWAP_SHOWS: ChainFacts = { shows: ['Your address', 'Token', 'How much Permit2 or Uniswap may move'], hides: [] };
+export const APPROVE_SWAP_SHOWS: ChainFacts = { shows: ['Your address', 'Token', 'How much the swap service may move'], hides: [] };
 
 /**
  * What a transaction says of itself, on its own screen and on home while it runs. `labelOf` gives

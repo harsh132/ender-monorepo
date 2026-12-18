@@ -84,10 +84,20 @@ export type EngineCommand =
   | { type: 'broadcast'; networkName: string; call: SpendCall; broadcaster: Broadcaster }
   /** RAILGUN's fees on the network, in basis points, from its contract: `{ shield, unshield }`. The network must be loaded. */
   | { type: 'railgunFees'; networkName: string }
-  /** RAILGUN's gas estimate for a swap, before any proof. Gives a `SpendEstimate` (its fee: the unshield fee). */
-  | { type: 'estimateSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees; sponsored?: boolean }
-  /** Proves a swap (`proof` events), then gives its call (`SpendCall`). */
-  | { type: 'proveSwap'; swap: PrivateSwap; encryptionKey: string; fees: SpendFees; gasEstimate: bigint; sponsored?: boolean }
+  /**
+   * The wallet's next one-time address on the network (a string, lower case): no transaction used it.
+   * It stays the same until `proveRun` uses it. The network must be loaded.
+   */
+  | { type: 'oneTimeAddress'; networkName: string; walletId: string }
+  /** The one-time addresses that the wallet's private history shows as used (`UsedAddress[]`). The network must be loaded. */
+  | { type: 'usedAddresses'; networkName: string; walletId: string }
+  /** The gas of a run, with a dummy proof, and RAILGUN's unshield fee (`SpendEstimate`). It fails when a call of the run fails. */
+  | { type: 'estimateRun'; run: PrivateRun; encryptionKey: string }
+  /**
+   * Proves a run (`proof` events), then gives its call (`SpendCall`), an EIP-7702 transaction. Its
+   * one-time address is then used: the next run needs a new one.
+   */
+  | { type: 'proveRun'; run: PrivateRun; encryptionKey: string }
   /**
    * Where this document's requests go (`NoxStatus`): through Nox or Nym, or direct. A new document starts in
    * `nox` mode. Any time, also before `start`.
@@ -109,10 +119,11 @@ export type EngineCommand =
    */
   | { type: 'history'; networkName: string; walletId: string }
   /**
-   * The hashes (`string[]`) of the transactions that spent the wallet's notes with these nullifiers,
-   * from what the engine has scanned: how the SDK finds a spend that another sent. The network must be loaded.
+   * The hashes (`string[]`) of the transactions that spent the wallet's notes with these nullifiers, or
+   * that shielded one of these notes to it (`commitments` of a recovery), from what the engine has
+   * scanned: how the SDK finds a transaction that another sent. The network must be loaded.
    */
-  | { type: 'findSpend'; networkName: string; walletId: string; nullifiers: string[] }
+  | { type: 'findSpend'; networkName: string; walletId: string; nullifiers: string[]; commitments: string[] }
   /**
    * At a lock: stops the engine and closes its store. The host then refuses every command until it
    * is restarted (a new document): RAILGUN cannot start again in the same one.
@@ -122,20 +133,18 @@ export type EngineCommand =
   | { type: 'reset' };
 
 /**
- * `sponsored` on the four spend commands: RAILGUN's broadcaster mode, for a call that another account
+ * `sponsored` on the two spend commands: RAILGUN's broadcaster mode, for a call that another account
  * sends (Ender's sponsor). `fees` must be `{ gasPrice }`: the proof commits to it as the least gas
- * price (`minGasPrice`). A spend through RAILGUN's relay contract (an unshield to the native currency,
- * a swap) also carries a fee note of 1 wei of the wrapped native token to the wallet itself, which the
- * relay contract's dummy proofs need in this mode (Canon).
+ * price (`minGasPrice`). A run needs neither: its proof is as an account's, and the sponsor can send it.
  */
 
 /** A shield's call, and RAILGUN's shield fee on the network. */
 export type ShieldCall = { to: string; data: string; value: bigint; feeBasisPoints: number };
 
 /**
- * A spend of the private balance, with the gas paid by a public address (RAILGUN's
- * `sendWithPublicWallet`): an unshield (make public) to a 0x address, or a transfer (private send)
- * to a 0zk address.
+ * A spend that RAILGUN's contract makes by itself: a transfer (private send) to a 0zk address, or an
+ * unshield of a token straight to a 0x address, which only a spend through a broadcaster uses. Every
+ * other payment to a 0x address is a run (`PrivateRun`).
  */
 export type PrivateSpend = {
   kind: 'unshield' | 'transfer';
@@ -146,8 +155,6 @@ export type PrivateSpend = {
   amount: bigint;
   /** A 0x address for an unshield, a 0zk address for a transfer. */
   to: string;
-  /** An unshield of the wrapped native token that pays out the native currency, through RAILGUN's relay contract. */
-  unwrap: boolean;
 };
 
 /** The fees of the transaction that spends: EIP-1559, or a gas price on a chain with no base fee. */
@@ -168,14 +175,15 @@ export type Broadcaster = { railgunAddress: string; tokenAddress: string; feePer
 export type SpendAuthorization = { address: string; nonce: bigint; chainId: bigint; r: string; s: string; yParity: number };
 
 /**
- * The proved transaction's call. With `authorizationList`, an EIP-7702 transaction (type 4): RAILGUN
- * runs a native unshield from an ephemeral account that delegates to its relay contract. Without
- * the authorization that account has no code, and the transaction would do nothing.
+ * The proved transaction's call. With `authorizationList`, an EIP-7702 transaction (type 4): a
+ * run, from a one-time address that delegates to RAILGUN's relay contract. Without the authorization
+ * that address has no code, and the transaction would do nothing.
  */
 /**
  * `nullifiers`: the spent notes', by which the chain shows the transaction (`findSpend`).
  * `commitments`: what the call makes, which no other spend of these notes has; empty when an address
- * of the wallet sends it, as its hash is known. `broadcast`:
+ * of the wallet sends it, as its hash is known. A recovery spends no notes: its `commitments` are the
+ * public keys of the notes that it shields. `broadcast`:
  * for a broadcaster, what its request carries beside them: the notes' proofs of innocence (RAILGUN's
  * `preTransactionPOIsPerTxidLeafPerList`) and the proof's least gas price.
  */
@@ -190,19 +198,27 @@ export type SpendCall = {
 };
 
 /**
- * A private swap: one RAILGUN cross-contract call, with the gas paid by a public address. The proof
- * unshields `unshield` into RAILGUN's relay contract, which runs `calls` as itself, then shields its
- * whole balance of each token of `shield` to `to` (the wallet's own 0zk address). RAILGUN requires
- * every call to succeed: a failed swap reverts the whole transaction.
+ * What runs at one of the wallet's one-time addresses (`from`), in one transaction. In order: the
+ * private balance gives `unshield` to the address; `calls`, which the address makes; `pay`: exactly
+ * this much of the token (`amount` null: its whole balance, what a swap gave) goes to a 0x address
+ * (`token` null: the native currency, from its wrapped token); then
+ * each token of `shield` goes back to the wallet's own private balance (`amount` null: its whole balance). A call
+ * that fails makes the whole transaction fail. With no `unshield`, no proof: the recovery of money
+ * that came to a used address.
  */
-export type PrivateSwap = {
+export type PrivateRun = {
   networkName: string;
   walletId: string;
-  unshield: { token: string; amount: bigint };
-  shield: string[];
+  /** Lower case: the address of `oneTimeAddress`, or with no `unshield` one of `usedAddresses`. */
+  from: string;
+  unshield: { token: string; amount: bigint } | null;
   calls: { to: string; data: string; value: bigint }[];
-  to: string;
+  pay: { token: string | null; to: string; amount: bigint | null } | null;
+  shield: { token: string; amount: bigint | null }[];
 };
+
+/** A one-time address that a transaction of the wallet used. `time`: of its last one in seconds, null when the engine has none. */
+export type UsedAddress = { address: string; time: number | null };
 
 /**
  * `nox`: requests go through Nox, an Anon-RPC mixnet worker, and fail when it cannot start.
@@ -227,7 +243,8 @@ export type PendingNote = { shield: boolean; at: number };
 /**
  * A token's amount in a history item (`amount`: raw, in the token's units). `address`: for a send or
  * a make public, the recipient; for a receive, the sender's 0zk address as the sender wrote it (the
- * sender chooses it), or null. `memo`: the sender's text, or null.
+ * sender chooses it), or null. Null also for a make public to one of the wallet's one-time addresses:
+ * the receiver of the payment is not in the private history. `memo`: the sender's text, or null.
  */
 export type HistoryAmount = { token: string; amount: string; address: string | null; memo: string | null };
 

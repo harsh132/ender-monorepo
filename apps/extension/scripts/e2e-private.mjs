@@ -3,6 +3,7 @@
 //   CHROME=<a Chromium or Chrome for Testing binary> bun run e2e:private   both ways to pay the network fee
 //   bun scripts/e2e-private.mjs sponsor   the sponsor pays: a local stand-in for `POST /relay` (port 18547)
 //   bun scripts/e2e-private.mjs account   a build with no sponsor: an account pays
+// FORK_PORT and SPONSOR_PORT change the ports, for two runs at the same time.
 //
 // It starts `anvil --fork-url <SEPOLIA_RPC>` on port 18546 (anvil must be on the PATH; SEPOLIA_RPC
 // from the environment or `.env`), and builds the wallet into `.cache/dist-fork` with Sepolia's RPC
@@ -22,7 +23,10 @@
 // second approve waits); a pair that the wallet cannot swap. Then "Max" of a payment (with the sponsor: the wallet locks
 // before the sponsor's answer, and finds the spend after the unlock), and the
 // activity before and after a lock: each private transaction is in the private history and one time
-// in the list. Then the second wallet's activity: the receive, from its private history alone. The
+// in the list. Then the one-time addresses: each payment to a 0x address and each private swap ran at a new
+// address of the wallet; money that comes back to one is found and goes back to the private balance, and
+// nobody else can take it (through the core: no screen has refunds yet).
+// Then the second wallet's activity: the receive, from its private history alone. The
 // amounts are read from the fork and from the core's state. The sponsor's build has the stand-in's
 // URL; the build stops the check at once if it has the real sponsor's URL.
 //
@@ -34,9 +38,8 @@
 // make the fork's merkletree wrong. Run it again then.
 //
 // Not proved here: a swap that fills only in part (the pools of the fork fill these amounts whole,
-// so the exact amounts out of each balance hold), a quote that is too old at the send (15 minutes),
-// and a sponsored private swap with no spare WETH for its fee note (the SDK refuses it: its own test
-// proves that for a swap of ETH). Of the activity: a sender's address and text (Ender's private
+// so the exact amounts out of each balance hold), and a quote that is too old at the send (15
+// minutes). Of the activity: a sender's address and text (Ender's private
 // payment gives neither, and the check sends nothing outside the wallet's UI), a transaction that
 // moved NFTs, a private transaction of another device with the same phrase, and a network whose
 // history did not load: the unit tests and the smoke check prove the screens' rules for these. The
@@ -73,16 +76,16 @@ const upstream = process.env.SEPOLIA_RPC ?? env.SEPOLIA_RPC;
 if (!process.env.CHROME || !upstream) throw new Error('Set CHROME, and SEPOLIA_RPC in apps/extension/.env.');
 
 const CHAIN_ID = 11155111;
-const FORK_PORT = 18546;
+const FORK_PORT = Number(process.env.FORK_PORT ?? 18546);
 const FORK = `http://127.0.0.1:${FORK_PORT}`;
 const WETH = '0xfff9976782d46cc05630d1f6ebab18b2324d6b14';
 const USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
 /** The local stand-in for Ender's sponsor. */
-const SPONSOR_PORT = 18547;
+const SPONSOR_PORT = Number(process.env.SPONSOR_PORT ?? 18547);
 const SPONSOR_URL = `http://127.0.0.1:${SPONSOR_PORT}`;
 /** RAILGUN's gateway for its circuit files, and the local server that keeps them. */
 const GATEWAY = 'https://ipfs-lb.com';
-const CIRCUITS_PORT = 18548;
+const CIRCUITS_PORT = Number(process.env.CIRCUITS_PORT ?? 18548);
 /** anvil's last test account: the stand-in sends the relayed calls from it, and pays their gas. */
 const RELAYER_KEY = '0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6';
 /** A 0x address outside the wallet, new at each run: it has nothing on the fork before the payments. */
@@ -131,7 +134,8 @@ const startSponsor = async () => {
   const relayer = new Wallet(RELAYER_KEY, fork);
   const sent = [];
   // While `held` is a promise, an answer waits for it: the call is on the chain, and the wallet does not know its hash.
-  const self = { sent, held: null };
+  // While `silent`, the call is sent too, and the answer does not say so.
+  const self = { sent, held: null, silent: false };
   const server = createServer(async (req, res) => {
     const head = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' };
     const answer = (status, body) => {
@@ -157,6 +161,7 @@ const startSponsor = async () => {
       const out = await relayer.sendTransaction(tx);
       sent.push(out.hash);
       await self.held;
+      if (self.silent) return answer(502, {});
       answer(200, { hash: out.hash });
     } catch (e) {
       answer(500, { error: String(e?.message ?? e).slice(0, 200) });
@@ -252,6 +257,8 @@ try {
   writeFileSync(join(dist, 'engine-frame.js'), frame.replaceAll(GATEWAY, `http://127.0.0.1:${CIRCUITS_PORT}`));
   circuits = await startCircuits();
 
+  /** The core's page (`offscreen.html`) of the browser that runs. */
+  let core;
   /** Chromium with the fork's build, in a profile of its own. Its core's page errors fail the check. */
   const launch = async (dir) => {
     const b = await puppeteer.launch({
@@ -262,7 +269,7 @@ try {
       args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--no-first-run'],
     });
     const worker = await b.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('background.js'), { timeout: 20_000 });
-    const core = await (await b.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20_000 })).asPage();
+    core = await (await b.waitForTarget((t) => t.url().endsWith('/offscreen.html'), { timeout: 20_000 })).asPage();
     // As in `e2e.mjs`: RAILGUN's engine starts its proof-of-innocence refresh with no `await`, and a
     // lock that stops it is an unhandled rejection of the engine's own. The check logs that one.
     core.on('pageerror', (e) => (e.message === 'Failed to refresh POIs' ? log(`the engine: ${e.message}`) : errors.push(`core page error: ${e.message}`)));
@@ -1048,14 +1055,13 @@ try {
   await screen('home');
   log('the swaps');
 
-  // 5f. "Max" of a payment of ETH to the same address: the whole spendable WETH; through the sponsor,
-  // 1 wei less, which RAILGUN's relay contract sends back to the wallet itself as its fee note.
+  // 5f. "Max" of a payment of ETH to the same address: the whole spendable WETH, whoever pays the fee.
   wethLeft = await privateOf(WETH);
   await payForm(OUTSIDE, 'Sepolia Ether', 'Max');
   shown = await spendReview();
   await shoot('unshield-max-review');
   const max = units(/^([\d.]+) ETH/.exec(shown ?? '')?.[1] ?? '0');
-  check(max === wethLeft - (sponsored ? 1n : 0n), `"Max" of ${wethLeft} wei of private WETH shows ${max} wei`);
+  check(max === wethLeft, `"Max" of ${wethLeft} wei of private WETH shows ${max} wei`);
   if (sponsored) {
     // A lock after the sponsor sent it, and before its answer: the lock asks first. After the unlock the
     // record is there with no hash, and the wallet finds the hash on the chain, by the spend's nullifiers.
@@ -1089,8 +1095,8 @@ try {
   r = sponsored ? await newest() : await spendConfirm('Send', 'send', 'unshield-max');
   await spendRecord(r, 'unshield', address, '"Max"');
   check((await ethOf(OUTSIDE)) === outside + max - railgunFeeOf(max), `after "Max", the address outside has ${await ethOf(OUTSIDE)} wei, not ${outside + max - railgunFeeOf(max)}`);
-  await privateTokenIs(WETH, sponsored ? 1n : 0n, 'after "Max"');
-  log(`"Max" left ${await privateOf(WETH)} wei of WETH in the private balance`);
+  await privateTokenIs(WETH, 0n, 'after "Max"');
+  log('"Max" left nothing of WETH in the private balance');
   if (sponsored) check(sponsor.sent.length === 7, `the stand-in sent ${sponsor.sent.length} spends, not 7`);
 
   // 6. The activity: four make private, two approves of a make private, two make public, three
@@ -1172,7 +1178,136 @@ try {
   await shoot('activity-unlocked', '[data-list="activity"]');
   log('activity');
 
-  // 7. The second wallet received the private payment: its activity has it from the private history
+  // 7. The one-time addresses. Each payment to a 0x address and each private swap ran at an address of
+  // its own: a type 4 transaction to it, and the wallet never shows that address as a receiver.
+  const runs = [];
+  for (const x of records.filter((x) => x.kind === 'unshield' || x.kind === 'swap')) {
+    const tx = await fork.getTransaction(x.hash);
+    runs.push({ ...x, at: tx.to.toLowerCase(), type: tx.type, data: tx.data });
+  }
+  const mine = [address, second, OUTSIDE.toLowerCase()];
+  check(runs.length === 6 && runs.every((x) => x.type === 4 && !mine.includes(x.at)) && new Set(runs.map((x) => x.at)).size === 6, `the spends did not run at 6 different one-time addresses: ${JSON.stringify(runs.map((x) => [x.kind, x.type, x.at]))}`);
+  const named = ((await states()).privateHistory?.items ?? []).flatMap((i) => i.unshielded.map((m) => m.address?.toLowerCase()));
+  check(!runs.some((x) => named.includes(x.at)), 'the private history names a one-time address as a receiver');
+  for (const x of runs) check((await ethOf(x.at)) === 0n && (await wethOf(x.at)) === 0n && (await usdcOf(x.at)) === 0n, `money stayed at the one-time address ${x.at} of a ${x.kind}`);
+
+  // Money comes back to two of them, as a refund does: ETH, WETH and USDC to the payment's, WETH to a swap's.
+  const sendBack = async (tx) => (await (await me.sendTransaction(tx)).wait()).hash;
+  const TRANSFER = new Interface(['function transfer(address to, uint256 value)']);
+  const payment = runs.find((x) => x.kind === 'unshield' && x.to?.toLowerCase() === OUTSIDE.toLowerCase());
+  const swapped = runs.find((x) => x.kind === 'swap');
+  await sendBack({ to: payment.at, value: units('0.003') });
+  await sendBack({ to: WETH, data: TRANSFER.encodeFunctionData('transfer', [payment.at, units('0.001')]) });
+  await sendBack({ to: USDC, data: TRANSFER.encodeFunctionData('transfer', [payment.at, units('2', 6)]) });
+  await sendBack({ to: WETH, data: TRANSFER.encodeFunctionData('transfer', [swapped.at, units('0.004')]) });
+
+  // A stranger cannot take it: not with the relay's calls, and not with the wallet's own old call again.
+  const RELAY = new Interface([
+    'function transfer(((uint8 tokenType, address tokenAddress, uint256 tokenSubID) token, address to, uint256 value)[] transfers)',
+    'function multicall(bool requireSuccess, (address to, bytes data, uint256 value)[] calls, uint256 nonce, bytes signature)',
+  ]);
+  const stranger = Wallet.createRandom();
+  const take = RELAY.encodeFunctionData('transfer', [[{ token: { tokenType: 0, tokenAddress: USDC, tokenSubID: 0n }, to: stranger.address, value: 0n }]]);
+  const asMulticall = RELAY.encodeFunctionData('multicall', [true, [{ to: payment.at, data: take, value: 0n }], 1n, await stranger.signMessage('mine')]);
+  const runsAs = (from, data) => fork.call({ from, to: payment.at, data }).then(() => true, () => false);
+  for (const [what, data] of [['transfer', take], ['multicall', asMulticall], ["the wallet's old call", payment.data]]) check(!(await runsAs(stranger.address, data)), `a stranger can run ${what} at a one-time address`);
+  // The same call from the address itself does run: the check's data is right.
+  check(await runsAs(payment.at, take), 'the transfer of the check does not run from the address itself');
+
+  /** Runs `f` in the core's page, with the wallet of a fork build. An error gives its message. */
+  const inCore = (f, ...args) => core.evaluate(f, ...args).catch((e) => ({ error: e.message }));
+  const refunds = () => inCore(() => globalThis.enderWallet.refunds.getState().refunds.map((x) => [x.address, x.token, x.raw].join()).sort());
+  await inCore(() => globalThis.enderWallet.refunds.check());
+  const wanted = [[payment.at, null, units('0.003')], [payment.at, WETH, units('0.001')], [payment.at, USDC, units('2', 6)], [swapped.at, WETH, units('0.004')]].map((x) => x.join()).sort();
+  const seen = await refunds();
+  check(JSON.stringify(seen) === JSON.stringify(wanted), `the wallet found these refunds: ${JSON.stringify(seen)}, not ${JSON.stringify(wanted)}`);
+  log('the wallet found the money at its one-time addresses');
+
+  /** Brings the balance of a token at a one-time address back to the private balance. `silent`: the sponsor sends it and does not say so. */
+  const recover = async (at, token, raw, silent = false) => {
+    const shielded = token ?? WETH;
+    const before = await privateOf(shielded);
+    const balance = await ethOf(me.address);
+    if (silent) sponsor.silent = true;
+    const result = await inCore(
+      async (from, at, token) => {
+        const { spend } = globalThis.enderWallet;
+        const p = await spend.previewRecover({ network: 'sepolia', from, address: at, token });
+        return { p, ...(await spend.send(p).then((hash) => ({ hash }), (e) => ({ error: e.message }))) };
+      },
+      sponsored ? 'sponsor' : 0,
+      at,
+      token,
+    );
+    if (silent) {
+      sponsor.silent = false;
+      check(!result.hash && /may still arrive/.test(result.error ?? ''), `the sponsor sent a recovery and did not say so: ${JSON.stringify(result).slice(0, 400)}`);
+      // The scan finds it by the note that it makes.
+      await inCore(() => globalThis.enderWallet.balances.refresh());
+      result.hash = sponsor.sent.at(-1);
+    }
+    if (!result.hash) throw new Error(`the recovery from ${at} failed: ${result.error}`);
+    const x = await until(async () => ((await newest())?.hash === result.hash && (await newest()).status === 'confirmed' ? newest() : false), 60_000);
+    await spendRecord(x || null, 'recover', address, `the recovery of ${raw} of ${token ?? 'ETH'}`);
+    check(result.p.amount === raw.toString() && result.p.railgunFee === railgunFeeOf(raw).toString(), `the preview of the recovery: ${JSON.stringify(result.p)}`);
+    if (!sponsored) check(balance - (await ethOf(me.address)) === (await feeOf(result.hash)) && (await feeOf(result.hash)) <= BigInt(result.p.maxFee), 'Account 1 did not pay exactly the fee of the recovery, within the preview');
+    await privateTokenIs(shielded, before + raw - railgunFeeOf(raw), `after the recovery of ${token ?? 'ETH'}`);
+  };
+  await recover(payment.at, null, units('0.003'));
+  // Exactly the ETH: the WETH that is there too stays.
+  check((await wethOf(payment.at)) === units('0.001') && (await ethOf(payment.at)) === 0n, `after the recovery of the ETH, the address has ${await wethOf(payment.at)} wei of WETH and ${await ethOf(payment.at)} wei`);
+  // The second and the third call at the same address: the relay's nonce moved.
+  await recover(payment.at, USDC, units('2', 6));
+  await recover(payment.at, WETH, units('0.001'));
+  await recover(swapped.at, WETH, units('0.004'), sponsored);
+  const none = await until(async () => ((await refunds()).length === 0 ? true : false), 60_000);
+  check(none, `after the recoveries, the wallet still shows refunds: ${JSON.stringify(await refunds())}`);
+  log('the refunds are in the private balance');
+
+  // 7b. Swaps across the two balances, with the SDK's one function: no screen has them yet. Private ETH
+  // for USDC at the address outside, which gets all that the swap gives; then ETH of Account 1 for USDC
+  // in the private balance, in one transaction of Account 1's own address: exactly the least goes in, and the rest stays.
+  const across = async (request) => {
+    const result = await inCore(async (request) => {
+      const { pay } = globalThis.enderWallet;
+      const p = await pay.preview(request);
+      return { p, ...(await pay.send(p).then((hash) => ({ hash }), (e) => ({ error: e.message }))) };
+    }, request);
+    if (!result.hash) throw new Error(`the swap ${JSON.stringify(request)} failed: ${result.error}`);
+    const x = await until(async () => ((await newest())?.hash === result.hash && (await newest()).status === 'confirmed' ? newest() : false), 60_000);
+    check(!!x, `the record of the swap across: ${JSON.stringify(await newest())}`);
+    return { ...result, record: x };
+  };
+  const spare = { weth: await privateOf(WETH), usdc: await privateOf(USDC), outside: await usdcOf(OUTSIDE), own: await usdcOf(me.address) };
+  const away = await across({ from: { network: 'sepolia', at: 'private' }, to: { network: 'sepolia', at: OUTSIDE }, token: null, buy: USDC, amount: '0.002' });
+  const arrived = (await usdcOf(OUTSIDE)) - spare.outside;
+  check(arrived >= BigInt(away.p.arrives.least) && away.p.backFee === null, `the address outside got ${arrived} units of USDC; the preview: ${JSON.stringify(away.p.arrives)}`);
+  check(away.record?.kind === 'swap' && away.record.receiver === OUTSIDE.toLowerCase() && away.record.buy === USDC.toLowerCase(), `the record of the swap to an address: ${JSON.stringify(away.record)}`);
+  const awayAt = (await fork.getTransaction(away.hash)).to;
+  check((await ethOf(awayAt)) === 0n && (await wethOf(awayAt)) === 0n && (await usdcOf(awayAt)) === 0n, `money stayed at the one-time address ${awayAt} of the swap to an address`);
+  await privateTokenIs(WETH, spare.weth - units('0.002'), 'after the swap to an address');
+  log(`0.002 private ETH gave ${arrived} units of USDC to a 0x address`);
+
+  const inside = await across({ from: { network: 'sepolia', at: 0 }, to: { network: 'sepolia', at: 'private' }, token: null, buy: USDC, amount: '0.001' });
+  const least = BigInt(inside.p.swap.minOut);
+  check(inside.p.arrives.least === (least - railgunFeeOf(least)).toString() && inside.p.arrives.quote === inside.p.arrives.least, `what arrives in the private balance: ${JSON.stringify(inside.p.arrives)}`);
+  check((await fork.getTransaction(inside.hash)).to.toLowerCase() === address && inside.record?.kind === 'public-swap' && inside.record.receiver === 'private', `the record of the swap into the private balance: ${JSON.stringify(inside.record)}`);
+  await privateTokenIs(USDC, spare.usdc + least - railgunFeeOf(least), 'after the swap into the private balance');
+  const rest = (await usdcOf(me.address)) - spare.own;
+  check(rest >= 0n && rest <= BigInt(inside.p.swap.quote) - least + 1n, `${rest} units of USDC stayed at Account 1`);
+  log(`0.001 ETH of Account 1 gave ${least} units of USDC to the private balance; ${rest} stayed at the address`);
+
+  // A receiver that refuses ETH: the preview says it, and nothing is sent.
+  const refuses = Wallet.createRandom().address;
+  await rpc('anvil_setCode', [refuses, '0x5f5ffd']);
+  const refused = await inCore((from, to) => globalThis.enderWallet.spend.preview({ kind: 'unshield', network: 'sepolia', from, token: null, amount: '0.001', to }), sponsored ? 'sponsor' : 0, refuses);
+  check(/the receiver may refuse it/.test(refused.error ?? ''), `a payment to a receiver that refuses ETH gives: ${JSON.stringify(refused).slice(0, 400)}`);
+  // The next address is new again after the recoveries.
+  const next = await inCore((from, to) => globalThis.enderWallet.spend.preview({ kind: 'unshield', network: 'sepolia', from, token: null, amount: '0.001', to }), sponsored ? 'sponsor' : 0, OUTSIDE);
+  check(!!next.spend?.oneTime && !runs.some((x) => x.at === next.spend.oneTime), `the next one-time address: ${next.spend?.oneTime ?? next.error}`);
+  log('a receiver that refuses ETH stops the payment before it is sent');
+
+  // 8. The second wallet received the private payment: its activity has it from the private history
   // alone, with its amount, and no sender (Ender's private payment does not give the sender's address,
   // nor a text). Its private balance got that amount.
   await browser.close();

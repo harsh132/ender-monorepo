@@ -43,8 +43,8 @@ export type TransportService = Store<TransportState> &
     fetchBytes(url: string, maxBytes: number): Promise<{ status: number; type: string; bytes: Uint8Array }>;
   };
 
-/** The part of `fetch` that the SDK uses for a service of its own (Ender's sponsor). */
-export type HttpFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<Response>;
+/** The part of `fetch` that the SDK uses for a service of its own (Ender's sponsor, the swap services). */
+export type HttpFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<Response>;
 
 /** An RPC on this device. */
 const LOCAL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
@@ -132,7 +132,7 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
         return fetch(url, init);
       }
       set({ mixed: state.mixed + 1 });
-      const res = await engine.send<RpcResponse>({ type: 'rpcFetch', url, method: init.method, headers: init.headers, body: init.body });
+      const res = await engine.send<RpcResponse>({ type: 'rpcFetch', url, method: init.method, headers: init.headers, body: init.body ?? null });
       // A status that has no body (204, 304, …) takes none: the constructor throws on any, also an empty one.
       const noBody = [101, 103, 204, 205, 304].includes(res.status);
       return new Response(noBody ? null : res.body, { status: res.status, statusText: res.statusText, headers: res.headers });

@@ -19,7 +19,7 @@ const ME = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 const OUTSIDE = '0x2222222222222222222222222222222222222222';
 /** What the history names as the receiver of a make public of the native currency: RAILGUN's relay contract. */
 const RELAY = '0x5555555555555555555555555555555555555555';
-const SENDER = '0zk1qyn4x8w2ks6pj3vd9ha5ul7mf0re2gb8qt4zc6wy1sk3dh9pl5jf7xn2va8mr4ue6zq0ty3gc5kd7wh9sp1nb3lj6xa8vr2me4u7rv9';
+const SENDER = '0zk1qyn4x8w2ks6pj3vd9ha5ul7mf0re2gb8qt4zc6wy1sk3dh9pl5jf7xn2qqqqqqqqqqqqqqqqqqqqva8mr4ue6zq0ty3gc5kd7wh9sp1nb3lj6xa8vr2me4u7rv9';
 const THEM = '0zk1qyk9nn28x0u3rwn5pknglda68wrn7gw6anjw8gg94mcj6eq5u48tlrv7j6fe3z53lama02nutwtcqc979wnce0qwly4y7w4rls5cq040g7z8eagshxrw5ajy990';
 
 const networks: NetworksState = { phase: 'ready', networks: [...BUILT_IN_NETWORKS], active: BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!, showTestnets: true, error: null };
@@ -105,8 +105,8 @@ test('each kind of the history alone shows as what it is', () => {
   expect(rows.slice(0, 6).every((r) => r.nfts === undefined && r.usd === null && r.status === 'confirmed')).toBe(true);
 });
 
-test('what a swap gave is what the private balance got of the bought token: a sponsored fee note to the wallet itself comes in and leaves', () => {
-  // A swap of USDC for ETH through the sponsor: the swap's WETH and the fee note of 1 wei come in; the fee note leaves as the fee.
+test('what a swap gave is what the private balance got of the bought token: a fee note to the wallet itself comes in and leaves', () => {
+  // A swap of USDC for ETH from another wallet app with the same phrase: the swap's WETH and the fee note of 1 wei come in; the fee note leaves as the fee.
   const [swap] = rowsOf(item('0x0a', { kind: 'other', unshielded: [move(USDC, '1000000', { address: RELAY })], received: [move(WETH, '500'), move(WETH, '1')], broadcasterFee: move(WETH, '1') }));
   expect(swap).toMatchObject({ kind: 'swap', token: USDC, amount: '1', toToken: null, toAmount: '0.0000000000000005' });
 });
@@ -120,7 +120,7 @@ test('a row waits for a token that the list does not have yet; NFTs alone have n
 });
 
 test('one row for one transaction: a private transaction that the wallet sent is its record, with what the swap gave from the history', () => {
-  const swap = record({ hash: '0xAA', submittedAt: 5_000 });
+  const swap = record({ hash: '0xAA', buy: USDC, submittedAt: 5_000 });
   const payment = record({ hash: '0xbb', kind: 'transfer', to: THEM, token: USDC, symbol: 'USDC', decimals: 6, amount: '3000000', account: ME, submittedAt: 4_000 });
   const records = activityOf(sent(swap, payment), networks, book);
   const history = rowsOf(

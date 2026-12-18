@@ -484,6 +484,8 @@ export type Review = {
   railgunFee: string | null;
   /** The transactions that are left, this one too: 1, or 2 or 3 when approves of a token come first. */
   left: number;
+  /** An approve before a public swap: the name of the contract that it lets move the token (`to`). */
+  spender?: string;
   /** A swap: what it gives. `amount` is what it sells, and `railgunFee` RAILGUN's fee on that. */
   swap?: SwapReview;
 };
@@ -492,7 +494,9 @@ export type Review = {
 export type SwapReview = {
   /** The token that the swap buys: lower case, null for the native currency. */
   token: string | null;
-  /** What the pool gives at the present rate. */
+  /** What runs the swap, by name: a swap service, or Uniswap. */
+  service: string;
+  /** What the route gives at the present rate. */
   quote: string;
   /** The least that the swap may give (the quote less the slippage): below it, the swap fails and nothing is swapped. */
   least: string;

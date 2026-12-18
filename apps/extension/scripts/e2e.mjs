@@ -605,7 +605,7 @@ try {
   await shoot('networks-added');
   // An error of a payment on the keyed network, whose RPC fails: ethers quotes the URL, and the page gets its host.
   proxyDown = true;
-  const keyedError = (await fromCore([['send', 'preview', [{ network: 'custom-31338', from: 0, to: getAddress(OUTSIDE), token: null, amount: '0.001' }, false]]])).answers[1]?.error ?? '';
+  const keyedError = (await fromCore([['send', 'preview', [{ from: { network: 'custom-31338', at: 0 }, to: { network: 'custom-31338', at: getAddress(OUTSIDE) }, token: null, amount: '0.001' }]]])).answers[1]?.error ?? '';
   check(!!keyedError && ![MADE_UP_KEY, MADE_UP_QUERY].some((k) => keyedError.includes(k)), `the error of a payment on the keyed network: ${keyedError}`);
   proxyDown = false;
   // Its removal, through its sheet: it says what goes with it.
@@ -943,11 +943,11 @@ try {
   await payForm(zk, 'Anvil ETH');
   await page.locator(amountField).fill('0.1');
   await click('Review');
-  await page.waitForSelector('.toast[role="alert"]', { timeout: 30_000 });
-  check((await text('.toast')) === 'Payments from a public address to a private address are not available yet.', `the toast says "${await text('.toast')}"`);
+  // The wallet's own private address: the payment is a make private, which this network does not have.
+  await page.waitForSelector('[data-problem]', { timeout: 30_000 });
+  check((await text('[data-problem]')) === 'RAILGUN does not run on that network.', `a payment to the own private address says: ${await text('[data-problem]')}`);
   check(!(await page.$(review)), 'the review opened for a payment to a private address');
-  await shoot('pay-toast');
-  await page.click('.toast');
+  await shoot('pay-own-private');
   await page.locator('button[aria-label="Back"]').click();
   await screen('home');
   check((await sent()) === nonce, 'a refused payment sent a transaction');
@@ -1528,7 +1528,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await shoot('site-calls-panel');
   // The earlier "Max" left Account 1 with almost nothing.
   await rpc('anvil_setBalance', [ANVIL_ADDRESS, '0xde0b6b3a7640000']);
-  const ownPreview = (await fromCore([['send', 'preview', [{ network: 'custom-31337', from: 0, to: getAddress(OUTSIDE), token: null, amount: '0.001' }, false]]])).answers[1];
+  const ownPreview = (await fromCore([['send', 'preview', [{ from: { network: 'custom-31337', at: 0 }, to: { network: 'custom-31337', at: getAddress(OUTSIDE) }, token: null, amount: '0.001' }]]])).answers[1];
   const ownReview = ownPreview?.value;
   check(!!ownReview?.id, `the wallet's own payment has no review: ${JSON.stringify(ownPreview)}`);
   // From here, a block waits for `evm_mine`: both transactions wait in anvil's pool.
@@ -1903,7 +1903,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   };
   const noncesBefore = [await nonceOf(ANVIL_ADDRESS), await nonceOf(empty)];
   await openSend('Harbor #1');
-  await page.type(nftTo, '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9');
+  await page.type(nftTo, '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6tk8s3pqqqw0fj2ar7ne5zq4yx9lg6cv3dh8mt2ks5pw7fj0ar4ne9zq6yx3lg8cv5dh2mk4x9');
   await page.waitForFunction(() => document.querySelector('[data-screen="send-nft"] .send-hint.bad')?.textContent.includes('An NFT cannot go to a private address.'), { timeout: 10_000 }).catch(() => check(false, 'the form does not refuse a private receiver of an NFT'));
   check(!(await page.$('[data-screen="send-nft"] ~ .actions button[type="submit"]:not([disabled])')), 'the send of an NFT to a private address can go to its review');
   await shoot('send-nft-private');
