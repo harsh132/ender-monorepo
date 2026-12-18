@@ -78,7 +78,7 @@ import type {
   UsedAddress,
 } from '@ender/sdk/protocol';
 
-import { ABIRailgunSmartWallet, ABIRelayAdapt, ABIRelayAdapt7702, ABIRelayAdapt7702_Legacy_PreExecuteNonce, CommitmentType, Database, GAS_ESTIMATE_VARIANCE_DUMMY_TO_ACTUAL_TRANSACTION, POI, RailgunVersionedSmartContracts, RelayAdapt7702Helper, WalletBalanceBucket, type SnarkJSGroth16, type TransactionStructV2 } from '@railgun-community/engine';
+import { ABIRailgunSmartWallet, ABIRelayAdapt, ABIRelayAdapt7702, ABIRelayAdapt7702_Legacy_PreExecuteNonce, AbstractWallet, CommitmentType, Database, GAS_ESTIMATE_VARIANCE_DUMMY_TO_ACTUAL_TRANSACTION, Merkletree, POI, RailgunVersionedSmartContracts, RelayAdapt7702Helper, WalletBalanceBucket, type SnarkJSGroth16, type TransactionStructV2 } from '@railgun-community/engine';
 
 import { createNox } from './nox';
 import { buildRun, isFound, nextIndex, oneTimeKeys, usedIndexes } from './one-time';
@@ -86,6 +86,9 @@ import { loadWaku, type WakuClient } from './waku';
 import * as railgunWallet from '@railgun-community/wallet';
 import * as railgunShared from '@railgun-community/shared-models';
 import * as ethersModule from 'ethers';
+import { copyCursors } from './quick-sync-r2';
+import { createCpuPool } from './cpu-pool';
+import { installFastTrees, useCpuPool } from './fast-trees';
 import { SqlStore, installSqlFastPaths } from './sql-store';
 
 /** Bytes as base64, in parts (a spread of a large array overflows the call stack). */
@@ -96,6 +99,7 @@ const base64 = (bytes: Uint8Array): string => {
 };
 
 installSqlFastPaths(Database as never);
+installFastTrees({ Merkletree, AbstractWallet });
 
 const V2 = TXIDVersion.V2_PoseidonMerkle;
 
@@ -224,7 +228,7 @@ const deleteDatabase = (name: string): Promise<void> =>
 /**
  * `emit` gets every event. The host sends `ready` once its WebAssembly is up. `openSql` opens the
  * encrypted SQLite that holds the engine's store (`./sql-store.ts`); `deleteSql` deletes it at a
- * reset.
+ * reset. `cpuWorker` makes one calculation worker (`./cpu-worker.ts`, a file of the app).
  */
 export const createEngineHost = (
   emit: (event: EngineEvent) => void,
@@ -235,8 +239,12 @@ export const createEngineHost = (
     noxBundle,
     nymBundle,
     wakuBundle,
-  }: { openSql: OpenSql; deleteSql: DeleteSql; noxFrame?: string; noxBundle?: Promise<string>; nymBundle?: () => Promise<string>; wakuBundle?: Promise<string> },
+    cpuWorker,
+  }: { openSql: OpenSql; deleteSql: DeleteSql; noxFrame?: string; noxBundle?: Promise<string>; nymBundle?: () => Promise<string>; wakuBundle?: Promise<string>; cpuWorker?: () => Worker },
 ): EngineHost => {
+  // The first scan's large calculations on worker threads. A host that gives none: on this thread.
+  const cpu = cpuWorker ? createCpuPool(cpuWorker) : null;
+  useCpuPool(cpu);
   // Before any engine code reads: every request of this document goes through it.
   const nox = createNox({ emit: (status) => emit({ event: 'nox', status }), iframeUrl: noxFrame, bundle: noxBundle, nymBundle });
   const ready = Promise.all([initPoseidonWasm(), initCurve25519Wasm()]).then(() =>
@@ -320,6 +328,7 @@ export const createEngineHost = (
    */
   const stop = async (): Promise<void> => {
     spent ??= new Error('The engine is stopped. It works again after the host restarts it.');
+    cpu?.stop();
     const running = started;
     started = null;
     if (running) {
@@ -484,7 +493,8 @@ export const createEngineHost = (
       case 'loadWallet': {
         const info =
           command.type === 'createWallet'
-            ? await createRailgunWallet(command.encryptionKey, command.mnemonic, command.creationBlockNumbers as never)
+            ? // A phrase that was made a moment ago has no older note: the scan does not try them.
+              await createRailgunWallet(command.encryptionKey, command.mnemonic, (command.isNew ? await copyCursors(Object.values(NETWORK_CONFIG)) : undefined) as never)
             : await loadWalletByID(command.encryptionKey, command.railgunWalletID, false);
         walletKeys.set(info.id, command.encryptionKey);
         return info;

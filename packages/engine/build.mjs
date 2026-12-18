@@ -61,11 +61,14 @@ export { ${exports.join(', ')} };
 export default () => __init(__bytes());
 `;
 
-// RAILGUN's QuickSync, patched at build. Each patch fails the build if its code moves.
+// RAILGUN's code, patched at build. Each patch fails the build if its code moves.
 // - Quick sync pages are 13 MB against a hard-coded 20 s budget, too short on a phone. Raise it.
 // - The V2 events and the TXIDs come from Ender's R2 copy first (`src/quick-sync-r2.ts`).
+// - The copy's links and hashes pass through RAILGUN's formatters, and the TXID sync does not do that
+//   work again (`src/fast-trees.ts`).
+const trees = JSON.stringify(join(here, 'src', 'fast-trees.ts'));
 const r2 = JSON.stringify(join(here, 'src', 'quick-sync-r2.ts'));
-const QUICK_SYNC_PATCHES = [
+const PATCHES = [
   [/quick-sync[\\/]graph-query\.js$/, ", 20000, new Error('Timeout querying Graph", ", 300000, new Error('Timeout querying Graph"],
   [
     /quick-sync[\\/]V2[\\/]quick-sync-events-graph-v2\.js$/,
@@ -83,15 +86,52 @@ const QUICK_SYNC_PATCHES = [
     '= projectBlocks(await queryBlocks(startingBlock));',
     `= await require(${r2}).r2BaseEvents(Number(startingBlock), async () => projectBlocks(await queryBlocks(startingBlock)));`,
   ],
+  [/quick-sync[\\/]V2[\\/]graph-type-formatters-v2\.js$/, 'railgunTxid: undefined,', (at) => `railgunTxid: ${at === 0 ? 'unshield' : 'commitment'}.railgunTxid,`, 3],
+  [
+    /railgun-txids[\\/]railgun-txid-graph-type-formatters\.js$/,
+    'verificationHash: engine_1',
+    '...(tx.railgunTxid && tx.leafHash ? { railgunTxid: tx.railgunTxid, hash: tx.leafHash } : {}),\n            verificationHash: engine_1',
+  ],
+  [
+    /engine[\\/]dist[\\/]railgun-engine\.js$/,
+    [
+      [
+        'const railgunTransactionWithTxid = (0, railgun_txid_1.createRailgunTransactionWithHash)(railgunTransaction);\n            if (railgunTransactionWithTxid.version !== formatted_types_1.RailgunTransactionVersion.V2)',
+        'const railgunTransactionWithTxid = railgunTransaction.railgunTxid && railgunTransaction.hash ? railgunTransaction : (0, railgun_txid_1.createRailgunTransactionWithHash)(railgunTransaction);\n            if (railgunTransactionWithTxid.version !== formatted_types_1.RailgunTransactionVersion.V2)',
+      ],
+      // A finished tree's root is checked after the balance shows (`proveTrees` in `src/fast-trees.ts`).
+      [
+        'const index = await utxoMerkletree.getLatestIndexForTree(treeIndex);',
+        'if (await utxoMerkletree.isUnproven(treeIndex))\n                    continue;\n                const index = await utxoMerkletree.getLatestIndexForTree(treeIndex);',
+      ],
+      [
+        '            utxoMerkletree.isScanning = false;\n        }\n    }\n    emitScanEventHistoryComplete(',
+        `            utxoMerkletree.isScanning = false;\n        }\n        if (await require(${trees}).mustReadAgain(this, utxoMerkletree, txidVersion, chain))\n            await this.scanUTXOHistory(txidVersion, chain, walletIdFilter);\n    }\n    emitScanEventHistoryComplete(`,
+      ],
+      ['                if (isPreV2) {', '                if (!isPreV2 && utxoMerkletree.linkedUnshields?.has(railgunTxid)) {\n                }\n                else if (isPreV2) {'],
+      ['const position = utxoBatchStartPositionOut + i;', 'const position = utxoBatchStartPositionOut + i;\n                if (utxoMerkletree.isLinked(tree, position, railgunTxid))\n                    continue;'],
+    ],
+  ],
+  // The engine does not export these two classes.
+  [/merkletree[\\/]utxo-merkletree\.js$/, 'exports.UTXOMerkletree = UTXOMerkletree;', `exports.UTXOMerkletree = UTXOMerkletree;\nrequire(${trees}).patchUtxoTree(UTXOMerkletree);`],
+  [
+    /merkletree[\\/]txid-merkletree\.js$/,
+    'exports.TXIDMerkletree = TXIDMerkletree;',
+    `exports.TXIDMerkletree = TXIDMerkletree;\nrequire(${trees}).patchTxidTree(TXIDMerkletree, (tx) => require('../transaction/railgun-txid').createRailgunTransactionWithHash(tx));`,
+  ],
 ];
-const quickSyncPlugin = {
-  name: 'quick-sync',
+const patchPlugin = {
+  name: 'railgun-patches',
   setup(b) {
-    for (const [filter, needle, replacement] of QUICK_SYNC_PATCHES) {
+    for (const [filter, needle, replacement, times = 1] of PATCHES) {
       b.onLoad({ filter }, (args) => {
-        const src = readFileSync(args.path, 'utf8');
-        if (!src.includes(needle)) throw new Error(`quick-sync patch moved in ${args.path}`);
-        return { contents: src.replace(needle, replacement), loader: 'js' };
+        let contents = readFileSync(args.path, 'utf8');
+        for (const [from, to] of Array.isArray(needle) ? needle : [[needle, replacement]]) {
+          const parts = contents.split(from);
+          if (parts.length !== times + 1) throw new Error(`a patch of RAILGUN's code moved in ${args.path}: ${from}`);
+          contents = parts.reduce((all, part, i) => all + (typeof to === 'function' ? to(i - 1) : to) + part);
+        }
+        return { contents, loader: 'js' };
       });
     }
   },
@@ -155,6 +195,17 @@ export const wakuBundleOptions = ({ dev = false } = {}) => {
   return { ...base, entryPoints: [join(here, 'src', 'waku-bundle.ts')], plugins: [hostModules, ...base.plugins] };
 };
 
+/** `@railgun-engine/…`: a file of the engine's `dist`, which its package does not export (`tsconfig.json` has the same path). */
+const enginePartsPlugin = {
+  name: 'railgun-engine-parts',
+  setup(b) {
+    b.onResolve({ filter: /^@railgun-engine\// }, (a) => ({ path: `${join(pkg('@railgun-community/engine'), 'dist', a.path.slice('@railgun-engine/'.length))}.js` }));
+  },
+};
+
+/** esbuild options for the calculation workers (`src/cpu-worker.ts`): a classic worker script, a file of the app. */
+export const cpuWorkerOptions = (options) => ({ ...engineBuildOptions(options), entryPoints: [join(here, 'src', 'cpu-worker.ts')] });
+
 export const engineBuildOptions = ({ dev = false, noxInline = true, wakuInline = true } = {}) => ({
   bundle: true,
   platform: 'browser',
@@ -164,6 +215,8 @@ export const engineBuildOptions = ({ dev = false, noxInline = true, wakuInline =
     'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
     // A test build on a local fork (the extension's fork e2e): no proof-of-innocence checks. Never for a real network.
     'process.env.ENDER_FORK': JSON.stringify(process.env.ENDER_FORK === '1' ? '1' : ''),
+    // The host of the QuickSync copy: another one only for a test of new files.
+    'process.env.QUICKSYNC_URL': JSON.stringify(process.env.QUICKSYNC_URL ?? ''),
     // Nox's worker, packaged: its keccak must equal the specifier's `workerHash()` (`src/nox.ts`).
     __NOX_BUNDLE__: noxInline ? JSON.stringify(readFileSync(noxBundlePath(), 'utf8')) : 'null',
     // RAILGUN's broadcaster client in the bundle (about 2 MB), or sent after the load (`src/waku.ts`).
@@ -173,7 +226,7 @@ export const engineBuildOptions = ({ dev = false, noxInline = true, wakuInline =
     'import.meta.url': '"about:blank"',
   },
   inject: [join(shims, 'inject.js')],
-  plugins: [quickSyncPlugin, shimPlugin()],
+  plugins: [patchPlugin, enginePartsPlugin, shimPlugin()],
   mainFields: ['browser', 'module', 'main'],
   conditions: ['browser'],
   minify: !dev,

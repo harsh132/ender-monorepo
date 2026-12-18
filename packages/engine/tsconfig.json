@@ -1,4 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": { "@railgun-engine/*": ["../../node_modules/@railgun-community/engine/dist/*"] }
+  },
   "include": ["src"]
 }

@@ -39,6 +39,9 @@ const net = NETWORKS[name];
 if (!net) throw new Error(`unknown network ${name}: ${Object.keys(NETWORKS).join(', ')}`);
 const url = `https://rail-squid.squids.live/${net.squid}/graphql`;
 
+// RAILGUN's own Poseidon (WASM): about seven times faster than the Worker's.
+const { poseidon, initPoseidonPromise } = require(join(require.resolve('@railgun-community/engine'), '..', 'utils', 'poseidon.js'));
+
 const gql = async (query, variables) => {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -77,6 +80,10 @@ const fromSquid = async () => {
     unshields: await fetchAll(events.UnshieldsDocument, 'unshields'),
     transactions: await fetchAll(txids.GetRailgunTransactionsAfterGraphIDDocument, 'transactions', true),
   };
+  // Each transaction's ID and leaf in the TXID tree, so that a wallet does not calculate them.
+  const { txidHashes } = await import('../apps/quicksync/src/txid-hash.ts');
+  await initPoseidonPromise;
+  for (const tx of data.transactions) Object.assign(tx, txidHashes(tx, poseidon));
   return { cursor: squidStatus.height - net.finality, all: KINDS.flatMap((k) => data[k].map((row) => ({ k, b: Number(row.blockNumber), row }))) };
 };
 

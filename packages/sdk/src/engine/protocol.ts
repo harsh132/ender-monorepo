@@ -43,7 +43,8 @@ export type EngineCommand =
       /** 32-byte hex. Encrypts the wallet in the host's own store. Not the vault password. */
       encryptionKey: string;
       mnemonic: string;
-      creationBlockNumbers?: Record<string, number>;
+      /** The phrase was made now, on this device: the scan does not try to decrypt the older notes. Never for an imported phrase. */
+      isNew?: boolean;
     }
   | { type: 'loadWallet'; encryptionKey: string; railgunWalletID: string }
   /** Scans the chain for the given wallets. Resolves when the scan ends. */

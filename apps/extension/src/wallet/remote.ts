@@ -227,7 +227,7 @@ export const createRemoteWallet = (): Wallet => {
     vault: {
       getState: () => vault.getState() ?? LOADING,
       subscribe: vault.subscribe,
-      create: (phrase, password) => vault.call('create', phrase, password),
+      create: (phrase, password, isNew) => vault.call('create', phrase, password, isNew),
       unlock: (password) => vault.call('unlock', password),
       quickUnlock: () => vault.call('quickUnlock'),
       enableQuickUnlock: (password) => vault.call('enableQuickUnlock', password),

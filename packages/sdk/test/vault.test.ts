@@ -639,3 +639,25 @@ test(
   },
   LONG,
 );
+
+test(
+  'a new phrase is new one time; an imported phrase and a phrase after a lock are not',
+  async () => {
+    const make = async (isNew?: boolean) => {
+      const vault = createVault({ secrets: memoryStore().store });
+      await vault.load();
+      await vault.create(Wallet.createRandom().mnemonic!.phrase, PASSWORD, isNew);
+      return vault;
+    };
+    const made = await make(true);
+    expect([made.takeNew(), made.takeNew()]).toEqual([true, false]);
+    expect((await make()).takeNew()).toBe(false);
+
+    const locked = await make(true);
+    locked.lock();
+    expect(locked.takeNew()).toBe(false);
+    await locked.unlock(PASSWORD);
+    expect(locked.takeNew()).toBe(false);
+  },
+  120_000,
+);

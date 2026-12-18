@@ -208,7 +208,7 @@ const fakeVault = (words: string) => {
     state = { ...state, status };
     listeners.forEach((l) => l());
   };
-  const vault = { getState: () => state, subscribe: (l: () => void) => (listeners.add(l), () => listeners.delete(l)), phrase: () => words } as unknown as VaultService;
+  const vault = { getState: () => state, subscribe: (l: () => void) => (listeners.add(l), () => listeners.delete(l)), phrase: () => words, takeNew: () => false } as unknown as VaultService;
   return { vault, unlock: () => to('unlocked'), lock: () => to('locked') };
 };
 

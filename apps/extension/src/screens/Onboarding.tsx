@@ -4,7 +4,7 @@
  *
  * The phrase and the password live in this component's state until the flow ends, and nowhere else.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { useStore } from '@ender/react';
 import { isAcceptablePassword, scorePassword } from '@ender/sdk';
@@ -15,6 +15,9 @@ import { CopyPhrase } from './parts';
 
 type Step = 'welcome' | 'phrase' | 'import' | 'password' | 'quick';
 const STEPS: Record<'create' | 'import', Step[]> = { create: ['phrase', 'password', 'quick'], import: ['import', 'password', 'quick'] };
+
+/** The engine takes a block from well before this time as the wallet's first one (`PHRASE_BLOCKS` in `packages/engine/src/quick-sync-r2.ts`). */
+const NEW_PHRASE_MS = 10 * 60_000;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const wordsOf = (phrase: string): string[] => phrase.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -45,6 +48,8 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   const [mode, setMode] = useState<'create' | 'import'>('create');
   const [step, setStep] = useState<Step>('welcome');
   const [phrase, setPhrase] = useState('');
+  // When this page made the phrase.
+  const madeAt = useRef(0);
   const [written, setWritten] = useState(false);
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
@@ -65,6 +70,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     wallet.newPhrase().then(
       (fresh) => {
         setPhrase(fresh);
+        madeAt.current = performance.now();
         go('phrase');
       },
       (e) => setError(message(e)),
@@ -84,7 +90,10 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     if (!passwordOk || creating) return;
     setError(null);
     onOffer(true);
-    wallet.vault.create(words.join(' '), password).then(
+    // A phrase from a few minutes ago has no older private notes, so the first scan does not try
+    // them. After that time the user can already use it on another device.
+    const isNew = mode === 'create' && performance.now() - madeAt.current < NEW_PHRASE_MS;
+    wallet.vault.create(words.join(' '), password, isNew).then(
       () => go('quick'),
       (err) => {
         onOffer(false);
