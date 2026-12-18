@@ -350,6 +350,20 @@ it('spend: no new spend while one is being sent, or while one is pending however
   expect(await w.spend.preview(draft)).toMatchObject({ kind: 'transfer' });
 });
 
+it('spend: notes that the contract refuses at the payment are read again, and the user gets that message', async () => {
+  let error = 'Error: The notes of tree 0 do not match the RAILGUN contract. The next scan reads them again.';
+  const w = await setup({ estimate: () => Promise.reject(new Error(error)) });
+  for (const draft of [{ kind: 'transfer' as const, to: OTHER_ZK }, { kind: 'unshield' as const, to: w.address }]) {
+    const before = w.refreshes();
+    expect(await refused(w.spend.preview({ ...draft, network: 'sepolia', from: 0, token: WETH, amount: '0.1' }))).toBe('A check of the private balance failed, so the wallet reads it again. Try again when that is done.');
+    expect(w.refreshes()).toBe(before + 1);
+  }
+  error = 'another failure';
+  const before = w.refreshes();
+  await refused(w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: WETH, amount: '0.1', to: OTHER_ZK }));
+  expect(w.refreshes()).toBe(before);
+});
+
 it('spend: a lock and an unlock during the estimate fail the preview: it never gets the next unlock\'s name', async () => {
   let release = () => {};
   const gate = new Promise<void>((r) => (release = r));
