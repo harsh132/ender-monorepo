@@ -82,7 +82,6 @@ const USDC = '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
 /** The local stand-in for Ender's sponsor. */
 const SPONSOR_PORT = Number(process.env.SPONSOR_PORT ?? 18547);
 const SPONSOR_URL = `http://127.0.0.1:${SPONSOR_PORT}`;
-/** RAILGUN's gateway for its circuit files, and the local server that keeps them. */
 /** The two sources of the proving files in the engine (`packages/engine/src/circuits.ts`). */
 const GATEWAY = 'https://ipfs-lb.com/ipfs/';
 const CIRCUITS_COPY = 'https://sync.ender.money/circuits/';
