@@ -1571,8 +1571,14 @@ try {
   if (!nftRow('Harbor Day Ticket')?.text.includes('×5') || !nftRow('Harbor Day Ticket')?.text.includes('Harbor Tickets · NFT drops')) errors.push(`the ERC-1155 row: ${nftRow('Harbor Day Ticket')?.text}`);
   if (nftRow('Field Notes #7')?.picture !== 'none') errors.push('the NFT with no image does not show the placeholder');
   if (nftRows.some((r) => dollarValue.test(r.text))) errors.push('a row of an NFT has a dollar value');
-  const srcs = await page.$$eval('[data-screen="home"] img', (imgs) => imgs.map((i) => i.getAttribute('src')));
-  if (!srcs.length || srcs.some((src) => !src.startsWith('data:image/'))) errors.push(`home has an image that is not a data:image URL: ${srcs.map((x) => x.slice(0, 40)).join(' | ')}`);
+  const unexpectedImages = await page.$$eval('[data-screen="home"] img', (imgs) => imgs.flatMap((img) => {
+    const src = img.getAttribute('src') ?? '';
+    if (src.startsWith('data:image/')) return [];
+    // Only bundled network marks can use a file URL. NFT media must stay inline.
+    if (img.matches('.network-icon > img') && !img.closest('[data-list="nfts"]') && /^art\/networks\/[a-z0-9-]+\.svg$/.test(src)) return [];
+    return [src.slice(0, 40)];
+  }));
+  if (unexpectedImages.length) errors.push(`unexpected home image sources: ${unexpectedImages.join(' | ')}`);
   if (await page.$('[data-screen="home"] :is(object, iframe, embed)')) errors.push('home has an object, a frame or an embed');
   const cut = await page.evaluate(() => [...document.querySelectorAll('[data-list="nfts"] .row-title')].find((t) => t.textContent.startsWith('The very long name'))?.matches(':is(*)') && [...document.querySelectorAll('[data-list="nfts"] .row-title')].some((t) => t.textContent.startsWith('The very long name') && t.scrollWidth > t.clientWidth));
   if (!cut) errors.push('the long name of an NFT is not cut at the end of its row');
