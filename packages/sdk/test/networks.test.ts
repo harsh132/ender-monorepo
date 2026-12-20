@@ -23,6 +23,7 @@ import {
   type VaultState,
   mergeChainDirectory,
   probeRpc,
+  supportsScanRpc,
   searchChainDirectory,
   verifyRpcs,
 } from '../src';
@@ -426,6 +427,27 @@ test('networks: an IPv4 host must be four numbers from 0 to 255, when added and 
   await networks.close();
   await networks.open(db);
   expect(networks.getState().networks.filter((n) => !n.builtIn).map((n) => n.key)).toEqual(['custom-84532']);
+});
+
+test('private scan compatibility checks a 500-block log range and handles refusal', async () => {
+  let refuse = false;
+  let filter: unknown;
+  const server = Bun.serve({ port: 0, fetch: async (req) => {
+    const body = await req.json() as { method: string; params: unknown[] };
+    if (body.method === 'eth_blockNumber') return Response.json({ result: '0x200' });
+    if (body.method !== 'eth_getLogs') return new Response(null, { status: 400 });
+    filter = body.params[0];
+    return Response.json(refuse ? { error: { message: 'range too large' } } : { result: [] });
+  } });
+  try {
+    const url = `http://127.0.0.1:${server.port}`;
+    expect(await supportsScanRpc(url)).toBe(true);
+    expect(filter).toMatchObject({ fromBlock: '0xd', toBlock: '0x200' });
+    refuse = true;
+    expect(await supportsScanRpc(url)).toBe(false);
+  } finally {
+    server.stop(true);
+  }
 });
 
 test("networks: a new network's RPCs must answer for its chain ID, or nothing is added", async () => {

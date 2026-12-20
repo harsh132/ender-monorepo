@@ -7,9 +7,10 @@ import { useNav } from '../nav';
 import { bundledDirectory, searchDirectory, type DirectoryNetwork } from '../network-directory';
 import { Button, Caution, Disclosure, Field, Icon, IconButton, KeyValue, Notice, Row, Segmented, Sheet, SheetTop, Switch, Veiled, useFail } from '../ui';
 import { NetworkIcon } from '../ui/NetworkIcon';
-import { useWallet, type Network } from '../wallet';
+import { useWallet, type Network, type NetworkForm } from '../wallet';
 import { worthText } from '../wallet/holdings';
 import { Screen } from './parts';
+import { ConfirmChange, DecimalWarning } from './ConfirmChange';
 
 const chevron = <span className="chev"><Icon name="chevronRight" size={16} /></span>;
 const samples = [{ name: 'Base', chainId: 8453 }, { name: 'Optimism', chainId: 10 }, { name: 'Avalanche', chainId: 43114 }];
@@ -18,9 +19,9 @@ export const Networks = () => {
   const wallet = useWallet();
   const nav = useNav();
   const fail = useFail();
-  const { networks, showTestnets, removedDefaults } = useStore(wallet.networks);
+  const { networks, showTestnets, removedDefaults, hiddenTestnetIds = [] } = useStore(wallet.networks);
   const removed = BUILT_IN_NETWORKS.filter((n) => removedDefaults?.includes(n.key) && (showTestnets || !n.isTestnet));
-  const { tokens, holdings } = useStore(wallet.portfolio);
+  const { tokens, holdings, loading } = useStore(wallet.portfolio);
   const [open, setOpen] = useState<string | null>(null);
   const [browse, setBrowse] = useState(false);
   const chosen = networks.find((n) => n.key === open);
@@ -34,14 +35,21 @@ export const Networks = () => {
             <h2>My networks</h2>
             <span>Testnets <Switch label="Show testnets" checked={showTestnets} onChange={(on) => void wallet.networks.setShowTestnets(on).catch(fail)} /></span>
           </div>
+          {!!hiddenTestnetIds.length && (
+            <p className="caption" role="status">
+              {hiddenTestnetIds.length} {hiddenTestnetIds.length === 1 ? 'testnet' : 'testnets'} hidden.{' '}
+              <button type="button" className="link" onClick={() => void wallet.networks.setShowTestnets(true).catch(fail)}>Show testnets</button>
+            </p>
+          )}
           {!networks.length && <p className="caption">Add or restore a network to see balances here.</p>}
           {!!networks.length && <div className="net-group net-configured">
             {networks.map((n) => {
-              const worth = worthText(holdings, tokens, { network: n.key });
+              const worth = n.isTestnet || n.builtIn ? worthText(holdings, tokens, { network: n.key }) : null;
+              const waiting = loading && !holdings.some((h) => h.network === n.key);
               return (
                 <Row key={n.key} leading={<NetworkIcon network={n} />} title={n.name}
                   meta={`Chain ${n.chainId} · ${n.isTestnet ? 'Testnet' : n.rpcHost ?? n.nativeCurrency.symbol}`}
-                  end={<>{worth !== null && <span className="row-value"><Veiled>{worth}</Veiled></span>}{chevron}</>}
+                  end={<><span className="row-value"><Veiled>{waiting ? '…' : worth ?? '—'}</Veiled></span>{chevron}</>}
                   onClick={() => setOpen(n.key)} />
               );
             })}
@@ -72,13 +80,13 @@ export const Networks = () => {
         </div>
       </Screen>
       <Sheet title="Browse Chainlist" open={browse} onClose={() => setBrowse(false)}>
-        <Directory networks={networks} showTestnets={showTestnets} onPick={(preset) => {
+        <Directory configured={[...networks.map((n) => n.chainId), ...hiddenTestnetIds]} showTestnets={showTestnets} onPick={(preset) => {
           setBrowse(false);
           nav.go({ name: 'add-network', preset });
         }} />
       </Sheet>
       <Sheet title={chosen?.name ?? ''} open={!!chosen} onClose={close}
-        head={chosen && <SheetTop leading={<NetworkIcon network={chosen} />} title={chosen.name} meta={chosen.isTestnet ? 'Testnet' : 'Mainnet'} value={null} onClose={close} />}>
+        head={chosen && <SheetTop leading={<NetworkIcon network={chosen} />} title={chosen.name} meta={chosen.isTestnet ? 'Testnet' : chosen.builtIn ? 'Mainnet' : 'Custom network'} value={null} onClose={close} />}>
         {chosen && <NetworkDetails network={chosen} onClose={close} />}
       </Sheet>
     </>
@@ -110,8 +118,8 @@ function useDirectory(load: boolean) {
   return { list, status, refresh: () => setAttempt((n) => n + 1) };
 }
 
-const Directory = ({ networks, showTestnets, onPick }: {
-  networks: Network[];
+const Directory = ({ configured, showTestnets, onPick }: {
+  configured: number[];
   showTestnets: boolean;
   onPick: (chain: DirectoryNetwork) => void;
 }) => {
@@ -119,7 +127,7 @@ const Directory = ({ networks, showTestnets, onPick }: {
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE);
 
-  const results = searchDirectory(list ?? bundledDirectory, query, new Set(networks.map((n) => n.chainId)), showTestnets);
+  const results = searchDirectory(list ?? bundledDirectory, query, new Set(configured), showTestnets);
   return (
     <div data-sheet="directory" className="net-directory">
       <div className="net-search">
@@ -152,10 +160,12 @@ const NetworkDetails = ({ network: n, onClose }: { network: Network; onClose: ()
   const nav = useNav();
   const fail = useFail();
   const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<'remove' | 'restore' | null>(null);
+  const pending = useStore(wallet.activity).some((a) => a.network === n.key && a.status === 'pending');
   const change = (action: 'restore' | 'remove'): void => {
     setBusy(true);
     wallet.networks[action](n.key)
-      .then(onClose, fail)
+      .then(onClose, (e) => { setConfirm(null); fail(e); })
       .finally(() => setBusy(false));
   };
   return (
@@ -163,15 +173,27 @@ const NetworkDetails = ({ network: n, onClose }: { network: Network; onClose: ()
       <div>
         <KeyValue label="Chain ID">{n.chainId}</KeyValue>
         <KeyValue label="Currency">{n.nativeCurrency.symbol}</KeyValue>
+        <KeyValue label="Decimals">{n.nativeCurrency.decimals}</KeyValue>
         <KeyValue label="Reads from">{n.rpcHost}</KeyValue>
         <KeyValue label="Explorer">{n.blockExplorer ? hostOf(n.blockExplorer) : 'None'}</KeyValue>
       </div>
       <Button size="lg" block disabled={busy} onClick={() => { onClose(); nav.go({ name: 'add-network', edit: n }); }}>Edit network</Button>
-      {n.builtIn && <Button variant="secondary" block disabled={busy} onClick={() => change('restore')}>Reset to defaults</Button>}
-      <p className="caption">Removing this network hides its tokens, balances and activity. The funds stay on the chain. Add it again to see them.{n.builtIn && ' To stop an existing private scan, lock the wallet.'}</p>
-      <Button variant="danger" block disabled={busy} onClick={() => change('remove')}>
+      {n.builtIn && <Button variant="secondary" block disabled={busy} onClick={() => setConfirm('restore')}>Reset to defaults</Button>}
+      <Button variant="danger" block disabled={busy} onClick={() => setConfirm('remove')}>
         Remove the network
       </Button>
+      {confirm && (
+        <ConfirmChange title={confirm === 'remove' ? 'Remove network?' : 'Reset network?'} busy={busy}
+          action={confirm === 'remove' ? 'Remove' : 'Reset'} danger={confirm === 'remove'}
+          onConfirm={() => change(confirm)} onCancel={() => setConfirm(null)}>
+          <KeyValue label="Network">{n.name} · {n.chainId}</KeyValue>
+          <p className="caption">{confirm === 'remove'
+            ? 'Balances, tokens and activity will be hidden until you add this network again. Your funds stay on the chain.'
+            : 'Ender will restore the original name, currency, decimals, explorer, network type and RPC providers.'}</p>
+          <p className="caption">This deletes any custom RPC URL and API key saved for this network.</p>
+          {confirm === 'remove' && pending && <Notice tone="negative">Tracking for pending transactions will pause until you add the network again.</Notice>}
+        </ConfirmChange>
+      )}
     </div>
   );
 };
@@ -181,13 +203,16 @@ const hostOf = (url: string): string => {
   try {
     return new URL(url).host;
   } catch {
-    return url;
+    return 'this provider';
   }
 };
 
 export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?: Network }) => {
   const wallet = useWallet();
   const nav = useNav();
+  const { showTestnets, hiddenTestnetIds } = useStore(wallet.networks);
+  const { mode: transport } = useStore(wallet.rpc);
+  const [review, setReview] = useState<{ draft: NetworkForm & { decimals: number }; scanFailed: boolean; previous: number } | null>(null);
   const [mode, setMode] = useState<'keep' | 'public' | 'custom'>(edit ? 'keep' : preset ? 'public' : 'custom');
   const [provider, setProvider] = useState('');
   const [form, setForm] = useState({
@@ -212,21 +237,37 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
   const rpcUrl = mode === 'custom' ? form.rpcUrl.trim() : mode === 'public' ? provider : '';
   const ready = !!form.name.trim() && chainId !== null && !!form.symbol.trim() && decimals <= 36 &&
     (mode === 'keep' ? !changedChain : !!rpcUrl);
-  const add = (e: FormEvent): void => {
-    e.preventDefault();
-    if (!ready || busy || chainId === null) return;
+  const save = (draft: NetworkForm) => {
     setBusy(true);
-    setError(null);
-    const draft = { ...form, rpcUrl, chainId, decimals, isTestnet, currencyName: form.currencyName.trim() || undefined };
     const saving = edit ? wallet.networks.update(edit.key, draft) : wallet.networks.add(draft);
     saving.then(
       () => nav.back(),
-      (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
+      (err: unknown) => { setReview(null); setError(err instanceof Error ? err.message : String(err)); },
     ).finally(() => setBusy(false));
+  };
+  const known = BUILT_IN_NETWORKS.find((n) => n.chainId === chainId);
+  const previous = (!changedChain && edit ? edit.nativeCurrency.decimals : known?.nativeCurrency.decimals) ?? 18;
+  const hidden = isTestnet && !showTestnets;
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!ready || busy || chainId === null) return;
+    if (hiddenTestnetIds?.includes(chainId)) {
+      setError('This network is already saved. Turn on Show testnets in Networks to edit it.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const draft = { ...form, rpcUrl, chainId, decimals, isTestnet, currencyName: form.currencyName.trim() || undefined };
+    const scanFailed = !!known && !!rpcUrl && !(await wallet.networks.supportsScan(rpcUrl).catch(() => false));
+    if (scanFailed || decimals !== previous || changedChain || hidden) {
+      setBusy(false);
+      setReview({ draft, scanFailed, previous });
+    } else save(draft);
   };
   return (
     <Screen name="add-network" title={edit ? 'Edit network' : preset ? 'Review network' : 'Add a network'}>
-      <form className="sheet-pad" style={{ paddingTop: 12 }} onSubmit={add}>
+      <form onSubmit={add}>
+        <fieldset className="sheet-pad" style={{ paddingTop: 12, margin: 0, border: 0, minWidth: 0 }} disabled={busy || !!review}>
         {preset && source ? (
           <>
             <div className="net-summary">
@@ -235,9 +276,10 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
             </div>
             <div className="card">
               <KeyValue label="Chain ID">{preset.chainId}</KeyValue>
-              <KeyValue label="Currency">{preset.symbol} · {preset.decimals} decimals</KeyValue>
+              <KeyValue label="Currency">{preset.symbol}</KeyValue>
               <KeyValue label="Explorer">{preset.explorer ? hostOf(preset.explorer) : 'None'}</KeyValue>
             </div>
+            <Field label="Decimals" name="decimals" inputMode="numeric" value={form.decimals} onText={set('decimals')} error={decimals <= 36 ? null : 'Use 0 to 36.'} />
           </>
         ) : (
           <>
@@ -249,7 +291,6 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
               <Field label="Currency symbol" name="symbol" placeholder="ETH" value={form.symbol} onText={set('symbol')} maxLength={12} />
               <Field label="Decimals" name="decimals" inputMode="numeric" value={form.decimals} onText={set('decimals')} error={decimals <= 36 ? null : 'Use 0 to 36.'} />
             </div>
-            {edit && decimals !== edit.nativeCurrency.decimals && <Notice tone="negative">Decimals change how amounts are displayed and sent. Check this value before saving.</Notice>}
             <Field label="Explorer URL (optional)" name="explorer" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.explorer} onText={set('explorer')} />
             <Disclosure title="More settings">
               <Field label="Short name" name="shortName" placeholder={form.name} maxLength={64} value={form.shortName} onText={set('shortName')} />
@@ -293,13 +334,26 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
             )}
           </>
         )}
-        {edit?.builtIn && (mode !== 'keep' || changedChain) && <p className="caption">Lock and unlock the wallet after saving to restart private scans with the new settings.</p>}
-        {mode !== 'keep' && <Caution help="It can also show incorrect balances.">Use an RPC that you trust: it sees your public addresses and the IP address of this computer.</Caution>}
+        {known && mode !== 'keep' && <p className="caption">Private scans will use this provider. Ender checks its log access before saving.</p>}
+        {mode !== 'keep' && <Caution help="A provider can return incorrect balances.">Use an RPC you trust. It sees public addresses you query. {/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(rpcUrl)
+          ? 'Local RPC requests go directly to this computer.'
+          : transport === 'direct' ? 'Direct connections reveal your IP address.' : `Requests go through ${transport === 'nox' ? 'Nox' : 'Nym'} to protect your IP address.`}</Caution>}
         {error && <Notice tone="negative"><span data-problem>{error}</span></Notice>}
         <Button type="submit" size="lg" block busy={busy} disabled={!ready}>
           {busy ? mode === 'keep' ? 'Saving…' : 'Asking the RPC…' : edit ? 'Save changes' : 'Add the network'}
         </Button>
+        </fieldset>
       </form>
+      {review && (
+        <ConfirmChange title="Review network changes" action="Save changes" busy={busy}
+          onConfirm={() => save(review.draft)} onCancel={() => setReview(null)}>
+          <KeyValue label="Network">{review.draft.name} · {review.draft.chainId}</KeyValue>
+          {review.previous !== review.draft.decimals && <DecimalWarning previous={review.previous} next={review.draft.decimals} symbol={review.draft.symbol} />}
+          {changedChain && <Notice tone="negative">This replaces {edit?.name} and its RPC settings. Funds and activity stay on the original chain.</Notice>}
+          {review.scanFailed && <Notice tone="negative">Ender couldn't verify private scanning on {hostOf(review.draft.rpcUrl)}. Private balances may stop updating. Choose another RPC or save anyway.</Notice>}
+          {review.draft.isTestnet && !showTestnets && <p className="caption">This network will be hidden. Turn on Show testnets in Networks to see it.</p>}
+        </ConfirmChange>
+      )}
     </Screen>
   );
 };

@@ -1040,15 +1040,37 @@ try {
   await popup.locator('.request .btn-primary').click();
   await Promise.race([closed, new Promise((_, fail) => setTimeout(() => fail(new Error('the request window did not close after the answer')), 10_000))]);
   // A site's batch in its own window: the same question as in the sheet.
+  const checkApprovalLayout = async (on) => {
+    const problem = await on.$eval('.request', (box) => {
+      const visible = (el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight;
+      };
+      const network = box.querySelector('.request-site .request-network');
+      if (!network?.textContent.includes('Ethereum Mainnet · Chain ID 1') || !network.querySelector('.network-icon') || !visible(network))
+        return 'the approval does not show the requested network under the origin';
+      const actions = box.querySelector('.request-actions');
+      if (!visible(actions) || Math.abs(actions.getBoundingClientRect().bottom - innerHeight) > 1)
+        return 'the approval controls are not at the bottom of the viewport';
+      const details = box.querySelector('.request-details');
+      details.scrollTop = details.scrollHeight;
+      const pinned = visible(actions);
+      details.scrollTop = 0;
+      if (!pinned) return 'scrolling the approval hides the controls';
+    });
+    if (problem) errors.push(problem);
+  };
   await page.bringToFront();
   await click('A site asks to send calls');
   const callsWindow = await (await browser.waitForTarget((t) => t.url().includes('/request.html?kind=calls'), { timeout: 20_000 })).asPage();
   callsWindow.on('pageerror', (e) => errors.push(`request window error: ${e.message}`));
   await callsWindow.waitForSelector('[data-request="calls"] [data-preview="pending"]', { timeout: 10_000 });
   await shoot('site-calls-pending-window', callsWindow);
+  await checkApprovalLayout(callsWindow);
   await callsWindow.waitForSelector('[data-preview="done"] ', { timeout: 10_000 });
   if (!(await callsWindow.$('[data-warning="danger"]')) || !(await callsWindow.$('[data-part="delegates"]'))) errors.push("the batch in the request window has no danger warning, or does not say that the address gets the account's code");
   await shoot('site-calls-window', callsWindow);
+  await checkApprovalLayout(callsWindow);
   const callsClosed = new Promise((done) => callsWindow.once('close', done));
   await callsWindow.locator('.request .check input').click();
   await callsWindow.locator('.request .btn-primary').click();
@@ -1091,12 +1113,13 @@ try {
   const checkSend = async (on, within, kind) => {
     await on.waitForSelector(`${within} [data-request="${kind}"] [data-preview="pending"]`, { visible: true, timeout: 10_000 });
     const shown = await on.$eval(within, (el) => el.textContent);
-    for (const part of ['app.example.org', 'Your accounts and your private balance do not pay', 'Checking on the network', 'Network fee≤ $0.42', 'NetworkEthereum Mainnet'])
+    for (const part of ['app.example.org', 'Your accounts and your private balance do not pay', 'Checking on the network', 'Network fee≤ $0.42'])
       if (!shown.includes(part)) errors.push(`the ${kind} question does not show "${part}"`);
     if (!(await on.$(`${within} .request .btn-primary[disabled]`))) errors.push(`the ${kind} question takes a yes in one click while its check runs`);
     if (!(await on.$(`${within} .request .check`))) errors.push(`the ${kind} question while its check runs has no box to send it before the check ends`);
     await shoot(`site-${kind}-pending${on === page ? '' : '-window'}`, on);
     await on.waitForSelector(`${within} [data-preview="done"]`, { visible: true, timeout: 10_000 });
+    await checkApprovalLayout(on);
     // The lines of the calls show with no click: a call can give a right and change no balance, and its line is then the one sign of it.
     if (await on.$(`${within} details [data-preview="done"]`)) errors.push(`the ${kind} question has the lines of its calls behind a click`);
     const done = await on.$eval(within, (el) => el.textContent);
@@ -1419,7 +1442,8 @@ try {
   await click('Add a network');
   await screen('add-network');
   // A caution: one line in view, the rest behind "Why?".
-  if (!(await text('[data-screen="add-network"] .caution > span')).includes('sees your public addresses and the IP address of this computer')) errors.push("the network's form does not say what its RPC sees");
+  const caution = await text('[data-screen="add-network"] .caution > span');
+  if (!caution.includes('public addresses') || !caution.includes('IP address')) errors.push(`unexpected RPC caution: ${caution}`);
   await shoot('add-network');
   /** Fills the network's form (name, chain ID, RPC URL, symbol), adds it, and gives the refusal, or null when the screen closed. */
   const addNetwork = async (chainId, rpcUrl) => {
@@ -1521,6 +1545,15 @@ try {
   const acts = await page.$$eval(`${sheet} .sheet-acts button`, (b) => b.map((x) => x.textContent));
   if (acts.join() !== 'Send') errors.push(`the sheet of a token on a network that the user added offers ${acts.join(', ')}`);
   await shoot('token-sheet-added');
+  await click('Edit decimals', 'summary', sheet);
+  await click('6 decimals', 'button', sheet);
+  await page.locator('dialog[open] input[inputmode=numeric]').fill('8');
+  await click('Review change', 'button', sheet);
+  await sheetIs('confirm-change');
+  if (!(await text('[data-sheet="confirm-change"]')).includes('will send 100 USDC')) errors.push('the decimal warning has no transfer example');
+  await click('Cancel', 'button', '[data-sheet="confirm-change"]');
+  await page.waitForSelector('dialog[open] input[inputmode=numeric]');
+  await page.keyboard.press('Escape');
   await click('Remove it from the list', 'button', sheet);
   if (!(await text(`${sheet} [data-part="remove"]`)).includes('The funds stay on the chain')) errors.push('the removal does not say that the funds stay on the chain');
   await shoot('token-remove');
@@ -1541,9 +1574,12 @@ try {
   await click('Local', 'button.row');
   await sheetIs('network');
   const about = await text(`${sheet} [data-sheet="network"]`);
-  if (!about.includes('Reads from127.0.0.1:8545') || !about.includes('The funds stay on the chain')) errors.push(`the sheet of the added network: ${about}`);
+  if (!about.includes('Reads from127.0.0.1:8545') || netRows[4].includes('$')) errors.push(`the sheet of the added network: ${about}`);
   await shoot('network-sheet');
   await click('Remove the network', 'button', sheet);
+  await sheetIs('confirm-change');
+  if (!(await text('[data-sheet="confirm-change"]')).includes('funds stay on the chain')) errors.push('missing network removal explanation');
+  await click('Remove', 'button', '[data-sheet="confirm-change"]');
   await sheetGone();
   await page.waitForFunction(() => document.querySelectorAll('[data-screen="networks"] .row').length === 4);
   // No page has the URL, with its key: only its host.

@@ -12,7 +12,7 @@ import { NetworkIcon } from '../ui/NetworkIcon';
 import { useWallet } from '../wallet';
 import type { Activity, Holding, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
-import { amountOf, assetKey, holdingsOf, networksUsed, notCounted, tokenAt, unpriced, worthOf } from '../wallet/holdings';
+import { amountOf, assetKey, holdingsOf, networksUsed, notCounted, tokenAt, unpriced, worthOf, worthText } from '../wallet/holdings';
 import { entryKey } from '../wallet/nfts';
 import { NftRow } from './Nfts';
 import { BlockedHelp, OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
@@ -123,7 +123,7 @@ export const Home = ({
   // Stage the list once on unlock, never on a return from another page.
   const [step, setStep] = useState<'pre' | 'show' | 'settled'>(() => lessMotion() ? 'settled' : 'pre');
   const total = worthOf(holdings, tokens);
-  const privateTotal = worthOf(holdings, tokens, { side: 'private' });
+  const privateTotal = worthText(holdings, tokens, { side: 'private' });
   // The total in view: it counts up from 0 at the first show, and from the old total at each change after it.
   const counted = useCount(step === 'pre' ? 0 : total, step === 'settled' ? CHANGE : COUNT);
   useEffect(() => {
@@ -222,7 +222,7 @@ export const Home = ({
           <Trace key={key} of={held} style={nth(i + 4)}>
             <Row
               leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
-              title={token.name}
+              title={token.isTestnet ? `${token.name} · Testnet` : token.name}
               meta={
                 <>
                   {/* A list: rounded down with no mark. The sheet has the exact amount. */}
@@ -382,7 +382,7 @@ export const Home = ({
         {/* `data-counts`: the total in view is not yet the total, because it counts. */}
         <p className="total-line" data-counts={counted !== total || undefined}>
           <span className="total-wrap" title={!hidden && total >= 1_000_000 ? usd(total, 'down', true) : undefined}>
-            <Amount className="total">{usd(counted, 'down')}</Amount>
+            <Amount className="total">{reading ? '…' : worthText(holdings, tokens) === null ? '—' : usd(counted, 'down')}</Amount>
             {/* What the total does not count: information, behind the "?" at its end. */}
             {notCounted(unpriced(holdings, tokens)) && (
               <span className="total-note">
@@ -392,7 +392,7 @@ export const Home = ({
           </span>
         </p>
         {!empty && (
-          <span className="private-total"><Icon name="shield" size={14} /><Veiled>{usd(privateTotal, 'down')}</Veiled> private</span>
+          <span className="private-total"><Icon name="shield" size={14} /><Veiled>{privateTotal ?? '—'}</Veiled> private</span>
         )}
       </div>
       <div className="acts">

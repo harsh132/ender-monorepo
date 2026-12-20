@@ -6,7 +6,7 @@
  * an empty value for a locked service, so that no screen can show what an earlier unlock had.
  */
 import { fromUnits } from '@ender/design';
-import { BUILT_IN_NETWORKS, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, hostRisk, priceKey, shownNetworks } from '@ender/sdk';
+import { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, hostRisk, priceKey, shownNetworks } from '@ender/sdk';
 import type {
   AccountsState as SdkAccounts,
   BalancesState,
@@ -75,6 +75,7 @@ export const networksOf = (s: PageNetworks | null): NetworksState => ({
   networks: s ? (shownNetworks(s) as Network[]) : [],
   active: s?.active ?? NO_NETWORK,
   showTestnets: s?.showTestnets ?? false,
+  hiddenTestnetIds: s && !s.showTestnets ? s.networks.filter((n) => n.isTestnet).map((n) => n.chainId) : [],
   removedDefaults: s ? BUILT_IN_NETWORKS.filter((d) => !s.networks.some((n) => n.key === d.key)).map((d) => d.key) : [],
 });
 
@@ -95,8 +96,21 @@ export const networkDraftOf = (f: NetworkForm): NetworkDraft => ({
 /** A renamed native asset must never merge into an unrelated token with the same symbol. */
 export const nativeTokenOf = (n: NetworkInfo, price: number | null): TokenInfo => {
   const original = BUILT_IN_NETWORKS.find((d) => d.chainId === n.chainId)?.nativeCurrency;
-  const builtIn = n.builtIn && original?.symbol === n.nativeCurrency.symbol && original.decimals === n.nativeCurrency.decimals;
-  return { network: n.key, address: null, ...n.nativeCurrency, builtIn, price: builtIn ? price : null };
+  const sameCurrency = n.builtIn && original?.symbol === n.nativeCurrency.symbol;
+  const builtIn = sameCurrency && original.decimals === n.nativeCurrency.decimals;
+  // Changing the unit changes the price per displayed unit, but not the value of the balance.
+  const unitPrice = sameCurrency && price !== null ? price * 10 ** (n.nativeCurrency.decimals - original.decimals) : null;
+  return { network: n.key, address: null, ...n.nativeCurrency, builtIn, price: unitPrice };
+};
+
+/** Test funds have a known zero value, even with stale prices or user-added contracts. */
+export const onNetwork = (network: NetworkInfo, token: TokenInfo): TokenInfo => {
+  if (network.isTestnet) return { ...token, isTestnet: true, price: 0 };
+  if (!token.builtIn || !token.address) return token;
+  const standard = BUILT_IN_TOKENS[network.chainId]?.find((t) => t.address === token.address);
+  if (!standard || token.decimals === standard.decimals) return token;
+  const price = token.price === null ? null : token.price * 10 ** (token.decimals - standard.decimals);
+  return { ...token, separateUnits: true, price };
 };
 
 /** A token of the SDK's list as a screen has it, on the network whose key is `network`. A token that is not built in has no price. */
@@ -189,15 +203,17 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
   const allTokens: TokenInfo[] = networks.networks.flatMap((n) => [
     nativeTokenOf(n, usd(n.chainId, null)),
     ...tokens.tokens.filter((t) => t.chainId === n.chainId).map((t) => tokenInfoOf(t, n.key, usd(t.chainId, t.address))),
-  ]);
+  ].map((t) => onNetwork(n, t)));
   const list = allTokens.filter((t) => shown.some((n) => n.key === t.network));
   const decimalsOf = (network: string, token: string | null): number | undefined => list.find((t) => t.network === network && t.address === token)?.decimals;
 
   const holdings: Holding[] = [];
   for (const b of publicBalances?.phase === 'locked' ? [] : (publicBalances?.balances ?? [])) {
     // A read that never worked is not zero: no row.
-    if (b.raw === null || BigInt(b.raw) <= 0n) continue;
-    holdings.push({ network: b.network, token: b.token, owner: b.address, amount: fromUnits(BigInt(b.raw), b.decimals), ...(b.error && { old: b.error }) });
+    if (!shown.some((n) => n.key === b.network) || b.raw === null || BigInt(b.raw) <= 0n) continue;
+    // A cached balance can predate a unit change. Use the same decimals as the displayed price.
+    const decimals = decimalsOf(b.network, b.token) ?? b.decimals;
+    holdings.push({ network: b.network, token: b.token, owner: b.address, amount: fromUnits(BigInt(b.raw), decimals), ...(b.error && { old: b.error }) });
   }
 
   const open = balances && balances.phase !== 'locked' ? balances : null;

@@ -7,6 +7,7 @@ import { etaText } from '@ender/sdk';
 import { useNav } from '../nav';
 import type { Route } from '../nav';
 import { Button, Icon, Num, Sheet, SheetTop, Signed, TokenMark, Usd, Veiled, useFail, useHidden } from '../ui';
+import { TokenUnits } from './TokenUnits';
 import { NetworkIcon } from '../ui/NetworkIcon';
 import { hasPrivate, useWallet } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
@@ -287,6 +288,9 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
             </div>
           ))}
         </div>
+      )}
+      {token.address && !removing && (
+        <TokenUnits key={asset} choices={tokens.filter((t) => t.address && assetKey(t) === asset)} onSaved={onClose} />
       )}
       {removing ? (
         <div className="part stack" data-part="remove">

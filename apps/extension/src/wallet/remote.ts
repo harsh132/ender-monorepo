@@ -153,6 +153,7 @@ export const createRemoteWallet = (): Wallet => {
   const networks: Networks = {
     ...derive([nets], () => networksOf(nets.getState())),
     directory: (refresh) => nets.call('directory', refresh),
+    supportsScan: (url) => nets.call('supportsScan', url),
     add: (form) => nets.call('add', networkDraftOf(form)),
     update: (key, form) => nets.call('update', key, networkDraftOf(form)),
     restore: (key) => nets.call('restore', key),
@@ -189,6 +190,7 @@ export const createRemoteWallet = (): Wallet => {
     // A new read of the private balance reads its activity again too.
     refresh: () => Promise.all([publicBalances.call('refresh'), balances.call('refresh'), prices.call('refresh')]).then(() => {}),
     addToken: async (network, address) => tokenInfoOf(await tokens.call('add', chainOf(network), address), network),
+    setDecimals: (network, address, decimals) => tokens.call('setDecimals', chainOf(network), address, decimals),
     removeToken: async (network, address) => tokens.call('remove', chainOf(network), address),
   };
   /**

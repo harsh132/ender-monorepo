@@ -91,6 +91,9 @@ export type BalancesOptions = {
   engine: Engine;
   /** The RAILGUN networks that show are the ones that the service scans, with their RPCs. */
   networks: Store<NetworksState>;
+  /** Read only while the vault is unlocked. Never retain the phrase between scans. */
+  unlockPhrase?: () => string;
+  beforeRestart?: () => Promise<void>;
   /** For the symbols. A token that the list does not have is learned. */
   tokens: Pick<TokensService, 'getState' | 'subscribe' | 'learn'>;
   log?: (level: 'log' | 'error', message: string) => void;
@@ -185,7 +188,7 @@ type Run = { mine: number; id: string; queued: string[]; pumping: Promise<void> 
  * past RAILGUN's page timeouts and gave wrong balances (wallet2's `sync-queue.ts`). A network that
  * shows later (the testnet setting) joins the queue.
  */
-export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000, retryMs = 5000 }: BalancesOptions): BalancesService => {
+export const createBalances = ({ engine, networks, tokens, unlockPhrase, beforeRestart, log, sweepMs = 60_000, retryMs = 5000 }: BalancesOptions): BalancesService => {
   let state: BalancesState = {
     phase: 'locked',
     railgunAddress: null,
@@ -220,7 +223,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
   /** How long a lock waits for the engine's stop. The new document clears the memory either way. */
   const STOP_MS = 5000;
   /** By network key: the provider load of the engine document. A new document has none. */
-  const providers = new Map<string, Promise<void>>();
+  const providers = new Map<string, { urls: string[]; load: Promise<void> }>();
   // RAILGUN reports a failed scan as an `Incomplete` status and can still resolve the refresh.
   const incomplete = new Set<number>();
   /** By chain: the scan that waits for RAILGUN's `Complete`. True at the event; false after `COMPLETE_MS`, or at a lock. */
@@ -544,13 +547,13 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     let p = providers.get(n.key);
     if (!p) {
       const load = engine.send({ type: 'loadProvider', networkName: RAILGUN_NETWORKS[n.key]!, providerConfig: providerConfig(n), pollingInterval: POLL_MS }).then(() => {});
-      providers.set(n.key, load);
+      p = { urls: n.scanRpcUrls ?? n.rpcUrls, load };
+      providers.set(n.key, p);
       load.catch(() => {
-        if (providers.get(n.key) === load) providers.delete(n.key);
+        if (providers.get(n.key)?.load === load) providers.delete(n.key);
       });
-      p = load;
     }
-    return p;
+    return p.load;
   };
 
   /**
@@ -691,13 +694,46 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     else if (n.phase === 'error') set({ phase: 'error', error: n.error ?? 'The network list did not open.' });
   };
 
+  // A loaded provider owns a poller in the shared engine. Only a fresh engine document
+  // releases it. Reuse the open database and the engine's persisted trees, as on unlock.
+  const changedProvider = (list: NetworkInfo[]) => [...providers].some(([key, loaded]) => {
+    const n = list.find((item) => item.key === key);
+    if (!n) return true;
+    const urls = n.scanRpcUrls ?? n.rpcUrls;
+    return urls.length !== loaded.urls.length || urls.some((url, i) => url !== loaded.urls[i]);
+  });
+  let pendingRestart: number | null = null;
+  const reconnect = async (mine: number) => {
+    if (!unlockPhrase || pendingRestart === mine) return;
+    pendingRestart = mine;
+    let expected = mine;
+    try {
+      await beforeRestart?.();
+      const list = wanted();
+      if (attempt !== mine || !db || !list || !changedProvider(list)) return;
+      const currentDb = db;
+      const drained = close();
+      expected = attempt;
+      await Promise.all([drained, restarting]);
+      if (attempt === expected) await open(currentDb, unlockPhrase());
+    } catch (e) {
+      if (attempt === expected) set({ phase: 'error', error: message(e) });
+    } finally {
+      if (pendingRestart === mine) pendingRestart = null;
+    }
+  };
+
   /** A change of the network list or the token list: the rows again, and a scan of each network that shows and waits. */
   const onLists = (): void => {
     if (state.phase === 'locked') return;
     show();
+    const list = wanted();
+    if (list && unlockPhrase && changedProvider(list)) {
+      void reconnect(attempt);
+      return;
+    }
     const r = run;
     if (!r || state.phase === 'error') return;
-    const list = wanted();
     if (!list) return settle(r);
     // Waiting and in no queue: a network that was not shown when its turn came, or never before.
     const fresh = list.filter((n) => !r.queued.includes(n.key) && (scans.get(n.key)?.status ?? 'waiting') === 'waiting');

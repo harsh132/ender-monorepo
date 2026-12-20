@@ -313,10 +313,12 @@ it('tokens: added from its address on chain, read by the public balances and the
 
   // It stays after a lock.
   await balances.close();
+  await tokens.setDecimals(31337, other, 8);
+  expect(await send.preview({ network: 'custom-31337', from: 0, to: Wallet.createRandom().address, token: other, amount: '0.01' })).toMatchObject({ amount: '1000000' });
   await tokens.close();
   expect(tokens.getState().tokens.some((t) => t.address === other)).toBe(false);
   await tokens.open(w.db, w.words);
-  expect(tokens.getState().tokens.filter((t) => !t.builtIn)).toEqual([added]);
+  expect(tokens.getState().tokens.filter((t) => !t.builtIn)).toEqual([{ ...added, decimals: 8 }]);
 
   await balances.open(w.db, w.words);
   await tokens.remove(31337, other);

@@ -11,6 +11,7 @@ import type { TokenInfo } from '../wallet';
 import { amountOf, assetKey } from '../wallet/holdings';
 import { Pick, chosenMark } from './form';
 import { Screen, TokenNote } from './parts';
+import { TokenUnits } from './TokenUnits';
 
 /** Each token that is not built in: the ones that the user added, and the ones that the wallet found. One opens in its sheet. */
 export const Tokens = () => {
@@ -20,6 +21,7 @@ export const Tokens = () => {
   const { networks } = useStore(wallet.networks);
   // The native currency of a network that the user added is not built in either: it goes with its network.
   const added = tokens.filter((t) => !t.builtIn && t.address !== null);
+  const defaults = tokens.filter((t) => t.builtIn && t.address !== null);
   return (
     <Screen
       name="tokens"
@@ -62,6 +64,7 @@ export const Tokens = () => {
         );
       })}
       {added.length === 0 && <p className="list-note">No token yet.</p>}
+      {!!defaults.length && <TokenUnits choices={defaults} label="Edit built-in token decimals" />}
     </Screen>
   );
 };

@@ -9,6 +9,7 @@ import {
   BUILT_IN_TOKENS,
   createBalances,
   createEngineChannel,
+  createTokens,
   etaText,
   openWalletDb,
   type BalancesOptions,
@@ -776,6 +777,72 @@ const scanEngine = (reply?: (c: Parameters<Engine['send']>[0]) => unknown) => {
 };
 
 const statuses = (svc: { getState(): { scans: { network: string; status: string }[] } }) => svc.getState().scans.map((s) => `${s.network}:${s.status}`);
+
+test('balances: replacing the RPC mid-scan reloads the existing wallet once with the latest provider', async () => {
+  const e = scanEngine();
+  const networks = networksOf();
+  const words = phrase();
+  const send = e.engine.send;
+  const providers: unknown[] = [];
+  e.engine.send = (command) => {
+    if (command.type === 'loadProvider') providers.push(command.providerConfig);
+    return send(command);
+  };
+  let finish!: () => void;
+  const busy = new Promise<void>((done) => { finish = done; });
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks, unlockPhrase: () => words, beforeRestart: () => busy });
+  const opening = svc.openWith(words);
+  await e.answer('load Ethereum_Sepolia');
+  await until(() => e.log.includes('scan 11155111'));
+  const change = (url: string) => networks.patch({ networks: [{ ...network('sepolia'), rpcUrls: [url] }] });
+  change('https://first.example');
+  change('https://second.example');
+  expect(e.log).not.toContain('stop');
+  finish();
+  await opening;
+  await e.answer('load Ethereum_Sepolia');
+  await e.answer('scan 11155111');
+  await until(() => svc.getState().phase === 'ready');
+  expect(e.log.filter((s) => s === 'stop')).toHaveLength(1);
+  expect(e.log.filter((s) => s === 'loadWallet')).toHaveLength(1);
+  expect(providers[1]).toMatchObject({ providers: [{ provider: 'https://second.example' }] });
+  expect(e.most()).toBe(1);
+  change('https://second.example');
+  await Bun.sleep(5);
+  expect(e.log.filter((s) => s === 'stop')).toHaveLength(1);
+  networks.patch({ networks: [], active: null });
+  await until(() => e.log.filter((s) => s === 'stop').length === 2 && svc.getState().phase === 'ready');
+  expect(svc.getState().scans).toEqual([]);
+  await svc.close();
+});
+
+test('balances: a lock cancels a pending provider restart', async () => {
+  const networks = networksOf();
+  const unlockPhrase = jest.fn(phrase);
+  const svc = balancesOn(memorySql([]), { engine: fakeEngine(() => {}), networks, unlockPhrase });
+  await svc.openWith(phrase());
+  networks.patch({ networks: [] });
+  await svc.close();
+  await Bun.sleep(5);
+  expect(unlockPhrase).not.toHaveBeenCalled();
+  expect(svc.getState().phase).toBe('locked');
+});
+
+test('tokens: a decimal edit survives reopening and stays scoped to one contract and chain', async () => {
+  const words = phrase();
+  const db = await openWalletDb(memorySql([]), words);
+  const svc = createTokens({ networks: networksOf() });
+  await svc.open(db, words);
+  const token = BUILT_IN_TOKENS[11155111]!.find((t) => t.symbol === 'USDC')!;
+  await expect(svc.setDecimals(11155111, token.address, 37)).rejects.toThrow('0 to 36');
+  await svc.setDecimals(11155111, token.address, 8);
+  await svc.close();
+  await svc.open(db, words);
+  expect(svc.getState().tokens.find((t) => t.address === token.address)?.decimals).toBe(8);
+  expect(token.decimals).toBe(6);
+  expect(svc.getState().tokens.find((t) => t.chainId === 1 && t.symbol === 'USDC')?.decimals).toBe(6);
+  await svc.close();
+});
 
 test('balances: the networks scan one at a time, the active one first, and each shows its own result', async () => {
   const e = scanEngine();

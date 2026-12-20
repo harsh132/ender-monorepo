@@ -226,12 +226,12 @@ const PROBE_MAX_BYTES = 4_096;
  * balances, with no error. Throws a message for the user. One try (no ethers retry), and one
  * deadline for all of it: the transport's request has none of its own.
  */
-export const probeRpc = async (url: string, chainId: number, timeoutMs = 8_000): Promise<void> => {
+const probeRequest = async (url: string, method: string, params: unknown[], timeoutMs: number): Promise<unknown> => {
   const req = new FetchRequest(url);
   req.timeout = timeoutMs;
   req.setThrottleParams({ maxAttempts: 1 });
   req.setHeader('content-type', 'application/json');
-  req.body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] });
+  req.body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let res: Awaited<ReturnType<FetchRequest['send']>>;
   try {
@@ -257,11 +257,29 @@ export const probeRpc = async (url: string, chainId: number, timeoutMs = 8_000):
     throw new Error(`${url} did not answer with JSON-RPC.`);
   }
   if (body?.error) throw new Error(`${url}: ${typeof body.error.message === 'string' ? body.error.message.slice(0, 120) : 'an RPC error'}`);
-  // A chain ID is a hex quantity of at most 64 bits: nothing else is read as a number.
-  const result = body?.result;
+  return body?.result;
+};
+
+export const probeRpc = async (url: string, chainId: number, timeoutMs = 8_000): Promise<void> => {
+  const result = await probeRequest(url, 'eth_chainId', [], timeoutMs);
   if (typeof result !== 'string' || !/^0x[0-9a-f]{1,16}$/i.test(result)) throw new Error(`${url} gave no chain ID.`);
   const actual = BigInt(result);
   if (actual !== BigInt(chainId)) throw new Error(`${url} is an RPC of chain ID ${actual}, not ${chainId}.`);
+};
+
+/** Check the scanner's log range without sending any wallet data or reading a busy contract. */
+export const supportsScanRpc = async (url: string, timeoutMs = 8_000): Promise<boolean> => {
+  if (!webUrl(url, true)) return false;
+  try {
+    const head = await probeRequest(url, 'eth_blockNumber', [], timeoutMs);
+    if (typeof head !== 'string' || !/^0x[0-9a-f]{1,16}$/i.test(head)) return false;
+    const start = BigInt(head) > 499n ? BigInt(head) - 499n : 0n;
+    const filter = { fromBlock: '0x' + start.toString(16), toBlock: head, topics: ['0x' + '0'.repeat(64)] };
+    return Array.isArray(await probeRequest(url, 'eth_getLogs', [filter], timeoutMs));
+  } catch {
+    // A provider's error can contain an API key. Only the capability result leaves the core.
+    return false;
+  }
 };
 
 /** A key that cannot be a built-in's. */

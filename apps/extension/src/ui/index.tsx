@@ -878,6 +878,8 @@ export const Sheet = ({ title, head, open, onClose, secret, children, palette }:
       onCancel={(e) => {
         // Escape: without this, the dialog closes by itself while `open` still says that it is open.
         e.preventDefault();
+        // A confirmation can sit over a detail sheet. Escape dismisses only the top one.
+        e.stopPropagation();
         onClose();
       }}
       onClick={(e) => e.target === e.currentTarget && onClose()}

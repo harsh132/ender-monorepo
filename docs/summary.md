@@ -5,6 +5,7 @@ Ender is a self-custody Ethereum wallet with a RAILGUN private balance. It will 
 | File | Read it for |
 |---|---|
 | summary.md | What Ender is, the plan, and its state today |
+| [philosophy.md](philosophy.md) | The principles behind Ender's product decisions |
 | [decisions.md](decisions.md) | Each decision with its date and reason |
 | [operations.md](operations.md) | How to build, test and run |
 | [research/](research/README.md) | Findings from proofs of concept |
@@ -44,7 +45,7 @@ Steps:
 
 ## Known issues
 
-- [ ] **Restart private scans automatically when an RPC changes.** Switch the affected network to the new provider after the change is saved, without requiring a lock and unlock. Stop the previous scan and resume from saved progress without duplicate polling.
+- [ ] **Revisit decimal overrides when token metadata and live prices are available.** Offer an on-demand lookup of ERC-20 decimals from the contract and native decimals by chain ID from Chainlist or a comparable directory. Show the source and let the user choose whether to apply the result. Store only the chosen decimals. If the lookup fails, keep the user's setting. Revisit whether a review indicator or any change to USD valuation would help with real price data. For now, warn at edit time, keep transaction reviews free of extra badges and retain available USD values.
 
 - **The activity has no public receives.** The wallet has no backend and no indexer, so it has no record of what a public address receives: the activity shows what the wallet sent, and what the private balance received. The public balances still show each amount that arrived.
 

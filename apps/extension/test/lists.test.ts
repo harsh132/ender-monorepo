@@ -35,11 +35,12 @@ const NETWORKS: NetworkInfo[] = [...BUILT_IN_NETWORKS, LOCAL];
 test('custom currency metadata keeps chain support but cannot impersonate a priced token', () => {
   const eth = NETWORKS[0]!;
   expect(nativeTokenOf({ ...eth, name: 'Renamed' }, 500)).toMatchObject({ builtIn: true, price: 500 });
-  for (const patch of [{ symbol: 'USDC' }, { decimals: 6 }]) {
-    const changed = { ...eth, nativeCurrency: { ...eth.nativeCurrency, ...patch } };
-    expect(nativeTokenOf(changed, 500)).toMatchObject({ builtIn: false, price: null });
-    expect(hasPrivate([changed], changed.key)).toBe(true);
-  }
+  const renamed = { ...eth, nativeCurrency: { ...eth.nativeCurrency, symbol: 'USDC' } };
+  expect(nativeTokenOf(renamed, 500)).toMatchObject({ builtIn: false, price: null });
+  expect(hasPrivate([renamed], renamed.key)).toBe(true);
+  const changed = { ...eth, nativeCurrency: { ...eth.nativeCurrency, decimals: 19 } };
+  expect(nativeTokenOf(changed, 500)).toMatchObject({ builtIn: false, price: 5000 });
+  expect(hasPrivate([changed], changed.key)).toBe(true);
 });
 
 test('an RPC URL with a key is its host only: in an error of the add, of the real check, and of the SDK', async () => {
@@ -98,14 +99,15 @@ test("the real wallet's shapes: a network with its host and no URL, the form's d
 const ME = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 const COPY = '0x' + 'cd'.repeat(20);
 const TOKENS: TokenInfo[] = [
-  { network: 'sepolia', address: null, symbol: 'ETH', name: 'Sepolia Ether', decimals: 18, builtIn: true, price: 2000 },
+  { network: 'ethereum', address: null, symbol: 'ETH', name: 'Ether', decimals: 18, builtIn: true, price: 2000 },
+  { network: 'sepolia', address: null, symbol: 'ETH', name: 'Sepolia Ether', decimals: 18, builtIn: true, isTestnet: true, price: 0 },
   { network: 'custom-31337', address: null, symbol: 'ETH', name: 'ETH', decimals: 18, builtIn: false, price: null },
   { network: 'custom-31337', address: COPY, symbol: 'USDC', name: 'USD Coin', decimals: 6, builtIn: false, price: null },
 ];
 
 test('a token with no price: no "$0.00" where it is alone, and a total that says what it does not count', () => {
   const holdings: Holding[] = [
-    { network: 'sepolia', token: null, owner: PRIVATE, amount: '1' },
+    { network: 'ethereum', token: null, owner: PRIVATE, amount: '1' },
     { network: 'custom-31337', token: null, owner: ME, amount: '3' },
     { network: 'custom-31337', token: COPY, owner: ME, amount: '250' },
   ];

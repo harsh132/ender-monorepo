@@ -7,6 +7,7 @@
  * Chrome API. Its files are next to the page, as the extension's are next to this document.
  */
 import { fromUnits } from '@ender/design';
+import { supportsScanRpc } from '@ender/sdk';
 import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store, type TxRecord } from '@ender/sdk';
 import { createSwapRouter } from '@ender/swap';
 import { createWebSqlite } from '@ender/web-sqlite';
@@ -161,6 +162,15 @@ const SPONSOR = process.env.SPONSOR_URL ? { url: process.env.SPONSOR_URL, chainI
 // Every service, wired by the SDK. The extension has no secure store that opens before an unlock, so
 // the session opens the app database (the network list, the wallet's name) at each unlock too.
 const wallet = createWallet({
+  beforeScanRestart: () => new Promise<void>((resolve) => {
+    const check = () => {
+      if (running.phase === 'proving' || running.phase === 'sending') return;
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = runningStore.subscribe(check);
+    check();
+  }),
   engine: channel.engine,
   secrets,
   gate,
@@ -494,6 +504,10 @@ const registry = (page: Port) => ({
   networks: expose(view(networks, (s) => ({ ...s, networks: s.networks.map(forPage), active: s.active && forPage(s.active) })), {
     // Only public catalog entries, fetched through the SDK's configured transport.
     directory: (refresh: boolean) => fetchDirectory(refresh === true),
+    supportsScan: (url: string) => {
+      if (session.getState().status !== 'open' || typeof url !== 'string') throw new Error('Unlock the wallet first.');
+      return supportsScanRpc(url);
+    },
     add: (draft: NetworkDraft) =>
       networks.add(draft).then(
         (n) => n.key,
@@ -513,6 +527,7 @@ const registry = (page: Port) => ({
   }),
   // A token by its contract: the SDK reads its words on its chain. The page gets them, to show what was read.
   tokens: expose(tokens, {
+    setDecimals: (chainId: number, address: string, decimals: number) => hidden(tokens.setDecimals(chainId, address, decimals)),
     add: (chainId: number, address: string) => hidden(tokens.add(chainId, address)),
     remove: (chainId: number, address: string) => hidden(tokens.remove(chainId, address)),
   }),

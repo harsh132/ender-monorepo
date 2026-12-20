@@ -61,13 +61,14 @@ export type Network = NetworkInfo & { rpcHost: string | null };
 
 /** `active`: the network of a transaction that names none. No screen changes it: a form chooses the network with the token. */
 /** `networks`: the networks that show; the test networks only while `showTestnets` is on. */
-export type NetworksState = { networks: Network[]; active: Network; showTestnets: boolean; removedDefaults?: string[] };
+export type NetworksState = { networks: Network[]; active: Network; showTestnets: boolean; removedDefaults?: string[]; hiddenTestnetIds?: number[] };
 
 /** Directory entries supply decimals and testnet status. Manual entries use the original defaults. */
 export type NetworkForm = { name: string; shortName?: string; chainId: number; rpcUrl: string; symbol: string; currencyName?: string; explorer: string; decimals?: number; isTestnet?: boolean };
 
 export type Networks = Store<NetworksState> & {
   directory(refresh: boolean): Promise<DirectoryNetwork[]>;
+  supportsScan(url: string): Promise<boolean>;
   /**
    * Adds a network after its RPC answers with its chain ID: the network's `key`. It fails with a
    * message for the user, which names an RPC by its host only.
@@ -202,7 +203,11 @@ export type TokenInfo = {
    * contract gives its symbol and name, and they can copy another token's ("USDC").
    */
   builtIn: boolean;
-  /** US dollars for one token. Null: no price. A token that is not built in has none. */
+  /** Inherited from the network when building the portfolio. */
+  isTestnet?: boolean;
+  /** Units differ across chains, so amounts cannot be summed by symbol. */
+  separateUnits?: boolean;
+  /** US dollars for one token. Zero for test funds, null for a missing price. */
   price: number | null;
 };
 
@@ -297,6 +302,7 @@ export type Portfolio = Store<PortfolioState> & {
    * the list already, a network that did not answer.
    */
   addToken(network: string, address: string): Promise<TokenInfo>;
+  setDecimals(network: string, address: string, decimals: number): Promise<void>;
   /**
    * Only a token that is not built in. Its funds stay on the chain, and the lists do not show them.
    * A private balance that holds it brings it back at a later unlock.

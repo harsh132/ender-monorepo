@@ -5,7 +5,8 @@ import { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, RAILGUN_WRAPPED, priceKey } from '@
 import type { AccountsState, AssetBalance, Balance, BalancesState, NetworksState, PricesState, PublicBalancesState, SitesState, TokensState } from '@ender/sdk';
 
 import { PRIVATE } from '../src/wallet';
-import { accountsOf, portfolioOf, siteOrigin, sitesOf } from '../src/wallet/adapt';
+import { amountOf, assetKey, unpriced, worthOf, worthText } from '../src/wallet/holdings';
+import { accountsOf, networksOf, portfolioOf, siteOrigin, sitesOf } from '../src/wallet/adapt';
 import type { SdkStates } from '../src/wallet/adapt';
 
 const SEPOLIA = 11155111;
@@ -24,7 +25,7 @@ const tokens: TokensState = {
   ],
   error: null,
 };
-// The fake token has a price here too: the mapping must not give it one.
+// Even stale quotes for these assets must not count towards real balances.
 const prices: PricesState = {
   phase: 'ready',
   prices: { [priceKey(SEPOLIA, null)]: { usd: 3000, at: 1 }, [priceKey(SEPOLIA, USDC)]: { usd: 1, at: 1 }, [priceKey(SEPOLIA, FAKE_USDC)]: { usd: 1, at: 1 } },
@@ -67,17 +68,57 @@ const balances: BalancesState = {
 };
 const states: SdkStates = { networks, tokens, prices, publicBalances, balances };
 
-test('the native currency and a built-in token, with their prices and their decimals', () => {
+test('native and contract test balances retain their quantities and have zero USD value', () => {
   const p = portfolioOf(states);
   expect(p.holdings).toContainEqual({ network: 'sepolia', token: null, owner: ME, amount: '1.5' });
   expect(p.holdings).toContainEqual({ network: 'sepolia', token: USDC, owner: ME, amount: '2.5' });
-  expect(p.tokens.find((t) => t.network === 'sepolia' && t.address === null)).toEqual({ network: 'sepolia', address: null, symbol: 'ETH', name: 'Sepolia Ether', decimals: 18, builtIn: true, price: 3000 });
-  expect(p.tokens.find((t) => t.address === USDC)).toMatchObject({ decimals: 6, builtIn: true, price: 1 });
+  expect(p.tokens.find((t) => t.network === 'sepolia' && t.address === null)).toMatchObject({ symbol: 'ETH', decimals: 18, builtIn: true, price: 0 });
+  expect(p.tokens.find((t) => t.address === USDC)).toMatchObject({ decimals: 6, builtIn: true, price: 0 });
+  expect(worthText(p.holdings, p.tokens)).toBe('$0.00');
+  expect(unpriced(p.holdings, p.tokens)).toBe(0);
 });
 
-test('a token that is not built in has no price, and its own row', () => {
+test('test funds stay separate from the mainnet asset even when the symbols match', () => {
+  const p = portfolioOf({
+    ...states,
+    prices: { ...prices, prices: { ...prices.prices, [priceKey(1, null)]: { usd: 3000, at: 1 } } },
+    publicBalances: { ...publicBalances, balances: [...publicBalances.balances, { ...row(null, 18, '2000000000000000000'), network: 'ethereum', chainId: 1 }] },
+  });
+  expect(amountOf(p.holdings, p.tokens, { asset: 'ETH' })).toBe('2');
+  expect(worthOf(p.holdings, p.tokens)).toBe(6000);
+  expect(worthOf(p.holdings, p.tokens, { side: 'private' })).toBe(0);
+});
+
+test('a native decimal edit keeps the USD value of a cached balance before the next refresh', () => {
+  const eth = networks.networks.find((n) => n.chainId === 1)!;
+  const edited = { ...eth, nativeCurrency: { ...eth.nativeCurrency, decimals: 19 } };
+  const p = portfolioOf({
+    ...states,
+    networks: { ...networks, networks: [edited], active: edited },
+    prices: { ...prices, prices: { [priceKey(1, null)]: { usd: 3000, at: 1 } } },
+    publicBalances: { ...publicBalances, balances: [{ ...row(null, 18, '1000000000000000000'), network: eth.key, chainId: 1 }] },
+  });
+  expect(p.holdings[0]?.amount).toBe('0.1');
+  expect(worthOf(p.holdings, p.tokens)).toBe(3000);
+});
+
+test('changing an ERC-20 unit preserves its value and keeps its quantities separate', () => {
+  const usdc = BUILT_IN_TOKENS[1]!.find((t) => t.symbol === 'USDC')!;
+  const p = portfolioOf({
+    ...states,
+    tokens: { ...tokens, tokens: [{ ...usdc, chainId: 1, builtIn: true, decimals: 8 }] },
+    prices: { ...prices, prices: { [priceKey(1, usdc.address)]: { usd: 1, at: 1 } } },
+    publicBalances: { ...publicBalances, balances: [{ ...row(usdc.address, 6, '1000000'), network: 'ethereum', chainId: 1 }] },
+  });
+  const token = p.tokens.find((t) => t.address === usdc.address)!;
+  expect(assetKey(token)).not.toBe('USDC');
+  expect(amountOf(p.holdings, p.tokens, { asset: assetKey(token) })).toBe('0.01');
+  expect(worthOf(p.holdings, p.tokens)).toBe(1);
+});
+
+test('a user-added test token also has zero value', () => {
   const p = portfolioOf(states);
-  expect(p.tokens.find((t) => t.address === FAKE_USDC)).toMatchObject({ symbol: 'USDC', builtIn: false, price: null });
+  expect(p.tokens.find((t) => t.address === FAKE_USDC)).toMatchObject({ symbol: 'USDC', builtIn: false, price: 0 });
   expect(p.holdings).toContainEqual({ network: 'sepolia', token: FAKE_USDC, owner: ME, amount: '7' });
 });
 
@@ -88,8 +129,11 @@ test("the native currency of a network that the user added is not built in, and 
 });
 
 test('with test networks off, a Sepolia token is not in the lists, but its name stays for a transaction', () => {
+  const hidden = networksOf({ ...networks, networks: networks.networks.map((n) => ({ ...n, rpcHost: null })), active: null, showTestnets: false });
+  expect(hidden.hiddenTestnetIds).toEqual([SEPOLIA]);
   const p = portfolioOf({ ...states, networks: { ...networks, showTestnets: false } });
   expect(p.tokens.some((t) => t.network === 'sepolia')).toBe(false);
+  expect(p.holdings.some((h) => h.network === 'sepolia')).toBe(false);
   expect(p.allTokens.find((t) => t.network === 'sepolia' && t.address === null)).toMatchObject({ symbol: 'ETH', name: 'Sepolia Ether' });
   expect(p.allTokens.find((t) => t.address === USDC)).toMatchObject({ network: 'sepolia', decimals: 6 });
 });

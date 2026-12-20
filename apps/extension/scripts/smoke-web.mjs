@@ -68,7 +68,11 @@ try {
       );
       await found.asElement().click();
     };
-    const shoot = (name) => page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+    const shoot = async (name) => {
+      await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) =>
+        Number.isFinite(a.effect?.getComputedTiming().endTime) && a.playState === 'running').map((a) => a.finished)));
+      await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+    };
     const reaction = (name) => page.waitForSelector(`.pip-play [data-trick="${name}"]`, { timeout: 2000 });
     const settled = () => page.waitForSelector('.pip-play [data-trick]', { hidden: true, timeout: 3000 });
 
@@ -328,6 +332,26 @@ try {
       await screen(route);
       check(await canvas() === irisCanvas, `${theme}: ${label} lost the Home background`);
     }
+    await click('Settings', '.side-nav button');
+    await screen('settings');
+    await click('Tokens', '[data-screen="settings"] button');
+    await screen('tokens');
+    await click('Edit built-in token decimals', '[data-screen="tokens"] summary');
+    const editUsdc = async (value) => {
+      await click('USDC · Ethereum', '.unit-option');
+      await page.locator('dialog[open] input[inputmode=numeric]').fill(value);
+      await click('Review change', 'dialog[open] button');
+      await page.waitForSelector('[data-sheet="confirm-change"]');
+      if (value === '8') {
+        check(await page.$eval('[data-sheet="confirm-change"]', (el) => el.textContent.includes('will send 100 USDC')), `${theme}: missing contract decimal example`);
+        await shoot('token-decimals');
+      }
+      await click('Save change', '[data-sheet="confirm-change"] button');
+      await page.waitForSelector('dialog[open]', { hidden: true });
+      check(await page.$$eval('.unit-option', (rows, next) => rows.some((el) => el.textContent.includes('USDC · Ethereum') && el.textContent.includes(next + ' decimals')), value), `${theme}: contract decimal change did not save`);
+    };
+    await editUsdc('8');
+    await editUsdc('6');
     await click('Networks', '.side-nav button');
     await screen('networks');
     check(await canvas() === irisCanvas, `${theme}: Networks lost the Settings background`);
@@ -350,11 +374,26 @@ try {
     await screen('add-network');
     check(!(await page.content()).includes('mock-test-key'), `${theme}: private RPC visible when editing`);
     await shoot('network-edit');
+    await page.locator('[data-screen="add-network"] input[name="decimals"]').fill('19');
     await click('Save changes');
+    await page.waitForSelector('[data-sheet="confirm-change"]');
+    check(await page.$eval('[data-sheet="confirm-change"]', (el) => el.textContent.includes('will send 10 ETH')), `${theme}: missing native decimal example`);
+    await shoot('network-decimals');
+    await click('Save changes', '[data-sheet="confirm-change"] button');
     await screen('networks');
     await click('Main account chain', '.net-configured button');
+    check(await page.$eval('[data-sheet="network"]', (el) => el.textContent.includes('Decimals19')), `${theme}: decimals did not persist`);
+    await click('Reset to defaults', 'dialog button');
+    await click('Reset', '[data-sheet="confirm-change"] button');
+    await page.waitForSelector('dialog[open]', { hidden: true });
+    await click('Ethereum Mainnet', '.net-configured button');
+    check(await page.$eval('[data-sheet="network"]', (el) => el.textContent.includes('Decimals18')), `${theme}: reset did not restore decimals`);
     await click('Remove the network', 'dialog button');
+    await click('Cancel', '[data-sheet="confirm-change"] button');
+    await click('Remove the network', 'dialog button');
+    await click('Remove', '[data-sheet="confirm-change"] button');
     await page.waitForSelector('.net-restore button');
+    await page.waitForSelector('dialog[open]', { hidden: true });
     check(await page.$$eval('.net-configured button', (items) => items.length === 2), `${theme}: default was not removed`);
     await click('Ethereum Mainnet', '.net-restore button');
     await page.waitForFunction(() => !document.querySelector('.net-restore'));
@@ -389,6 +428,7 @@ try {
     check(!JSON.stringify(await page.evaluate(() => ({ ...localStorage }))).includes('mock-test-key'), `${theme}: key in local storage`);
     await click('BNB Smart Chain', '.net-group .row-btn');
     await click('Remove the network', 'dialog button');
+    await click('Remove', '[data-sheet="confirm-change"] button');
     await page.waitForFunction(() => document.querySelectorAll('.net-configured .row-btn').length === 3);
     await click('Browse Chainlist', '.net-action');
     await page.waitForSelector('.net-results[data-status="ready"] .row');
@@ -407,7 +447,20 @@ try {
     await click('Add the network');
     await screen('networks');
     await click('Base', '.net-group .row-btn');
+    await click('Edit network', 'dialog button');
+    await screen('add-network');
+    await click('More settings', '[data-screen="add-network"] summary');
+    await page.click('[role="switch"][aria-label="Test network"]');
+    await click('Save changes');
+    await click('Save changes', '[data-sheet="confirm-change"] button');
+    await screen('networks');
+    check(!await page.$eval('.net-configured', (el) => el.textContent.includes('Base')), `${theme}: hidden testnet still shown`);
+    await click('Show testnets', '.net-page .link');
+    await click('Base', '.net-group .row-btn');
     await click('Remove the network', 'dialog button');
+    await click('Remove', '[data-sheet="confirm-change"] button');
+    await page.waitForSelector('dialog[open]', { hidden: true });
+    await page.click('[role="switch"][aria-label="Show testnets"]');
     await page.waitForFunction(() => document.querySelectorAll('.net-configured .row-btn').length === 3);
     check(await page.evaluate(() => window.catalogRequests === 8), `${theme}: search should be local`);
     await click('Home', '.side-nav button');

@@ -28,7 +28,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
   const nav = useNav();
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
-  const { tokens, holdings } = useStore(wallet.portfolio);
+  const { tokens, holdings, loading } = useStore(wallet.portfolio);
   const { networks } = useStore(wallet.networks);
   const fail = useFail();
   const close = (): void => setOpen(null);
@@ -54,7 +54,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
           <div className="sum-value">
             <span data-balance="public">
               <Veiled>
-                <Usd value={worthOf(holdings, tokens, { side: 'public' })} round="down" />
+                {loading && !holdings.length ? '…' : worthText(holdings, tokens, { side: 'public' }) ?? '—'}
               </Veiled>
             </span>
             {/* What the sum does not count: information, behind the "?". */}

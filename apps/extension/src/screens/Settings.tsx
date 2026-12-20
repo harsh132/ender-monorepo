@@ -75,7 +75,7 @@ export const Settings = () => {
       <Row title="Wallet name" end={opens(name ?? NO_NAME)} onClick={() => setNaming(true)} />
       <Row title="Networks" end={opens(String(networks.length))} onClick={() => nav.go({ name: 'networks' })} />
       <Row title="Enable test networks" meta="Sepolia and added testnets" end={<Switch label="Enable test networks" checked={showTestnets} onChange={(on) => void wallet.networks.setShowTestnets(on).catch(fail)} />} />
-      <Row title="Tokens" meta="The ones that you added" end={opens(String(tokens.filter((t) => !t.builtIn && t.address !== null).length))} onClick={() => nav.go({ name: 'tokens' })} />
+      <Row title="Tokens" meta="Added tokens and decimals" end={opens(String(tokens.filter((t) => !t.builtIn && t.address !== null).length))} onClick={() => nav.go({ name: 'tokens' })} />
       {/* The web build connects to no site. */}
       {!__WEB__ && <Row title="Connected sites" end={opens(String(sites.length))} onClick={() => nav.go({ name: 'sites' })} />}
       <Row title="Security" meta="Passkey, password, recovery phrase" end={opens(vault.quickUnlock ? 'Passkey on' : undefined)} onClick={() => nav.go({ name: 'security' })} />

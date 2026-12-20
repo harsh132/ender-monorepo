@@ -10,7 +10,7 @@
  */
 import { fromUnits, sumAmounts, toUnits } from '@ender/design';
 import { BUILT_IN_NETWORKS, colorForChainId } from '@ender/sdk';
-import { nativeTokenOf, networksOf } from './adapt';
+import { nativeTokenOf, networksOf, onNetwork } from './adapt';
 import type { NetworkForm } from './index';
 import { fetchDirectory } from '../network-directory';
 import type { Account, SessionState, VaultState } from '@ender/sdk';
@@ -89,6 +89,7 @@ type Saved = {
   showTestnets?: boolean;
   /** The tokens that are not built in: added, or found. A network that is not in the list hides its own. */
   tokens: TokenInfo[];
+  units?: Record<string, number>;
   holdings: Holding[];
   activity: Activity[];
   sites: Site[];
@@ -328,12 +329,14 @@ export const createMockWallet = (pace = 1): Wallet => {
   });
   const allTokens = (every = false): TokenInfo[] => {
     const list = every ? configured() : allNetworks();
-    return [
-      ...TOKENS.filter((t) => list.some((n) => n.key === t.network)).map((t) =>
-        t.address ? t : nativeTokenOf(list.find((n) => n.key === t.network)!, t.price)),
-      ...list.filter((n) => !n.builtIn).map((n) => ({ network: n.key, address: null, ...n.nativeCurrency, builtIn: false, price: null })),
-      ...saved.tokens.filter((t) => list.some((n) => n.key === t.network)),
-    ];
+    return list.flatMap((n) => {
+      const native = TOKENS.find((t) => t.network === n.key && !t.address);
+      const contracts = [...TOKENS, ...saved.tokens].filter((t) => t.network === n.key && t.address);
+      return [nativeTokenOf(n, native?.price ?? null), ...contracts].map((t) => {
+        const decimals = saved.units?.[`${n.key}:${t.address}`] ?? t.decimals;
+        return onNetwork(n, { ...t, decimals });
+      });
+    });
   };
   const activeAddress = (): string => (saved.accounts.find((a) => a.index === saved.active) ?? saved.accounts[0])?.address ?? '';
   // The mock reads no network: all is read, and nothing waits, but for the reads that the walk stores. What is on a network that is not in the list does not show.
@@ -453,7 +456,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const quote = (draft: SwapDraft): { units: bigint; toAmount: string; minimum: string } => {
     const network = draft.network ?? saved.network;
     const [from, to] = [tokenOf(network, draft.from), tokenOf(network, draft.to)];
-    if (from.price === null || to.price === null) throw new Error('The wallet has no price for this swap.');
+    if (!from.price || !to.price) throw new Error('The wallet has no price for this swap.');
     const units = (unitsOf(from, draft.amount) * priceUnits(from.price) * 10n ** BigInt(to.decimals) * (1000n - POOL_FEE)) / (priceUnits(to.price) * 10n ** BigInt(from.decimals) * 1000n);
     return {
       units,
@@ -651,6 +654,7 @@ export const createMockWallet = (pace = 1): Wallet => {
       getState: networks.getState,
       subscribe: networks.subscribe,
       directory: fetchDirectory,
+      supportsScan: async () => true,
       add: (form) => saveNetwork(form),
       update: (key, form) => saveNetwork(form, key),
       restore: async (key) => {
@@ -760,6 +764,13 @@ export const createMockWallet = (pace = 1): Wallet => {
         const owner = saved.accounts[0]!.address;
         save({ tokens: [...saved.tokens, token], holdings: [...saved.holdings.filter((h) => !(h.network === key && h.token === address)), { network: key, token: address, owner, amount: MOCK_ADDED_AMOUNT }] });
         return token;
+      },
+      setDecimals: async (key, address, decimals) => {
+        reread();
+        const current = tokenOf(key, address);
+        const holdings = saved.holdings.map((h) => h.network === key && h.token === address
+          ? { ...h, amount: fromUnits(toUnits(h.amount, current.decimals)!, decimals) } : h);
+        save({ holdings, units: { ...saved.units, [`${key}:${address}`]: decimals } });
       },
       removeToken: async (key, address) => {
         await sleep(300);

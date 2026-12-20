@@ -165,7 +165,8 @@ export const createPublicBalances = ({
             `INSERT INTO tokens (chain_id, address, symbol, name, decimals, logo_uri, metadata, updated_at)
              VALUES (?, ?, ?, ?, ?, NULL, '{}', ?)
              ON CONFLICT (chain_id, address) DO UPDATE SET
-               symbol = excluded.symbol, name = excluded.name, decimals = excluded.decimals, updated_at = excluded.updated_at`,
+               symbol = excluded.symbol, name = excluded.name,
+               decimals = CASE WHEN tokens.metadata = '{}' THEN excluded.decimals ELSE tokens.decimals END, updated_at = excluded.updated_at`,
             [n.chainId, token, r.symbol, r.name, r.decimals, r.readAt],
           );
         }
@@ -247,7 +248,7 @@ export const createPublicBalances = ({
     }
     const started = nets.flatMap((n) => {
       const assets = assetsOf(n, listed);
-      const key = JSON.stringify([n.rpcUrls, n.nativeCurrency, assets.map((a) => a.token), addresses]);
+      const key = JSON.stringify([n.rpcUrls, n.nativeCurrency, assets.map((a) => [a.token, a.decimals]), addresses]);
       if (!all && s.reads.get(n.key)?.key === key) return [];
       return [readNetwork(s, n, key, addresses, assets)];
     });

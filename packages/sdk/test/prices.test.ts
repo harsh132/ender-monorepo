@@ -63,7 +63,7 @@ const deferred = <T>() => {
   return { promise, resolve };
 };
 
-test('fixed prices: by chain ID and address, the native currency too; the same token has the same price on each network', async () => {
+test('fixed prices: by chain ID and address, with no market quotes on testnets', async () => {
   const [usdcSepolia, usdcMainnet, wbtc, ethSepolia, ethMainnet, pol] = await fixedPrices(
     [
       { chainId: 11155111, address: SEPOLIA_USDC },
@@ -75,14 +75,13 @@ test('fixed prices: by chain ID and address, the native currency too; the same t
     ],
     noFetch,
   );
-  expect(usdcSepolia).toBe(1);
+  expect(usdcSepolia).toBeNull();
   expect(usdcMainnet).toBe(1);
   expect(wbtc).toBeGreaterThan(1);
-  expect(ethSepolia).toBe(ethMainnet!);
+  expect(ethSepolia).toBeNull();
   expect(ethMainnet).toBeGreaterThan(1);
   expect(pol).toBeGreaterThan(0);
-  // Every built-in token and every built-in network's native currency has a price.
-  const all: Asset[] = BUILT_IN_NETWORKS.flatMap((n) => [{ chainId: n.chainId, address: null }, ...(BUILT_IN_TOKENS[n.chainId] ?? []).map((t) => ({ chainId: n.chainId, address: t.address }))]);
+  const all: Asset[] = BUILT_IN_NETWORKS.filter((n) => !n.isTestnet).flatMap((n) => [{ chainId: n.chainId, address: null }, ...(BUILT_IN_TOKENS[n.chainId] ?? []).map((t) => ({ chainId: n.chainId, address: t.address }))]);
   expect((await fixedPrices(all, noFetch)).every((p) => typeof p === 'number' && p > 0)).toBe(true);
 });
 
@@ -104,7 +103,7 @@ test('prices: no prices while locked; after the open, the price of each asset wi
   await prices.open(DB, '');
   const s = prices.getState();
   expect(s.phase).toBe('ready');
-  expect(s.prices[priceKey(11155111, SEPOLIA_USDC)]?.usd).toBe(1);
+  expect(s.prices[priceKey(11155111, SEPOLIA_USDC)]).toBeUndefined();
   expect(s.prices[priceKey(1, null)]?.usd).toBeGreaterThan(1);
   expect(s.prices[priceKey(1, null)]!.at).toBeGreaterThanOrEqual(before);
   prices.close();
@@ -139,7 +138,7 @@ test('prices: the source gets the built-in tokens of each built-in network that 
   expect(prices.getState().prices[priceKey(84532, null)]).toBeUndefined();
 });
 
-test('prices: a change of the network list asks again; a change that does not change the assets asks nothing; refresh asks again', async () => {
+test('prices: testnet visibility never requests quotes and reclassification clears stale prices', async () => {
   const networks = fakeNetworks({ showTestnets: false });
   const { calls, source } = recording();
   const prices = createPrices({ networks, fetch: noFetch, source });
@@ -147,12 +146,18 @@ test('prices: a change of the network list asks again; a change that does not ch
   expect(prices.getState().prices[priceKey(11155111, SEPOLIA_USDC)]).toBeUndefined();
   networks.set({ showTestnets: true });
   await Bun.sleep(0);
-  expect(calls).toHaveLength(2);
-  expect(prices.getState().prices[priceKey(11155111, SEPOLIA_USDC)]?.usd).toBe(1);
+  expect(calls).toHaveLength(1);
+  expect(prices.getState().prices[priceKey(11155111, SEPOLIA_USDC)]).toBeUndefined();
+  networks.set({ networks: BUILT_IN_NETWORKS.map((n) => n.chainId === 1 ? { ...n, isTestnet: true } : n) });
+  expect(prices.getState().prices[priceKey(1, null)]).toBeUndefined();
+  expect(calls[1]!.some((a) => a.chainId === 1 || a.chainId === 11155111)).toBe(false);
   networks.set({ active: BUILT_IN_NETWORKS[0]! });
   await Bun.sleep(0);
   expect(calls).toHaveLength(2);
   await prices.refresh();
+  expect(calls).toHaveLength(3);
+  networks.set({ networks: [BUILT_IN_NETWORKS[3]!] });
+  expect(prices.getState()).toEqual({ phase: 'ready', prices: {}, error: null });
   expect(calls).toHaveLength(3);
 });
 
@@ -199,17 +204,18 @@ test('prices: a source that throws, that is too slow or that gives the wrong num
 });
 
 test('prices: a price that is not a finite number above zero is no price', async () => {
-  const networks = fakeNetworks({ networks: [BUILT_IN_NETWORKS[3]!] });
-  const prices = createPrices({ networks, fetch: noFetch, source: async () => [Number.NaN, -1, 2] as Array<number | null> });
+  const networks = fakeNetworks({ networks: [BUILT_IN_NETWORKS[0]!] });
+  const prices = createPrices({ networks, fetch: noFetch, source: async (assets) => assets.map((a) => a.address === MAINNET_USDC ? 2 : a.address ? -1 : NaN) });
   await prices.open(DB, '');
-  expect(prices.getState().prices).toEqual({ [priceKey(11155111, SEPOLIA_USDC)]: { usd: 2, at: expect.any(Number) } });
-  const zero = createPrices({ networks, fetch: noFetch, source: async () => [0, Infinity, '3' as never] });
+  expect(prices.getState().prices).toEqual({ [priceKey(1, MAINNET_USDC)]: { usd: 2, at: expect.any(Number) } });
+  const zero = createPrices({ networks, fetch: noFetch, source: async (assets) => assets.map((_, i) => [0, Infinity, '3' as never][i % 3]!) });
   await zero.open(DB, '');
   expect(zero.getState().prices).toEqual({});
 });
 
 test('prices: an answer that comes after a newer request, or after the close, does not show', async () => {
-  const networks = fakeNetworks({ networks: [BUILT_IN_NETWORKS[3]!] });
+  const networks = fakeNetworks({ networks: [BUILT_IN_NETWORKS[0]!] });
+  const quotes = (usd: number) => [usd, ...BUILT_IN_TOKENS[1]!.map(() => null)];
   const answers: Array<ReturnType<typeof deferred<Array<number | null>>>> = [];
   const source: PriceSource = () => {
     const d = deferred<Array<number | null>>();
@@ -220,15 +226,15 @@ test('prices: an answer that comes after a newer request, or after the close, do
   const first = prices.open(DB, '');
   const second = prices.refresh();
   // The newer request answers first, then the older one.
-  answers[1]!.resolve([3000, null, 1]);
+  answers[1]!.resolve(quotes(3000));
   await second;
-  answers[0]!.resolve([1, 1, 1]);
+  answers[0]!.resolve(quotes(1));
   await first;
-  expect(prices.getState().prices[priceKey(11155111, null)]?.usd).toBe(3000);
+  expect(prices.getState().prices[priceKey(1, null)]?.usd).toBe(3000);
   // After the close: nothing shows.
   const third = prices.refresh();
   prices.close();
-  answers[2]!.resolve([5, 5, 5]);
+  answers[2]!.resolve(quotes(5));
   await third;
   expect(prices.getState()).toEqual({ phase: 'locked', prices: {}, error: null });
 });

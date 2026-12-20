@@ -117,11 +117,11 @@ export const Sidebar = ({
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { holdings, tokens, scans } = useStore(wallet.portfolio);
+  const { holdings, tokens, scans, loading } = useStore(wallet.portfolio);
   const name = useStore(wallet.walletName).name;
   const { privateAddress } = useStore(wallet.accounts);
   const { mode, worker } = useStore(wallet.rpc);
-  const total = worthOf(holdings, tokens);
+  const total = worthText(holdings, tokens);
   const open = worthOf(holdings, tokens, { side: 'public' });
   // As home: a token with no price is not "$0.00", and the total says what it does not count.
   const missing = notCounted(unpriced(holdings, tokens));
@@ -169,7 +169,7 @@ export const Sidebar = ({
             <b>{name ?? NO_NAME}</b>
           </div>
           <div className="side-total">
-            <Amount>{usd(total, 'down')}</Amount>
+            <Amount>{loading && !holdings.length ? '…' : total ?? '—'}</Amount>
             {missing && <Help name="Not in the total">{missing}</Help>}
             <button type="button" className="icon-btn" aria-pressed={hidden} aria-label={hidden ? 'Show the balances' : 'Hide the balances'} title={hidden ? 'Show the balances' : 'Hide the balances'} onClick={onHide}>
               <Icon name="show" size={17} />
