@@ -6,7 +6,7 @@
  * an empty value for a locked service, so that no screen can show what an earlier unlock had.
  */
 import { fromUnits } from '@ender/design';
-import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, hostRisk, priceKey, shownNetworks } from '@ender/sdk';
+import { BUILT_IN_NETWORKS, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, hostRisk, priceKey, shownNetworks } from '@ender/sdk';
 import type {
   AccountsState as SdkAccounts,
   BalancesState,
@@ -53,10 +53,10 @@ export const accountsOf = (book: SdkAccounts | null, balances: BalancesState | n
 };
 
 /** The SDK's network list as the core gives it to a page: each network with no RPC URL, and its host (`Network`). */
-export type PageNetworks = Omit<SdkNetworks, 'networks' | 'active'> & { networks: Network[]; active: Network };
+export type PageNetworks = Omit<SdkNetworks, 'networks' | 'active'> & { networks: Network[]; active: Network | null };
 
 /** No network yet. The screens read `active` only to fill a place that a draft leaves out. */
-const NO_NETWORK: Network = {
+export const NO_NETWORK: Network = {
   key: '',
   chainId: 0,
   name: '',
@@ -66,28 +66,38 @@ const NO_NETWORK: Network = {
   blockExplorer: '',
   color: '',
   isTestnet: false,
-  builtIn: true,
+  builtIn: false,
   rpcHost: null,
 };
 
 /** The networks that the wallet shows: the testnets only with their setting on. */
-export const networksOf = (s: PageNetworks | null): NetworksState => ({ networks: s ? (shownNetworks(s) as Network[]) : [], active: s?.active ?? NO_NETWORK, showTestnets: s?.showTestnets ?? false });
+export const networksOf = (s: PageNetworks | null): NetworksState => ({
+  networks: s ? (shownNetworks(s) as Network[]) : [],
+  active: s?.active ?? NO_NETWORK,
+  showTestnets: s?.showTestnets ?? false,
+  removedDefaults: s ? BUILT_IN_NETWORKS.filter((d) => !s.networks.some((n) => n.key === d.key)).map((d) => d.key) : [],
+});
 
 /**
- * The form of a new network as the SDK's draft. The form asks for what only the user knows; the
- * rest is the SDK's default (the short name is the name) or fixed here: the currency's name is the
- * network's name and its symbol ("Anvil ETH"), so that its row in the lists names its network and
- * does not look like a built-in "Ether"; 18 decimals, as the native currency of almost every EVM
- * chain has; and it is not a test network, so that the testnet setting never hides it.
+ * An empty RPC list on an edit retains the existing endpoints in the core.
+ * A new currency without a name gets the network name and symbol.
  */
 export const networkDraftOf = (f: NetworkForm): NetworkDraft => ({
   chainId: f.chainId,
   name: f.name,
-  nativeCurrency: { symbol: f.symbol, name: `${f.name.trim()} ${f.symbol.trim()}`, decimals: 18 },
-  rpcUrls: [f.rpcUrl],
+  ...(f.shortName && { shortName: f.shortName }),
+  nativeCurrency: { symbol: f.symbol, name: f.currencyName ?? `${f.name.trim()} ${f.symbol.trim()}`, decimals: f.decimals ?? 18 },
+  rpcUrls: f.rpcUrl ? [f.rpcUrl] : [],
   blockExplorer: f.explorer,
-  isTestnet: false,
+  isTestnet: f.isTestnet ?? false,
 });
+
+/** A renamed native asset must never merge into an unrelated token with the same symbol. */
+export const nativeTokenOf = (n: NetworkInfo, price: number | null): TokenInfo => {
+  const original = BUILT_IN_NETWORKS.find((d) => d.chainId === n.chainId)?.nativeCurrency;
+  const builtIn = n.builtIn && original?.symbol === n.nativeCurrency.symbol && original.decimals === n.nativeCurrency.decimals;
+  return { network: n.key, address: null, ...n.nativeCurrency, builtIn, price: builtIn ? price : null };
+};
 
 /** A token of the SDK's list as a screen has it, on the network whose key is `network`. A token that is not built in has no price. */
 export const tokenInfoOf = (t: ListedToken, network: string, price: number | null = null): TokenInfo => ({
@@ -177,7 +187,7 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
   // The native currency of each network, then the token list. A token that is not built in never has
   // a price. The native currency of a network that the user added has the name that the user gave.
   const allTokens: TokenInfo[] = networks.networks.flatMap((n) => [
-    { network: n.key, address: null, ...n.nativeCurrency, builtIn: n.builtIn, price: n.builtIn ? usd(n.chainId, null) : null },
+    nativeTokenOf(n, usd(n.chainId, null)),
     ...tokens.tokens.filter((t) => t.chainId === n.chainId).map((t) => tokenInfoOf(t, n.key, usd(t.chainId, t.address))),
   ]);
   const list = allTokens.filter((t) => shown.some((n) => n.key === t.network));

@@ -5,6 +5,7 @@
 import { useStore } from '@ender/react';
 
 import { Icon, Meter, Sheet, useFail } from '../ui';
+import { NetworkIcon } from '../ui/NetworkIcon';
 import { useWallet } from '../wallet';
 import type { Scan } from '../wallet';
 
@@ -63,10 +64,11 @@ export const NotificationsSheet = ({ open, onClose }: { open: boolean; onClose: 
         {notes
           .filter((s) => s.status !== 'failed' || s.retry)
           .map((s) => {
-            const name = network(s.network)?.shortName ?? s.network;
+            const chain = network(s.network);
+            const name = chain?.shortName ?? s.network;
             return (
               <li key={s.network} className={s.status === 'failed' ? 'note bad' : 'note'} data-note={s.status} role={s.status === 'failed' ? 'alert' : undefined}>
-                <i className="net-dot" style={{ background: network(s.network)?.color }} />
+                {chain && <NetworkIcon network={chain} size={20} />}
                 <span className="note-main">
                   <span className="note-title">{name}</span>
                   {s.status === 'failed' ? (

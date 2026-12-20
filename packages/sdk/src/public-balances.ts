@@ -247,7 +247,7 @@ export const createPublicBalances = ({
     }
     const started = nets.flatMap((n) => {
       const assets = assetsOf(n, listed);
-      const key = [n.rpcUrls.join(','), ...assets.map((a) => a.token ?? NATIVE), ...addresses].join(' ');
+      const key = JSON.stringify([n.rpcUrls, n.nativeCurrency, assets.map((a) => a.token), addresses]);
       if (!all && s.reads.get(n.key)?.key === key) return [];
       return [readNetwork(s, n, key, addresses, assets)];
     });

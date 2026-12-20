@@ -4,6 +4,8 @@ export { icons } from './icons';
 export type { IconName, IconShape } from './icons';
 export { BLINK, EYE_16, EYE_32, EYE_COLORS, blinkClosure, eyeRows, eyeRuns } from './eye';
 export type { PixelArt, Run } from './eye';
+export { addressPalette, avatarSvg, landscapeSvg, paletteNames, walletPalettes } from './landscape';
+export type { WalletPalette } from './landscape';
 export { sigilSvg } from './sigil';
 export type { SigilOptions } from './sigil';
 export { addressKind, addressKindText, clock, day, divide, exactParts, feeUsd, fromUnits, parseAmount, rounded, short, sumAmounts, toUnits, tokensFor, usd, when } from './format';

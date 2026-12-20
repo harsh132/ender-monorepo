@@ -7,9 +7,8 @@
 import { createRoot } from 'react-dom/client';
 import type { ReactNode } from 'react';
 
-import './theme';
+import { usePagePalette } from './theme';
 import { App } from './app';
-import { Eye } from './ui';
 import { WalletProvider } from './wallet';
 import { createMockWallet } from './wallet/mock';
 import { createRemoteWallet } from './wallet/remote';
@@ -17,16 +16,19 @@ import { createRemoteWallet } from './wallet/remote';
 const LOCK = 'ender-wallet';
 const root = createRoot(document.getElementById('root')!);
 
-/** A screen with the eye, a title and one line: the other tab, or a start that failed. */
-const Notice = ({ screen, title, text }: { screen: string; title: string; text: string }) => (
-  <div className="app">
-    <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center', gap: 16 }} data-screen={screen}>
-      <Eye size={64} still label="Ender" />
-      <h1 className="t-title">{title}</h1>
-      <p className="dim">{text}</p>
-    </main>
-  </div>
-);
+/** Waiting for another tab or for the user to retry a failed start. */
+const Notice = ({ screen, title, text }: { screen: string; title: string; text: string }) => {
+  usePagePalette();
+  return (
+    <div className="app">
+      <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center', gap: 16 }} data-screen={screen}>
+        <img src="art/pip.svg#sleep" width="104" height="104" alt="Ender" />
+        <h1 className="t-title">{title}</h1>
+        <p className="dim">{text}</p>
+      </main>
+    </div>
+  );
+};
 
 const start = async (): Promise<void> => {
   // The browser can delete a site's data when the disk is full. A wallet's data asks to stay; the

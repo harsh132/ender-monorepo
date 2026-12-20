@@ -14,6 +14,7 @@ import { useStore } from '@ender/react';
 import { useNav } from '../nav';
 import { receiversOf, sameReceiver } from '../send';
 import { Button, Caution, Fact, Field, Icon, KeyValue, Notice, Num, OnChain, Row, Sheet, SheetTop, Sigil, Veiled, useFail, useHidden } from '../ui';
+import { NetworkIcon } from '../ui/NetworkIcon';
 import { NotYet, useWallet } from '../wallet';
 import type { Nft, NftSendDraft, Review } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
@@ -288,7 +289,7 @@ export const AddNft = ({ network: first }: { network?: string }) => {
       >
         <h2 className="send-label">Network</h2>
         <div className="send-card">
-          {chosen && <Pick name="network" picture={<i className="net-dot" style={{ background: chosen.color }} />} title={chosen.name} onClick={() => setChoosing(true)} />}
+          {chosen && <Pick name="network" picture={<NetworkIcon network={chosen} size={30} />} title={chosen.name} onClick={() => setChoosing(true)} />}
         </div>
         <form id="add-nft" className="sheet-pad" style={{ paddingTop: 12 }} onSubmit={read}>
           <Field label="Contract address" name="contract" placeholder="0x…" autoComplete="off" spellCheck={false} className="mono" value={contract} onText={typed(setContract)} autoFocus />
@@ -315,7 +316,7 @@ export const AddNft = ({ network: first }: { network?: string }) => {
           {networks.map((n) => (
             <Row
               key={n.key}
-              leading={<i className="net-dot" style={{ background: n.color }} />}
+              leading={<NetworkIcon network={n} size={32} />}
               title={n.name}
               meta={`Chain ${n.chainId}`}
               end={n.key === chosen?.key ? chosenMark : undefined}

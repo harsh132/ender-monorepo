@@ -66,10 +66,18 @@ try {
   /** A picture of the page in each theme. The blink can be in any frame: these are for people, not for a comparison. */
   const shoot = async (name, target = page) => {
     // The display rule of numbers: no screen has "≈", and a row of a list or a form's picker has no "~" (the exact value is on hover).
-    const marks = await target.evaluate(() => ({
-      approx: document.body.textContent.includes('≈'),
-      rows: [...document.querySelectorAll('.row, [data-pick], .search-results [role="option"]')].map((r) => r.textContent).filter((t) => t.includes('~')),
-    }));
+    const marks = await target.evaluate(() => {
+      const sky = (el) => getComputedStyle(el).getPropertyValue('--sky');
+      const wallet = sky(document.body);
+      const surfaces = document.querySelectorAll('[data-screen], dialog[open] .sheet-body, .menu, .help-pop');
+      return {
+        approx: document.body.textContent.includes('≈'),
+        rows: [...document.querySelectorAll('.row, [data-pick], .search-results [role="option"]')].map((r) => r.textContent).filter((t) => t.includes('~')),
+        themed: !!wallet && [...surfaces].every((el) =>
+          !el.checkVisibility() || (el.closest('dialog:has([data-sheet=address])') ? !!sky(el) : sky(el) === wallet)),
+      };
+    });
+    if (!marks.themed) errors.push(`a surface on "${name}" lost its palette`);
     if (marks.approx) errors.push(`the "${name}" screen has "≈"`);
     for (const row of marks.rows) errors.push(`a row of a list on the "${name}" screen has "~": ${row}`);
     for (const theme of ['light', 'dark']) {
@@ -221,9 +229,16 @@ try {
   if ((await total()) !== 9648.77) errors.push(`the total of the sample wallet is ${await total()}`);
   if ((await publicTotal()) !== 1236.17) errors.push(`the public addresses of the sample wallet have ${await publicTotal()}`);
 
+  // One animation for the whole destination, even when the page wraps a form.
+  const pageMotion = async (name) => {
+    const animation = await page.$eval('.layer:not([hidden])', (el) => getComputedStyle(el).animationName);
+    if (animation !== name) errors.push('page motion: expected ' + name + ', got ' + animation);
+  };
+
   // Receive: the private address first, then one public address from the list, each as a code and as text.
   await click('Receive');
   await screen('receive');
+  await pageMotion('push-page');
   if (!(await text('[data-address="private"]')).startsWith('0zk1')) errors.push('receive does not show the private address');
   await shoot('receive');
   await page.locator('[data-pick="address"]').click();
@@ -240,6 +255,7 @@ try {
   await page.waitForSelector('.actions [role="alert"]', { timeout: 5_000 });
   await page.evaluate(() => delete navigator.clipboard.writeText);
   await back();
+  await pageMotion('return-page');
 
   // A payment from the private balance to a public address. The form asks for the receiver first:
   // the last receivers and the wallet's own addresses are there. The rest comes with a receiver, and
@@ -579,18 +595,20 @@ try {
   const tab = () => page.$eval('[data-screen="home"] .seg label:has(input:checked)', (el) => el.textContent);
   const totalText = () => text('.total');
   const afterSwap = await total();
-  await page.locator('.stage-eye').click();
+  await page.locator('.pip').click();
+  if ((await total()) !== afterSwap) errors.push('interacting with Pip hid the balances');
+  await page.locator('.balance-toggle').click();
   await page.waitForFunction(() => !/\d/.test(document.querySelector('.total').textContent));
   await swept();
   const dots = (await page.$$('[data-screen="home"] [aria-label="Hidden"]')).length;
   // The token that is not built in has no price: one amount, and no dollar value.
-  if (dots !== 10) errors.push(`the shut eye hides ${dots} amounts of home, not the total, the two amounts of each of the four built-in tokens and the amount of the other one`);
+  if (dots !== 11) errors.push(`the balance control hides ${dots} amounts of home, expected the total, private subtotal, the two amounts of each of the four built-in tokens and the amount of the other one`);
   await shoot('home-hidden');
   // The choice stays when the page opens again.
   await page.reload();
   await screen('home');
-  if (!(await page.$('.stage-eye[aria-pressed="true"]')) || /\d/.test(await totalText())) errors.push('the balances show again after the page opens again');
-  await page.locator('.stage-eye').click();
+  if (!(await page.$('.balance-toggle[aria-pressed="true"]')) || /\d/.test(await totalText())) errors.push('the balances show again after the page opens again');
+  await page.locator('.balance-toggle').click();
   await page.waitForSelector('.home.settled');
   await page.waitForFunction(() => /\d/.test(document.querySelector('.total').textContent));
   if ((await total()) !== afterSwap) errors.push('the total is not the same after the eye opens again');
@@ -605,9 +623,9 @@ try {
   if (!(await page.$('dialog[data-check="motion"] .sheet-body'))) errors.push('a closed sheet has no content while it goes down');
   await page.waitForFunction(() => !document.querySelector('dialog[data-check="motion"] .sheet-body'), { timeout: 2_000 }).catch(() => errors.push('the content of a closed sheet stays on the page'));
   // The eye hides the balances from the top of the screen to the bottom: at the end, each one is hidden.
-  await page.locator('.stage-eye').click();
-  await page.waitForFunction(() => document.querySelectorAll('[data-screen="home"] .mdots').length === 10, { timeout: 2_000 }).catch(() => errors.push('the eye did not hide each balance of home'));
-  await page.locator('.stage-eye').click();
+  await page.locator('.balance-toggle').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="home"] .mdots').length === 11, { timeout: 2_000 }).catch(() => errors.push('the eye did not hide each balance of home'));
+  await page.locator('.balance-toggle').click();
   await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .mdots'), { timeout: 2_000 }).catch(() => errors.push('the eye did not show each balance of home again'));
   // A thumb goes to its place and not past it: the stretch of its landing does not move its middle. `to` is the choice that gets the click.
   const past = (thumb, to) =>
@@ -643,11 +661,16 @@ try {
   await total();
   // Less motion: nothing moves. The eye hides each balance at once (the last one of the usual motion comes after 150 ms).
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
-  await page.locator('.stage-eye').click();
+  await page.locator('.balance-toggle').click();
   await pause(100);
-  if ((await hiddenAmounts()) !== 10) errors.push('with less motion, the eye does not hide each balance at once');
-  await page.locator('.stage-eye').click();
+  if ((await hiddenAmounts()) !== 11) errors.push('with less motion, the eye does not hide each balance at once');
+  await page.locator('.balance-toggle').click();
   await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .mdots'), { timeout: 2_000 });
+  await click('Receive');
+  await screen('receive');
+  await pageMotion('none');
+  await back();
+  await pageMotion('none');
   // A sheet is in its place at once: it only fades. Closed, it is gone at once, with its content.
   await page.locator('[data-list="tokens"] .row').click();
   await page.waitForSelector(`${sheet} .sheet-body`, { visible: true });
@@ -826,6 +849,22 @@ try {
   const forced = () => page.evaluate(() => document.documentElement.dataset.theme ?? null);
   await click('Dark', 'label');
   if ((await forced()) !== 'dark') errors.push('the dark theme is not set on the page');
+  // The Home override changes the wallet's art only. Automatic restores the address palette.
+  const artwork = () => page.$$eval('.bar-top .wname .sigil, [data-screen="public"] > .row .sigil', (marks) => marks.map((el) => el.innerHTML));
+  const [originalAvatar, ...addresses] = await artwork();
+  await click('Home palette');
+  await click('Iris', 'label', sheet);
+  await shoot('home-palette');
+  await click('Done', 'button', sheet);
+  await sheetGone();
+  const [chosenAvatar, ...after] = await artwork();
+  if (originalAvatar === chosenAvatar || addresses.join() !== after.join()) errors.push('choosing a Home palette did not recolour just the wallet');
+  if ((await forced()) !== 'dark') errors.push('the Home palette changed dark mode');
+  await click('Home palette');
+  await click('Automatic', 'label', sheet);
+  await click('Done', 'button', sheet);
+  await sheetGone();
+  if ((await artwork())[0] !== originalAvatar) errors.push('Automatic did not restore the wallet avatar');
   await click('System', 'label');
   if ((await forced()) !== null) errors.push('the system theme leaves a theme on the page');
   // The RPC's way: each choice with what it means. A mixnet starts first, with a dot until it has; direct RPC has none.
@@ -908,7 +947,7 @@ try {
   if ((await page.$eval(testnets, (el) => el.getAttribute('aria-checked'))) !== 'false') errors.push('a new wallet has the test networks on');
   await click('Networks');
   await screen('networks');
-  const mainnets = await page.$$eval('[data-screen="networks"] .row-title', (titles) => titles.map((el) => el.textContent));
+  const mainnets = await page.$$eval('[data-screen="networks"] .row .row-title', (titles) => titles.map((el) => el.textContent));
   if (mainnets.join() !== 'Ethereum Mainnet,Arbitrum One,Polygon') errors.push(`with the test networks off, the networks are ${mainnets}`);
   await back('settings');
   await page.locator(testnets).click();
@@ -918,8 +957,8 @@ try {
   await click('Networks');
   await screen('networks');
   const nets = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((row) => row.textContent));
-  if (nets.length !== 4 || !/^Ethereum MainnetChain 1\$[\d,]+\.\d\d$/.test(nets[0]) || !nets[3].endsWith('$0.00')) errors.push('the networks are ' + nets.join(' | '));
-  if (await page.$('[data-screen="networks"] button.row')) errors.push('a network is a choice, and the choice does nothing');
+  if (nets.length !== 4 || !/^Ethereum MainnetChain 1 · eth\.drpc\.org\$[\d,]+\.\d\d$/.test(nets[0]) || !nets[3].endsWith('$0.00')) errors.push('the networks are ' + nets.join(' | '));
+  if ((await page.$$('.net-configured button.row')).length !== 4) errors.push('a pre-added network cannot be opened');
   await shoot('networks');
   await back('settings');
 
@@ -1401,9 +1440,9 @@ try {
   }
   if ((await addNetwork('31337', `http://127.0.0.1:8545/${KEY_IN_URL}`)) !== null) errors.push('the network was not added');
   const netRows = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((row) => row.textContent));
-  if (netRows.length !== 5 || netRows[4] !== 'LocalChain 31337 · You added it127.0.0.1:8545') errors.push(`the networks after the add: ${netRows.join(' | ')}`);
-  // Only the network that the user added opens: it has nothing, and no dollar value.
-  if ((await page.$$('[data-screen="networks"] button.row')).length !== 1) errors.push('a built-in network opens, or the added one does not');
+  if (netRows.length !== 5 || !netRows[4].startsWith('LocalChain 31337 · 127.0.0.1:8545')) errors.push(`the networks after the add: ${netRows.join(' | ')}`);
+  // Every network opens, regardless of how it was added.
+  if ((await page.$$('.net-configured button.row')).length !== 5) errors.push('a network could not be opened');
   await shoot('networks-added');
   await back('settings');
 
@@ -1539,12 +1578,12 @@ try {
   if (!cut) errors.push('the long name of an NFT is not cut at the end of its row');
   await shoot('nfts');
   // The eye hides the pictures and the counts, as it hides an amount.
-  await page.locator('.stage-eye').click();
+  await page.locator('.balance-toggle').click();
   await page.waitForFunction(() => !document.querySelector('[data-list="nfts"] img'));
   await swept();
   if ((await text('[data-list="nfts"]')).includes('×5')) errors.push('the shut eye shows how many of the ERC-1155');
   await shoot('nfts-hidden');
-  await page.locator('.stage-eye').click();
+  await page.locator('.balance-toggle').click();
   await page.waitForFunction(() => document.querySelectorAll('[data-list="nfts"] img').length === 4);
   // The network selector: the NFTs of one network.
   await page.locator('.menu-btn').click();

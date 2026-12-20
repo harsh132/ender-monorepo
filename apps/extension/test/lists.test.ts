@@ -11,7 +11,7 @@ import { draftError, hostOf, keyHider } from '../src/core/site';
 import { onPrivateNetworks, sourcesOf } from '../src/send';
 import { PRIVATE, hasPrivate } from '../src/wallet';
 import type { Holding, TokenInfo } from '../src/wallet';
-import { networkDraftOf, networksOf, tokenInfoOf } from '../src/wallet/adapt';
+import { nativeTokenOf, networkDraftOf, networksOf, tokenInfoOf } from '../src/wallet/adapt';
 import { notCounted, unpriced, worthOf, worthText } from '../src/wallet/holdings';
 
 /** A made-up key, in the path and in the query: never a real one. */
@@ -31,6 +31,16 @@ const LOCAL: NetworkInfo = {
   builtIn: false,
 };
 const NETWORKS: NetworkInfo[] = [...BUILT_IN_NETWORKS, LOCAL];
+
+test('custom currency metadata keeps chain support but cannot impersonate a priced token', () => {
+  const eth = NETWORKS[0]!;
+  expect(nativeTokenOf({ ...eth, name: 'Renamed' }, 500)).toMatchObject({ builtIn: true, price: 500 });
+  for (const patch of [{ symbol: 'USDC' }, { decimals: 6 }]) {
+    const changed = { ...eth, nativeCurrency: { ...eth.nativeCurrency, ...patch } };
+    expect(nativeTokenOf(changed, 500)).toMatchObject({ builtIn: false, price: null });
+    expect(hasPrivate([changed], changed.key)).toBe(true);
+  }
+});
 
 test('an RPC URL with a key is its host only: in an error of the add, of the real check, and of the SDK', async () => {
   expect(hostOf(KEYED)).toBe('127.0.0.1:1');

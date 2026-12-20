@@ -11,9 +11,8 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { createRequire } from 'node:module';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { crc32, deflateSync } from 'node:zlib';
 import { build } from 'esbuild';
-import { EYE_16, EYE_32, EYE_COLORS, fonts, motion, radius, shadows, text, themes } from '@ender/design';
+import { fonts, motion, radius, shadows, text, themes, walletPalettes } from '@ender/design';
 import { cpuWorkerOptions, engineBuildOptions, noxFrameScript, nymBundlePath } from '@ender/engine/build';
 import { wasmPath, workerBuildOptions } from '@ender/web-sqlite/build';
 import { providerScript } from '@ender/sdk';
@@ -37,6 +36,23 @@ if (web) {
   for (const file of ['index.html', '_headers']) cpSync(join(app, 'web', file), join(dist, file));
   if (!mock) for (const file of ['engine.html', 'nox-frame.html']) cpSync(join(app, 'public', file), join(dist, file));
 } else cpSync(join(app, 'public'), dist, { recursive: true });
+cpSync(join(app, 'src', 'ui', 'art'), join(dist, 'art'), { recursive: true });
+// Keep the portrait valley's pixel geometry (including the unlock transition).
+// The sun, moon and stars stay bright. Each page loads only its chosen artwork.
+for (const [mode, paints] of [
+  ['day',   ['#b4c9ff', '#ffcec5', '#fff6b9', '#da99a2', '#a47a93', '#785875', '#453e5b', '#edafb1']],
+  ['night', ['#10152d', '#274469', '#6ecaad', '#34647c', '#213f5c', '#142c44', '#091829', '#397d83']],
+]) {
+  const template = readFileSync(join(dist, 'art', `unlock-${mode}.svg`), 'utf8');
+  for (const [name, pair] of Object.entries(walletPalettes)) {
+    const [sky, haze, glow, far, ridge, valley] = pair[mode === 'day' ? 0 : 1];
+    const blend = (a, b) => '#' + [1, 3, 5].map((i) =>
+      Math.round((parseInt(a.slice(i, i + 2), 16) + parseInt(b.slice(i, i + 2), 16)) / 2).toString(16).padStart(2, '0')).join('');
+    const tones = [sky, haze, glow, far, blend(far, ridge), ridge, valley, blend(glow, far)];
+    const svg = template.replace(/#[0-9a-f]{6}/g, (paint) => tones[paints.indexOf(paint)] ?? paint);
+    writeFileSync(join(dist, 'art', `unlock-${mode}-${name}.svg`), svg);
+  }
+}
 const version = JSON.parse(readFileSync(join(app, 'public', 'manifest.json'), 'utf8')).version;
 /** The constants of every bundle (`src/env.d.ts`). */
 const constants = { __MOCK__: String(mock), __WEB__: String(web), __VERSION__: JSON.stringify(version) };
@@ -73,43 +89,11 @@ const tokens = [
     ([name, s]) => `.t-${name}{font:${s.weight} ${s.size}px/${s.line}px var(--font-${s.font});letter-spacing:${s.tracking ?? 0}px}`,
   ),
 ];
-writeFileSync(join(dist, 'ui.css'), `${tokens.join('\n')}\n${readFileSync(join(app, 'src', 'ui', 'ui.css'), 'utf8')}`);
+const styles = web ? ['ui.css', 'pip.css'] : ['ui.css'];
+writeFileSync(join(dist, 'ui.css'), [...tokens, ...styles.map((file) => readFileSync(join(app, 'src', 'ui', file), 'utf8'))].join('\n'));
 
-// The icons, from the eye's two drawings. Every size from 32 up is the 32-pixel drawing at a whole
-// multiple, so each file is sharp. The 16-pixel drawing is only for the toolbar and the tab icon on
-// a display at 100% scale: half of the large drawing would be a blur.
-//
-// Chrome's extensions page takes the first file of 48 pixels or more, at every display scale, and
-// draws it at 36 points (Chrome 151): 72 pixels at 200%. That file is the 96-pixel one, which is
-// scaled down at every scale up to 200%. A 64-pixel file would be taken in its place, and scaled up
-// at 200%, so there is none.
-const png = (eye, scale) => {
-  const size = eye.size * scale;
-  const raw = Buffer.alloc(size * (size * 4 + 1)); // Each line: a filter byte, then RGBA.
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const hex = EYE_COLORS[eye.rows[Math.floor(y / scale)][Math.floor(x / scale)]];
-      if (hex) raw.writeUInt32BE(((parseInt(hex.slice(1), 16) << 8) | 0xff) >>> 0, y * (size * 4 + 1) + 1 + x * 4);
-    }
-  }
-  const chunk = (type, data) => {
-    const body = Buffer.concat([Buffer.from(type), data]);
-    const out = Buffer.alloc(body.length + 8);
-    out.writeUInt32BE(data.length, 0);
-    body.copy(out, 4);
-    out.writeUInt32BE(crc32(body), body.length + 4);
-    return out;
-  };
-  const head = Buffer.alloc(13);
-  head.writeUInt32BE(size, 0);
-  head.writeUInt32BE(size, 4);
-  head.set([8, 6, 0, 0, 0], 8); // 8 bits, RGBA.
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
-};
-mkdirSync(join(dist, 'icons'));
-for (const [eye, scale] of [[EYE_16, 1], [EYE_32, 1], [EYE_32, 3], [EYE_32, 4]]) {
-  writeFileSync(join(dist, 'icons', `${eye.size * scale}.png`), png(eye, scale));
-}
+// The extension uses the size-specific iris drawings in public/logo directly.
+if (web) cpSync(join(app, 'public', 'logo', '32.png'), join(dist, 'icons', '32.png'));
 
 /**
  * The core: the SDK in the offscreen document, the engine host in a frame of it, and their encrypted

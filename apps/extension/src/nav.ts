@@ -4,7 +4,8 @@
  */
 import { createContext, useContext } from 'react';
 
-import type { MoveDraft, NftSendDraft, SendDraft, Side, SwapDraft } from './wallet';
+import type { MoveDraft, Network, NftSendDraft, SendDraft, Side, SwapDraft } from './wallet';
+import type { DirectoryNetwork } from './network-directory';
 
 /** A view of the dock. */
 export type View = 'home' | 'public' | 'settings';
@@ -25,7 +26,7 @@ export type Route =
   /** `from`: the asset to pay, by its `assetKey`. */
   | { name: 'swap'; from?: string; again?: SwapDraft }
   | { name: 'networks' }
-  | { name: 'add-network' }
+  | { name: 'add-network'; preset?: DirectoryNetwork; edit?: Network }
   /** The tokens that are not built in. */
   | { name: 'tokens' }
   /** `network`: the network that the form starts with. */

@@ -636,7 +636,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
    * the others, each part in list order. A network that waits or scans keeps its place.
    */
   const enqueue = (r: Run, list: NetworkInfo[]): void => {
-    const active = networks.getState().active.key;
+    const active = networks.getState().active?.key;
     const rank = (n: NetworkInfo): number => (n.key === active ? 0 : rows.some((x) => x.chain_id === n.chainId) ? 1 : 2);
     for (const n of [0, 1, 2].flatMap((k) => list.filter((m) => rank(m) === k))) {
       if (r.queued.includes(n.key) || scans.get(n.key)?.status === 'scanning') continue;

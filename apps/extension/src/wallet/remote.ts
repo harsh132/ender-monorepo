@@ -125,7 +125,7 @@ export const createRemoteWallet = (): Wallet => {
   const transfers: Transfers = {
     ...transferState,
     review: async (draft) => {
-      const active = nets.getState()?.active.key ?? '';
+      const active = nets.getState()?.active?.key ?? '';
       const placed = { ...draft, network: draft.network ?? active, address: draft.address ?? accountsOf(book.getState(), null).accounts[0]?.address ?? '' };
       if (placed.kind === 'nft') {
         // The holder first: a send that cannot start does not resolve a name. Never to a private address.
@@ -152,7 +152,10 @@ export const createRemoteWallet = (): Wallet => {
   };
   const networks: Networks = {
     ...derive([nets], () => networksOf(nets.getState())),
+    directory: (refresh) => nets.call('directory', refresh),
     add: (form) => nets.call('add', networkDraftOf(form)),
+    update: (key, form) => nets.call('update', key, networkDraftOf(form)),
+    restore: (key) => nets.call('restore', key),
     remove: (key) => nets.call('remove', key),
     setShowTestnets: (on) => nets.call('setShowTestnets', on),
   };

@@ -42,7 +42,7 @@ export type NetworkInfo = {
   /** The colour of the network's dot in lists. */
   color: string;
   isTestnet: boolean;
-  /** Built in, with checked RPCs; false for a network that the user added. */
+  /** Identifies a supported chain by ID, independently of user edits. */
   builtIn: boolean;
 };
 
@@ -191,7 +191,7 @@ export type NetworksState = {
   phase: 'closed' | 'opening' | 'ready' | 'error';
   /** The built-ins, then the user's networks in the order they were added. */
   networks: NetworkInfo[];
-  active: NetworkInfo;
+  active: NetworkInfo | null;
   /**
    * The user's setting. Off: the wallet reads no testnet, and lists none. Sepolia ETH has no value
    * and looks the same as Ethereum's ETH in one list.
@@ -212,7 +212,9 @@ export type NetworksService = Store<NetworksState> & {
   select(key: string): Promise<void>;
   setShowTestnets(on: boolean): Promise<void>;
   add(draft: NetworkDraft): Promise<NetworkInfo>;
-  /** Only a network that the user added. The active one: the default network becomes active. */
+  /** An empty RPC list keeps the existing endpoints for the same chain. */
+  update(key: string, draft: NetworkDraft): Promise<NetworkInfo>;
+  restore(key: string): Promise<void>;
   remove(key: string): Promise<void>;
 };
 
@@ -301,17 +303,18 @@ const checked = (d: NetworkDraft): NetworkInfo => {
   for (const u of rpcUrls) if (!webUrl(u, true)) throw new Error(`Not an HTTPS URL: ${u}`);
   const blockExplorer = (d.blockExplorer ?? '').trim().replace(/\/+$/, '');
   if (blockExplorer && !webUrl(blockExplorer, false)) throw new Error(`Not an HTTPS URL: ${blockExplorer}`);
+  const known = BUILT_IN_NETWORKS.find((n) => n.chainId === d.chainId);
   return {
-    key: customKey(d.chainId),
+    key: known?.key ?? customKey(d.chainId),
     chainId: d.chainId,
     name,
     shortName: d.shortName?.trim() || name,
     nativeCurrency: { symbol, name: d.nativeCurrency.name.trim() || symbol, decimals },
     rpcUrls,
     blockExplorer,
-    color: colorForChainId(d.chainId),
+    color: known?.color ?? colorForChainId(d.chainId),
     isTestnet: d.isTestnet ?? false,
-    builtIn: false,
+    builtIn: !!known,
   };
 };
 
@@ -334,20 +337,23 @@ type Row = {
  * The file is encrypted, but an older build or a damaged row must not put a bad RPC in the list. Its
  * key must be the one `add` gives, or a remove would miss the row.
  */
-const toNetwork = (r: Row): NetworkInfo | null => {
+const toNetwork = (r: Row, defaults: NetworkInfo[]): NetworkInfo | null => {
   try {
     const rpcUrls: unknown = JSON.parse(r.rpc_urls);
     if (!Array.isArray(rpcUrls) || !rpcUrls.every((u) => typeof u === 'string')) return null;
+    const inherited = !rpcUrls.length && defaults.find((n) => n.key === r.key && n.chainId === r.chain_id);
     const n = checked({
       chainId: r.chain_id,
       name: r.name,
       shortName: r.short_name ?? undefined,
       nativeCurrency: { symbol: r.native_symbol, name: r.native_name, decimals: r.native_decimals },
-      rpcUrls,
+      rpcUrls: inherited ? inherited.rpcUrls : rpcUrls,
       blockExplorer: r.block_explorer,
       isTestnet: r.is_testnet === 1,
     });
-    return n.key === r.key && n.rpcUrls.length === rpcUrls.length ? n : null;
+    if (n.key !== r.key) return null;
+    if (inherited) return { ...n, rpcUrls: inherited.rpcUrls, scanRpcUrls: inherited.scanRpcUrls };
+    return n.rpcUrls.length === rpcUrls.length ? n : null;
   } catch {
     return null;
   }
@@ -358,8 +364,7 @@ const toNetwork = (r: Row): NetworkInfo | null => {
  * backend's network list and the public chain directory.
  *
  * The user's networks and the active key are in the app database, which a host opens before an
- * unlock (mobile) or at the unlock (the extension). Built-ins are not stored: a copy on disk would
- * be a second source of truth.
+ * unlock (mobile) or at the unlock (the extension). Defaults are stored only when edited.
  */
 export const createNetworks = ({
   rpcOverrides = {},
@@ -377,9 +382,9 @@ export const createNetworks = ({
    * The active network: the user's pick when it shows, else the default when it shows, else the first
    * that shows. A hidden testnet is never active: a site would see it, and the wallet does not read it.
    */
-  const activeOf = (networks: NetworkInfo[], key: string, testnets: boolean): NetworkInfo => {
+  const activeOf = (networks: NetworkInfo[], key: string, testnets: boolean): NetworkInfo | null => {
     const shown = shownNetworks({ networks, showTestnets: testnets });
-    return shown.find((n) => n.key === key) ?? shown.find((n) => n.key === DEFAULT_NETWORK_KEY) ?? shown[0]!;
+    return shown.find((n) => n.key === key) ?? shown.find((n) => n.key === DEFAULT_NETWORK_KEY) ?? shown[0] ?? null;
   };
   const closed = (): NetworksState => ({ phase: 'closed', networks: builtIns, active: activeOf(builtIns, DEFAULT_NETWORK_KEY, showTestnets), showTestnets, error: null });
   /** The user's pick, as stored: it comes back when its network shows again. */
@@ -417,6 +422,62 @@ export const createNetworks = ({
     set({ networks, active: activeOf(networks, activeKey, state.showTestnets) });
   };
 
+  // Replace one row and its active selection together. Never copy a host's
+  // keyed RPCs to disk just because the user renamed a default.
+  const persist = async (s: Session, before: NetworkInfo | undefined, next: NetworkInfo | undefined) => {
+    const networks = state.networks.filter((n) => n !== before);
+    if (next) {
+      networks.push(next);
+      // The same order as a fresh open, including the fallback active network.
+      const order = (n: NetworkInfo) => n.builtIn ? builtIns.findIndex((d) => d.key === n.key) : builtIns.length;
+      networks.sort((a, b) => order(a) - order(b));
+    }
+    const missing = builtIns.filter((d) => !networks.some((n) => n.key === d.key)).map((d) => d.key);
+    const activeKey = picked === before?.key ? next?.key ?? DEFAULT_NETWORK_KEY : picked;
+    await s.db.transaction(async (tx) => {
+      if (before) await tx.run('DELETE FROM networks WHERE key = ?', [before.key]);
+      if (next && !builtIns.includes(next)) {
+        const n = next;
+        const inherited = builtIns.some((d) => d.rpcUrls === n.rpcUrls);
+        await tx.run(
+          `INSERT INTO networks (key, chain_id, name, short_name, native_symbol, native_name, native_decimals,
+                                 rpc_urls, block_explorer, color, is_testnet, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [n.key, n.chainId, n.name, n.shortName, n.nativeCurrency.symbol, n.nativeCurrency.name, n.nativeCurrency.decimals,
+            JSON.stringify(inherited ? [] : n.rpcUrls), n.blockExplorer, n.color, n.isTestnet ? 1 : 0, Date.now()],
+        );
+      }
+      await writeSetting(tx, SETTING.removedNetworks, missing.join(','));
+      if (activeKey !== picked) await writeSetting(tx, SETTING.activeNetwork, activeKey);
+    });
+    show(s, networks, activeKey);
+  };
+
+  const save = async (draft: NetworkDraft, key?: string): Promise<NetworkInfo> => {
+    const at = session;
+    if (!at) throw new Error('The network list is not open.');
+    const previous = state.networks.find((n) => n.key === key);
+    if (key !== undefined && !previous) throw new Error('That network is not in the list.');
+    const keep = previous && previous.chainId === draft.chainId && draft.rpcUrls.length === 0;
+    const n = checked(keep ? { ...draft, rpcUrls: previous.rpcUrls } : draft);
+    if (keep) {
+      n.rpcUrls = previous.rpcUrls;
+      n.scanRpcUrls = previous.scanRpcUrls;
+    }
+    const checkList = () => {
+      if (previous && !state.networks.includes(previous)) throw new Error('The network changed. Open it again.');
+      const taken = state.networks.find((m) => m !== previous && m.chainId === n.chainId);
+      if (taken) throw new Error(`Chain ID ${n.chainId} is already in the list: ${taken.name}.`);
+    };
+    checkList();
+    if (!keep) for (const url of n.rpcUrls) await probe(url, n.chainId);
+    return change(async (s) => {
+      checkList();
+      await persist(s, previous, n);
+      return n;
+    }, at);
+  };
+
   return {
     getState: () => state,
     subscribe: (l) => {
@@ -439,13 +500,19 @@ export const createNetworks = ({
           );
           const stored = await readSetting(db, SETTING.activeNetwork);
           const testnets = await readSetting(db, SETTING.showTestnets);
+          const removed = new Set((await readSetting(db, SETTING.removedNetworks))?.split(','));
           if (session !== s) return;
           const testnetsOn = testnets === null ? showTestnets : testnets === '1';
           // A key from an older build that is no longer in the list: the default.
           picked = stored ?? DEFAULT_NETWORK_KEY;
-          // One network for each chain, built-ins first.
-          const networks = [...builtIns];
-          for (const n of rows.map(toNetwork)) if (n && !networks.some((m) => m.chainId === n.chainId || m.key === n.key)) networks.push(n);
+          const networks = builtIns.filter((n) => !removed.has(n.key));
+          for (const row of rows) {
+            const n = toNetwork(row, builtIns);
+            if (!n || removed.has(n.key)) continue;
+            const i = networks.findIndex((m) => m.key === n.key);
+            if (i < 0) networks.push(n);
+            else networks[i] = n;
+          }
           set({
             phase: 'ready',
             error: null,
@@ -478,59 +545,19 @@ export const createNetworks = ({
         await writeSetting(s.db, SETTING.showTestnets, on ? '1' : '0');
         if (session === s) set({ showTestnets: on, active: activeOf(state.networks, picked, on) });
       }),
-    add: async (draft) => {
-      // The session and the network as they are now: a lock, or a change to the caller's draft,
-      // during the checks must not save what was not checked, or save it in another wallet.
-      const at = session;
-      const n = checked(draft);
-      if (!at) throw new Error('The network list is not open.');
-      // Before the probe too: an RPC of a draft that is refused anyway learns nothing of the user.
-      const known = state.networks.find((m) => m.chainId === n.chainId);
-      if (known) throw new Error(`Chain ID ${n.chainId} is already in the list: ${known.name}.`);
-      // Each RPC must answer for the chain ID, one at a time, before the change (a dead one is slow).
-      for (const url of n.rpcUrls) await probe(url, n.chainId);
-      return change(async (s) => {
-        const taken = state.networks.find((m) => m.chainId === n.chainId);
-        if (taken) throw new Error(`Chain ID ${n.chainId} is already in the list: ${taken.name}.`);
-        await s.db.run(
-          `INSERT INTO networks (key, chain_id, name, short_name, native_symbol, native_name, native_decimals,
-                                 rpc_urls, block_explorer, color, is_testnet, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            n.key,
-            n.chainId,
-            n.name,
-            n.shortName,
-            n.nativeCurrency.symbol,
-            n.nativeCurrency.name,
-            n.nativeCurrency.decimals,
-            JSON.stringify(n.rpcUrls),
-            n.blockExplorer,
-            n.color,
-            n.isTestnet ? 1 : 0,
-            Date.now(),
-          ],
-        );
-        show(s, [...state.networks, n], picked);
-        return n;
-      }, at);
-    },
+    add: (draft) => save(draft),
+    update: (key, draft) => save(draft, key),
+    restore: (key) =>
+      change(async (s) => {
+        const original = builtIns.find((n) => n.key === key);
+        if (!original) throw new Error('That network has no default settings.');
+        await persist(s, state.networks.find((n) => n.key === key), original);
+      }),
     remove: (key) =>
       change(async (s) => {
         const n = state.networks.find((m) => m.key === key);
         if (!n) throw new Error('That network is not in the list.');
-        if (n.builtIn) throw new Error('A built-in network cannot be removed.');
-        const wasActive = picked === key;
-        // One transaction: the list must not lose the active network and keep its key.
-        await s.db.transaction(async (tx) => {
-          await tx.run('DELETE FROM networks WHERE key = ?', [key]);
-          if (wasActive) await writeSetting(tx, SETTING.activeNetwork, DEFAULT_NETWORK_KEY);
-        });
-        show(
-          s,
-          state.networks.filter((m) => m.key !== key),
-          wasActive ? DEFAULT_NETWORK_KEY : picked,
-        );
+        await persist(s, n, undefined);
       }),
   };
 };

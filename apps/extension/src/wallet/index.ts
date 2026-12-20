@@ -8,6 +8,7 @@ import type { Side } from '@ender/design';
 import type { Account, NetworkInfo, SessionState, Store, TransportState, VaultService, VaultState } from '@ender/sdk';
 
 import type { Locker } from '../core/lock';
+import type { DirectoryNetwork } from '../network-directory';
 
 /** The SDK's vault, without the parts that only the core calls. `destroy` deletes the whole wallet from this browser (the SDK's `session.reset`). */
 export type Vault = Store<VaultState> &
@@ -54,28 +55,26 @@ export type Rpc = Store<RpcState> & {
 
 /**
  * A network as a page gets it: with no RPC URL (`rpcUrls` is empty), as a URL can have a key.
- * `rpcHost`: the host that a network that the user added reads from, which the core makes from its
- * URL. Null for a built-in network.
+ * `rpcHost`: the host of the first RPC, without a private path or query.
  */
 export type Network = NetworkInfo & { rpcHost: string | null };
 
 /** `active`: the network of a transaction that names none. No screen changes it: a form chooses the network with the token. */
 /** `networks`: the networks that show; the test networks only while `showTestnets` is on. */
-export type NetworksState = { networks: Network[]; active: Network; showTestnets: boolean };
+export type NetworksState = { networks: Network[]; active: Network; showTestnets: boolean; removedDefaults?: string[] };
 
-/**
- * What the user gives for a new network. The wallet sets the rest: the currency's name is the
- * network's name and the symbol, with 18 decimals; the short name is the name; it is not a test network.
- */
-export type NetworkForm = { name: string; chainId: number; rpcUrl: string; symbol: string; explorer: string };
+/** Directory entries supply decimals and testnet status. Manual entries use the original defaults. */
+export type NetworkForm = { name: string; shortName?: string; chainId: number; rpcUrl: string; symbol: string; currencyName?: string; explorer: string; decimals?: number; isTestnet?: boolean };
 
 export type Networks = Store<NetworksState> & {
+  directory(refresh: boolean): Promise<DirectoryNetwork[]>;
   /**
    * Adds a network after its RPC answers with its chain ID: the network's `key`. It fails with a
    * message for the user, which names an RPC by its host only.
    */
   add(form: NetworkForm): Promise<string>;
-  /** Only a network that the user added. Its tokens, balances and activity do not show any more; the funds stay on the chain. */
+  update(key: string, form: NetworkForm): Promise<string>;
+  restore(key: string): Promise<void>;
   remove(key: string): Promise<void>;
   /** "Enable test networks": off, the test networks, their balances and their private reads do not show. Kept for each wallet. */
   setShowTestnets(on: boolean): Promise<void>;

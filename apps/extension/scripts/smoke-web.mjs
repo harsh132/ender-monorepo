@@ -29,10 +29,29 @@ try {
     // Its own storage: the mock keeps its wallet in the page's storage.
     const context = await browser.createBrowserContext();
     const page = await context.newPage();
-    await page.setViewport({ width: 1440, height: 900 });
-    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
+    await page.setViewport({ width: 1440, height: 900, hasTouch: true });
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'no-preference' }]);
     page.on('pageerror', (e) => errors.push(`${theme}: page error: ${e.message}`));
     page.on('console', (m) => m.type() === 'error' && errors.push(`${theme}: ${m.text().slice(0, 200)}`));
+    // Start offline, recover with only one source, then fail a refresh.
+    await page.evaluateOnNewDocument((source) => {
+      window.catalogRequests = 0;
+      const original = window.fetch;
+      window.fetch = (input, options) => {
+        const url = typeof input === 'string' ? input : input.url;
+        if (url !== 'https://chainlist.org/rpcs.json' && url !== 'https://chainid.network/chains.json') return original(input, options);
+        const request = ++window.catalogRequests;
+        if (request <= 2 || request > 4 || url !== source) return Promise.resolve(new Response(null, { status: 503 }));
+        const base = { name: 'Base', chainId: 8453, isTestnet: false, nativeCurrency: { symbol: 'ETH', decimals: 18 },
+          rpc: [{ url: 'https://other.example.com' }, 'https://base.example.com'] };
+        const bnb = { ...base, name: 'BNB Smart Chain Mainnet', chainId: 56, nativeCurrency: { symbol: 'BNB', decimals: 18 },
+          rpc: ['https://bsc-dataseed.bnbchain.org', 'https://live.example.com'] };
+        return new Promise((resolve) => {
+          window.finishCatalog = () => resolve(Response.json([base, bnb, { ...base, chainId: 1, name: 'Ethereum' },
+            { ...base, chainId: 31415, name: 'Trial Testnet', isTestnet: true }]));
+        });
+      };
+    }, theme === 'dark' ? 'https://chainlist.org/rpcs.json' : 'https://chainid.network/chains.json');
     await page.goto(`http://localhost:${server.port}/`);
     const screen = (name) => page.waitForSelector(`[data-screen="${name}"]`, { visible: true, timeout: 30_000 });
     const visible = (selector) => page.$eval(selector, (el) => el.checkVisibility()).catch(() => false);
@@ -50,9 +69,24 @@ try {
       await found.asElement().click();
     };
     const shoot = (name) => page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+    const reaction = (name) => page.waitForSelector(`.pip-play [data-trick="${name}"]`, { timeout: 2000 });
+    const settled = () => page.waitForSelector('.pip-play [data-trick]', { hidden: true, timeout: 3000 });
 
     await screen('welcome');
     check(!(await visible('.side')), `${theme}: the welcome has a sidebar`);
+    // A successful HTTP response is insufficient: the browser must be able to
+    // decode the SVGs under the web build's actual content type and CSP.
+    await page.evaluate(async () => {
+      for (const file of ['iris', 'pip', 'unlock-day', 'unlock-night']) {
+        const image = new Image();
+        image.src = `art/${file}.svg`;
+        await image.decode();
+      }
+    });
+    await shoot('welcome');
+    await page.tap('.valley-pip');
+    await reaction('wave');
+    await settled();
     await click('Create a new wallet');
     await screen('phrase');
     await click('I wrote the words down', 'label');
@@ -70,11 +104,52 @@ try {
     // The frame: the sidebar, the panel, no dock.
     check(await visible('.side'), `${theme}: a wide window has no sidebar`);
     check(!(await visible('.dock')) && !(await visible('.search-btn')), `${theme}: a wide window shows the dock`);
-    const panel = await page.$eval('#root', (el) => el.getBoundingClientRect().toJSON());
-    const height = await page.evaluate(() => innerHeight);
-    check(panel.left === 272 && panel.right === 1432 && panel.top === 8 && panel.bottom === height - 8, `${theme}: the panel is at ${JSON.stringify(panel)} in a window ${height} px high`);
+    const panel = await page.$eval('.base', (el) => el.getBoundingClientRect().toJSON());
+    const { width, height } = page.viewport();
+    check(panel.left === 272 && panel.right === width && panel.top === 0 && panel.bottom === height, `${theme}: the panel is at ${JSON.stringify(panel)} in a ${width} × ${height} window`);
     check((await page.$eval('.side-nav [aria-current="page"]', (el) => el.textContent.trim()).catch(() => null)) === 'Home', `${theme}: the sidebar does not mark Home`);
+    await page.mouse.move(1, 1);
+    // The CSS layout switches immediately. React redraws the landscape on the media query's change event.
+    const landscape = (width) => page.waitForFunction((width) => {
+      const image = getComputedStyle(document.querySelector('.scenery')).backgroundImage;
+      return decodeURIComponent(image).includes(`viewBox="0 0 ${width} 132"`);
+    }, { timeout: 3000 }, width);
+    await landscape(360);
     await shoot('home');
+    const primaryColour = (scope) => page.$eval(`${scope} .btn-primary`, (el) => getComputedStyle(el).backgroundColor);
+    const automaticColour = await primaryColour('.acts');
+    const canvas = () => page.$eval('.layer:not([hidden])', (el) => getComputedStyle(el).backgroundColor);
+    const homeCanvas = await canvas();
+    const sky = (selector) => page.$eval(selector, (el) => getComputedStyle(el).getPropertyValue('--sky'));
+    const closeSheet = async () => {
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    };
+    await page.hover('.side-nav button:not([aria-current])');
+    check(await page.evaluate(() => {
+      const selected = document.querySelector('.side-nav [aria-current="page"]');
+      const hovered = document.querySelector('.side-nav button:hover');
+      const radius = getComputedStyle(selected).borderRadius;
+      return hovered && getComputedStyle(hovered).borderRadius === radius && parseFloat(radius) >= selected.offsetHeight / 2;
+    }), `${theme}: hovered and selected navigation should both be pills`);
+    // SVG fragments can load with empty bounds even when the whole SVG decodes.
+    check(await page.$$eval('.pip-play use', (parts) => parts.length > 0 && parts.every((part) => part.getBBox().width > 0)), `${theme}: Pip lost a layer`);
+    await page.click('.pip');
+    await reaction('wave');
+    await page.focus('.pip');
+    await page.keyboard.press('Space');
+    await reaction('jump');
+    await page.keyboard.press('Enter');
+    await reaction('love');
+    await page.click('.pip');
+    await reaction('roll');
+    await settled();
+    check(await visible('.balance-toggle[aria-pressed=false]'), `${theme}: playing with Pip changed balance visibility`);
+    await page.click('.side-total .icon-btn');
+    await page.waitForSelector('.scenery .mdots', { visible: true });
+    check(await visible('.pip') && await visible('.balance-toggle[aria-pressed=true]'), `${theme}: hiding the balances hid Pip or left the Home toggle behind`);
+    await page.click('.balance-toggle');
+    await page.waitForSelector('.side-total .mdots', { hidden: true });
 
     // The sidebar's width: a drag of its edge, the arrow keys, the browser keeps it, a double-click resets it.
     const left = () => page.$eval('#root', (el) => el.getBoundingClientRect().left);
@@ -102,6 +177,8 @@ try {
     await page.waitForSelector('.search-open', { timeout: 5_000 });
     await wait(700);
     const bar = await page.$eval('.search-bar', (el) => el.getBoundingClientRect().toJSON());
+    const searchBorder = () => page.$eval('.search-bar:focus-within', (el) => getComputedStyle(el).borderColor);
+    const originalBorder = await searchBorder();
     check(bar.top < 160 && Math.abs(bar.x + bar.width / 2 - 720) < 4 && bar.width === 600, `${theme}: the search field is at ${JSON.stringify(bar)}`);
     check(!(await page.$$eval('.search-grid button', (els) => els.some((b) => b.textContent.includes('Connected sites')))), `${theme}: the search offers the connected sites`);
     check(await page.$eval('.side', (el) => el.inert), `${theme}: the sidebar takes the focus under the search`);
@@ -124,12 +201,28 @@ try {
     const dialog = await page.$eval('dialog[open]', (el) => el.getBoundingClientRect().toJSON());
     check(dialog.top > 40 && dialog.bottom < 860 && Math.abs(dialog.x + dialog.width / 2 - 720) < 4, `${theme}: the sheet is at ${JSON.stringify(dialog)}`);
     await shoot('sheet');
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    check(await sky('dialog[open] .sheet-body') === await sky('.side'), `${theme}: token details lost the wallet palette`);
+    await closeSheet();
+
+    // The list and generic dialogs use Home colours. A specific address keeps its own.
+    const openAddress = async () => {
+      await click('Public addresses', '.side-nav button');
+      await screen('public');
+      await page.locator('[data-screen="public"] > .row-btn').click();
+      await page.waitForSelector('dialog[open] [data-sheet="address"]', { visible: true });
+      const colour = await sky('[data-sheet="address"]');
+      await closeSheet();
+      return colour;
+    };
+    const addressColour = await openAddress();
+    check(await canvas() === homeCanvas, `${theme}: Public addresses lost the Home background`);
 
     // A screen from the sidebar, then a view: the screen goes.
     await click('Send', '.side-acts button');
     await screen('send');
+    check(await canvas() === homeCanvas, `${theme}: Send lost the Home background`);
+    check(await page.$eval('.layer:not([hidden])', (el) => getComputedStyle(el).animationName === 'open-panel'), `${theme}: Send has no desktop transition`);
+    await wait(400);
     await shoot('send');
     // Ctrl+K from a screen: the search opens over home. Escape gives the focus back to what had it.
     await page.focus('.side-find');
@@ -146,13 +239,233 @@ try {
     await screen('settings');
     const settings = await page.$eval('[data-screen="settings"]', (el) => el.textContent);
     check(!/Connected sites|toolbar icon/.test(settings), `${theme}: the settings have a part of the extension`);
+    await wait(350);
+    check(await canvas() === homeCanvas && await page.$eval('.base', (el) => el.offsetWidth) === panel.width,
+      `${theme}: Settings does not fill the panel with the Home background`);
+    check(await page.evaluate(() => {
+      const selected = getComputedStyle(document.querySelector('.side-nav [aria-current="page"]')).backgroundColor;
+      return [...document.querySelectorAll('.setting .thumb')].every((pill) => getComputedStyle(pill).backgroundColor === selected);
+    }), `${theme}: Settings selections differ from the sidebar`);
     await shoot('settings');
+    const slider = '#background-darkness';
+    check(await visible(slider) === (theme === 'dark'), `${theme}: darkness slider visibility`);
+    if (theme === 'dark') {
+      check(homeCanvas === 'rgb(8, 9, 10)' && await page.$eval(slider, (el) => el.valueAsNumber) === 30,
+        'Home and the darkness slider should default to #08090A');
+      await page.focus(slider);
+      await page.keyboard.press('Home');
+      check(await canvas() === 'rgb(12, 16, 18)', 'Original charcoal does not match the prototype');
+      await page.keyboard.press('End');
+      check(await canvas() === 'rgb(0, 0, 0)', 'The slider does not reach pure black');
+      await page.keyboard.press('ArrowLeft');
+      check(await canvas() === 'rgb(1, 1, 1)', 'The slider did not update the canvas immediately');
+      await click('Light', '.setting label');
+      check(!await visible(slider) && await canvas() !== 'rgb(1, 1, 1)', 'Darkness changed light mode');
+      await click('System', '.setting label');
+      check(await canvas() === 'rgb(1, 1, 1)', 'System mode lost the chosen darkness');
+    }
+    const mark = () => page.$eval('.side-who .sigil', (el) => el.innerHTML);
+    const original = await mark();
+    await click('Home palette');
+    // Every preset should reach the surrounding page, the dialog, and its
+    // portrait artwork. Resetting to mint must also remove the previous tint.
+    const presets = await page.$$eval('.palette-grid input', (inputs) => inputs.map((el) => el.value).slice(2));
+    const colours = new Set();
+    for (const preset of presets) {
+      await click(preset, '.palette-grid label');
+      const colour = await sky('.side');
+      check(colour && colour === await sky('.base') && colour === await sky('dialog[open] .sheet-body'),
+        `${theme}: inconsistent ${preset} palette`);
+      colours.add(colour);
+      if (theme === 'dark') check(await canvas() === 'rgb(1, 1, 1)', `${preset} changed the chosen darkness`);
+      await page.evaluate(async (name) => {
+        const image = new Image();
+        image.src = `art/unlock-${name}.svg`;
+        await image.decode();
+      }, `${theme === 'dark' ? 'night' : 'day'}-${preset}`);
+    }
+    check(colours.size === presets.length, `${theme}: two presets used the same colour`);
+    await click('Original mint', '.palette-grid label');
+    if (theme === 'dark') check(await canvas() === 'rgb(1, 1, 1)', 'Original mint changed the chosen darkness');
+    check(!await sky('.side') && !await sky('dialog[open] .sheet-body'), `${theme}: mint retained the previous tint`);
+    await click('Iris', '.palette-grid label');
+    await wait(350);
+    const irisCanvas = await canvas();
+    check(theme === 'dark' ? irisCanvas === 'rgb(1, 1, 1)' : irisCanvas !== homeCanvas, `${theme}: unexpected Iris background`);
+    await shoot('palette');
+    await click('Done', 'dialog button');
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    await click('Home', '.side-nav button');
+    await screen('home');
+    await wait(400);
+    const chosen = await mark();
+    check(chosen !== original && chosen === await page.$eval('.bar-top .sigil', (el) => el.innerHTML), `${theme}: the sidebar and the phone have different wallet colours`);
+    check(await page.evaluate(() => {
+      const sky = (selector) => getComputedStyle(document.querySelector(selector)).getPropertyValue('--sky');
+      return sky('.side') && sky('.side') === sky('.base') && localStorage.getItem('ender.homePalette') === 'Iris';
+    }), `${theme}: the Home palette is not saved or does not reach the sidebar`);
+    await page.mouse.move(1, 1);
+    await shoot('iris');
+    const chosenColour = await primaryColour('.acts');
+    check(await canvas() === irisCanvas, `${theme}: Home and Settings disagree on the new palette`);
+    await page.click('.side-find');
+    await page.waitForSelector('.search-bar:focus-within');
+    await wait(500);
+    check(await searchBorder() !== originalBorder, `${theme}: the focused search border did not follow the Home palette`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.search-open', { hidden: true, timeout: 5_000 });
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
+    check(addressColour && await openAddress() === addressColour, `${theme}: changing Home recoloured a public address`);
+    check(await canvas() === irisCanvas && await primaryColour('.view-head') === chosenColour, `${theme}: Public addresses did not follow Iris`);
+    await shoot('public');
+    await click('New', '.view-head button');
+    await page.waitForSelector('dialog[open] [data-sheet="new"]');
+    check(await primaryColour('[data-sheet="new"]') === chosenColour, `${theme}: New address lost the wallet palette`);
+    await shoot('new-address');
+    await closeSheet();
+    for (const [label, route] of [['Receive', 'receive'], ['Swap', 'swap'], ['Make private', 'move'], ['Security', 'security']]) {
+      await click(label, '.side button');
+      await screen(route);
+      check(await canvas() === irisCanvas, `${theme}: ${label} lost the Home background`);
+    }
+    await click('Networks', '.side-nav button');
+    await screen('networks');
+    check(await canvas() === irisCanvas, `${theme}: Networks lost the Settings background`);
+    check(await visible('.layer:not([hidden]):not(.base)') && await page.$eval('.side-nav [aria-current="page"]', (el) => el.textContent.includes('Networks')), `${theme}: Networks is not selected`);
+    check(await page.$eval('.layer:not([hidden])', (el) => getComputedStyle(el).animationName === 'none'), `${theme}: reduced motion still slides the page`);
+    check(await page.evaluate(() => window.catalogRequests === 0), `${theme}: network catalog requested before browsing`);
+    await page.$$eval('.net-group img', (icons) => Promise.all(icons.map((icon) => icon.decode())));
+    await shoot('networks');
+    await click('Ethereum Mainnet', '.net-configured button');
+    await click('Edit network', 'dialog button');
+    await screen('add-network');
+    await page.locator('[data-screen="add-network"] input[name="name"]').fill('Main account chain');
+    await click('Custom RPC', '.seg label');
+    await page.type('[data-screen="add-network"] input[name="rpcUrl"]', 'https://mine.example.com/v1/mock-test-key');
+    await click('Save changes');
+    await screen('networks');
+    await click('Main account chain', '.net-configured button');
+    check(await page.$eval('[data-sheet="network"]', (el) => el.textContent.includes('mine.example.com')), `${theme}: default RPC not changed`);
+    await click('Edit network', 'dialog button');
+    await screen('add-network');
+    check(!(await page.content()).includes('mock-test-key'), `${theme}: private RPC visible when editing`);
+    await shoot('network-edit');
+    await click('Save changes');
+    await screen('networks');
+    await click('Main account chain', '.net-configured button');
+    await click('Remove the network', 'dialog button');
+    await page.waitForSelector('.net-restore button');
+    check(await page.$$eval('.net-configured button', (items) => items.length === 2), `${theme}: default was not removed`);
+    await click('Ethereum Mainnet', '.net-restore button');
+    await page.waitForFunction(() => !document.querySelector('.net-restore'));
+    check(await page.$eval('.net-configured', (el) => el.textContent.includes('Ethereum Mainnet') && !el.textContent.includes('mine.example.com')), `${theme}: default not restored`);
+    await click('Browse Chainlist', '.net-action');
+    await page.waitForSelector('.net-results[data-status="failed"] .row');
+    check(await page.$eval('.net-results', (el) => el.textContent.includes('Base') && !el.textContent.includes('Sepolia')), `${theme}: missing built-in results or disabled testnets visible`);
+    await shoot('networks-offline');
+    await click('Retry', '.net-results button');
+    // A quick pick should receive the pending result without losing a selection.
+    await click('BNB Smart Chain', '.net-results .row');
+    await screen('add-network');
+    const rpc = '.net-provider select';
+    check(await page.$$eval(rpc + ' option', (items) => items.length > 2), `${theme}: only one bundled BNB provider`);
+    await page.select(rpc, 'https://bsc-dataseed.bnbchain.org/');
+    await page.evaluate(() => window.finishCatalog());
+    await page.waitForSelector('option[value="https://live.example.com/"]');
+    check(await page.$eval(rpc, (el) => el.value === 'https://bsc-dataseed.bnbchain.org/'), `${theme}: update changed provider`);
+    await page.click('[aria-label="Refresh RPC providers"]');
+    await page.waitForFunction(() => document.querySelector('.net-provider [role="status"]')?.textContent.includes('failed'));
+    check(!!await page.$('option[value="https://live.example.com/"]'), `${theme}: failed refresh dropped providers`);
+    await click('Custom RPC', '.seg label');
+    const custom = '[data-screen="add-network"] input[name="rpcUrl"]';
+    check(await page.$eval('[data-screen="add-network"] button[type=submit]', (el) => el.disabled), `${theme}: custom mode kept public RPC`);
+    await page.type(custom, 'https://private.example.com/v1/mock-test-key');
+    await click('Public RPC', '.seg label');
+    check(!await page.$(custom) && !(await page.content()).includes('mock-test-key'), `${theme}: custom URL visible in public list`);
+    await click('Custom RPC', '.seg label');
+    await click('Add the network');
+    await screen('networks');
+    check(await page.$eval('.net-configured', (el) => el.textContent.includes('private.example.com')), `${theme}: custom RPC not used`);
+    check(!JSON.stringify(await page.evaluate(() => ({ ...localStorage }))).includes('mock-test-key'), `${theme}: key in local storage`);
+    await click('BNB Smart Chain', '.net-group .row-btn');
+    await click('Remove the network', 'dialog button');
+    await page.waitForFunction(() => document.querySelectorAll('.net-configured .row-btn').length === 3);
+    await click('Browse Chainlist', '.net-action');
+    await page.waitForSelector('.net-results[data-status="ready"] .row');
+    check(await page.$$eval('.net-results .row', (rows) => rows.length === 2), `${theme}: duplicate or hidden testnet in directory`);
+    await page.type('.net-search input', '8453');
+    await page.click('[aria-label="Refresh Chainlist"]');
+    await page.waitForSelector('.net-results[data-status="failed"] .row');
+    check(await page.$eval('.net-search input', (el) => el.value === '8453'), `${theme}: refresh lost search`);
+    await click('Base', '.net-results .row');
+    await screen('add-network');
+    check(await page.$eval('[data-screen="add-network"] button[type=submit]', (el) => el.disabled), `${theme}: directory chose an RPC without confirmation`);
+    await page.select('.net-provider select', 'https://other.example.com/');
+    await click('Add the network');
+    await page.waitForSelector('[data-screen="add-network"] [data-problem]');
+    await page.select('.net-provider select', 'https://base.example.com/');
+    await click('Add the network');
+    await screen('networks');
+    await click('Base', '.net-group .row-btn');
+    await click('Remove the network', 'dialog button');
+    await page.waitForFunction(() => document.querySelectorAll('.net-configured .row-btn').length === 3);
+    check(await page.evaluate(() => window.catalogRequests === 8), `${theme}: search should be local`);
+    await click('Home', '.side-nav button');
+    await screen('home');
+    await page.mouse.move(1, 1);
+    await page.setViewport({ width: 768, height: 900, hasTouch: true });
+    await page.waitForSelector('.dock', { visible: true });
+    await landscape(180);
+    check(await visible('.pip'), `${theme}: tablet lost Pip`);
+    await shoot('tablet');
 
     // A narrow window: the phone's layout.
-    await page.setViewport({ width: 390, height: 844 });
+    await page.setViewport({ width: 440, height: 956, hasTouch: true });
+    await landscape(180);
+    await shoot('home-440');
+    await page.setViewport({ width: 390, height: 844, hasTouch: true });
     await wait(400);
     check(!(await visible('.side')) && (await visible('.dock')), `${theme}: a narrow window has the sidebar, or no dock`);
+    check(await page.$eval('.bar-top .sigil', (el) => el.innerHTML) === chosen, `${theme}: narrow Home lost the chosen palette`);
+    await shoot('narrow-home');
+    await page.click('.pip');
+    await reaction('wave');
+    const moves = await page.$eval('.pip', (el) => el.getAnimations({ subtree: true }).some((a) =>
+      a.effect.getKeyframes().some((frame) => 'transform' in frame || 'translate' in frame || 'rotate' in frame)));
+    check(!moves, `${theme}: Pip moves with reduced motion`);
+    await settled();
+    await page.click('.dock [aria-label="Settings"]');
+    await screen('settings');
+    check(await canvas() === irisCanvas, `${theme}: narrow Settings lost the palette`);
     await shoot('narrow');
+    await page.setViewport({ width: 1440, height: 900, hasTouch: true });
+    await landscape(360);
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'no-preference' }]);
+    await page.click('.bar-top [aria-label="Lock the wallet"]');
+    await screen('unlock');
+    await wait(300);
+    check(await primaryColour('.unlock') === chosenColour, `${theme}: Unlock lost the chosen Home palette`);
+    check(await page.evaluate(() => {
+      const art = document.querySelector('.lock-landscape');
+      const card = document.querySelector('.unlock-card').getBoundingClientRect();
+      return art.offsetWidth === innerWidth && art.offsetHeight === innerHeight && getComputedStyle(art).backgroundImage !== 'none'
+        && Math.abs(card.left + card.width / 2 - innerWidth / 2) < 1 && card.top > 0 && card.bottom < innerHeight;
+    }), `${theme}: the unlock card or its full-window landscape is misplaced`);
+    await shoot('unlock');
+    await page.click('.valley-pip');
+    await reaction('peek');
+    await settled();
+    check(await visible('.unlock') && await page.$eval('.pip-lid', (el) => getComputedStyle(el).opacity === '1'), `${theme}: Pip did not fall asleep again`);
+    // Reopen with Automatic and the wallet still locked. Only the palette name is needed.
+    await page.evaluate(() => localStorage.removeItem('ender.homePalette'));
+    await page.reload();
+    await screen('unlock');
+    check(await primaryColour('.unlock') === automaticColour, `${theme}: Automatic changed colour after reload`);
+    if (theme === 'dark') check(await page.$eval('body', (el) => getComputedStyle(el).backgroundColor) === 'rgb(1, 1, 1)', 'Darkness was lost after reload');
+    await page.setViewport({ width: 320, height: 480, hasTouch: true });
+    await wait(350);
+    check(await page.$eval('.unlock-card', (card) => card.scrollWidth <= card.clientWidth), `${theme}: a control overflows the narrow unlock card`);
+    await shoot('unlock-narrow');
     await context.close();
   }
 } finally {

@@ -1,17 +1,15 @@
-/** The settings: the menu, and the screens for the networks and the connected sites. */
+/** The settings menu and connected sites. */
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { short } from '@ender/design';
+import { addressPalette, paletteNames, short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import type { MockRequest } from '../background';
 import { useNav } from '../nav';
 import { saveOpens, watchOpens, type Opens } from '../opens';
-import { setTheme, useTheme } from '../theme';
-import { Button, Caution, Eye, Field, Help, Icon, KeyValue, Notice, Row, SectionHeader, Segmented, Sheet, Switch, Veiled, useFail } from '../ui';
+import { backgroundHex, homePalette, paletteStyle, setDarkness, setHomePalette, setTheme, useDarkness, useHomePalette, useTheme, type HomePalette } from '../theme';
+import { Button, Caution, Field, Help, Icon, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, useFail, useLandscape } from '../ui';
 import { useWallet } from '../wallet';
-import type { Network } from '../wallet';
-import { worthText } from '../wallet/holdings';
 import { Screen, SiteMark } from './parts';
 
 const THEMES = [
@@ -76,7 +74,7 @@ export const Settings = () => {
       <SectionHeader title="Wallet" />
       <Row title="Wallet name" end={opens(name ?? NO_NAME)} onClick={() => setNaming(true)} />
       <Row title="Networks" end={opens(String(networks.length))} onClick={() => nav.go({ name: 'networks' })} />
-      <Row title="Enable test networks" meta="Sepolia" end={<Switch label="Enable test networks" checked={showTestnets} onChange={(on) => void wallet.networks.setShowTestnets(on).catch(fail)} />} />
+      <Row title="Enable test networks" meta="Sepolia and added testnets" end={<Switch label="Enable test networks" checked={showTestnets} onChange={(on) => void wallet.networks.setShowTestnets(on).catch(fail)} />} />
       <Row title="Tokens" meta="The ones that you added" end={opens(String(tokens.filter((t) => !t.builtIn && t.address !== null).length))} onClick={() => nav.go({ name: 'tokens' })} />
       {/* The web build connects to no site. */}
       {!__WEB__ && <Row title="Connected sites" end={opens(String(sites.length))} onClick={() => nav.go({ name: 'sites' })} />}
@@ -89,6 +87,8 @@ export const Settings = () => {
       <div className="setting">
         <Segmented label="Theme" options={THEMES} value={theme} onChange={setTheme} />
       </div>
+      <HomePaletteSetting />
+      <BackgroundSetting />
       {/* A page of a site has no toolbar icon. */}
       {!__WEB__ && <WhereOpens />}
 
@@ -121,6 +121,78 @@ export const Settings = () => {
         <WalletName name={name} onClose={() => setNaming(false)} />
       </Sheet>
     </>
+  );
+};
+
+const BACKGROUNDS = [[0, 'Original'], [50, 'Near black'], [100, 'Pure black']] as const;
+
+const BackgroundSetting = () => {
+  const value = useDarkness();
+  const label = BACKGROUNDS.find(([level]) => level === value)?.[1];
+  return (
+    <div className="background-setting">
+      <div>
+        <label className="row-title" htmlFor="background-darkness">Background darkness</label>
+        <output className="mono" htmlFor="background-darkness">{backgroundHex(value)}</output>
+      </div>
+      <input id="background-darkness" type="range" min={0} max={100} step={10} value={value}
+        aria-valuetext={label ?? `${value}%`} onChange={(e) => setDarkness(e.currentTarget.valueAsNumber)} />
+      <div>
+        {BACKGROUNDS.map(([level, name]) => (
+          <button key={level} type="button" aria-pressed={value === level} onClick={() => setDarkness(level)}>{name}</button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const PALETTE_CHOICES: readonly HomePalette[] = ['Automatic', 'Original mint', ...paletteNames];
+
+const HomePaletteSetting = () => {
+  const { privateAddress } = useStore(useWallet().accounts);
+  const [open, setOpen] = useState(false);
+  const choice = useHomePalette();
+  const palette = homePalette(privateAddress, choice);
+  const close = () => setOpen(false);
+  return (
+    <>
+      <Row title="Home palette" leading={<Sigil seed={privateAddress} palette={palette} size={32} />} end={opens(choice)} onClick={() => setOpen(true)} />
+      <Sheet title="Home palette" open={open} onClose={close}>
+        <PalettePicker address={privateAddress} choice={choice} onClose={close} />
+      </Sheet>
+    </>
+  );
+};
+
+const PalettePicker = ({ address, choice, onClose }: { address: string; choice: HomePalette; onClose: () => void }) => {
+  const { name } = useStore(useWallet().walletName);
+  const palette = homePalette(address, choice);
+  const landscape = useLandscape(address, 'banner', palette);
+  return (
+    <div className="sheet-pad palette-picker">
+      <div className="landscape palette-preview" style={landscape} aria-hidden="true">
+        <span className="wname"><Sigil seed={address} size={28} palette={palette} /><span>{name ?? NO_NAME}</span></span>
+        <img src="art/pip.svg" alt="" />
+      </div>
+      <p className="caption">Your default palette is {addressPalette(address)}. Other addresses keep their own colours.</p>
+      <fieldset className="palette-grid">
+        <legend className="sr">Home palette</legend>
+        {PALETTE_CHOICES.map((item) => {
+          const colour = homePalette(address, item);
+          return (
+            <label key={item}>
+              <input className="sr" name="home-palette" type="radio" value={item} checked={choice === item} onChange={() => setHomePalette(item)} />
+              <span className="palette-option">
+                {item === 'Automatic' ? <Icon name="sync" size={20} /> : <i className={colour ? undefined : 'mint-swatch'} style={colour && paletteStyle(colour)} />}
+                {item}
+                {choice === item && <Icon name="check" size={15} />}
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+      <Button block size="lg" onClick={onClose}>Done</Button>
+    </div>
   );
 };
 
@@ -184,156 +256,6 @@ const WalletName = ({ name, onClose }: { name: string | null; onClose: () => voi
   );
 };
 
-/** The networks that the wallet looks at, with what it has on each one. A token is on one network: a form chooses the two together. A network that the user added opens in a sheet, with its removal. */
-export const Networks = () => {
-  const wallet = useWallet();
-  const nav = useNav();
-  const { networks } = useStore(wallet.networks);
-  const { tokens, holdings } = useStore(wallet.portfolio);
-  const [open, setOpen] = useState<string | null>(null);
-  const chosen = networks.find((n) => n.key === open && !n.builtIn);
-  return (
-    <>
-      <Screen
-        name="networks"
-        title="Networks"
-        footer={
-          <Button variant="secondary" size="lg" icon="plus" block onClick={() => nav.go({ name: 'add-network' })}>
-            Add a network
-          </Button>
-        }
-      >
-        {networks.map((n) => {
-          // A network that the user added has no price for anything: no dollar value, not even "$0.00".
-          const worth = n.builtIn ? worthText(holdings, tokens, { network: n.key }) : null;
-          return (
-            <Row
-              key={n.key}
-              leading={<i className="net-dot" style={{ background: n.color }} />}
-              title={n.name}
-              // Where a network that the user added reads from: its host only, on a line of its own.
-              meta={
-                n.builtIn ? (
-                  n.isTestnet ? 'Test network' : `Chain ${n.chainId}`
-                ) : (
-                  <>
-                    Chain {n.chainId} · You added it
-                    <br />
-                    <span className="mono">{n.rpcHost}</span>
-                  </>
-                )
-              }
-              end={
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  {worth !== null && (
-                    <span className="row-value dim">
-                      <Veiled>{worth}</Veiled>
-                    </span>
-                  )}
-                  {!n.builtIn && chevron}
-                </span>
-              }
-              onClick={n.builtIn ? undefined : () => setOpen(n.key)}
-            />
-          );
-        })}
-      </Screen>
-      <Sheet title={chosen?.name ?? ''} open={!!chosen} onClose={() => setOpen(null)}>
-        {chosen && <AddedNetwork network={chosen} onClose={() => setOpen(null)} />}
-      </Sheet>
-    </>
-  );
-};
-
-/** A network that the user added: what the wallet keeps of it, and its removal. */
-const AddedNetwork = ({ network: n, onClose }: { network: Network; onClose: () => void }) => {
-  const wallet = useWallet();
-  const fail = useFail();
-  const [busy, setBusy] = useState(false);
-  const remove = (): void => {
-    setBusy(true);
-    wallet.networks
-      .remove(n.key)
-      .then(onClose, fail)
-      .finally(() => setBusy(false));
-  };
-  return (
-    <div className="sheet-pad" data-sheet="network">
-      <div>
-        <KeyValue label="Chain ID">{n.chainId}</KeyValue>
-        <KeyValue label="Currency">{n.nativeCurrency.symbol}</KeyValue>
-        <KeyValue label="Reads from">{n.rpcHost}</KeyValue>
-        <KeyValue label="Explorer">{n.blockExplorer ? hostOf(n.blockExplorer) : 'None'}</KeyValue>
-      </div>
-      <p className="caption">The wallet stops showing its tokens, balances and activity. The funds stay on the chain: add the network again to see them.</p>
-      <Button variant="danger" size="lg" block busy={busy} onClick={remove}>
-        Remove the network
-      </Button>
-    </div>
-  );
-};
-
-/** The host of a URL that the wallet keeps, for show. */
-const hostOf = (url: string): string => {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-};
-
-/**
- * A network that the user adds. The form asks for what only the user knows; the wallet sets the
- * rest (`NetworkForm`). The SDK checks it, and asks the RPC for its chain ID: its refusal shows here.
- */
-export const AddNetwork = () => {
-  const wallet = useWallet();
-  const nav = useNav();
-  const [form, setForm] = useState({ name: '', chainId: '', rpcUrl: '', symbol: '', explorer: '' });
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const set = (key: keyof typeof form) => (value: string) => {
-    setForm((f) => ({ ...f, [key]: value }));
-    setError(null);
-  };
-  const chainId = /^\d{1,16}$/.test(form.chainId.trim()) ? Number(form.chainId.trim()) : null;
-  const ready = !!form.name.trim() && chainId !== null && !!form.rpcUrl.trim() && !!form.symbol.trim();
-  const add = (e: FormEvent): void => {
-    e.preventDefault();
-    if (!ready || busy || chainId === null) return;
-    setBusy(true);
-    setError(null);
-    wallet.networks
-      .add({ name: form.name, chainId, rpcUrl: form.rpcUrl, symbol: form.symbol, explorer: form.explorer })
-      .then(
-        () => nav.back(),
-        (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
-      )
-      .finally(() => setBusy(false));
-  };
-  return (
-    <Screen name="add-network" title="Add a network">
-      <form className="sheet-pad" style={{ paddingTop: 12 }} onSubmit={add}>
-        <Field label="Name" name="name" placeholder="My network" value={form.name} onText={set('name')} maxLength={64} autoFocus />
-        <Field label="Chain ID" name="chainId" inputMode="numeric" placeholder="10" value={form.chainId} onText={set('chainId')} error={form.chainId.trim() && chainId === null ? 'A whole number.' : null} />
-        <Field label="RPC URL" name="rpcUrl" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.rpcUrl} onText={set('rpcUrl')} hint="HTTPS, or HTTP on this computer." />
-        <Field label="Currency symbol" name="symbol" placeholder="ETH" value={form.symbol} onText={set('symbol')} maxLength={12} />
-        <Field label="Explorer URL (optional)" name="explorer" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.explorer} onText={set('explorer')} />
-        {/* What to do stays in view, with the first reason. */}
-        <Caution help="It can also show balances that are not true.">Use an RPC that you trust: it sees your public addresses and the IP address of this computer.</Caution>
-        {error && (
-          <Notice tone="negative">
-            <span data-problem>{error}</span>
-          </Notice>
-        )}
-        <Button type="submit" size="lg" block busy={busy} disabled={!ready}>
-          {busy ? 'Asking the RPC…' : 'Add the network'}
-        </Button>
-      </form>
-    </Screen>
-  );
-};
-
 export const Sites = () => {
   const wallet = useWallet();
   const fail = useFail();
@@ -364,7 +286,7 @@ export const Sites = () => {
         <div className="empty">
           <div className="hero" style={{ paddingTop: 36, paddingBottom: 22, justifySelf: 'stretch' }}>
             <div className="dots" />
-            <Eye size={64} />
+            <img src="art/pip.svg" width="84" height="84" alt="Pip" />
           </div>
           <h2>No site is connected</h2>
         </div>

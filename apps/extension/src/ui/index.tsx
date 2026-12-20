@@ -2,12 +2,13 @@
  * The extension's components: React DOM and CSS (`ui.css`). The mobile app has its own set in React
  * Native, with the same names and props. What both draw comes from `@ender/design`.
  */
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import qrcode from 'qrcode-generator';
 import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, InputHTMLAttributes, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
-import { BLINK, EYE_16, EYE_32, blinkClosure, exactParts, eyeRuns, icons, motion, rounded, sigilSvg, usd } from '@ender/design';
-import type { ChainFacts, IconName, IconShape, Round } from '@ender/design';
+import { BLINK, EYE_16, EYE_32, avatarSvg, blinkClosure, exactParts, eyeRuns, icons, landscapeSvg, motion, rounded, usd } from '@ender/design';
+import type { ChainFacts, IconName, IconShape, Round, WalletPalette } from '@ender/design';
+import { paletteStyle } from '../theme';
 
 const cx = (...names: (string | false | null | undefined)[]): string => names.filter(Boolean).join(' ');
 
@@ -27,10 +28,17 @@ export const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => 
   </svg>
 );
 
-/** The system asks for less motion. Read at each use: the user can change it while the wallet is open. */
 /** The web build on a wide screen: the sidebar in place of the dock, dialogs in place of sheets (`ui.css`, the same width). */
-export const wide = (): boolean => __WEB__ && matchMedia('(min-width: 1024px)').matches;
+const desktop = __WEB__ && matchMedia('(min-width: 1024px)');
+export const wide = (): boolean => desktop && desktop.matches;
+const watchWidth = (refresh: () => void) => {
+  if (!desktop) return () => {};
+  desktop.addEventListener('change', refresh);
+  return () => desktop.removeEventListener('change', refresh);
+};
+export const useWide = () => useSyncExternalStore(watchWidth, wide);
 
+/** The system asks for less motion. Read at each use: the user can change it while the wallet is open. */
 export const lessMotion = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** With less motion nothing moves, and a change still fades for this long, in milliseconds. `ui.css` has the same time. */
@@ -112,7 +120,14 @@ export const useSlide = <E extends HTMLElement>(count: number, chosen: number, p
     const thumb = el?.querySelector<HTMLElement>(':scope > i');
     if (!el || !thumb) return;
     /** The place of the thumb, in choices, with its middle at `x`. */
-    const at = (x: number): number => Math.min(live.current.count - 1, Math.max(0, (x - el.getBoundingClientRect().left - el.clientLeft - thumb.offsetLeft) / thumb.offsetWidth - 0.5));
+    const at = (x: number): number => {
+      // The dock's labelled selection is wider than an inactive icon. Map the centre
+      // of the thumb over its actual travel, also for equal-width segmented controls.
+      const travel = el.clientWidth - 2 * thumb.offsetLeft - thumb.offsetWidth;
+      if (travel <= 0) return 0;
+      const offset = x - el.getBoundingClientRect().left - el.clientLeft - thumb.offsetLeft - thumb.offsetWidth / 2;
+      return Math.min(1, Math.max(0, offset / travel)) * (live.current.count - 1);
+    };
     let start: number | null = null;
     /** The pointer of the press: a second finger or pen does not carry the thumb. */
     let pointer = -1;
@@ -230,15 +245,20 @@ export const Eye = ({ size = 64, fluid = false, still = false, shut = false, lab
   );
 };
 
-/**
- * The avatar of an address or a name. The picture is a square in a disc: at 0.62 of the disc's
- * width, its corners stay in the disc.
- */
-export const Sigil = ({ seed, size = 40 }: { seed: string; size?: number }) => {
-  // The picture's text comes from `@ender/design`: the seed chooses the symbols, and no part of it goes into the text.
-  const svg = useMemo(() => sigilSvg(seed, { size: Math.round(size * 0.62), foreground: 'currentColor', background: 'var(--surface-2)' }), [seed, size]);
+/** The small, theme-independent version of this address's landscape. */
+export const Sigil = ({ seed, size = 40, palette }: { seed: string; size?: number; palette?: WalletPalette }) => {
+  const svg = useMemo(() => avatarSvg(seed, palette), [seed, palette]);
   return <span className="disc sigil" style={{ width: size, height: size }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 };
+
+/** Isolate the SVG gradients from other accounts on the page. CSS picks the theme. */
+export const useLandscape = (address: string, layout: Parameters<typeof landscapeSvg>[2], palette?: WalletPalette): CSSProperties => useMemo(() => {
+  const image = (art: string) => 'url("data:image/svg+xml,' + encodeURIComponent(art) + '")';
+  return {
+    '--landscape-day': image(landscapeSvg(address, 'light', layout, palette)),
+    '--landscape-night': image(landscapeSvg(address, 'dark', layout, palette)),
+  } as CSSProperties;
+}, [address, layout, palette]);
 
 /** A round holder for an icon, where a row has no sigil. */
 export const Disc = ({ icon, size = 40 }: { icon: IconName; size?: number }) => (
@@ -349,17 +369,14 @@ export const Veiled = ({ children, unit, dots = 4 }: { children: ReactNode; unit
   );
 };
 
-/** The marks between the digits (`,` and `.`), each in an element of its own: the dot font sets them close. */
-const tight = (text: string): ReactNode => text.split(/([,.])/).map((part, i) => (i % 2 ? <span key={i} className="pt">{part}</span> : part));
-
-/** An amount of money in the dot font, with the cents dimmer. The eye hides it. */
+/** A balance with its cents dimmed. */
 export const Amount = ({ children, className }: { children: string; className?: string }) => {
   const point = children.lastIndexOf('.');
   return (
     <span className={cx('amount', className)}>
       <Veiled dots={6}>
-        {tight(point < 0 ? children : children.slice(0, point))}
-        {point >= 0 && <span className="amount-cents">{tight(children.slice(point))}</span>}
+        {point < 0 ? children : children.slice(0, point)}
+        {point >= 0 && <span className="amount-cents">{children.slice(point)}</span>}
       </Veiled>
     </span>
   );
@@ -821,11 +838,11 @@ export const Checkbox = ({ checked, onChange, children }: { checked: boolean; on
  * `secret`: the content leaves the page at the close, not after the way down. An answer that comes
  * later (a phrase after its password) then finds no component to show it in, or to act for.
  */
-export const Sheet = ({ title, head, open, onClose, secret, children }: { title: string; head?: ReactNode; open: boolean; onClose: () => void; secret?: boolean; children: ReactNode }) => {
+export const Sheet = ({ title, head, open, onClose, secret, children, palette }: { palette?: WalletPalette; title: string; head?: ReactNode; open: boolean; onClose: () => void; secret?: boolean; children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null);
   // The content of the last time that it was open stays while the sheet goes down: its owner has no content for it then.
-  const last = useRef({ title, head, children });
-  if (open) last.current = { title, head, children };
+  const last = useRef({ title, head, children, palette });
+  if (open) last.current = { title, head, children, palette };
   const shown = last.current;
   // The content is on the page: from the open to the end of the way down.
   const [kept, setKept] = useState(false);
@@ -855,7 +872,8 @@ export const Sheet = ({ title, head, open, onClose, secret, children }: { title:
     // A click on the dialog itself is a click on its backdrop: the content is in the element below.
     <dialog
       ref={ref}
-      className="sheet"
+      className={cx('sheet', shown.palette && 'tinted')}
+      style={shown.palette && paletteStyle(shown.palette)}
       aria-label={shown.title}
       onCancel={(e) => {
         // Escape: without this, the dialog closes by itself while `open` still says that it is open.

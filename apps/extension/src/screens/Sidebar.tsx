@@ -5,13 +5,13 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { IconName } from '@ender/design';
+import type { IconName, WalletPalette } from '@ender/design';
 import { usd } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import type { Route, View } from '../nav';
-import { Amount, Button, Eye, Help, Icon, Sigil, Veiled } from '../ui';
+import { Amount, Button, Help, Icon, Sigil, Veiled } from '../ui';
 import { useWallet } from '../wallet';
 import { notCounted, unpriced, worthOf, worthText } from '../wallet/holdings';
 import { NO_NAME } from './Settings';
@@ -92,19 +92,21 @@ const Grip = () => {
 type Link = { label: string; icon: IconName; to: { view: View; tab?: HomeTab } | { screen: Route }; end?: ReactNode; accent?: boolean };
 
 export const Sidebar = ({
+  palette,
   view,
   tab,
-  based,
+  screen,
   onView,
   onSearch,
   hidden,
   onHide,
   inert,
 }: {
+  palette?: WalletPalette;
   view: View;
   tab: HomeTab;
-  /** No screen is open above the views. */
-  based: boolean;
+  /** The current screen above the views, if any. */
+  screen?: Route;
   /** Shows a view (and home's list), with no screen above it. */
   onView: (view: View, tab?: HomeTab) => void;
   onSearch: () => void;
@@ -118,7 +120,6 @@ export const Sidebar = ({
   const { holdings, tokens, scans } = useStore(wallet.portfolio);
   const name = useStore(wallet.walletName).name;
   const { privateAddress } = useStore(wallet.accounts);
-  const { networks } = useStore(wallet.networks);
   const { mode, worker } = useStore(wallet.rpc);
   const total = worthOf(holdings, tokens);
   const open = worthOf(holdings, tokens, { side: 'public' });
@@ -130,7 +131,11 @@ export const Sidebar = ({
   const unread = scans.some((s) => s.status === 'failed') ? 'not read' : scans.some((s) => s.status !== 'done') ? 'reading' : null;
 
   const go = (to: Link['to']): void => ('view' in to ? onView(to.view, to.tab) : nav.home(to.screen));
-  const current = (to: Link['to']): boolean => based && 'view' in to && to.view === view && (to.tab === undefined || to.tab === tab);
+  const current = (to: Link['to']): boolean => {
+    if ('view' in to) return !screen && to.view === view && (to.tab === undefined || to.tab === tab);
+    if (to.screen.name === 'move') return screen?.name === 'move' && screen.to === to.screen.to;
+    return screen?.name === to.screen.name;
+  };
   const links = (list: Link[]) => (
     <nav className="side-nav">
       {list.map((l) => (
@@ -149,7 +154,7 @@ export const Sidebar = ({
     <>
       <aside className="side" aria-label="Wallet" inert={inert}>
         <div className="side-brand">
-          <Eye size={32} still label="Ender" />
+          <img src="art/iris.svg" width="32" height="32" alt="" />
           <span>Ender</span>
         </div>
         <button type="button" className="side-find" onClick={onSearch}>
@@ -160,7 +165,7 @@ export const Sidebar = ({
 
         <div className="side-wallet">
           <div className="side-who">
-            <Sigil seed={privateAddress} size={30} />
+            <Sigil seed={privateAddress} palette={palette} size={30} />
             <b>{name ?? NO_NAME}</b>
           </div>
           <div className="side-total">
@@ -173,8 +178,7 @@ export const Sidebar = ({
           <p className="side-split">
             <span>
               <i className="dot-private" />
-              Private <Veiled>{shutText}</Veiled>
-              {unread && <em> {unread}</em>}
+              Private {unread && <em>{unread}</em>} <Veiled>{shutText}</Veiled>
             </span>
             <span>
               <i className="dot-public" />
@@ -185,7 +189,7 @@ export const Sidebar = ({
             <Button variant="secondary" icon="send" onClick={() => nav.home({ name: 'send' })}>
               Send
             </Button>
-            <Button variant="primary" icon="receive" onClick={() => nav.home({ name: 'receive' })}>
+            <Button variant="secondary" icon="receive" onClick={() => nav.home({ name: 'receive' })}>
               Receive
             </Button>
             <Button variant="secondary" icon="swap" onClick={() => nav.home({ name: 'swap' })}>
@@ -203,7 +207,7 @@ export const Sidebar = ({
         <i className="side-rule" />
         {links([
           { label: 'Make private', icon: 'shield', to: { screen: { name: 'move', to: 'private' } }, ...(open > 0 && { end: <Veiled>{usd(open, 'down')}</Veiled>, accent: true }) },
-          { label: 'Networks', icon: 'nodes', to: { screen: { name: 'networks' } }, end: String(networks.length) },
+          { label: 'Networks', icon: 'nodes', to: { screen: { name: 'networks' } } },
         ])}
 
         <div className="side-foot">

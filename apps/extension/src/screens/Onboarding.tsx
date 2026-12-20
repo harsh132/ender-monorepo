@@ -9,8 +9,9 @@ import type { FormEvent, ReactNode } from 'react';
 import { useStore } from '@ender/react';
 import { isAcceptablePassword, scorePassword } from '@ender/sdk';
 
-import { Button, Checkbox, Eye, Field, IconButton, Meter, Notice } from '../ui';
+import { Button, Checkbox, Field, IconButton, Meter, Notice } from '../ui';
 import { useWallet } from '../wallet';
+import { Valley } from './Valley';
 import { CopyPhrase } from './parts';
 
 type Step = 'welcome' | 'phrase' | 'import' | 'password' | 'quick';
@@ -22,10 +23,10 @@ const NEW_PHRASE_MS = 10 * 60_000;
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const wordsOf = (phrase: string): string[] => phrase.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
-const Frame = ({ step, steps, onBack, children }: { step: Step; steps: Step[]; onBack?: () => void; children: ReactNode }) => {
+const Frame = ({ step, steps, onBack, children, motion }: { motion: string; step: Step; steps: Step[]; onBack?: () => void; children: ReactNode }) => {
   const at = steps.indexOf(step) + 1;
   return (
-    <main className="page" data-screen={step}>
+    <main className="page" key={step} data-screen={step} data-motion={motion}>
       <div className="steps">
         {onBack ? <IconButton icon="back" label="Back" onClick={onBack} /> : <span style={{ width: 32 }} />}
         <Meter value={at / steps.length} label="Progress of the setup" />
@@ -47,6 +48,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   const vault = useStore(wallet.vault);
   const [mode, setMode] = useState<'create' | 'import'>('create');
   const [step, setStep] = useState<Step>('welcome');
+  const [motion, setMotion] = useState('unlock');
   const [phrase, setPhrase] = useState('');
   // When this page made the phrase.
   const madeAt = useRef(0);
@@ -60,6 +62,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   const words = wordsOf(phrase);
   const go = (next: Step): void => {
     setError(null);
+    setMotion(steps.indexOf(next) < steps.indexOf(step) ? 'back' : 'push');
     setStep(next);
   };
   const back = (): void => go(steps[steps.indexOf(step) - 1] ?? 'welcome');
@@ -117,11 +120,8 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
 
   if (step === 'welcome') {
     return (
-      <main className="page page-hero" data-screen="welcome">
-        <div className="hero">
-          <div className="dots" />
-          <Eye fluid label="Ender" />
-        </div>
+      <main className="page welcome" data-screen="welcome" data-motion={motion}>
+        <Valley awake />
         <h1 className="center">A wallet with a private balance</h1>
         <p className="lead center">Hold, send and swap on Ethereum. You decide what the chain shows.</p>
         <div className="page-actions">
@@ -139,7 +139,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
 
   if (step === 'phrase') {
     return (
-      <Frame step={step} steps={steps} onBack={back}>
+      <Frame motion={motion} step={step} steps={steps} onBack={back}>
         <h1>Write down your recovery phrase</h1>
         <p className="lead">These words are the only way to get your wallet back. Ender cannot recover them. Keep them off this computer.</p>
         <ol className="words" style={{ marginTop: 18 }}>
@@ -166,7 +166,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     const count = words.length;
     const countOk = count === 12 || count === 24;
     return (
-      <Frame step={step} steps={steps} onBack={back}>
+      <Frame motion={motion} step={step} steps={steps} onBack={back}>
         <h1>Type your recovery phrase</h1>
         <p className="lead">12 or 24 words, with a space between them.</p>
         <div className="stack" style={{ marginTop: 18 }}>
@@ -184,7 +184,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   if (step === 'password') {
     const tone = strength.score >= 3 ? 'accent' : strength.score === 2 ? 'warning' : 'negative';
     return (
-      <Frame step={step} steps={steps} onBack={creating ? undefined : back}>
+      <Frame motion={motion} step={step} steps={steps} onBack={creating ? undefined : back}>
         <h1>Set a password</h1>
         <p className="lead">For this computer only. It does not replace the recovery phrase.</p>
         <form className="form" style={{ marginTop: 18 }} onSubmit={create}>
@@ -217,7 +217,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
 
   const turningOn = vault.busy === 'quick-unlock-on';
   return (
-    <Frame step="quick" steps={steps}>
+    <Frame motion={motion} step="quick" steps={steps}>
       <h1>Unlock with a passkey</h1>
       <p className="lead">Your fingerprint, your face or this computer's PIN opens the wallet. The password still works.</p>
       <div className="page-actions">

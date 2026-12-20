@@ -9,7 +9,10 @@
  * extension sees the same wallet.
  */
 import { fromUnits, sumAmounts, toUnits } from '@ender/design';
-import { colorForChainId } from '@ender/sdk';
+import { BUILT_IN_NETWORKS, colorForChainId } from '@ender/sdk';
+import { nativeTokenOf, networksOf } from './adapt';
+import type { NetworkForm } from './index';
+import { fetchDirectory } from '../network-directory';
 import type { Account, SessionState, VaultState } from '@ender/sdk';
 
 import { createLocker } from '../core/lock';
@@ -30,26 +33,9 @@ export const MOCK_FEE = '0.000123';
 /** RAILGUN's fee on a make private, in parts of 10 000, as on the real networks (0.25%). It comes off what arrives. */
 export const MOCK_RAILGUN_BPS = 25n;
 
-/** The SDK's four built-in networks, without their RPCs: the mock calls none. */
-const network = (key: string, chainId: number, name: string, shortName: string, symbol: string, color: string, isTestnet = false): Network => ({
-  key,
-  chainId,
-  name,
-  shortName,
-  nativeCurrency: { symbol, name: symbol === 'ETH' ? 'Ether' : 'Polygon Ecosystem Token', decimals: 18 },
-  rpcUrls: [],
-  blockExplorer: '',
-  color,
-  isTestnet,
-  builtIn: true,
-  rpcHost: null,
-});
-const NETWORKS: Network[] = [
-  network('ethereum', 1, 'Ethereum Mainnet', 'Ethereum', 'ETH', '#627EEA'),
-  network('arbitrum', 42161, 'Arbitrum One', 'Arbitrum', 'ETH', '#28A0F0'),
-  network('polygon', 137, 'Polygon', 'Polygon', 'POL', '#8247E5'),
-  network('sepolia', 11155111, 'Sepolia Testnet', 'Sepolia', 'ETH', '#F59E0B', true),
-];
+const NETWORKS: Network[] = BUILT_IN_NETWORKS.map((n) => ({
+  ...n, rpcUrls: [], scanRpcUrls: undefined, rpcHost: new URL(n.rpcUrls[0]!).host,
+}));
 const ETHEREUM = NETWORKS[0]!;
 
 /** A built-in token of the two networks that the sample wallet uses, with a price that does not move. */
@@ -96,8 +82,9 @@ type Saved = {
   accounts: Account[];
   active: number;
   network: string;
-  /** The networks that the user added. */
+  /** Additions and overrides, without RPC keys. */
   networks: Network[];
+  removedDefaults?: string[];
   /** "Enable test networks": off (or absent, in an older sample) hides Sepolia. */
   showTestnets?: boolean;
   /** The tokens that are not built in: added, or found. A network that is not in the list hides its own. */
@@ -330,20 +317,29 @@ export const createMockWallet = (pace = 1): Wallet => {
   const walletName = cell<{ name: string | null }>({ name: saved.name ?? null });
   const rpc = cell<RpcState>({ mode: 'nox', worker: 'ready', error: null });
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
-  const allNetworks = (): Network[] => [...NETWORKS.filter((n) => saved.showTestnets || !n.isTestnet), ...saved.networks];
-  /** As the real wallet: the native currency of a network that the user added is not built in, and a token shows only while its network is in the list. */
-  /** With `every`, also the tokens of the networks that do not show. */
-  const allTokens = (every = false): TokenInfo[] => [
-    ...TOKENS,
-    ...saved.networks.map((n) => ({ network: n.key, address: null, ...n.nativeCurrency, builtIn: false, price: null })),
-    ...saved.tokens.filter((t) => (every ? [...NETWORKS, ...saved.networks] : allNetworks()).some((n) => n.key === t.network)),
+  const configured = (): Network[] => [
+    ...NETWORKS.filter((n) => !saved.removedDefaults?.includes(n.key)).map((n) => saved.networks.find((x) => x.key === n.key) ?? n),
+    ...saved.networks.filter((n) => !n.builtIn),
   ];
-  const networkOf = (): Network => allNetworks().find((n) => n.key === saved.network) ?? ETHEREUM;
+  const allNetworks = () => configured().filter((n) => saved.showTestnets || !n.isTestnet);
+  const networkState = (): NetworksState => networksOf({
+    phase: 'ready', networks: configured(), showTestnets: !!saved.showTestnets, error: null,
+    active: allNetworks().find((n) => n.key === saved.network) ?? allNetworks()[0] ?? null,
+  });
+  const allTokens = (every = false): TokenInfo[] => {
+    const list = every ? configured() : allNetworks();
+    return [
+      ...TOKENS.filter((t) => list.some((n) => n.key === t.network)).map((t) =>
+        t.address ? t : nativeTokenOf(list.find((n) => n.key === t.network)!, t.price)),
+      ...list.filter((n) => !n.builtIn).map((n) => ({ network: n.key, address: null, ...n.nativeCurrency, builtIn: false, price: null })),
+      ...saved.tokens.filter((t) => list.some((n) => n.key === t.network)),
+    ];
+  };
   const activeAddress = (): string => (saved.accounts.find((a) => a.index === saved.active) ?? saved.accounts[0])?.address ?? '';
   // The mock reads no network: all is read, and nothing waits, but for the reads that the walk stores. What is on a network that is not in the list does not show.
   const shown = <T extends { network: string }>(list: T[]): T[] => list.filter((x) => allNetworks().some((n) => n.key === x.network));
-  const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), allTokens: allTokens(true), holdings: shown(saved.holdings), pending: [], blocked: saved.blocked ?? [], loading: false, scans: saved.scans ?? [] });
-  const networks = cell<NetworksState>({ networks: allNetworks(), active: networkOf(), showTestnets: !!saved.showTestnets });
+  const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), allTokens: allTokens(true), holdings: shown(saved.holdings), pending: [], blocked: shown(saved.blocked ?? []), loading: false, scans: shown(saved.scans ?? []) });
+  const networks = cell<NetworksState>(networkState());
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [], failed: [] });
   const portfolio = cell<PortfolioState>(portfolioOf());
   const activity = cell<Activity[]>(shown(saved.activity));
@@ -365,7 +361,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     if (session.getState().status !== sessionOf().status) session.set(sessionOf());
     walletName.set({ name: saved.name ?? null });
     accounts.set({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
-    networks.set({ networks: allNetworks(), active: networkOf(), showTestnets: !!saved.showTestnets });
+    networks.set(networkState());
     portfolio.set(portfolioOf());
     activity.set(shown(saved.activity));
     nfts.set(nftsOf());
@@ -513,6 +509,43 @@ export const createMockWallet = (pace = 1): Wallet => {
   const ownerOf = (to: string): string | null =>
     to === PRIVATE_ADDRESS ? PRIVATE : ([...saved.accounts, ...saved.sites].find((a) => a.address.toLowerCase() === to.toLowerCase())?.address ?? null);
 
+  const saveNetwork = async (form: NetworkForm, key?: string) => {
+    const { name, chainId, rpcUrl, symbol, explorer, decimals = 18, isTestnet = false } = form;
+    const before = configured().find((n) => n.key === key);
+    if (key !== undefined && !before) throw new Error('That network is not in the list.');
+    if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error('The chain ID must be a whole number above 0.');
+    if (!name.trim() || name.trim().length > 64) throw new Error('The name must have 1 to 64 characters.');
+    if (!symbol.trim() || symbol.trim().length > 12) throw new Error('The currency symbol must have 1 to 12 characters.');
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error('Use 0 to 36 decimals.');
+    const taken = configured().find((n) => n.key !== key && n.chainId === chainId);
+    if (taken) throw new Error(`Chain ID ${chainId} is already in the list: ${taken.name}.`);
+    let host = before?.chainId === chainId ? before.rpcHost : null;
+    if (rpcUrl.trim()) {
+      const m = /^(https?):\/\/([^/?#\s@]+)(?:[/?#]\S*)?$/i.exec(rpcUrl.trim());
+      if (!m || (m[1]!.toLowerCase() !== 'https' && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(m[2]!))) throw new Error(`Not an HTTPS URL: ${m?.[2] ?? 'that URL'}`);
+      host = m[2]!;
+      await sleep(1200);
+      if (host.includes(DEAD_RPC)) throw new Error(`${host} did not answer: no answer in 8 s`);
+      if (host.includes('other')) throw new Error(`${host} is an RPC of chain ID 1, not ${chainId}.`);
+    }
+    if (!host) throw new Error('Give at least one RPC URL.');
+    if (explorer.trim() && !/^https:\/\/[^/?#\s]+/i.test(explorer.trim())) throw new Error(`Not an HTTPS URL: ${explorer.trim().replace(/^\w+:\/\//, '').split(/[/?#]/)[0]}`);
+    reread();
+    const original = NETWORKS.find((n) => n.chainId === chainId);
+    const made: Network = {
+      key: original?.key ?? `custom-${chainId}`, chainId, name: name.trim(), shortName: form.shortName?.trim() || name.trim(),
+      nativeCurrency: { symbol: symbol.trim(), name: form.currencyName?.trim() || `${name.trim()} ${symbol.trim()}`, decimals },
+      rpcUrls: [], blockExplorer: explorer.trim().replace(/\/+$/, ''), color: original?.color ?? colorForChainId(chainId),
+      isTestnet, builtIn: !!original, rpcHost: host,
+    };
+    const removed = new Set(saved.removedDefaults);
+    if (before?.builtIn) removed.add(before.key);
+    removed.delete(made.key);
+    save({ networks: [...saved.networks.filter((n) => n.key !== key), made], removedDefaults: [...removed],
+      ...(saved.network === key && { network: made.key }) });
+    return made.key;
+  };
+
   return {
     vault: {
       getState: vault.getState,
@@ -617,44 +650,22 @@ export const createMockWallet = (pace = 1): Wallet => {
     networks: {
       getState: networks.getState,
       subscribe: networks.subscribe,
-      add: async ({ name, chainId, rpcUrl, symbol, explorer }) => {
-        if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error('The chain ID must be a whole number above 0.');
-        if (!name.trim() || name.trim().length > 64) throw new Error('The name must have 1 to 64 characters.');
-        if (!symbol.trim() || symbol.trim().length > 12) throw new Error('The currency symbol must have 1 to 12 characters.');
-        // Hidden testnets too, as the SDK: Sepolia's chain ID is taken while test networks are off.
-        const taken = [...NETWORKS, ...saved.networks].find((n) => n.chainId === chainId);
-        if (taken) throw new Error(`Chain ID ${chainId} is already in the list: ${taken.name}.`);
-        const m = /^(https?):\/\/([^/?#\s]+)\S*$/i.exec(rpcUrl.trim());
-        if (!m || (m[1]!.toLowerCase() !== 'https' && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(m[2]!))) throw new Error(`Not an HTTPS URL: ${m?.[2] ?? 'that URL'}`);
-        if (explorer.trim() && !/^https:\/\/[^/?#\s]+/i.test(explorer.trim())) throw new Error(`Not an HTTPS URL: ${explorer.trim().replace(/^\w+:\/\//, '').split(/[/?#]/)[0]}`);
-        await sleep(1200);
-        const host = m[2]!;
-        if (host.includes(DEAD_RPC)) throw new Error(`${host} did not answer: no answer in 8 s`);
-        if (host.includes('other')) throw new Error(`${host} is an RPC of chain ID 1, not ${chainId}.`);
+      directory: fetchDirectory,
+      add: (form) => saveNetwork(form),
+      update: (key, form) => saveNetwork(form, key),
+      restore: async (key) => {
         reread();
-        const made: Network = {
-          key: `custom-${chainId}`,
-          chainId,
-          name: name.trim(),
-          shortName: name.trim(),
-          nativeCurrency: { symbol: symbol.trim(), name: `${name.trim()} ${symbol.trim()}`, decimals: 18 },
-          rpcUrls: [],
-          blockExplorer: explorer.trim().replace(/\/+$/, ''),
-          color: colorForChainId(chainId),
-          isTestnet: false,
-          builtIn: false,
-          rpcHost: host,
-        };
-        save({ networks: [...saved.networks, made] });
-        return made.key;
+        if (!NETWORKS.some((n) => n.key === key)) throw new Error('That network has no default settings.');
+        save({ networks: saved.networks.filter((n) => n.key !== key), removedDefaults: saved.removedDefaults?.filter((k) => k !== key) });
       },
       remove: async (key) => {
         await sleep(300);
         reread();
-        const n = allNetworks().find((x) => x.key === key);
+        const n = configured().find((x) => x.key === key);
         if (!n) throw new Error('That network is not in the list.');
-        if (n.builtIn) throw new Error('A built-in network cannot be removed.');
-        save({ networks: saved.networks.filter((x) => x.key !== key), ...(saved.network === key && { network: ETHEREUM.key }) });
+        save({ networks: saved.networks.filter((x) => x.key !== key),
+          ...(n.builtIn && { removedDefaults: [...(saved.removedDefaults ?? []), key] }),
+          ...(saved.network === key && { network: ETHEREUM.key }) });
       },
       setShowTestnets: async (on) => {
         reread();

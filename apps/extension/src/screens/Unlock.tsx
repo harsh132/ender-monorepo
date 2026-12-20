@@ -1,13 +1,20 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import type { WalletPalette } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { Button, Eye, Field, IconButton } from '../ui';
+import { Button, Field, IconButton, useLandscape } from '../ui';
+import { Valley, ValleyControls } from './Valley';
+import { WebPip } from './WebPip';
 import { useWallet } from '../wallet';
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export const Unlock = () => {
+const LockLandscape = ({ palette }: { palette?: WalletPalette }) => (
+  <div aria-hidden="true" className="lock-landscape landscape" style={useLandscape('', 'lock', palette ?? 'Forest')} />
+);
+
+export const Unlock = ({ palette }: { palette?: WalletPalette }) => {
   const wallet = useWallet();
   const vault = useStore(wallet.vault);
   const [password, setPassword] = useState('');
@@ -25,36 +32,41 @@ export const Unlock = () => {
   const quick = (): void => void wallet.vault.quickUnlock().catch((err) => setError(message(err)));
 
   return (
-    <main className="page page-hero" data-screen="unlock">
-      <div className="hero">
-        <div className="dots" />
-        {/* A locked wallet shows nothing: the eye is shut. It opens on home. */}
-        <Eye fluid shut label="Ender" />
-      </div>
-      <h1 className="center">Welcome back</h1>
-      <form className="page-actions" onSubmit={unlock}>
-        <Field
-          label="Password"
-          hideLabel
-          placeholder="Password"
-          icon="lock"
-          type={show ? 'text' : 'password'}
-          autoComplete="current-password"
-          autoFocus
-          value={password}
-          onText={setPassword}
-          error={error}
-          trailing={<IconButton icon="show" tabIndex={-1} label={show ? 'Hide the password' : 'Show the password'} aria-pressed={show} onClick={() => setShow(!show)} />}
-        />
-        <Button type="submit" size="lg" block busy={busy} disabled={!password}>
-          {busy ? 'Unlocking…' : 'Unlock'}
-        </Button>
-        {vault.quickUnlock && (
-          <Button variant="secondary" size="lg" block disabled={busy} onClick={quick}>
-            Unlock with a passkey
+    <main className="page unlock" data-screen="unlock">
+      {__WEB__ ? (
+        <>
+          <LockLandscape palette={palette} />
+          <header className="lock-header"><ValleyControls /></header>
+        </>
+      ) : <Valley awake={busy} />}
+      <div className="unlock-card">
+        {__WEB__ && <WebPip valley sleeping={!busy} />}
+        <h1 className="center">Welcome back</h1>
+        <p className="lead center">Unlock your wallet to continue</p>
+        <form className="page-actions" onSubmit={unlock}>
+          <Field
+            label="Password"
+            hideLabel
+            placeholder="Password"
+            icon="lock"
+            type={show ? 'text' : 'password'}
+            autoComplete="current-password"
+            autoFocus
+            value={password}
+            onText={setPassword}
+            error={error}
+            trailing={<IconButton icon="show" tabIndex={-1} label={show ? 'Hide the password' : 'Show the password'} aria-pressed={show} onClick={() => setShow(!show)} />}
+          />
+          <Button type="submit" size="lg" block busy={busy} disabled={!password}>
+            {busy ? 'Unlocking…' : 'Unlock'}
           </Button>
-        )}
-      </form>
+          {vault.quickUnlock && (
+            <Button variant="secondary" size="lg" block disabled={busy} onClick={quick}>
+              Unlock with a passkey
+            </Button>
+          )}
+        </form>
+      </div>
     </main>
   );
 };

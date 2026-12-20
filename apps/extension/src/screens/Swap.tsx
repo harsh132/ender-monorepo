@@ -10,7 +10,7 @@ import { chainShowsSwap, divide, fromUnits, short, toUnits } from '@ender/design
 import { useNav } from '../nav';
 import { assetOf, onPrivateNetworks, sameAsset, sameToken, sourceFor, wantOf } from '../send';
 import type { Asset, Source, Want } from '../send';
-import { Button, Caution, Help, Notice, Num, OnChain, Row, Sheet, Signed, Stages, TokenMark, useFail } from '../ui';
+import { Button, Caution, Help, Icon, Notice, Num, OnChain, Row, Sheet, Signed, Stages, TokenMark, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
 import type { Review, Side, SwapDraft } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
@@ -65,6 +65,8 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   const others = asset ? tokens.filter((t) => t.builtIn && t.network === asset.token.network && !sameToken(t, asset.token)) : [];
   const get = others.find((t) => assetKey(t) === wanted) ?? others[0];
 
+  // A reversal can only spend the receiving token on this same network and source.
+  const reverse = asset?.token.builtIn && source?.assets.find((a) => sameToken(a.token, get));
   const ready = !!asset && !!get && !!source && value.count !== null && !value.over && !value.wrong;
   const draft: SwapDraft | null =
     ready && asset && get && source && value.count !== null
@@ -162,17 +164,22 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
           ) : undefined
         }
       >
-        <h2 className="send-label">You pay</h2>
-        <div className="send-card">
-          {source && <SourcePick source={source} onClick={() => setSheet('source')} />}
+        {source && <div className="swap-source"><SourcePick source={source} onClick={() => setSheet('source')} /></div>}
+        <div className="send-card swap-leg">
+          <h2 className="send-label">You pay</h2>
           {asset && <AssetPick asset={asset} onClick={() => setSheet('asset')} />}
+          {asset && source && <AmountInput value={value} asset={asset} holder={secret ? 'The private balance' : source.label} inputRef={amountInput} />}
+          {!asset && <p className="send-hint">{sources.some((s) => s.assets.length > 0) ? 'This source has nothing. Choose another one.' : 'The wallet has nothing to swap. Receive a token first.'}</p>}
         </div>
-        {!asset && <p className="send-hint">{sources.some((s) => s.assets.length > 0) ? 'This source has nothing. Choose another one.' : 'The wallet has nothing to swap. Receive a token first.'}</p>}
-        {asset && source && <AmountInput value={value} asset={asset} holder={secret ? 'The private balance' : source.label} inputRef={amountInput} />}
         {asset && source && get && (
           <>
-            <h2 className="send-label">You get</h2>
-            <div className="send-card">
+            {reverse && (
+              <button className="swap-reverse" type="button" aria-label="Reverse tokens" onClick={() => takeAsset(reverse)}>
+                <Icon name="swap" size={18} />
+              </button>
+            )}
+            <div className="send-card swap-leg">
+              <h2 className="send-label">You receive</h2>
               <Pick
                 name="get"
                 picture={<TokenMark symbol={get.symbol} builtIn={get.builtIn} size={36} />}
@@ -182,6 +189,9 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
                 onClick={() => setSheet('get')}
               />
             </div>
+            <p className="swap-info"><Icon name={secret ? 'shield' : 'globe'} size={17} />
+              <span><strong>{secret ? 'Private swap' : 'Public swap'}</strong>Review the live quote, minimum received and fees before confirming.</span>
+            </p>
           </>
         )}
         {problem && (

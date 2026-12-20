@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="-35 -35 70 70">
+<title>Ender Wallet · Pip iris</title>
+<defs>
+<linearGradient id="iris" x1=".3" y1="0" x2=".6" y2="1">
+ <stop stop-color="#052531"/><stop offset=".5" stop-color="#077165"/><stop offset=".85" stop-color="#39f0a3"/><stop offset="1" stop-color="#d0ff9d"/>
+</linearGradient>
+<linearGradient id="glass" x1=".35" y1="0" x2=".6" y2=".95">
+ <stop stop-color="white" stop-opacity=".52"/><stop offset=".85" stop-color="#82fbdf" stop-opacity="0"/>
+</linearGradient>
+</defs>
+  <g transform="scale(1.1611111111111112 1)">
+   <ellipse rx="27" ry="33" fill="url(#iris)" stroke="#042a26" stroke-width="3"/>
+   <path d="M-25 1L-16 4-24 6ZM-23 11L-15 12-20 16ZM-17 20L-9 17-14 24ZM-8 28L-5 20-4 30ZM3 30L3 22 9 28ZM14 24L9 17 18 20ZM21 15L14 11 24 10ZM24 4L18 2 25-1Z" fill="#baffc9" opacity=".73"/>
+  </g>
+  <ellipse cy="-2" rx="17" ry="26" fill="#03171d"/>
+  <path transform="scale(1.1611111111111112 1)" fill="url(#glass)" d="M-24-7C-21-36 11-43 24-11Q8-20-24-7"/>
+  <path transform="translate(0 0) scale(1)" fill="#ffffef" d="M-15-21h13v13h-13zM0-6h5v5H0z"/>
+  <path transform="scale(1 1)" fill="#7dfdce" d="M11 8h4v4h-4zM7 13h4v4H7z"/>
+ </svg>

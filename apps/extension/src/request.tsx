@@ -7,10 +7,9 @@ import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useStore } from '@ender/react';
 
-import './theme';
+import { usePagePalette } from './theme';
 import { SiteRequestBody, requestTitle, siteName, useQuestion } from './screens/SiteRequest';
 import { Unlock } from './screens/Unlock';
-import { Eye } from './ui';
 import { WalletProvider, useWallet } from './wallet';
 import { createMockWallet } from './wallet/mock';
 import { createRemoteWallet } from './wallet/remote';
@@ -24,6 +23,8 @@ if (__MOCK__) {
 
 const RequestWindow = () => {
   const { status } = useStore(useWallet().vault);
+  const { privateAddress } = useStore(useWallet().accounts);
+  const palette = usePagePalette(status === 'unlocked' ? privateAddress : '');
   const { held } = useStore(useWallet().sites);
   const question = useQuestion();
   const { request } = question;
@@ -44,14 +45,14 @@ const RequestWindow = () => {
             </h1>
           </header>
         )}
-        <Unlock />
+        <Unlock palette={palette} />
       </>
     );
   }
   if (status !== 'unlocked' || !request) {
     return (
       <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }} data-screen="request-none">
-        <Eye size={64} still label="Ender" />
+        <img src="art/pip.svg" width="80" height="80" alt="Ender" />
         <p className="lead">{status === 'none' ? 'Open Ender from the toolbar to set up your wallet.' : held.length ? '' : 'No request is waiting.'}</p>
       </main>
     );

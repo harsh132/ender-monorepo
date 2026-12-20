@@ -13,6 +13,7 @@ import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
 import { ask, expose, serve, type Port } from '../link';
+import { fetchDirectory } from '../network-directory';
 import type { PageNfts } from '../wallet/adapt';
 import type { RpcMode, RpcState } from '../wallet/index';
 import { nftImageSrc } from '../wallet/nfts';
@@ -206,7 +207,7 @@ const view = <S, T>(store: Store<S>, change: (state: S) => T): Store<T> => ({ ge
  */
 const userUrls = new Set<string>();
 networks.subscribe(() => {
-  for (const n of networks.getState().networks) if (!n.builtIn) for (const url of n.rpcUrls) userUrls.add(url);
+  for (const n of networks.getState().networks) for (const url of n.rpcUrls) userUrls.add(url);
 });
 const buildKeys = Object.values(keyed).filter(Boolean);
 const hideKeyed = (text: string): string => keyHider([...buildKeys, ...userUrls])(text);
@@ -287,8 +288,8 @@ send.subscribe(() => {
 
 const locker = createLocker({ own: runningStore, sites: siteRequests, vault });
 
-/** A network as a page gets it: no RPC URL, and for a network that the user added, the host that it reads from. */
-const forPage = (n: NetworkInfo) => ({ ...n, rpcUrls: [], scanRpcUrls: undefined, rpcHost: n.builtIn ? null : hostOf(n.rpcUrls[0] ?? '') });
+/** Existing RPC URLs never leave the core, including during an edit. */
+const forPage = (n: NetworkInfo) => ({ ...n, rpcUrls: [], scanRpcUrls: undefined, rpcHost: hostOf(n.rpcUrls[0] ?? '') });
 
 /** The networks list, with its RPCs: only the core reads it. */
 const networkOf = (key: string) => {
@@ -489,13 +490,21 @@ const registry = (page: Port) => ({
   }),
   // The networks with no RPC URL: the host of a user's network only, which the core makes. The add
   // gives the key, and its error names each URL of the draft by its host: the page does not get a URL
-  // back. No action reads or changes a built-in network's RPCs.
-  networks: expose(view(networks, (s) => ({ ...s, networks: s.networks.map(forPage), active: forPage(s.active) })), {
+  // back. A blank replacement keeps the previous endpoints on the same chain.
+  networks: expose(view(networks, (s) => ({ ...s, networks: s.networks.map(forPage), active: s.active && forPage(s.active) })), {
+    // Only public catalog entries, fetched through the SDK's configured transport.
+    directory: (refresh: boolean) => fetchDirectory(refresh === true),
     add: (draft: NetworkDraft) =>
       networks.add(draft).then(
         (n) => n.key,
         (e: unknown) => Promise.reject(draftError(e, [...(Array.isArray(draft?.rpcUrls) ? draft.rpcUrls : []), draft?.blockExplorer])),
       ),
+    update: (key: string, draft: NetworkDraft) =>
+      networks.update(key, draft).then(
+        (n) => n.key,
+        (e: unknown) => Promise.reject(draftError(e, [...(Array.isArray(draft?.rpcUrls) ? draft.rpcUrls : []), draft?.blockExplorer])),
+      ),
+    restore: (key: string) => hidden(networks.restore(key)),
     remove: (key: string) => hidden(networks.remove(key)),
     setShowTestnets: async (on: unknown) => {
       if (typeof on !== 'boolean') throw new Error('That is not on or off.');

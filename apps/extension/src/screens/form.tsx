@@ -11,6 +11,7 @@ import { useStore } from '@ender/react';
 import { countOf, sameToken, sourcesOf } from '../send';
 import type { Asset, Source } from '../send';
 import { Disc, Icon, IconButton, Num, Row, Signed, Sigil, TokenMark, Usd, lessMotion } from '../ui';
+import { NetworkIcon } from '../ui/NetworkIcon';
 import { PRIVATE, useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
@@ -228,7 +229,7 @@ export const AssetList = ({ source, chosen, onPick }: { source: Source; chosen?:
         <div className="chips">
           {['', ...present].map((key) => (
             <button key={key} type="button" className="chip-btn" aria-pressed={key === only} onClick={() => setOnly(key)}>
-              {key && <i className="net-dot" style={{ background: networks.find((n) => n.key === key)?.color }} />}
+              {key && <NetworkIcon network={networks.find((n) => n.key === key) ?? { chainId: 0, name: networkName(key) }} size={16} />}
               {key ? networkName(key) : 'All'}
             </button>
           ))}

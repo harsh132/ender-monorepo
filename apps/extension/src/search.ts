@@ -21,7 +21,7 @@ const SITES: SiteLink[] = [
 ];
 
 /** The picture of a result: an icon, a token's mark, the sigil of an address, a network's colour, or a site's mark. */
-export type Lead = { icon: IconName } | { token: string; builtIn: boolean } | { sigil: string } | { dot: string } | { site: SiteLink };
+export type Lead = { icon: IconName } | { token: string; builtIn: boolean } | { sigil: string } | { chainId: number; name: string } | { site: SiteLink };
 
 export type Hit = {
   title: string;
@@ -105,7 +105,7 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
     THEME,
     WALLET_NAME,
     // As in home's selector: the networks that the wallet has something on.
-    ...networks.filter((n) => used.has(n.key)).map((n): Hit => ({ title: n.name, sub: 'Show this network only', kind: 'Network', keys: `${n.shortName} chain`, lead: { dot: n.color }, open: { network: n.key } })),
+    ...networks.filter((n) => used.has(n.key)).map((n): Hit => ({ title: n.name, sub: 'Show this network only', kind: 'Network', keys: `${n.shortName} chain`, lead: { chainId: n.chainId, name: n.name }, open: { network: n.key } })),
     ...SITES.map(site),
   ];
 };

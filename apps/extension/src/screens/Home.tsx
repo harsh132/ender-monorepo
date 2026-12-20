@@ -1,12 +1,14 @@
-/** Home: the eye on its stage, the total, the three actions, and the lists with the network selector. */
+/** Home: Pip, the total, the three actions, and the lists with the network selector. */
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { motion, usd } from '@ender/design';
+import { motion, usd, type WalletPalette } from '@ender/design';
 import { useStore } from '@ender/react';
 import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
-import { Amount, Button, Disc, Eye, FADE, Help, Icon, Menu, Notice, Num, Row, Segmented, Stages, TokenMark, Trace, Usd, Veiled, lessMotion, useCount, useFail } from '../ui';
+import { WebPip } from './WebPip';
+import { Amount, Button, Disc, FADE, Help, Icon, Menu, Notice, Num, Row, Segmented, Stages, TokenMark, Trace, Usd, Veiled, lessMotion, useCount, useFail, useLandscape, useWide } from '../ui';
+import { NetworkIcon } from '../ui/NetworkIcon';
 import { useWallet } from '../wallet';
 import type { Activity, Holding, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
@@ -26,12 +28,9 @@ export type HomeTab = (typeof TABS)[number]['value'];
 /** The network selector's value for every network. */
 const ALL = '';
 
-// The first show, in milliseconds from the start: the eye opens, then the rest comes and the total
-// counts up, then the order of the parts is over.
-const EYE_OPENS = 280;
-const REST_COMES = 500;
-const SETTLED = 2000;
-const COUNT = 1150;
+const REST_COMES = 110;
+const SETTLED = 1050;
+const COUNT = 760;
 /** The time of the count when the total changes after the first show. */
 const CHANGE = 700;
 
@@ -93,6 +92,7 @@ const oldOf = (holdings: Holding[]): string | undefined => holdings.find((h) => 
  * them too. `network`: the key of a network, or an empty text for every network.
  */
 export const Home = ({
+  palette,
   hidden,
   onHide,
   tab,
@@ -100,6 +100,7 @@ export const Home = ({
   network: chosen,
   onNetwork,
 }: {
+  palette?: WalletPalette;
   hidden: boolean;
   onHide: () => void;
   tab: HomeTab;
@@ -112,20 +113,22 @@ export const Home = ({
   const { tokens, allTokens, holdings, pending, blocked, loading, scans } = useStore(wallet.portfolio);
   const activity = useStore(wallet.activity);
   const { networks } = useStore(wallet.networks);
-  const { accounts } = useStore(wallet.accounts);
+  const { accounts, privateAddress } = useStore(wallet.accounts);
+  const landscape = useLandscape(privateAddress, useWide() ? 'panorama' : 'home', palette);
   const { sites } = useStore(wallet.sites);
   const transfer = useStore(wallet.transfers);
   const nftState = useStore(wallet.nfts);
   const fail = useFail();
 
-  // 0: the eye is shut and the rest is not in view. 1: the eye opens. 2: the rest comes. 3: over.
-  const [step, setStep] = useState(() => (lessMotion() ? 3 : 0));
+  // Stage the list once on unlock, never on a return from another page.
+  const [step, setStep] = useState<'pre' | 'show' | 'settled'>(() => lessMotion() ? 'settled' : 'pre');
   const total = worthOf(holdings, tokens);
+  const privateTotal = worthOf(holdings, tokens, { side: 'private' });
   // The total in view: it counts up from 0 at the first show, and from the old total at each change after it.
-  const counted = useCount(step < 2 ? 0 : total, step === 3 ? CHANGE : COUNT);
+  const counted = useCount(step === 'pre' ? 0 : total, step === 'settled' ? CHANGE : COUNT);
   useEffect(() => {
-    if (step === 3) return;
-    const timers = [setTimeout(() => setStep(1), EYE_OPENS), setTimeout(() => setStep(2), REST_COMES), setTimeout(() => setStep(3), SETTLED)];
+    if (step === 'settled') return;
+    const timers = [setTimeout(() => setStep('show'), REST_COMES), setTimeout(() => setStep('settled'), SETTLED)];
     return () => timers.forEach(clearTimeout);
     // Once, at the first show.
   }, []);
@@ -138,7 +141,7 @@ export const Home = ({
     const from = TABS.findIndex((t) => t.value === tab) > TABS.findIndex((t) => t.value === shown.current) ? 20 : -20;
     shown.current = tab;
     if (lessMotion()) list.current?.animate([{ opacity: 0 }, {}], { duration: FADE });
-    else list.current?.animate([{ opacity: 0, transform: `translateX(${from}px)` }, {}], { duration: 450, easing: `cubic-bezier(${motion.ease.join(',')})` });
+    else list.current?.animate([{ opacity: 0, transform: `translateX(${from}px)` }, {}], { duration: 260, easing: `cubic-bezier(${motion.ease.join(',')})` });
   }, [tab]);
 
   // The selector has each network that the wallet has something on. It is a filter on the lists, not on the total.
@@ -147,7 +150,7 @@ export const Home = ({
   const where = network ? { network } : {};
   const networkOptions = [
     { value: ALL, label: 'All networks', short: 'All', leading: <Icon name="globe" size={16} /> },
-    ...networks.filter((n) => used.has(n.key)).map((n) => ({ value: n.key, label: n.shortName, leading: <i className="net-dot" style={{ background: n.color }} /> })),
+    ...networks.filter((n) => used.has(n.key)).map((n) => ({ value: n.key, label: n.shortName, leading: <NetworkIcon network={n} size={18} /> })),
   ];
 
   // A time to spend changes with the clock: home shows it again each half minute.
@@ -170,6 +173,8 @@ export const Home = ({
       token: t,
       held: amountOf(holdings, tokens, { asset: key, ...where }),
       worth: worthOf(holdings, tokens, { asset: key, ...where }),
+      privatePart: amountOf(holdings, tokens, { asset: key, ...where, side: 'private' }) !== '0',
+      publicPart: amountOf(holdings, tokens, { asset: key, ...where, side: 'public' }) !== '0',
       old: oldOf(holdingsOf(holdings, tokens, { asset: key, ...where })),
     }))
     .filter((t) => t.held !== '0')
@@ -213,7 +218,7 @@ export const Home = ({
       <p className="list-note">No token on this network.</p>
     ) : (
       <>
-        {held.map(({ key, token, held, worth, old }, i) => (
+        {held.map(({ key, token, held, worth, old, privatePart, publicPart }, i) => (
           <Trace key={key} of={held} style={nth(i + 4)}>
             <Row
               leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
@@ -234,12 +239,12 @@ export const Home = ({
                 </>
               }
               // A token with no price has no dollar value.
-              trailing={
-                token.price === null ? undefined : (
-                  <Veiled>
-                    <Usd value={worth} round="down" />
-                  </Veiled>
-                )
+              trailing={token.price !== null && <Veiled><Usd value={worth} round="down" /></Veiled>}
+              trailingMeta={
+                <span className="holding-kind">
+                  <Icon name={privatePart ? 'shield' : 'globe'} size={12} />
+                  {privatePart ? (publicPart ? 'Mixed' : 'Private') : 'Public'}
+                </span>
               }
               onClick={() => nav.open({ token: key })}
             />
@@ -314,7 +319,7 @@ export const Home = ({
           </>
         ) : nftState.nfts.length === 0 ? (
           <div className="void">
-            <Eye size={48} still shut={0.375} />
+            <img src="art/pip.svg" width="64" height="64" alt="" />
             <h2>No NFTs yet</h2>
             <p>An NFT that comes to your accounts shows here.</p>
           </div>
@@ -362,35 +367,36 @@ export const Home = ({
   };
 
   return (
-    <div className={`home${step < 2 ? ' pre' : ''}${step === 3 ? ' settled' : ''}`}>
-      <div className="stage-bg" aria-hidden="true" />
-      <div className="stage">
-        <button type="button" className="stage-eye" aria-pressed={hidden} aria-label={hidden ? 'Show the balances' : 'Hide the balances'} title={hidden ? 'Show the balances' : 'Hide the balances'} onClick={onHide}>
-          <Eye size={128} shut={hidden || step === 0} />
+    <div className={`home${step === 'pre' ? ' pre' : ''}${step === 'settled' ? ' settled' : ''}`}>
+      <div className="scenery landscape" style={landscape}>
+        {__WEB__ ? <WebPip /> : <button type="button" className="pip" aria-label="Say hello to Pip" onClick={(event) => {
+          if (!lessMotion()) event.currentTarget.animate(
+            [{ transform: 'none' }, { transform: 'translateY(-9px) rotate(-10deg)' }, { transform: 'rotate(5deg)' }, { transform: 'none' }],
+            { duration: 560, easing: 'ease-in-out' },
+          );
+        }} />}
+        <button type="button" className="balance-toggle" aria-pressed={hidden} aria-label={hidden ? 'Show the balances' : 'Hide the balances'} onClick={onHide}>
+          Total balance <Icon name="show" size={16} />
         </button>
-        <i className="floor" aria-hidden="true" />
+        {/* What the user has: rounded down. A total of a million or more has all its digits on hover. */}
+        {/* `data-counts`: the total in view is not yet the total, because it counts. */}
+        <p className="total-line" data-counts={counted !== total || undefined}>
+          <span className="total-wrap" title={!hidden && total >= 1_000_000 ? usd(total, 'down', true) : undefined}>
+            <Amount className="total">{usd(counted, 'down')}</Amount>
+            {/* What the total does not count: information, behind the "?" at its end. */}
+            {notCounted(unpriced(holdings, tokens)) && (
+              <span className="total-note">
+                <Help name="Not in the total">{notCounted(unpriced(holdings, tokens))}</Help>
+              </span>
+            )}
+          </span>
+        </p>
+        {!empty && (
+          <span className="private-total"><Icon name="shield" size={14} /><Veiled>{usd(privateTotal, 'down')}</Veiled> private</span>
+        )}
       </div>
-      {/* What the user has: rounded down. A total of a million or more has all its digits on hover. */}
-      {/* `data-counts`: the total in view is not yet the total, because it counts. */}
-      <p className="total-line" data-counts={counted !== total || undefined}>
-        <span className="total-wrap" title={total >= 1_000_000 ? usd(total, 'down', true) : undefined}>
-          <Amount className="total">{usd(counted, 'down')}</Amount>
-          {/* What the total does not count: information, behind the "?" at its end. */}
-          {notCounted(unpriced(holdings, tokens)) && (
-            <span className="total-note">
-              <Help name="Not in the total">{notCounted(unpriced(holdings, tokens))}</Help>
-            </span>
-          )}
-        </span>
-      </p>
-      {empty && !reading && (
-        <div className="total-none">
-          <h2>Nothing here yet</h2>
-          <p>Receive a token to start.</p>
-        </div>
-      )}
       <div className="acts">
-        <Button variant="secondary" icon="send" className="stag" style={nth(0)} onClick={() => nav.go({ name: 'send' })}>
+        <Button variant={empty ? 'secondary' : 'primary'} icon="send" className="stag" style={nth(0)} onClick={() => nav.go({ name: 'send' })}>
           Send
         </Button>
         {/* An empty wallet has one thing to do. */}
@@ -401,6 +407,7 @@ export const Home = ({
           Swap
         </Button>
       </div>
+      {empty && !reading && <div className="total-none"><h2>Nothing here yet</h2><p>Receive a token to start.</p></div>}
       {/* The reads of the private balance, and the ones that failed, are in the notifications (the top bar). */}
       <div className="tabrow stag" style={nth(3)}>
         <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />
