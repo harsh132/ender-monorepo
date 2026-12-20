@@ -96,11 +96,15 @@ try {
     await click('I wrote the words down', 'label');
     await click('Continue');
     await screen('password');
+    check(await visible('.setup-landscape'), 'Password landscape missing');
+    await shoot('password');
     await page.type('input[autocomplete="new-password"]', 'a long smoke password');
     await page.keyboard.press('Tab');
     await page.keyboard.type('a long smoke password');
     await click('Create the wallet');
     await screen('quick');
+    check(await visible('.setup-landscape'), 'Passkey landscape missing');
+    await shoot('quick');
     await click('Not now');
     await screen('home');
     await wait(2500);
@@ -149,11 +153,12 @@ try {
     await reaction('roll');
     await settled();
     check(await visible('.balance-toggle[aria-pressed=false]'), `${theme}: playing with Endy changed balance visibility`);
-    await page.click('.side-total .icon-btn');
+    check(!await page.$('.side-total, .side-acts'), `${theme}: Home has duplicate actions or balances`);
+    await page.click('.balance-toggle');
     await page.waitForSelector('.scenery .mdots', { visible: true });
     check(await visible('.endy') && await visible('.balance-toggle[aria-pressed=true]'), `${theme}: hiding the balances hid Endy or left the Home toggle behind`);
     await page.click('.balance-toggle');
-    await page.waitForSelector('.side-total .mdots', { hidden: true });
+    await page.waitForSelector('.scenery .mdots', { hidden: true });
 
     // The sidebar's width: a drag of its edge, the arrow keys, the browser keeps it, a double-click resets it.
     const left = () => page.$eval('#root', (el) => el.getBoundingClientRect().left);
@@ -172,7 +177,7 @@ try {
     check((await left()) === 272, `${theme}: a double-click on the edge gives ${await left()}`);
     await page.mouse.move(100, 900);
 
-    check(!!(await page.$('.side-total .help-btn')), `${theme}: the sidebar's total does not say what it does not count`);
+    check(!!(await page.$('.scenery .help-btn')), `${theme}: the Home total does not say what it does not count`);
 
     // The search: Ctrl+K, a field at the top, the list down from it, and the arrow keys in that order.
     await page.keyboard.down('Control');
@@ -214,6 +219,7 @@ try {
       await screen('public');
       await page.locator('[data-screen="public"] > .row-btn').click();
       await page.waitForSelector('dialog[open] [data-sheet="address"]', { visible: true });
+      check(await page.$eval('.address-cover', (el) => el.clientHeight <= 84), 'Address cover takes too much space');
       const colour = await sky('[data-sheet="address"]');
       await closeSheet();
       return colour;
@@ -221,12 +227,27 @@ try {
     const addressColour = await openAddress();
     check(await canvas() === homeCanvas, `${theme}: Public addresses lost the Home background`);
 
-    // A screen from the sidebar, then a view: the screen goes.
-    await click('Send', '.side-acts button');
+    check(await visible('.side-total .help-btn'), `${theme}: compact total lost its unpriced asset explanation`);
+    await page.click('.side-total .icon-btn');
+    await page.waitForSelector('.side-total .mdots', { visible: true });
+    await page.click('.side-total .icon-btn');
+    await page.waitForSelector('.side-total .mdots', { hidden: true });
+    const homeAction = async (action) => {
+      await click('Home', '.side-nav button');
+      await screen('home');
+      await click(action, '.acts button');
+    };
+    await page.evaluate(() => {
+      window.panelAnimations = 0;
+      document.addEventListener('animationend', (event) => {
+        if (event.animationName === 'open-panel') window.panelAnimations++;
+      });
+    });
+    await homeAction('Send');
     await screen('send');
     check(await canvas() === homeCanvas, `${theme}: Send lost the Home background`);
     check(await page.$eval('.layer:not([hidden])', (el) => getComputedStyle(el).animationName === 'open-panel'), `${theme}: Send has no desktop transition`);
-    await wait(400);
+    await page.waitForFunction(() => window.panelAnimations > 0, { timeout: 3000 });
     await shoot('send');
     // Ctrl+K from a screen: the search opens over home. Escape gives the focus back to what had it.
     await page.focus('.side-find');
@@ -258,7 +279,7 @@ try {
     for (const on of [true, false]) {
       await page.locator(ensSwitch).click();
       await page.waitForSelector(`${ensSwitch}[aria-checked="${on}"]`);
-      await click('Send', '.side-acts button');
+      await homeAction('Send');
       await screen('send');
       await page.locator('.to-input').fill(recipient);
       await page.locator('input[inputmode="decimal"]').fill('10');
@@ -287,6 +308,32 @@ try {
     // Every preset should reach the surrounding page, the dialog, and its
     // portrait artwork. Resetting to mint must also remove the previous tint.
     const presets = await page.$$eval('.palette-grid input', (inputs) => inputs.map((el) => el.value).slice(2));
+    const checkContrast = async (name) => {
+      const ratios = await page.evaluate(async () => {
+        const selected = document.querySelector('.side-nav [aria-current="page"]');
+        const normal = document.querySelector('.side-nav button:not([aria-current])');
+        const primary = document.querySelector('.palette-picker .btn-primary');
+        await Promise.all([selected, normal, primary].flatMap((el) => el.getAnimations().map((a) => a.finished.catch(() => {}))));
+        // Let Chromium convert color-mix() results to sRGB for the contrast calculation.
+        const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const luminance = (colour) => {
+          ctx.fillStyle = colour;
+          ctx.fillRect(0, 0, 1, 1);
+          const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, (v) => {
+            const x = v / 255;
+            return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const contrast = (el, surface = el) => {
+          const a = luminance(getComputedStyle(el).color);
+          const b = luminance(getComputedStyle(surface).backgroundColor);
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        };
+        return { selected: contrast(selected), sidebar: contrast(normal, normal.closest('.side')), primary: contrast(primary) };
+      });
+      for (const [part, ratio] of Object.entries(ratios)) check(ratio >= 4.5, `${theme} ${name} ${part} contrast was ${ratio.toFixed(2)}`);
+    };
     const colours = new Set();
     for (const preset of presets) {
       await click(preset, '.palette-grid label');
@@ -294,6 +341,7 @@ try {
       check(colour && colour === await sky('.base') && colour === await sky('dialog[open] .sheet-body'),
         `${theme}: inconsistent ${preset} palette`);
       colours.add(colour);
+      await checkContrast(preset);
       if (theme === 'dark') check(await canvas() === 'rgb(8, 9, 10)', `${preset} changed the dark background`);
       await page.evaluate(async (name) => {
         const image = new Image();
@@ -303,6 +351,7 @@ try {
     }
     check(colours.size === presets.length, `${theme}: two presets used the same colour`);
     await click('Original mint', '.palette-grid label');
+    await checkContrast('Original mint');
     if (theme === 'dark') check(await canvas() === 'rgb(8, 9, 10)', 'Original mint changed the dark background');
     check(!await sky('.side') && !await sky('dialog[open] .sheet-body'), `${theme}: mint retained the previous tint`);
     await click('Iris', '.palette-grid label');
@@ -341,8 +390,23 @@ try {
     await shoot('new-address');
     await closeSheet();
     for (const [label, route] of [['Receive', 'receive'], ['Swap', 'swap'], ['Make private', 'move'], ['Security', 'security']]) {
-      await click(label, '.side button');
+      if (label === 'Receive') await page.locator('.side-who').click();
+      else if (label === 'Swap') await homeAction(label);
+      else await click(label, '.side-nav button');
       await screen(route);
+      if (route === 'swap') {
+        check(await page.$eval('.layer:not([hidden])', (el) => getComputedStyle(el).animationName === 'none'), 'Reduced motion still animates the swap screen');
+        const input = page.locator('[data-screen="swap"] input[inputmode="decimal"]');
+        await input.fill('0.5');
+        await click('Get estimate', '.swap-estimate button');
+        await page.waitForSelector('.swap-estimate strong');
+        check(!await page.$('dialog[open]'), 'An estimate opened a review');
+        await input.fill('0.1');
+        await page.waitForSelector('.swap-estimate strong', { hidden: true });
+        await click('Review', '[data-screen="swap"] + .actions button');
+        await page.waitForSelector('dialog[open] [data-sheet="review"]');
+        await closeSheet();
+      }
       check(await canvas() === irisCanvas, `${theme}: ${label} lost the Home background`);
     }
     await click('Settings', '.side-nav button');

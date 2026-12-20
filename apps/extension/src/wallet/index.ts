@@ -571,6 +571,8 @@ export type Transfers = Store<TransferState> & {
    * fails with a message for the user: a `NotYet` for a transaction that the wallet cannot make yet.
    */
   review(draft: Transfer): Promise<Review>;
+  /** Display only. A swap that needs an approval first may have no quote yet. */
+  estimateSwap(draft: SwapDraft): Promise<SwapReview | null>;
   /** Display only. Never use a reverse result to select a recipient. */
   reverse(address: string, network: string): Promise<string | null>;
   /**

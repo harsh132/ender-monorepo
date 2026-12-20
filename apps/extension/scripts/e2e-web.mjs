@@ -207,9 +207,9 @@ try {
   check(/3 ETH/.test((await anvilRow()) ?? ''), `home does not show 3 ETH of the local network: ${await anvilRow()}`);
   log('local network');
 
-  // A public payment from Account 1, from the sidebar's Send. The chain says what arrived.
+  // A public payment from Account 1, from Home. The chain says what arrived.
   const before = await balanceOf(OUTSIDE);
-  await click('Send', '.side-acts button');
+  await click('Send', '.acts button');
   await screen('send');
   await page.type('input[placeholder^="0zk"]', OUTSIDE);
   await page.waitForSelector('.send-rest', { timeout: 10_000 });

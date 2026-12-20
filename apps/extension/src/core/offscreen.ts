@@ -20,7 +20,7 @@ import type { RpcMode, RpcState } from '../wallet/index';
 import { nftImageSrc } from '../wallet/nfts';
 import { createLocker } from './lock';
 import { draftError, hideQuestions, hostOf, keyHider, serveSites, words } from './site';
-import { IDLE, clearable, outcomeOf, recordOf, reviewOf, runningOf, type Kept, type Running } from './payment';
+import { IDLE, clearable, outcomeOf, recordOf, reviewOf, runningOf, swapReviewOf, type Kept, type Running } from './payment';
 
 /**
  * ethers' async scrypt pauses on a timer every few milliseconds to report progress, and Chrome
@@ -566,6 +566,8 @@ const registry = (page: Port) => ({
     reverse: (address: string, network: string) => hidden(Promise.resolve().then(() => reverseName(networks.getState(), address, networkOf(network).chainId))),
     resolve: (name: string, network: string) => hidden(Promise.resolve().then(() => resolveName(networks.getState(), name, networkOf(network).chainId))),
     /** A payment, a make private, a make public or a swap: the SDK chooses the transaction, and who pays its network fee. */
+    // An estimate has no confirmation ID and never enters the previews map.
+    estimateSwap: (request: PayRequest) => hidden(pay.preview(request).then((p) => swapReviewOf(p) ?? null)),
     preview: (request: PayRequest) => hidden(pay.preview(request).then(keep)),
     /** The send of an NFT from the account that holds it, which pays the network fee. */
     previewNft: (draft: NftSendDraft) => hidden(previewNft(draft)),

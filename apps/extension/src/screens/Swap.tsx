@@ -12,7 +12,7 @@ import { assetOf, onPrivateNetworks, sameAsset, sameToken, sourceFor, wantOf } f
 import type { Asset, Source, Want } from '../send';
 import { Button, Caution, Help, Icon, Notice, Num, OnChain, Row, Sheet, Signed, Stages, TokenMark, useFail } from '../ui';
 import { NotYet, PRIVATE, useWallet } from '../wallet';
-import type { Review, Side, SwapDraft } from '../wallet';
+import type { Review, Side, SwapDraft, SwapReview } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
 import { AmountInput, AssetList, AssetPick, Pick, ReviewAmount, ReviewLine, SourceList, SourcePick, chosenMark, feeText, useAmount, useSources } from './form';
 import { APPROVE_SWAP_SHOWS, Screen } from './parts';
@@ -53,7 +53,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   const [sheet, setSheet] = useState<keyof typeof SHEETS | null>(null);
   const amountInput = useRef<HTMLInputElement>(null);
   /** The check of the swap for its review, with the draft that it is for: `review` or the error, in words for the user. */
-  const [checked, setChecked] = useState<{ key: string; review?: Review; problem?: string } | null>(null);
+  const [checked, setChecked] = useState<{ key: string; review?: Review; estimate?: SwapReview | null; problem?: string } | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
 
   const source: Source | undefined = sources.find((s) => s.owner === owner) ?? sources[0];
@@ -75,7 +75,11 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   const key = JSON.stringify(draft);
   // A review is of one draft: when the source, a token or the amount changes, it is over.
   const review = checked?.key === key ? checked.review : undefined;
+  const estimate = checked?.key === key ? checked.estimate : undefined;
   const problem = checked?.key === key ? checked.problem : undefined;
+  useEffect(() => {
+    if (checked && checked.key !== key) setChecked(null);
+  }, [checked, key]);
   const reviewGone = sheet === 'review' && !review;
   useEffect(() => {
     if (reviewGone) setSheet(null);
@@ -99,33 +103,36 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
    * token of a public address, the approves come first). A fault shows in the form; a swap that the
    * wallet cannot make yet, in a toast.
    */
-  const check = (): void => {
-    if (!draft || checking === key) return;
+  const check = async (estimateOnly = false): Promise<void> => {
+    if (!draft || checking !== null) return;
     setChecking(key);
-    wallet.transfers
-      .review({ kind: 'swap', ...draft })
-      .then(
-        (r) => {
-          setChecked({ key, review: r });
-          setSheet('review');
-        },
-        (e: unknown) => {
-          if (e instanceof NotYet) fail(e);
-          else setChecked({ key, problem: e instanceof Error ? e.message : String(e) });
-        },
-      )
-      .finally(() => setChecking((k) => (k === key ? null : k)));
+    setChecked(null);
+    try {
+      if (estimateOnly) {
+        setChecked({ key, estimate: await wallet.transfers.estimateSwap(draft) });
+      } else {
+        // Always get a fresh quote before confirmation.
+        const review = await wallet.transfers.review({ kind: 'swap', ...draft });
+        setChecked({ key, review, estimate: review.swap ?? null });
+        setSheet('review');
+      }
+    } catch (e) {
+      if (e instanceof NotYet) fail(e);
+      else setChecked({ key, problem: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setChecking(null);
+    }
   };
   const submit = (e: FormEvent): void => {
     e.preventDefault();
-    check();
+    void check();
   };
   // A swap to try again, or the next step of a public swap of a token, opens at its review.
   const checkAgain = useRef(!!again);
   useEffect(() => {
     if (!checkAgain.current || !draft) return;
     checkAgain.current = false;
-    check();
+    void check();
   });
   const confirm = (): void => {
     if (!review || busy) return;
@@ -135,7 +142,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
 
   const native = asset && tokens.find((t) => t.network === asset.token.network && t.address === null);
   const symbol = asset?.token.symbol ?? '';
-  const got = review?.swap && asset ? tokenAt(tokens, asset.token.network, review.swap.token) : get;
+  const got = estimate && asset ? tokenAt(tokens, asset.token.network, estimate.token) : get;
   /** What the user gets, rounded down: the label says why ("At least"). */
   const of = (count: string) => (
     <>
@@ -158,7 +165,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
         title="Swap"
         footer={
           asset && get ? (
-            <Button type="submit" size="lg" block disabled={!ready || checking === key}>
+            <Button type="submit" size="lg" block disabled={!ready || checking !== null}>
               {checking === key ? 'Checking…' : 'Review'}
             </Button>
           ) : undefined
@@ -188,9 +195,20 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
                 meta={networkName(asset.token.network)}
                 onClick={() => setSheet('get')}
               />
+              <div className="swap-estimate">
+                <span role="status">
+                  {checking === key ? 'Getting quote…' : estimate ? (
+                    <>{estimate.backFee ? 'Estimate before return fee' : 'Estimated'} <strong>{of(estimate.quote)}</strong></>
+                  ) : estimate === null ? 'Quote available after approval' :
+                    ready ? 'Quote available on request' : 'Enter an amount to get a quote'}
+                </span>
+                {ready && <button type="button" disabled={checking !== null} onClick={() => check(true)}>
+                  {estimate ? 'Refresh' : 'Get estimate'}
+                </button>}
+              </div>
             </div>
             <p className="swap-info"><Icon name={secret ? 'shield' : 'globe'} size={17} />
-              <span><strong>{secret ? 'Private swap' : 'Public swap'}</strong>Review the live quote, minimum received and fees before confirming.</span>
+              <span><strong>{secret ? 'Private swap' : 'Public swap'}</strong>Review updates the quote and shows the minimum received and fees.</span>
             </p>
           </>
         )}

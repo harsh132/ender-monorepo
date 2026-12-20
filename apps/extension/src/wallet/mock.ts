@@ -468,6 +468,19 @@ export const createMockWallet = (pace = 1): Wallet => {
     };
   };
 
+  const placed = (draft: Place) => placeOf({ network: draft.network ?? saved.network, address: draft.address ?? activeAddress() });
+  const previewSwap = (draft: SwapDraft, { network, owner }: Pick<ReturnType<typeof placeOf>, 'network' | 'owner'>) => {
+    const info = tokenOf(network, draft.from);
+    const fee = draft.side === 'public' ? MOCK_FEE : null;
+    let units = unitsOf(info, draft.amount);
+    if (draft.max && fee !== null && draft.from === null) units -= toUnits(fee, info.decimals)!;
+    if (units <= 0n) throw new Error(`There is not enough ${info.symbol} to pay the network fee.`);
+    moved(network, [{ token: draft.from, owner: owner(draft.side), by: -units }]);
+    const amount = fromUnits(units, info.decimals);
+    const { toAmount, minimum } = quote({ ...draft, amount, network });
+    return { amount, fee, swap: { token: draft.to, service: 'Uniswap', quote: toAmount, least: minimum, backFee: null, arrives: minimum } };
+  };
+
   /**
    * One transaction: the proof for a private one, then the way to the network, then `apply` changes
    * the balances at the transaction's place and gives the activity, which waits for a block for a
@@ -829,10 +842,15 @@ export const createMockWallet = (pace = 1): Wallet => {
       // and fails on its way to the network. A make private of a token is one transaction here: the
       // approve before it is the real wallet's, and its check proves it.
       reverse: async (address) => address.toLowerCase() === fakeAddress('mira.eth').toLowerCase() ? 'mira.eth' : null,
+      estimateSwap: async (draft) => {
+        await sleep(300);
+        reread();
+        return previewSwap(draft, placed(draft)).swap;
+      },
       review: async (draft) => {
         await sleep(300);
         reread();
-        const { network, address, owner } = placeOf({ network: draft.network ?? saved.network, address: draft.address ?? activeAddress() });
+        const { network, address, owner } = placed(draft);
         // An NFT: from the account that holds it, which pays the fee; never to a private address.
         if (draft.kind === 'nft') {
           if (!saved.accounts.some((a) => a.address === address)) throw new NotYet(SITE_NFT);
@@ -847,14 +865,7 @@ export const createMockWallet = (pace = 1): Wallet => {
         }
         // A swap of any two tokens with a price. Its quote is the mock's prices, less the pool's part.
         if (draft.kind === 'swap') {
-          const info = tokenOf(network, draft.from);
-          const fee = draft.side === 'public' ? MOCK_FEE : null;
-          let units = unitsOf(info, draft.amount);
-          if (draft.max && fee !== null && draft.from === null) units -= toUnits(fee, info.decimals)!;
-          if (units <= 0n) throw new Error(`There is not enough ${info.symbol} to pay the network fee.`);
-          moved(network, [{ token: draft.from, owner: owner(draft.side), by: -units }]);
-          const amount = fromUnits(units, info.decimals);
-          const { toAmount, minimum } = quote({ ...draft, amount, network });
+          const { amount, fee, swap } = previewSwap(draft, { network, owner });
           const id = `r${Date.now()}-${randomHash().slice(2, 8)}`;
           reviews.set(id, { ...draft, amount, network, address, railgunFee: 0n });
           return {
@@ -866,7 +877,7 @@ export const createMockWallet = (pace = 1): Wallet => {
             fee,
             railgunFee: null,
             left: 1,
-            swap: { token: draft.to, service: 'Uniswap', quote: toAmount, least: minimum, backFee: null, arrives: minimum },
+            swap,
           };
         }
         const info = tokenOf(network, draft.token);

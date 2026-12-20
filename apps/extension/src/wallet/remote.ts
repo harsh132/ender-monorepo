@@ -19,7 +19,7 @@ import { IDLE, recordOf } from '../core/payment';
 import { connect } from '../link';
 import { accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, nftDraftOf, nftsOf, payRequestOf, portfolioOf, siteOrigin, sitesOf, tokenInfoOf } from './adapt';
 import { NotYet } from './index';
-import type { Accounts, Networks, Nfts, Portfolio, RpcState, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
+import type { Accounts, Networks, Nfts, Portfolio, RpcState, Sites, Transfer, TransferState, Transfers, Wallet, WalletName } from './index';
 import { PRIVATE_NFT, nftImageSrc, nftKey } from './nfts';
 import { answerPasskey } from './passkey';
 
@@ -122,12 +122,20 @@ export const createRemoteWallet = (): Wallet => {
     return route.address;
   };
 
+  const place = <T extends Transfer>(draft: T) => ({
+    ...draft,
+    network: draft.network ?? nets.getState()?.active?.key ?? '',
+    address: draft.address ?? accountsOf(book.getState(), null).accounts[0]?.address ?? '',
+  });
+  const payment = (draft: Exclude<Transfer, { kind: 'nft' }> & { network: string }, to: string) =>
+    payRequestOf(draft, to, book.getState(), nets.getState()?.networks.find((n) => n.key === draft.network));
+
   const transfers: Transfers = {
     ...transferState,
     reverse: (address, network) => payments.call('reverse', address, network),
+    estimateSwap: async (draft) => payments.call('estimateSwap', payment(place({ ...draft, kind: 'swap' }), '')),
     review: async (draft) => {
-      const active = nets.getState()?.active?.key ?? '';
-      const placed = { ...draft, network: draft.network ?? active, address: draft.address ?? accountsOf(book.getState(), null).accounts[0]?.address ?? '' };
+      const placed = place(draft);
       if (placed.kind === 'nft') {
         // The holder first: a send that cannot start does not resolve a name. Never to a private address.
         nftDraftOf(placed, '', book.getState());
@@ -135,7 +143,7 @@ export const createRemoteWallet = (): Wallet => {
         if (addressKind(to) === 'private') throw new Error(PRIVATE_NFT);
         return payments.call('previewNft', nftDraftOf(placed, to, book.getState()));
       }
-      const request = (to: string) => payRequestOf(placed, to, book.getState(), nets.getState()?.networks.find((n) => n.key === placed.network));
+      const request = (to: string) => payment(placed, to);
       // The source first: a payment that cannot start does not resolve a name.
       const first = request('');
       return payments.call('preview', placed.kind === 'send' ? request(await receiverOf(placed.to.trim(), placed.network)) : first);

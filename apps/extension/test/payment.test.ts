@@ -7,7 +7,7 @@ import { CONTRACTS } from '@ender/swap';
 import { getAddress } from 'ethers';
 
 import { payPreviewOf } from '../../../packages/sdk/src/pay';
-import { IDLE, clearable, outcomeOf, recordOf, reviewOf, runningOf } from '../src/core/payment';
+import { IDLE, clearable, outcomeOf, recordOf, reviewOf, runningOf, swapReviewOf } from '../src/core/payment';
 import { NotYet } from '../src/wallet';
 import { SITE_PAYMENT, SITE_SHIELD, SITE_SWAP, activityOf, payRequestOf } from '../src/wallet/adapt';
 
@@ -117,6 +117,7 @@ test('the review of a spend: no fee when the sponsor pays; the account that pays
 
 test('the review of a make private says how many transactions are left, with RAILGUN\'s fee on the shield only', () => {
   const approve = preview({ kind: 'approve', to: RAILGUN, token: WETH, symbol: 'WETH', amount: '20000000000000000', left: 2, call: { to: WETH, data: '0x', value: '0' } });
+  expect(swapReviewOf(payPreviewOf(approve, 1n))).toBeUndefined();
   expect(reviewOf('a', payPreviewOf(approve, 1n), 18)).toMatchObject({ kind: 'approve', to: RAILGUN, amount: '0.02', railgunFee: null, left: 2 });
   // A token such as USDT with an old allowance: an approve of 0 first, then the approve, then the shield.
   expect(reviewOf('a', payPreviewOf({ ...approve, amount: '0', left: 3 }, 1n), 18)).toMatchObject({ kind: 'approve', amount: '0', left: 3 });
@@ -238,6 +239,7 @@ const details = { service: 'Uniswap', buy: USDC, buySymbol: 'USDC', buyDecimals:
 test("the review of a private swap: the quote, the least, and RAILGUN's fees on the way out and back", () => {
   const spend = { token: WETH, gasEstimate: '1', session: 's', swap: details };
   const p = preview({ kind: 'swap', from: 'sponsor', fromAddress: null, to: ONE_TIME, amount: '10000000000000000', railgunFee: '25000000000000', maxFee: '0', spend });
+  expect(swapReviewOf(payPreviewOf(p, 1n, 25))).toEqual({ token: USDC, service: 'Uniswap', quote: '25', least: '24.75', backFee: 25, arrives: '24.688125' });
   expect(reviewOf('w', payPreviewOf(p, 1n, 25), 18)).toEqual({
     id: 'w',
     kind: 'swap',

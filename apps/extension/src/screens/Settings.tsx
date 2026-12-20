@@ -184,8 +184,9 @@ const WhereOpens = () => {
   useEffect(() => watchOpens(setOpens), []);
   return (
     <div className="setting" data-opens={opens}>
+      <h2 className="setting-label">Extension display</h2>
       <Segmented label="The toolbar icon opens the wallet in" options={OPENS} value={opens} onChange={(next) => saveOpens(next).catch((e: unknown) => (fail(e), Promise.reject(e)))} />
-      <p className="caption">Where the toolbar icon opens the wallet, from the next click.</p>
+      <p className="caption">Applies the next time you click the toolbar icon.</p>
     </div>
   );
 };

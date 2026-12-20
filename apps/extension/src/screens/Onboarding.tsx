@@ -9,7 +9,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { useStore } from '@ender/react';
 import { isAcceptablePassword, scorePassword } from '@ender/sdk';
 
-import { Button, Checkbox, Field, IconButton, Meter, Notice } from '../ui';
+import { Button, Checkbox, Field, IconButton, Meter, Notice, useLandscape } from '../ui';
 import { useWallet } from '../wallet';
 import { Valley } from './Valley';
 import { CopyPhrase } from './parts';
@@ -23,6 +23,11 @@ const NEW_PHRASE_MS = 10 * 60_000;
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const wordsOf = (phrase: string): string[] => phrase.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
+const SetupLandscape = () => {
+  const landscape = useLandscape('Ender valley', 'banner', 'Lagoon');
+  return <div aria-hidden="true" className="setup-landscape landscape" style={landscape} />;
+};
+
 const Frame = ({ step, steps, onBack, children, motion }: { motion: string; step: Step; steps: Step[]; onBack?: () => void; children: ReactNode }) => {
   const at = steps.indexOf(step) + 1;
   return (
@@ -34,6 +39,7 @@ const Frame = ({ step, steps, onBack, children, motion }: { motion: string; step
           {at} of {steps.length}
         </span>
       </div>
+      {(step === 'password' || step === 'quick') && <SetupLandscape />}
       {children}
     </main>
   );

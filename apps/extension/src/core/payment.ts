@@ -28,13 +28,27 @@ const spenderOf = (to: string): string =>
 /** A swap's quote: in the preview of a private swap's spend, or of a public swap. */
 const swapOf = (p: SendPreview) => (p.kind === 'swap' ? p.spend?.swap : p.kind === 'public-swap' ? p.swap : undefined);
 
+/** Display-only amounts. An approval step may have no swap quote yet. */
+export const swapReviewOf = (p: SendPreview & Partial<PayPreview>): Review['swap'] => {
+  const swap = swapOf(p);
+  if (!swap) return undefined;
+  return {
+    token: swap.buy,
+    service: swap.service,
+    quote: fromUnits(BigInt(swap.quote), swap.buyDecimals),
+    least: fromUnits(BigInt(swap.minOut), swap.buyDecimals),
+    backFee: p.backFee ?? null,
+    arrives: fromUnits(BigInt(p.arrives?.least ?? swap.minOut), swap.buyDecimals),
+  };
+};
+
 /**
  * What the review shows of a preview: never the preview itself, which the core keeps. The SDK's
  * `pay.preview` gives the rest of the payment with it; an NFT's send is one transaction and has no
  * more. `nativeDecimals`: of the network's native currency, for the fee.
  */
 export const reviewOf = (id: string, p: SendPreview & Partial<PayPreview>, nativeDecimals: number): Review => {
-  const swap = swapOf(p);
+  const swap = swapReviewOf(p);
   return {
     id,
     kind: (p.kind === 'public-swap' ? 'swap' : p.kind) as Review['kind'],
@@ -45,16 +59,7 @@ export const reviewOf = (id: string, p: SendPreview & Partial<PayPreview>, nativ
     railgunFee: p.railgunFee === null ? null : fromUnits(BigInt(p.railgunFee), p.decimals),
     left: p.left ?? 1,
     ...(p.kind === 'approve' && p.buy !== undefined && { spender: spenderOf(p.to) }),
-    ...(swap && {
-      swap: {
-        token: swap.buy,
-        service: swap.service,
-        quote: fromUnits(BigInt(swap.quote), swap.buyDecimals),
-        least: fromUnits(BigInt(swap.minOut), swap.buyDecimals),
-        backFee: p.backFee ?? null,
-        arrives: fromUnits(BigInt(p.arrives?.least ?? swap.minOut), swap.buyDecimals),
-      },
-    }),
+    ...(swap && { swap }),
   };
 };
 

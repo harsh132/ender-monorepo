@@ -538,7 +538,11 @@ try {
   await click('Swap');
   await screen('swap');
   await typeTokens('0.5');
-  // The quote, the fee and what the chain shows come in the review only: the form asks the network nothing at each key.
+  // The user can request an estimate before Review. Typing alone never requests one.
+  if (await page.$('.swap-estimate strong')) errors.push('swap fetched an estimate while typing');
+  await click('Get estimate', '.swap-estimate button');
+  await page.waitForSelector('.swap-estimate strong');
+  if (!(await text('.swap-estimate')).includes('1,701.13 USDC') || await page.$('dialog[open]')) errors.push('estimate did not stay on the swap form');
   if (!(await text('[data-pick="get"]')).includes('USD Coin')) errors.push('the swap does not show what it gives');
   if ((await page.$('[data-screen="swap"] [data-chain]')) || (await text('[data-screen="swap"]')).includes('Network fee')) errors.push('the form of a swap says what the chain shows, or the fee');
   await shoot('swap');
@@ -548,6 +552,7 @@ try {
   await click('Dai', 'button', 'dialog[open]');
   await sheetGone();
   await page.waitForFunction(() => document.querySelector('[data-pick="get"]')?.textContent.includes('Dai'));
+  if (await page.$('.swap-estimate strong')) errors.push('USDC estimate persisted after changing to Dai');
   await page.locator('[data-pick="get"]').click();
   await sheetIs('get');
   await click('USD Coin', 'button', 'dialog[open]');
@@ -855,6 +860,7 @@ try {
 
   // Settings: the theme, the wallet's name, the networks.
   await view('Settings', 'settings');
+  if (!(await text('[data-opens]')).includes('Extension display')) errors.push('Extension display has no visible label');
   await shoot('settings');
   const forced = () => page.evaluate(() => document.documentElement.dataset.theme ?? null);
   await click('Dark', 'label');
