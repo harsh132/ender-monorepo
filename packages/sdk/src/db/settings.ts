@@ -7,7 +7,8 @@ export const SETTING = {
   removedNetworks: 'settings.removedNetworks',
   /** '1' or '0'. */
   showTestnets: 'settings.showTestnets',
-  /** `nox` or `direct` (`createTransport`). */
+  autoEns: 'settings.autoEns',
+  /** `nox`, `nym` or `direct` (`createTransport`). */
   rpcMode: 'settings.rpcMode',
   walletName: 'wallet.name',
 } as const;

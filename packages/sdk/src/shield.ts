@@ -3,7 +3,7 @@ import { Interface, getAddress, isError, keccak256 } from 'ethers';
 import type { AccountsService } from './accounts';
 import type { BalancesService } from './balances';
 import type { ShieldCall } from './engine/protocol';
-import { RAILGUN_NETWORKS, type NetworksState } from './networks';
+import { nativeAsset, RAILGUN_NETWORKS, type NetworksState } from './networks';
 import type { Engine, Store } from './ports';
 import { providerFor } from './rpc';
 import { SendError, fees, mapError, parseAmount, type SendPreview } from './send';
@@ -89,7 +89,7 @@ export const createShield = ({
       if (tokens.getState().phase !== 'ready') throw new SendError('The token list is not open yet.', 'invalid');
       const { n } = ready(draft.network);
       const token = draft.token?.toLowerCase() ?? null;
-      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
+      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : nativeAsset(n);
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
       const amount = parseAmount(draft.amount, asset.decimals);
       const fromAddress = accounts.signer(draft.from).address;

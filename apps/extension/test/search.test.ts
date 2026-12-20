@@ -138,3 +138,13 @@ test('the grid is 3 wide, with nothing left over', () => {
   expect(TILES.length % 3).toBe(0);
   expect(new Set(TILES.map((h) => h.title)).size).toBe(TILES.length);
 });
+
+test('token subtitles show each network with holdings only once', () => {
+  expect(find(index, 'usdc')[0]?.networkNames).toBe('Arbitrum');
+  expect(find(index, 'ether')[0]?.networkNames).toBe('Ethereum');
+  const across = searchIndex({
+    tokens, networks, activity, addresses: [],
+    holdings: [...holdings, { network: 'arbitrum', owner: A1, token: null, amount: '2' }],
+  });
+  expect(find(across, 'ether')[0]?.networkNames).toBe('Ethereum, Arbitrum');
+});

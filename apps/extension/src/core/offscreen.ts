@@ -8,7 +8,7 @@
  */
 import { fromUnits } from '@ender/design';
 import { supportsScanRpc } from '@ender/sdk';
-import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store, type TxRecord } from '@ender/sdk';
+import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, reverseName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store, type TxRecord } from '@ender/sdk';
 import { createSwapRouter } from '@ender/swap';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
@@ -231,13 +231,13 @@ const hideKeys = (text: string | null): string | null => (text === null ? null :
 const RPC_MODES: readonly RpcMode[] = ['nox', 'nym', 'direct'];
 const rpcOf = (): RpcState => {
   const s = transport.getState();
-  return { mode: s.mode, worker: s.nox, error: hideKeys(s.error) };
+  return { mode: s.mode, autoEns: s.autoEns, worker: s.nox, error: hideKeys(s.error) };
 };
 let rpcShown = rpcOf();
 const rpcListeners = new Set<() => void>();
 transport.subscribe(() => {
   const next = rpcOf();
-  if (next.mode === rpcShown.mode && next.worker === rpcShown.worker && next.error === rpcShown.error) return;
+  if (next.mode === rpcShown.mode && next.autoEns === rpcShown.autoEns && next.worker === rpcShown.worker && next.error === rpcShown.error) return;
   rpcShown = next;
   for (const l of rpcListeners) l();
 });
@@ -486,6 +486,11 @@ const registry = (page: Port) => ({
   // sends no request through the core. Only with the wallet open: the SDK saves the choice in the
   // app database, and a choice that is not saved would hold only until the next unlock.
   transport: expose(rpcForPage, {
+    setAutoEns: (on: boolean) => {
+      if (typeof on !== 'boolean') return Promise.reject(new Error('Choose whether to look up ENS names.'));
+      if (session.getState().status !== 'open') return Promise.reject(new Error('Unlock the wallet first.'));
+      return hidden(transport.setAutoEns(on));
+    },
     setMode: (mode: RpcMode) => {
       if (!RPC_MODES.includes(mode)) return Promise.reject(new Error('That is not an RPC mode.'));
       if (session.getState().status !== 'open') return Promise.reject(new Error('Unlock the wallet first.'));
@@ -558,6 +563,7 @@ const registry = (page: Port) => ({
   // The public transactions, and their records. No `track`: only the core records what it sends.
   send: expose(send, {
     /** Where a payment to a name goes on a network: a public or a private (0zk) address. */
+    reverse: (address: string, network: string) => hidden(Promise.resolve().then(() => reverseName(networks.getState(), address, networkOf(network).chainId))),
     resolve: (name: string, network: string) => hidden(Promise.resolve().then(() => resolveName(networks.getState(), name, networkOf(network).chainId))),
     /** A payment, a make private, a make public or a swap: the SDK chooses the transaction, and who pays its network fee. */
     preview: (request: PayRequest) => hidden(pay.preview(request).then(keep)),

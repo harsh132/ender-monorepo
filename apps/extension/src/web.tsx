@@ -22,7 +22,7 @@ const Notice = ({ screen, title, text }: { screen: string; title: string; text: 
   return (
     <div className="app">
       <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center', gap: 16 }} data-screen={screen}>
-        <img src="art/pip.svg#sleep" width="104" height="104" alt="Ender" />
+        <img src="art/endy.svg#sleep" width="104" height="104" alt="Ender" />
         <h1 className="t-title">{title}</h1>
         <p className="dim">{text}</p>
       </main>

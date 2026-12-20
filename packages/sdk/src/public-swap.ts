@@ -2,7 +2,7 @@ import { Contract, Interface, getAddress, isError } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { BatchService } from './batch';
-import { RAILGUN_WRAPPED, type NetworksState } from './networks';
+import { nativeAsset, RAILGUN_WRAPPED, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import { SendError, checksummed, fees, mapError, parseAmount, type SendPreview, type SendService, type SwapDetails } from './send';
@@ -109,7 +109,7 @@ export const createPublicSwap = ({
     if (!far && (sell === buy || (into && (sell ?? RAILGUN_WRAPPED[n.key]) === got))) throw new SendError('A swap needs two different tokens.', 'invalid');
     if (into && (!got || !shield)) throw new SendError('RAILGUN does not run on that network.', 'invalid');
     const assetOf = (token: string | null, on = n) => {
-      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === on.chainId && t.address === token) : { ...on.nativeCurrency, builtIn: true };
+      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === on.chainId && t.address === token) : nativeAsset(on);
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
       return asset;
     };

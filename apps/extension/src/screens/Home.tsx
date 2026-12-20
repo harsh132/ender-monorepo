@@ -1,4 +1,4 @@
-/** Home: Pip, the total, the three actions, and the lists with the network selector. */
+/** Home: Endy, the total, the three actions, and the lists with the network selector. */
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { motion, usd, type WalletPalette } from '@ender/design';
@@ -6,7 +6,7 @@ import { useStore } from '@ender/react';
 import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
-import { WebPip } from './WebPip';
+import { WebEndy } from './WebEndy';
 import { Amount, Button, Disc, FADE, Help, Icon, Menu, Notice, Num, Row, Segmented, Stages, TokenMark, Trace, Usd, Veiled, lessMotion, useCount, useFail, useLandscape, useWide } from '../ui';
 import { NetworkIcon } from '../ui/NetworkIcon';
 import { useWallet } from '../wallet';
@@ -319,7 +319,7 @@ export const Home = ({
           </>
         ) : nftState.nfts.length === 0 ? (
           <div className="void">
-            <img src="art/pip.svg" width="64" height="64" alt="" />
+            <img src="art/endy.svg" width="64" height="64" alt="" />
             <h2>No NFTs yet</h2>
             <p>An NFT that comes to your accounts shows here.</p>
           </div>
@@ -369,7 +369,7 @@ export const Home = ({
   return (
     <div className={`home${step === 'pre' ? ' pre' : ''}${step === 'settled' ? ' settled' : ''}`}>
       <div className="scenery landscape" style={landscape}>
-        {__WEB__ ? <WebPip /> : <button type="button" className="pip" aria-label="Say hello to Pip" onClick={(event) => {
+        {__WEB__ ? <WebEndy /> : <button type="button" className="endy" aria-label="Say hello to Endy" onClick={(event) => {
           if (!lessMotion()) event.currentTarget.animate(
             [{ transform: 'none' }, { transform: 'translateY(-9px) rotate(-10deg)' }, { transform: 'rotate(5deg)' }, { transform: 'none' }],
             { duration: 560, easing: 'ease-in-out' },

@@ -42,6 +42,7 @@ export type WalletName = Store<{ name: string | null }> & {
 /** Where the wallet's RPC requests go: through a mixnet (Nox, Nym), or straight to the RPC, which then sees this computer's IP address. */
 export type RpcMode = TransportState['mode'];
 export type RpcState = {
+  autoEns: boolean;
   mode: RpcMode;
   /** The worker of the mixnet. It starts at the choice of a mixnet. In `direct` mode it says nothing of the requests. */
   worker: TransportState['nox'];
@@ -51,6 +52,7 @@ export type RpcState = {
 export type Rpc = Store<RpcState> & {
   /** The choice, at once, and kept for the next unlock. */
   setMode(mode: RpcMode): Promise<void>;
+  setAutoEns(on: boolean): Promise<void>;
 };
 
 /**
@@ -569,6 +571,8 @@ export type Transfers = Store<TransferState> & {
    * fails with a message for the user: a `NotYet` for a transaction that the wallet cannot make yet.
    */
   review(draft: Transfer): Promise<Review>;
+  /** Display only. Never use a reverse result to select a recipient. */
+  reverse(address: string, network: string): Promise<string | null>;
   /**
    * Sends the transaction of a review. It returns when the transaction starts, and fails when it
    * cannot start (a review that is not valid any more, another transaction on its way): the state

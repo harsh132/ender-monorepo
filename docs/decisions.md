@@ -4,6 +4,8 @@ Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-12-20 | Automatic ENS lookup is off by default. Save the choice per wallet. Look up an external public address only when reviewing a payment or NFT transfer, with manual lookup available when off. | A lookup can reveal interest in an address even when the user cancels the transfer. A matching name only labels the reviewed destination. |
+| 2026-12-20 | Use the SDK's native asset classification for balances and previews. Group native assets only when the chain is known and its symbol and decimals match the defaults. | A custom chain can also call its currency ETH. Editing the units keeps the configured decimals and scales the price per unit when the original symbol still matches. |
 | 2026-12-20 | Restart the shared private engine after a loaded provider changes or leaves the visible list. Wait for any active transfer, then reopen the wallet in the engine from saved progress. | The engine owns the network pollers. A refresh alone keeps using the old provider. The wallet stays unlocked. |
 | 2026-12-20 | Let users edit native and ERC-20 decimals. Show the effect on a transfer before saving and keep only the chosen value. | The user decides which units to use. Distinct units stay separate in the portfolio and any available USD quote scales with the unit. |
 | 2026-12-20 | Testnet funds are worth $0 in the portfolio. Keep their quantities separate from mainnet assets with the same symbol. | Enabling test networks should never increase the real balance. An unknown mainnet price remains distinct from a testnet's zero value. |

@@ -268,7 +268,7 @@ export const App = () => {
   const wallet = useWallet();
   const { status } = useStore(wallet.vault);
   const { privateAddress } = useStore(wallet.accounts);
-  const palette = usePagePalette(status === 'unlocked' ? privateAddress : '');
+  const palette = usePagePalette(status === 'unlocked' ? privateAddress : '', status === 'none');
   const data = useStore(wallet.session);
   // The setup flow goes on after this page made the vault: it still offers the passkey.
   const [offer, setOffer] = useState(false);
@@ -293,7 +293,7 @@ export const App = () => {
           <Onboarding key={session} onOffer={setOffer} />
         ) : opening ? (
           <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }} data-screen="opening">
-            <img src="art/pip.svg" alt="Ender" width="92" height="92" />
+            <img src="art/endy.svg" alt="Ender" width="92" height="92" />
             {data.status === 'error' && (
               <div className="page-actions">
                 <Notice tone="negative">{data.error ?? 'The wallet could not open.'}</Notice>

@@ -73,22 +73,22 @@ try {
         Number.isFinite(a.effect?.getComputedTiming().endTime) && a.playState === 'running').map((a) => a.finished)));
       await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
     };
-    const reaction = (name) => page.waitForSelector(`.pip-play [data-trick="${name}"]`, { timeout: 2000 });
-    const settled = () => page.waitForSelector('.pip-play [data-trick]', { hidden: true, timeout: 3000 });
+    const reaction = (name) => page.waitForSelector(`.endy-play [data-trick="${name}"]`, { timeout: 2000 });
+    const settled = () => page.waitForSelector('.endy-play [data-trick]', { hidden: true, timeout: 3000 });
 
     await screen('welcome');
     check(!(await visible('.side')), `${theme}: the welcome has a sidebar`);
     // A successful HTTP response is insufficient: the browser must be able to
     // decode the SVGs under the web build's actual content type and CSP.
     await page.evaluate(async () => {
-      for (const file of ['iris', 'pip', 'unlock-day', 'unlock-night']) {
+      for (const file of ['iris', 'endy', 'unlock-day', 'unlock-night']) {
         const image = new Image();
         image.src = `art/${file}.svg`;
         await image.decode();
       }
     });
     await shoot('welcome');
-    await page.tap('.valley-pip');
+    await page.tap('.valley-endy');
     await reaction('wave');
     await settled();
     await click('Create a new wallet');
@@ -137,21 +137,21 @@ try {
       return hovered && getComputedStyle(hovered).borderRadius === radius && parseFloat(radius) >= selected.offsetHeight / 2;
     }), `${theme}: hovered and selected navigation should both be pills`);
     // SVG fragments can load with empty bounds even when the whole SVG decodes.
-    check(await page.$$eval('.pip-play use', (parts) => parts.length > 0 && parts.every((part) => part.getBBox().width > 0)), `${theme}: Pip lost a layer`);
-    await page.click('.pip');
+    check(await page.$$eval('.endy-play use', (parts) => parts.length > 0 && parts.every((part) => part.getBBox().width > 0)), `${theme}: Endy lost a layer`);
+    await page.click('.endy');
     await reaction('wave');
-    await page.focus('.pip');
+    await page.focus('.endy');
     await page.keyboard.press('Space');
     await reaction('jump');
     await page.keyboard.press('Enter');
     await reaction('love');
-    await page.click('.pip');
+    await page.click('.endy');
     await reaction('roll');
     await settled();
-    check(await visible('.balance-toggle[aria-pressed=false]'), `${theme}: playing with Pip changed balance visibility`);
+    check(await visible('.balance-toggle[aria-pressed=false]'), `${theme}: playing with Endy changed balance visibility`);
     await page.click('.side-total .icon-btn');
     await page.waitForSelector('.scenery .mdots', { visible: true });
-    check(await visible('.pip') && await visible('.balance-toggle[aria-pressed=true]'), `${theme}: hiding the balances hid Pip or left the Home toggle behind`);
+    check(await visible('.endy') && await visible('.balance-toggle[aria-pressed=true]'), `${theme}: hiding the balances hid Endy or left the Home toggle behind`);
     await page.click('.balance-toggle');
     await page.waitForSelector('.side-total .mdots', { hidden: true });
 
@@ -251,22 +251,35 @@ try {
       return [...document.querySelectorAll('.setting .thumb')].every((pill) => getComputedStyle(pill).backgroundColor === selected);
     }), `${theme}: Settings selections differ from the sidebar`);
     await shoot('settings');
-    const slider = '#background-darkness';
-    check(await visible(slider) === (theme === 'dark'), `${theme}: darkness slider visibility`);
+    const ensSwitch = '[role="switch"][aria-label="Automatic ENS lookup"]';
+    const ensEnabled = () => page.$eval(ensSwitch, (el) => el.getAttribute('aria-checked') === 'true');
+    check(!await ensEnabled(), `${theme}: automatic ENS lookup should default to off`);
+    const recipient = '0x' + '1'.repeat(40);
+    for (const on of [true, false]) {
+      await page.locator(ensSwitch).click();
+      await page.waitForSelector(`${ensSwitch}[aria-checked="${on}"]`);
+      await click('Send', '.side-acts button');
+      await screen('send');
+      await page.locator('.to-input').fill(recipient);
+      await page.locator('input[inputmode="decimal"]').fill('10');
+      await click('Review', '.actions button');
+      await page.waitForSelector('.recipient-review');
+      const status = await page.$eval('.recipient-review [role="status"]', (el) => el.textContent);
+      check(status.includes(on ? 'No matching ENS' : 'Look up ENS'), `${theme}: ENS lookup when switch is ${on} says ${status}`);
+      check(await page.$eval('.recipient-review .mono', (el) => el.textContent) === recipient, 'Lookup changed recipient');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('dialog[open]', { hidden: true });
+      await click('Settings', '.side-nav button');
+      await screen('settings');
+      check(await ensEnabled() === on, 'ENS lookup choice lost after navigating');
+    }
+    check(!await page.$('#background-darkness'), 'Unexpected darkness slider');
     if (theme === 'dark') {
-      check(homeCanvas === 'rgb(8, 9, 10)' && await page.$eval(slider, (el) => el.valueAsNumber) === 30,
-        'Home and the darkness slider should default to #08090A');
-      await page.focus(slider);
-      await page.keyboard.press('Home');
-      check(await canvas() === 'rgb(12, 16, 18)', 'Original charcoal does not match the prototype');
-      await page.keyboard.press('End');
-      check(await canvas() === 'rgb(0, 0, 0)', 'The slider does not reach pure black');
-      await page.keyboard.press('ArrowLeft');
-      check(await canvas() === 'rgb(1, 1, 1)', 'The slider did not update the canvas immediately');
+      check(homeCanvas === 'rgb(8, 9, 10)', 'Dark mode should use #08090A');
       await click('Light', '.setting label');
-      check(!await visible(slider) && await canvas() !== 'rgb(1, 1, 1)', 'Darkness changed light mode');
+      check(await canvas() !== homeCanvas, 'Light mode retained the dark background');
       await click('System', '.setting label');
-      check(await canvas() === 'rgb(1, 1, 1)', 'System mode lost the chosen darkness');
+      check(await canvas() === homeCanvas, 'System mode lost the dark background');
     }
     const mark = () => page.$eval('.side-who .sigil', (el) => el.innerHTML);
     const original = await mark();
@@ -281,7 +294,7 @@ try {
       check(colour && colour === await sky('.base') && colour === await sky('dialog[open] .sheet-body'),
         `${theme}: inconsistent ${preset} palette`);
       colours.add(colour);
-      if (theme === 'dark') check(await canvas() === 'rgb(1, 1, 1)', `${preset} changed the chosen darkness`);
+      if (theme === 'dark') check(await canvas() === 'rgb(8, 9, 10)', `${preset} changed the dark background`);
       await page.evaluate(async (name) => {
         const image = new Image();
         image.src = `art/unlock-${name}.svg`;
@@ -290,12 +303,12 @@ try {
     }
     check(colours.size === presets.length, `${theme}: two presets used the same colour`);
     await click('Original mint', '.palette-grid label');
-    if (theme === 'dark') check(await canvas() === 'rgb(1, 1, 1)', 'Original mint changed the chosen darkness');
+    if (theme === 'dark') check(await canvas() === 'rgb(8, 9, 10)', 'Original mint changed the dark background');
     check(!await sky('.side') && !await sky('dialog[open] .sheet-body'), `${theme}: mint retained the previous tint`);
     await click('Iris', '.palette-grid label');
     await wait(350);
     const irisCanvas = await canvas();
-    check(theme === 'dark' ? irisCanvas === 'rgb(1, 1, 1)' : irisCanvas !== homeCanvas, `${theme}: unexpected Iris background`);
+    check(theme === 'dark' ? irisCanvas === 'rgb(8, 9, 10)' : irisCanvas !== homeCanvas, `${theme}: unexpected Iris background`);
     await shoot('palette');
     await click('Done', 'dialog button');
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
@@ -469,7 +482,7 @@ try {
     await page.setViewport({ width: 768, height: 900, hasTouch: true });
     await page.waitForSelector('.dock', { visible: true });
     await landscape(180);
-    check(await visible('.pip'), `${theme}: tablet lost Pip`);
+    check(await visible('.endy'), `${theme}: tablet lost Endy`);
     await shoot('tablet');
 
     // A narrow window: the phone's layout.
@@ -481,11 +494,11 @@ try {
     check(!(await visible('.side')) && (await visible('.dock')), `${theme}: a narrow window has the sidebar, or no dock`);
     check(await page.$eval('.bar-top .sigil', (el) => el.innerHTML) === chosen, `${theme}: narrow Home lost the chosen palette`);
     await shoot('narrow-home');
-    await page.click('.pip');
+    await page.click('.endy');
     await reaction('wave');
-    const moves = await page.$eval('.pip', (el) => el.getAnimations({ subtree: true }).some((a) =>
+    const moves = await page.$eval('.endy', (el) => el.getAnimations({ subtree: true }).some((a) =>
       a.effect.getKeyframes().some((frame) => 'transform' in frame || 'translate' in frame || 'rotate' in frame)));
-    check(!moves, `${theme}: Pip moves with reduced motion`);
+    check(!moves, `${theme}: Endy moves with reduced motion`);
     await settled();
     await page.click('.dock [aria-label="Settings"]');
     await screen('settings');
@@ -505,16 +518,16 @@ try {
         && Math.abs(card.left + card.width / 2 - innerWidth / 2) < 1 && card.top > 0 && card.bottom < innerHeight;
     }), `${theme}: the unlock card or its full-window landscape is misplaced`);
     await shoot('unlock');
-    await page.click('.valley-pip');
+    await page.click('.valley-endy');
     await reaction('peek');
     await settled();
-    check(await visible('.unlock') && await page.$eval('.pip-lid', (el) => getComputedStyle(el).opacity === '1'), `${theme}: Pip did not fall asleep again`);
+    check(await visible('.unlock') && await page.$eval('.endy-lid', (el) => getComputedStyle(el).opacity === '1'), `${theme}: Endy did not fall asleep again`);
     // Reopen with Automatic and the wallet still locked. Only the palette name is needed.
     await page.evaluate(() => localStorage.removeItem('ender.homePalette'));
     await page.reload();
     await screen('unlock');
     check(await primaryColour('.unlock') === automaticColour, `${theme}: Automatic changed colour after reload`);
-    if (theme === 'dark') check(await page.$eval('body', (el) => getComputedStyle(el).backgroundColor) === 'rgb(1, 1, 1)', 'Darkness was lost after reload');
+    if (theme === 'dark') check(await page.$eval('body', (el) => getComputedStyle(el).backgroundColor) === 'rgb(8, 9, 10)', 'Darkness was lost after reload');
     await page.setViewport({ width: 320, height: 480, hasTouch: true });
     await wait(350);
     check(await page.$eval('.unlock-card', (card) => card.scrollWidth <= card.clientWidth), `${theme}: a control overflows the narrow unlock card`);

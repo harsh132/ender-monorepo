@@ -87,6 +87,7 @@ type Saved = {
   removedDefaults?: string[];
   /** "Enable test networks": off (or absent, in an older sample) hides Sepolia. */
   showTestnets?: boolean;
+  autoEns?: boolean;
   /** The tokens that are not built in: added, or found. A network that is not in the list hides its own. */
   tokens: TokenInfo[];
   units?: Record<string, number>;
@@ -316,7 +317,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const sessionOf = (): SessionState => ({ status: saved.status === 'unlocked' ? 'open' : 'locked', error: null });
   const session = cell<SessionState>(sessionOf());
   const walletName = cell<{ name: string | null }>({ name: saved.name ?? null });
-  const rpc = cell<RpcState>({ mode: 'nox', worker: 'ready', error: null });
+  const rpc = cell<RpcState>({ autoEns: saved.autoEns === true, mode: 'nox', worker: 'ready', error: null });
   const accounts = cell<AccountsState>({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
   const configured = (): Network[] => [
     ...NETWORKS.filter((n) => !saved.removedDefaults?.includes(n.key)).map((n) => saved.networks.find((x) => x.key === n.key) ?? n),
@@ -345,7 +346,8 @@ export const createMockWallet = (pace = 1): Wallet => {
   const networks = cell<NetworksState>(networkState());
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [], failed: [] });
   const portfolio = cell<PortfolioState>(portfolioOf());
-  const activity = cell<Activity[]>(shown(saved.activity));
+  const shownActivity = () => shown(saved.activity).sort((a, b) => (b.at ?? -1) - (a.at ?? -1));
+  const activity = cell<Activity[]>(shownActivity());
   const nftsOf = (): NftsState => ({ nfts: shown(saved.nfts), loading: false, error: null });
   const nfts = cell<NftsState>(nftsOf());
   const IDLE: TransferState = { draft: null, phase: 'idle', progress: null, error: null, unclear: false, activity: null, approve: null };
@@ -363,10 +365,11 @@ export const createMockWallet = (pace = 1): Wallet => {
     setVault({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock });
     if (session.getState().status !== sessionOf().status) session.set(sessionOf());
     walletName.set({ name: saved.name ?? null });
+    if (rpc.getState().autoEns !== !!saved.autoEns) rpc.set({ ...rpc.getState(), autoEns: !!saved.autoEns });
     accounts.set({ accounts: saved.accounts, active: saved.active, privateAddress: PRIVATE_ADDRESS });
     networks.set(networkState());
     portfolio.set(portfolioOf());
-    activity.set(shown(saved.activity));
+    activity.set(shownActivity());
     nfts.set(nftsOf());
     sites.set({ sites: saved.sites, requests: saved.requests, held: [], failed: [] });
   };
@@ -518,6 +521,7 @@ export const createMockWallet = (pace = 1): Wallet => {
     if (key !== undefined && !before) throw new Error('That network is not in the list.');
     if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error('The chain ID must be a whole number above 0.');
     if (!name.trim() || name.trim().length > 64) throw new Error('The name must have 1 to 64 characters.');
+    if ((form.shortName?.trim().length ?? 0) > 64) throw new Error('The short name must have at most 64 characters.');
     if (!symbol.trim() || symbol.trim().length > 12) throw new Error('The currency symbol must have 1 to 12 characters.');
     if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error('Use 0 to 36 decimals.');
     const taken = configured().find((n) => n.key !== key && n.chainId === chainId);
@@ -614,9 +618,13 @@ export const createMockWallet = (pace = 1): Wallet => {
     rpc: {
       getState: rpc.getState,
       subscribe: rpc.subscribe,
+      setAutoEns: async (on) => {
+        reread();
+        save({ autoEns: on });
+      },
       setMode: async (mode) => {
-        rpc.set({ mode, worker: mode === 'direct' ? 'off' : 'booting', error: null });
-        if (mode !== 'direct') void sleep(1200).then(() => rpc.getState().mode === mode && rpc.set({ mode, worker: 'ready', error: null }));
+        rpc.set({ ...rpc.getState(), mode, worker: mode === 'direct' ? 'off' : 'booting', error: null });
+        if (mode !== 'direct') void sleep(1200).then(() => rpc.getState().mode === mode && rpc.set({ ...rpc.getState(), mode, worker: 'ready', error: null }));
       },
     },
     // The settings' changes are small and at once. Each reads the storage first, as the vault's do.
@@ -820,6 +828,7 @@ export const createMockWallet = (pace = 1): Wallet => {
       // The checks of a real review, with a fixed fee. A payment to `FAILING_ADDRESS` passes them,
       // and fails on its way to the network. A make private of a token is one transaction here: the
       // approve before it is the real wallet's, and its check proves it.
+      reverse: async (address) => address.toLowerCase() === fakeAddress('mira.eth').toLowerCase() ? 'mira.eth' : null,
       review: async (draft) => {
         await sleep(300);
         reread();

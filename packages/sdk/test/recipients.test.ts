@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 
 import { Interface, ZeroAddress, makeError } from 'ethers';
 
-import { BUILT_IN_NETWORKS, checkAddress, isName, nameLookups, normalizeName, parseScan, routeForName, type EnsProvider, type NameLookups } from '../src';
+import { BUILT_IN_NETWORKS, checkAddress, isName, nameLookups, normalizeName, parseScan, reverseName, routeForName, type EnsProvider, type NameLookups } from '../src';
 
 const VITALIK = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
 const ZK = `0zk1${'q'.repeat(123)}`;
@@ -181,4 +181,27 @@ test('recipients: name lookups read the exact records, and a failed one throws',
   await expect(nameLookups(ETH, 'a.eth', 42161, fakeEns({ records: { [coin(42161)]: fail } }).open).address()).rejects.toThrow();
   // A resolver with no multicoin profile (an old one) has no address for another chain.
   expect(await nameLookups(ETH, 'a.eth', 42161, fakeEns({ profiles: ['addr(bytes32)', 'text(bytes32,string)'], records: { [coin(42161)]: fail } }).open).address()).toBeNull();
+});
+
+test('reverse ENS is optional, public only and checked for the payment chain', async () => {
+  const nets = { networks: [ETH] };
+  let closed = 0;
+  const open = () => ({
+    ...fakeEns({ records: { [coin(42161)]: OTHER } }).open(),
+    lookupAddress: async () => 'Mira.eth',
+    destroy: () => { closed++; },
+  });
+  expect(await reverseName(nets, ZK, 1, open)).toBeNull();
+  expect(closed).toBe(0);
+  expect(await reverseName(nets, VITALIK, 1, open)).toBe('mira.eth');
+  expect(closed).toBe(1);
+  expect(await reverseName(nets, VITALIK, 42161, open)).toBeNull();
+  expect(await reverseName(nets, OTHER, 42161, open)).toBe('mira.eth');
+  expect(closed).toBe(5);
+  const noMatch = () => ({ ...open(), lookupAddress: async () => null });
+  expect(await reverseName(nets, VITALIK, 1, noMatch)).toBeNull();
+  const failure = () => ({ ...open(), lookupAddress: async () => { throw new Error('offline'); } });
+  await expect(reverseName(nets, VITALIK, 1, failure)).rejects.toThrow('offline');
+  expect(closed).toBe(7);
+  await expect(reverseName({ networks: [] }, VITALIK, 1, open)).rejects.toThrow('Ethereum network');
 });

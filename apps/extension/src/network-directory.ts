@@ -1,4 +1,5 @@
-import { fetchChainDirectory, type DirectoryChain, type DirectoryRpc } from '@ender/sdk';
+import type { Network, RpcMode } from './wallet';
+import { BUILT_IN_NETWORKS, isLocalRpc, fetchChainDirectory, type DirectoryChain, type DirectoryRpc } from '@ender/sdk';
 
 /** Public metadata only. No balances or addresses are sent to the directory. */
 export type DirectoryNetwork = {
@@ -103,4 +104,18 @@ export function searchDirectory(list: DirectoryNetwork[], query: string, added: 
     (!term || String(n.chainId) === term || n.aliases.includes(term)))
     .sort((a, b) => Number(String(b.chainId) === term) - Number(String(a.chainId) === term) ||
       Number(b.name.toLowerCase() === term) - Number(a.name.toLowerCase() === term));
+}
+
+export function rpcPrivacy(mode: RpcMode, url = ''): string {
+  if (isLocalRpc(url.trim())) return 'Requests go directly to the local node on this device.';
+  if (mode === 'direct') return 'The RPC provider sees your IP address and the public addresses you query.';
+  return `Requests go through ${mode === 'nox' ? 'Nox' : 'Nym'} to protect your IP address. The RPC provider sees the public addresses you query.`;
+}
+
+export function networkLabel({ chainId, isTestnet, rpcHost }: Pick<Network, 'chainId' | 'isTestnet' | 'rpcHost'>): string {
+  if (isTestnet) return 'Testnet';
+  const known = (n: { chainId: number; isTestnet: boolean }) => n.chainId === chainId && !n.isTestnet;
+  if (BUILT_IN_NETWORKS.some(known) || bundledDirectory.some(known)) return 'Mainnet';
+  if (chainId === 31337 || chainId === 1337 || (rpcHost && isLocalRpc(`http://${rpcHost}`))) return 'Local network';
+  return 'Custom network';
 }

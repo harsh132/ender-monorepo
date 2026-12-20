@@ -5,6 +5,9 @@ import { Wallet } from 'ethers';
 
 import {
   APP_DB_KEY,
+  BUILT_IN_NETWORKS,
+  nativeAsset,
+  nativeUnitPrice,
   SETTING,
   appDbKeyFrom,
   appDbKeyFromPhrase,
@@ -578,4 +581,30 @@ test('chain directory: an entry that is not an object is left out, and the rest 
     [84532, 'Base Sepolia', true],
     [33139, 'Chain 33139', false],
   ]);
+});
+
+test('a short name has the same 64 character limit for add and edit', async () => {
+  const networks = createNetworks({ showTestnets: true, probe: ok });
+  await networks.open(await openAppDb(memorySql(), KEY));
+  const shortName = 's'.repeat(64);
+  await expect(networks.add(draft({ shortName: shortName + 's' }))).rejects.toThrow('short name');
+  const added = await networks.add(draft({ shortName }));
+  expect(added.shortName).toBe(shortName);
+  await expect(networks.update(added.key, draft({ shortName: shortName + 's' }))).rejects.toThrow('short name');
+  await networks.close();
+});
+
+test('native asset identity follows the chain, symbol and units, independent of user labels', () => {
+  const eth = BUILT_IN_NETWORKS.find((n) => n.chainId === 1)!;
+  const labelled = { ...eth, nativeCurrency: { ...eth.nativeCurrency, name: 'My ether' } };
+  expect(nativeAsset(labelled)).toMatchObject({ name: 'My ether', builtIn: true });
+  const edited = { ...eth, nativeCurrency: { ...eth.nativeCurrency, decimals: 17 } };
+  expect(nativeAsset(edited)).toMatchObject({ symbol: 'ETH', decimals: 17, builtIn: false });
+  expect(nativeUnitPrice(edited, 3000)).toBe(300);
+  expect(nativeUnitPrice(edited, null)).toBeNull();
+  const renamed = { ...eth, nativeCurrency: { ...eth.nativeCurrency, symbol: 'POL' } };
+  expect(nativeAsset(renamed)).toMatchObject({ symbol: 'POL', builtIn: false });
+  expect(nativeUnitPrice(renamed, 3000)).toBeNull();
+  expect(nativeAsset({ ...eth, chainId: 31337 }).builtIn).toBe(false);
+  expect(nativeAsset({ ...eth, builtIn: false }).builtIn).toBe(false);
 });

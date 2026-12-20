@@ -5,7 +5,7 @@ import { useStore } from '@ender/react';
 
 import { Button, Field, IconButton, useLandscape } from '../ui';
 import { Valley, ValleyControls } from './Valley';
-import { WebPip } from './WebPip';
+import { WebEndy } from './WebEndy';
 import { useWallet } from '../wallet';
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -40,7 +40,7 @@ export const Unlock = ({ palette }: { palette?: WalletPalette }) => {
         </>
       ) : <Valley awake={busy} />}
       <div className="unlock-card">
-        {__WEB__ && <WebPip valley sleeping={!busy} />}
+        {__WEB__ && <WebEndy valley sleeping={!busy} />}
         <h1 className="center">Welcome back</h1>
         <p className="lead center">Unlock your wallet to continue</p>
         <form className="page-actions" onSubmit={unlock}>

@@ -113,6 +113,25 @@ export const BUILT_IN_NETWORKS: readonly NetworkInfo[] = [
   },
 ];
 
+// The network keeps its identity after an edit. Its configured currency can
+// only share a price with the original symbol on that same chain.
+const matchingCurrency = (n: NetworkInfo) => {
+  const original = BUILT_IN_NETWORKS.find((d) => d.chainId === n.chainId)?.nativeCurrency;
+  return n.builtIn && original?.symbol === n.nativeCurrency.symbol ? original : undefined;
+};
+
+/** Only identical units can be grouped. Display names and provider edits are independent. */
+export const nativeAsset = (n: NetworkInfo) => ({
+  ...n.nativeCurrency,
+  builtIn: matchingCurrency(n)?.decimals === n.nativeCurrency.decimals,
+});
+
+/** A decimal override changes the price per displayed unit, preserving the value of the balance. */
+export const nativeUnitPrice = (n: NetworkInfo, price: number | null): number | null => {
+  const original = matchingCurrency(n);
+  return original && price !== null ? price * 10 ** (n.nativeCurrency.decimals - original.decimals) : null;
+};
+
 /** An ERC-20 that the public balances read and that a send can move. */
 export type TokenInfo = {
   /** Lower case. */
@@ -313,6 +332,8 @@ const checked = (d: NetworkDraft): NetworkInfo => {
   const name = d.name.trim();
   const symbol = d.nativeCurrency.symbol.trim();
   if (!name || name.length > 64) throw new Error('The name must have 1 to 64 characters.');
+  const shortName = d.shortName?.trim() || name;
+  if (shortName.length > 64) throw new Error('The short name must have at most 64 characters.');
   if (!symbol || symbol.length > 12) throw new Error('The currency symbol must have 1 to 12 characters.');
   const decimals = d.nativeCurrency.decimals;
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error('The currency decimals must be a whole number from 0 to 36.');
@@ -326,7 +347,7 @@ const checked = (d: NetworkDraft): NetworkInfo => {
     key: known?.key ?? customKey(d.chainId),
     chainId: d.chainId,
     name,
-    shortName: d.shortName?.trim() || name,
+    shortName,
     nativeCurrency: { symbol, name: d.nativeCurrency.name.trim() || symbol, decimals },
     rpcUrls,
     blockExplorer,

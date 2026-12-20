@@ -4,7 +4,7 @@ import { useStore } from '@ender/react';
 import { BUILT_IN_NETWORKS } from '@ender/sdk';
 
 import { useNav } from '../nav';
-import { bundledDirectory, searchDirectory, type DirectoryNetwork } from '../network-directory';
+import { bundledDirectory, networkLabel, rpcPrivacy, searchDirectory, type DirectoryNetwork } from '../network-directory';
 import { Button, Caution, Disclosure, Field, Icon, IconButton, KeyValue, Notice, Row, Segmented, Sheet, SheetTop, Switch, Veiled, useFail } from '../ui';
 import { NetworkIcon } from '../ui/NetworkIcon';
 import { useWallet, type Network, type NetworkForm } from '../wallet';
@@ -48,7 +48,7 @@ export const Networks = () => {
               const waiting = loading && !holdings.some((h) => h.network === n.key);
               return (
                 <Row key={n.key} leading={<NetworkIcon network={n} />} title={n.name}
-                  meta={`Chain ${n.chainId} · ${n.isTestnet ? 'Testnet' : n.rpcHost ?? n.nativeCurrency.symbol}`}
+                  meta={`Chain ${n.chainId} · ${n.isTestnet ? 'Testnet' : n.rpcHost ?? networkLabel(n)}`}
                   end={<><span className="row-value"><Veiled>{waiting ? '…' : worth ?? '—'}</Veiled></span>{chevron}</>}
                   onClick={() => setOpen(n.key)} />
               );
@@ -86,7 +86,7 @@ export const Networks = () => {
         }} />
       </Sheet>
       <Sheet title={chosen?.name ?? ''} open={!!chosen} onClose={close}
-        head={chosen && <SheetTop leading={<NetworkIcon network={chosen} />} title={chosen.name} meta={chosen.isTestnet ? 'Testnet' : chosen.builtIn ? 'Mainnet' : 'Custom network'} value={null} onClose={close} />}>
+        head={chosen && <SheetTop leading={<NetworkIcon network={chosen} />} title={chosen.name} meta={networkLabel(chosen)} value={null} onClose={close} />}>
         {chosen && <NetworkDetails network={chosen} onClose={close} />}
       </Sheet>
     </>
@@ -161,6 +161,7 @@ const NetworkDetails = ({ network: n, onClose }: { network: Network; onClose: ()
   const fail = useFail();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<'remove' | 'restore' | null>(null);
+  const { mode } = useStore(wallet.rpc);
   const pending = useStore(wallet.activity).some((a) => a.network === n.key && a.status === 'pending');
   const change = (action: 'restore' | 'remove'): void => {
     setBusy(true);
@@ -176,6 +177,7 @@ const NetworkDetails = ({ network: n, onClose }: { network: Network; onClose: ()
         <KeyValue label="Decimals">{n.nativeCurrency.decimals}</KeyValue>
         <KeyValue label="Reads from">{n.rpcHost}</KeyValue>
         <KeyValue label="Explorer">{n.blockExplorer ? hostOf(n.blockExplorer) : 'None'}</KeyValue>
+        <p className="caption net-privacy">{rpcPrivacy(mode, n.rpcHost ? `https://${n.rpcHost}` : '')}</p>
       </div>
       <Button size="lg" block disabled={busy} onClick={() => { onClose(); nav.go({ name: 'add-network', edit: n }); }}>Edit network</Button>
       {n.builtIn && <Button variant="secondary" block disabled={busy} onClick={() => setConfirm('restore')}>Reset to defaults</Button>}
@@ -335,9 +337,7 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
           </>
         )}
         {known && mode !== 'keep' && <p className="caption">Private scans will use this provider. Ender checks its log access before saving.</p>}
-        {mode !== 'keep' && <Caution help="A provider can return incorrect balances.">Use an RPC you trust. It sees public addresses you query. {/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(rpcUrl)
-          ? 'Local RPC requests go directly to this computer.'
-          : transport === 'direct' ? 'Direct connections reveal your IP address.' : `Requests go through ${transport === 'nox' ? 'Nox' : 'Nym'} to protect your IP address.`}</Caution>}
+        {mode !== 'keep' && <Caution help="A provider can return incorrect balances.">Use an RPC you trust. {rpcPrivacy(transport, rpcUrl)}</Caution>}
         {error && <Notice tone="negative"><span data-problem>{error}</span></Notice>}
         <Button type="submit" size="lg" block busy={busy} disabled={!ready}>
           {busy ? mode === 'keep' ? 'Saving…' : 'Asking the RPC…' : edit ? 'Save changes' : 'Add the network'}

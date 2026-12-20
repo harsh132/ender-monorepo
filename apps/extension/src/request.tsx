@@ -52,7 +52,7 @@ const RequestWindow = () => {
   if (status !== 'unlocked' || !request) {
     return (
       <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }} data-screen="request-none">
-        <img src="art/pip.svg" width="80" height="80" alt="Ender" />
+        <img src="art/endy.svg" width="80" height="80" alt="Ender" />
         <p className="lead">{status === 'none' ? 'Open Ender from the toolbar to set up your wallet.' : held.length ? '' : 'No request is waiting.'}</p>
       </main>
     );

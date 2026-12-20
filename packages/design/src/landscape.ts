@@ -67,7 +67,7 @@ export function landscapeSvg(address: string, theme: ThemeName, layout: 'home' |
   const { colours, sun, height, shore, peak, radius, roll } = scene(lock ? 'Ender valley' : address, palette);
   const day = theme === 'light';
   const [sky, haze, glow, far, trees, near] = colours[day ? 0 : 1];
-  // Leave the wallet name, balance and Pip clear. The lake runs below the balance.
+  // Leave the wallet name, balance and Endy clear. The lake runs below the balance.
   const banner = layout === 'banner';
   // The desktop header has twice as many pixel columns. Landmarks retain their
   // relative positions, while the sun, stars and trees keep their proportions.

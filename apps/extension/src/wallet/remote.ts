@@ -28,7 +28,7 @@ const NOT_LOCKING: LockState = { running: null, waits: false };
 const LOCKED: SessionState = { status: 'locked', error: null };
 const NO_NAME = { name: null };
 /** The SDK's mode until it reads the user's choice. */
-const NOX: RpcState = { mode: 'nox', worker: 'off', error: null };
+const NOX: RpcState = { autoEns: false, mode: 'nox', worker: 'off', error: null };
 
 /** A store whose state does not change. */
 const fixed = <S>(state: S): Store<S> => ({ getState: () => state, subscribe: () => () => {} });
@@ -124,6 +124,7 @@ export const createRemoteWallet = (): Wallet => {
 
   const transfers: Transfers = {
     ...transferState,
+    reverse: (address, network) => payments.call('reverse', address, network),
     review: async (draft) => {
       const active = nets.getState()?.active?.key ?? '';
       const placed = { ...draft, network: draft.network ?? active, address: draft.address ?? accountsOf(book.getState(), null).accounts[0]?.address ?? '' };
@@ -252,7 +253,12 @@ export const createRemoteWallet = (): Wallet => {
     // In this page: the phrase leaves it only for `vault.create`.
     newPhrase: async () => generateMnemonic(),
     walletName: name,
-    rpc: { getState: () => transport.getState() ?? NOX, subscribe: transport.subscribe, setMode: (mode) => transport.call('setMode', mode) },
+    rpc: {
+      getState: () => transport.getState() ?? NOX,
+      subscribe: transport.subscribe,
+      setMode: (mode) => transport.call('setMode', mode),
+      setAutoEns: (on) => transport.call('setAutoEns', on),
+    },
     accounts,
     networks,
     portfolio,

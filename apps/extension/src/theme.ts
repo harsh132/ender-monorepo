@@ -52,55 +52,6 @@ addEventListener('storage', (e) => {
   if (e.key === KEY) apply();
 });
 
-// The same dark canvas for every palette. The original charcoal and neutral
-// near-black are the two reference points before the slider reaches black.
-const DARKNESS_KEY = 'ender.backgroundDarkness';
-const DEFAULT_DARKNESS = 30; // #08090A
-const darknessListeners = new Set<() => void>();
-function readDarkness(): number {
-  try {
-    const value = Number(localStorage.getItem(DARKNESS_KEY) ?? DEFAULT_DARKNESS);
-    if (Number.isInteger(value) && value >= 0 && value <= 100) return value;
-  } catch {
-    // Storage unavailable.
-  }
-  return DEFAULT_DARKNESS;
-}
-
-export function backgroundHex(value: number): string {
-  const channel = (original: number) => {
-    const level = value <= 50 ? original + (5 - original) * value / 50 : (100 - value) / 10;
-    return Math.round(level).toString(16).padStart(2, '0');
-  };
-  return `#${channel(12)}${channel(16)}${channel(18)}`.toUpperCase();
-}
-
-let darkness = readDarkness();
-function applyDarkness(value: number): void {
-  darkness = value;
-  document.documentElement.style.setProperty('--dark-bg', backgroundHex(value));
-  for (const listener of darknessListeners) listener();
-}
-applyDarkness(darkness);
-addEventListener('storage', (event) => {
-  if (event.key === DARKNESS_KEY || event.key === null) applyDarkness(readDarkness());
-});
-
-export function setDarkness(value: number): void {
-  applyDarkness(value);
-  try {
-    localStorage.setItem(DARKNESS_KEY, String(value));
-  } catch {
-    // Keep the current page's choice.
-  }
-}
-
-export const useDarkness = (): number =>
-  useSyncExternalStore((listener) => {
-    darknessListeners.add(listener);
-    return () => darknessListeners.delete(listener);
-  }, () => darkness);
-
 // One local appearance preference, independent of the colour scheme and of public addresses.
 // Only a palette name is persisted, never the wallet address.
 export type HomePalette = 'Automatic' | 'Original mint' | WalletPalette;
@@ -172,9 +123,19 @@ export function paletteStyle(name: WalletPalette): Record<string, string> {
 
 /** One palette per window, including the space outside the app and toasts
  * portalled to the body. An individual address can override it locally. */
-export function usePagePalette(address = ''): WalletPalette | undefined {
+export function usePagePalette(address = '', empty = false): WalletPalette | undefined {
   const choice = useHomePalette();
   const saved = useSyncExternalStore(subscribePalette, () => automatic);
+  useEffect(() => {
+    if (!empty) return;
+    automatic = undefined;
+    try {
+      localStorage.removeItem(AUTO_KEY);
+    } catch {
+      // Storage unavailable.
+    }
+    for (const listener of paletteListeners) listener();
+  }, [empty]);
   const colour = choice === 'Automatic' && !address ? saved ?? 'Lagoon' : homePalette(address, choice);
   // Install before layout effects and autofocus can start colour transitions.
   useInsertionEffect(() => {

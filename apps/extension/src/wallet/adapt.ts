@@ -6,7 +6,7 @@
  * an empty value for a locked service, so that no screen can show what an earlier unlock had.
  */
 import { fromUnits } from '@ender/design';
-import { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, hostRisk, priceKey, shownNetworks } from '@ender/sdk';
+import { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SWAPS, hostRisk, nativeAsset, nativeUnitPrice, priceKey, shownNetworks } from '@ender/sdk';
 import type {
   AccountsState as SdkAccounts,
   BalancesState,
@@ -94,14 +94,9 @@ export const networkDraftOf = (f: NetworkForm): NetworkDraft => ({
 });
 
 /** A renamed native asset must never merge into an unrelated token with the same symbol. */
-export const nativeTokenOf = (n: NetworkInfo, price: number | null): TokenInfo => {
-  const original = BUILT_IN_NETWORKS.find((d) => d.chainId === n.chainId)?.nativeCurrency;
-  const sameCurrency = n.builtIn && original?.symbol === n.nativeCurrency.symbol;
-  const builtIn = sameCurrency && original.decimals === n.nativeCurrency.decimals;
-  // Changing the unit changes the price per displayed unit, but not the value of the balance.
-  const unitPrice = sameCurrency && price !== null ? price * 10 ** (n.nativeCurrency.decimals - original.decimals) : null;
-  return { network: n.key, address: null, ...n.nativeCurrency, builtIn, price: unitPrice };
-};
+export const nativeTokenOf = (n: NetworkInfo, price: number | null): TokenInfo => ({
+  network: n.key, address: null, ...nativeAsset(n), price: nativeUnitPrice(n, price),
+});
 
 /** Test funds have a known zero value, even with stale prices or user-added contracts. */
 export const onNetwork = (network: NetworkInfo, token: TokenInfo): TokenInfo => {

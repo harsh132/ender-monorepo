@@ -9,7 +9,7 @@ import type { NetworkInfo } from '@ender/sdk';
 import type { Target } from './nav';
 import type { Activity, Holding, TokenInfo } from './wallet';
 import type { PublicAddress } from './wallet/addresses';
-import { amountOf, assetKey, networksUsed, tokenAt } from './wallet/holdings';
+import { amountOf, assetKey, holdingsOf, networksUsed, tokenAt } from './wallet/holdings';
 
 /** A site that the search offers. It opens in a tab of its own. */
 export type SiteLink = { name: string; host: string; color: string };
@@ -29,6 +29,7 @@ export type Hit = {
   short?: string;
   /** The line below the title. */
   sub?: string;
+  networkNames?: string;
   /** `sub` is an address. */
   mono?: boolean;
   /** `sub` is an amount of this token, as exact decimal text: the screen rounds it, the eye hides it, and the unit stays. */
@@ -95,7 +96,15 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
     ...[...new Map(tokens.map((t) => [assetKey(t), t])).entries()]
       .map(([key, t]) => ({ key, t, has: amountOf(holdings, tokens, { asset: key }) }))
       .filter(({ has }) => has !== '0')
-      .map(({ key, t, has }): Hit => ({ title: t.name, short: t.symbol, sub: has, unit: t.symbol, kind: 'Token', keys: t.builtIn ? t.symbol : `${t.symbol} ${t.address}`, lead: { token: t.symbol, builtIn: t.builtIn }, open: { token: key } })),
+      .map(({ key, t, has }): Hit => {
+        const held = new Set(holdingsOf(holdings, tokens, { asset: key }).map((h) => h.network));
+        const networkNames = networks.filter((n) => held.has(n.key)).map((n) => n.shortName).join(', ');
+        return {
+          title: t.name, short: t.symbol, sub: has, unit: t.symbol, networkNames, kind: 'Token',
+          keys: t.builtIn ? t.symbol : `${t.symbol} ${t.address}`,
+          lead: { token: t.symbol, builtIn: t.builtIn }, open: { token: key },
+        };
+      }),
     ...addresses.map((a): Hit => ({ title: a.label, sub: short(a.address), mono: true, kind: 'Public address', keys: a.address, lead: { sigil: a.address }, open: { address: a.address } })),
     NETWORKS,
     TOKENS,

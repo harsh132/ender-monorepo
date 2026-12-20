@@ -177,6 +177,7 @@ export const Search = ({
                     {/* A list: what the user has, rounded down, with no mark. */}
                     {h.sub && (
                       <span className={h.mono ? 'row-meta mono' : 'row-meta'}>
+                        {h.networkNames && <span title={h.networkNames}>{h.networkNames} · </span>}
                         {h.unit ? (
                           <Veiled unit={h.unit}>
                             <Num value={h.sub} round="down" mark={false} />

@@ -15,6 +15,7 @@ import { NotYet, PRIVATE, useWallet } from '../wallet';
 import type { Review, SendDraft } from '../wallet';
 import { assetKey, tokenAt } from '../wallet/holdings';
 import { AmountInput, AssetList, AssetPick, KindMark, NewTag, ReceiverField, ReviewAmount, ReviewLine, SourceList, SourcePick, UNFINISHED, arrivesOf, feeText, useAmount, useSources } from './form';
+import { RecipientReview } from './RecipientReview';
 import { Screen } from './parts';
 
 const SHEETS = { source: 'Pay from', asset: 'Token', review: 'Check the payment' } as const;
@@ -233,10 +234,9 @@ export const Send = ({ token: wantToken, to: wantTo, from: wantOwner, again }: {
             <ReviewAmount count={review.amount} token={asset.token} worth={asset.token.price === null ? null : Number(review.amount) * asset.token.price} />
             <div className="part">
               {/* The address that the wallet pays: for a name, the address that it gave. */}
-              <ReviewLine label="To">
-                {own ? `${own.label} · ${short(review.to)}` : kind === 'name' ? `${receiver} · ${short(review.to)}` : <span className="mono">{short(review.to)}</span>}
-                {!own && paid.times === 0 && <NewTag />}
-              </ReviewLine>
+              <RecipientReview key={review.id} address={review.to} network={asset.token.network}
+                name={kind === 'name' ? receiver : undefined} owner={own?.label}
+                fresh={!own && paidTo(activity, review.to).times === 0} />
               <ReviewLine label="From">
                 {source.label} · {networkName(asset.token.network)}
               </ReviewLine>

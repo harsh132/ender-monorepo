@@ -9,11 +9,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { addressKind, rounded, short } from '@ender/design';
+import { RecipientReview } from './RecipientReview';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import { receiversOf, sameReceiver } from '../send';
-import { Button, Caution, Fact, Field, Icon, KeyValue, Notice, Num, OnChain, Row, Sheet, SheetTop, Sigil, Veiled, useFail, useHidden } from '../ui';
+import { Button, Caution, Field, Icon, KeyValue, Notice, Num, OnChain, Row, Sheet, SheetTop, Sigil, Veiled, useFail, useHidden } from '../ui';
 import { NetworkIcon } from '../ui/NetworkIcon';
 import { NotYet, useWallet } from '../wallet';
 import type { Nft, NftSendDraft, Review } from '../wallet';
@@ -557,9 +558,8 @@ export const SendNft = ({ nft: wanted, again }: { nft?: string; again?: NftSendD
             </div>
             <div className="part">
               {/* The receiver whole: for a name, the address that it gave. */}
-              <Fact label={own ? `To ${own.label}` : kind === 'name' ? `To ${receiver}` : 'To'}>
-                <span className="mono wrap">{review.to}</span>
-              </Fact>
+              <RecipientReview key={review.id} address={review.to} network={nft.network}
+                name={kind === 'name' ? receiver : undefined} owner={own?.label} />
               <ReviewLine label="From">
                 {holder?.label ?? short(nft.owner)} · {networkName(nft.network)}
               </ReviewLine>

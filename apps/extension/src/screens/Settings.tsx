@@ -5,9 +5,10 @@ import { addressPalette, paletteNames, short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import type { MockRequest } from '../background';
+import { rpcPrivacy } from '../network-directory';
 import { useNav } from '../nav';
 import { saveOpens, watchOpens, type Opens } from '../opens';
-import { backgroundHex, homePalette, paletteStyle, setDarkness, setHomePalette, setTheme, useDarkness, useHomePalette, useTheme, type HomePalette } from '../theme';
+import { homePalette, paletteStyle, setHomePalette, setTheme, useHomePalette, useTheme, type HomePalette } from '../theme';
 import { Button, Caution, Field, Help, Icon, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, useFail, useLandscape } from '../ui';
 import { useWallet } from '../wallet';
 import { Screen, SiteMark } from './parts';
@@ -25,9 +26,9 @@ const OPENS = [
 
 /** Where the RPC requests go, with what each choice means for the user. */
 const RPC_MODES = [
-  { value: 'nox', label: 'Nox', note: 'The RPC does not see your IP address.' },
-  { value: 'nym', label: 'Nym', note: 'A second mixnet. Slower: a first request takes 10 to 20 s.' },
-  { value: 'direct', label: 'Direct', note: 'The RPC sees your IP address.' },
+  { value: 'nox', label: 'Nox', note: rpcPrivacy('nox') },
+  { value: 'nym', label: 'Nym', note: rpcPrivacy('nym') + ' The first request can take 10 to 20 seconds.' },
+  { value: 'direct', label: 'Direct', note: rpcPrivacy('direct') },
 ] as const;
 
 /** The name of a wallet that the user gave no name. */
@@ -56,6 +57,7 @@ export const Settings = () => {
   const sites = useStore(wallet.sites).sites.filter((s) => s.connected);
   const vault = useStore(wallet.vault);
   const theme = useTheme();
+  const { autoEns } = useStore(wallet.rpc);
   const [naming, setNaming] = useState(false);
   // What the last action of the developer rows did.
   const [note, setNote] = useState<string | null>(null);
@@ -82,13 +84,14 @@ export const Settings = () => {
 
       <SectionHeader title="Privacy" />
       <RpcMode />
+      <Row title="Automatic ENS lookup" meta="Check public recipients via Ethereum RPC"
+        end={<Switch label="Automatic ENS lookup" checked={autoEns} onChange={(on) => void wallet.rpc.setAutoEns(on).catch(fail)} />} />
 
       <SectionHeader title="Look" />
       <div className="setting">
         <Segmented label="Theme" options={THEMES} value={theme} onChange={setTheme} />
       </div>
       <HomePaletteSetting />
-      <BackgroundSetting />
       {/* A page of a site has no toolbar icon. */}
       {!__WEB__ && <WhereOpens />}
 
@@ -124,28 +127,6 @@ export const Settings = () => {
   );
 };
 
-const BACKGROUNDS = [[0, 'Original'], [50, 'Near black'], [100, 'Pure black']] as const;
-
-const BackgroundSetting = () => {
-  const value = useDarkness();
-  const label = BACKGROUNDS.find(([level]) => level === value)?.[1];
-  return (
-    <div className="background-setting">
-      <div>
-        <label className="row-title" htmlFor="background-darkness">Background darkness</label>
-        <output className="mono" htmlFor="background-darkness">{backgroundHex(value)}</output>
-      </div>
-      <input id="background-darkness" type="range" min={0} max={100} step={10} value={value}
-        aria-valuetext={label ?? `${value}%`} onChange={(e) => setDarkness(e.currentTarget.valueAsNumber)} />
-      <div>
-        {BACKGROUNDS.map(([level, name]) => (
-          <button key={level} type="button" aria-pressed={value === level} onClick={() => setDarkness(level)}>{name}</button>
-        ))}
-      </div>
-    </div>
-  );
-};
-
 const PALETTE_CHOICES: readonly HomePalette[] = ['Automatic', 'Original mint', ...paletteNames];
 
 const HomePaletteSetting = () => {
@@ -172,7 +153,7 @@ const PalettePicker = ({ address, choice, onClose }: { address: string; choice: 
     <div className="sheet-pad palette-picker">
       <div className="landscape palette-preview" style={landscape} aria-hidden="true">
         <span className="wname"><Sigil seed={address} size={28} palette={palette} /><span>{name ?? NO_NAME}</span></span>
-        <img src="art/pip.svg" alt="" />
+        <img src="art/endy.svg" alt="" />
       </div>
       <p className="caption">Your default palette is {addressPalette(address)}. Other addresses keep their own colours.</p>
       <fieldset className="palette-grid">
@@ -286,7 +267,7 @@ export const Sites = () => {
         <div className="empty">
           <div className="hero" style={{ paddingTop: 36, paddingBottom: 22, justifySelf: 'stretch' }}>
             <div className="dots" />
-            <img src="art/pip.svg" width="84" height="84" alt="Pip" />
+            <img src="art/endy.svg" width="84" height="84" alt="Endy" />
           </div>
           <h2>No site is connected</h2>
         </div>

@@ -97,7 +97,7 @@ export const Transfer = () => {
       <main className="run" data-screen={`${draft.kind}-${running ? 'running' : phase}`} data-phase={phase}>
         <div className="stage-bg" aria-hidden="true" />
         <div className="run-eye">
-          <img src="art/pip.svg" width="130" height="130" alt="" />
+          <img src="art/endy.svg" width="130" height="130" alt="" />
         </div>
         <p className="run-amt" data-len={lengthOf(count) + parts.token.symbol.length > 9 ? 'l' : 's'}>
           <Signed value={count} /> <i>{parts.token.symbol}</i>

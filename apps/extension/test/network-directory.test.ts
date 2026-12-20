@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 
+import { networkLabel, rpcPrivacy } from '../src/network-directory';
 import { mergeChainDirectory } from '@ender/sdk';
 import { bundledDirectory, parseDirectory, searchDirectory } from '../src/network-directory';
 import { networkDraftOf } from '../src/wallet/adapt';
@@ -61,4 +62,20 @@ test('local search matches ID, aliases and symbols, excluding added chains and d
   const draft = networkDraftOf({ ...list[2]!, rpcUrl: 'https://rpc.example/' });
   expect(draft.isTestnet).toBe(true);
   expect(draft.nativeCurrency.decimals).toBe(6);
+});
+
+test('network labels use chain identity and the local endpoint independently of preinstallation', () => {
+  const label = (chainId: number, rpcHost = 'rpc.example', isTestnet = false) => networkLabel({ chainId, rpcHost, isTestnet });
+  expect(label(1)).toBe('Mainnet');
+  expect(label(56)).toBe('Mainnet');
+  expect(label(11155111, 'rpc.example', true)).toBe('Testnet');
+  expect(label(31337)).toBe('Local network');
+  expect(label(999999, 'localhost:8545')).toBe('Local network');
+  expect(label(999999)).toBe('Custom network');
+});
+test('RPC warnings follow the transport and distinguish local nodes from similarly named hosts', () => {
+  expect(rpcPrivacy('nym', 'http://127.0.0.1:8545')).toContain('local node');
+  expect(rpcPrivacy('nox', 'https://localhost.example')).toContain('through Nox');
+  expect(rpcPrivacy('nym')).toContain('through Nym');
+  expect(rpcPrivacy('direct')).toContain('sees your IP address');
 });

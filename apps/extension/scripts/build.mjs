@@ -89,7 +89,7 @@ const tokens = [
     ([name, s]) => `.t-${name}{font:${s.weight} ${s.size}px/${s.line}px var(--font-${s.font});letter-spacing:${s.tracking ?? 0}px}`,
   ),
 ];
-const styles = web ? ['ui.css', 'pip.css'] : ['ui.css'];
+const styles = web ? ['ui.css', 'endy.css'] : ['ui.css'];
 writeFileSync(join(dist, 'ui.css'), [...tokens, ...styles.map((file) => readFileSync(join(app, 'src', 'ui', file), 'utf8'))].join('\n'));
 
 // The extension uses the size-specific iris drawings in public/logo directly.

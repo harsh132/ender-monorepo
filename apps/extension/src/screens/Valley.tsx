@@ -1,5 +1,5 @@
 import { setTheme } from '../theme';
-import { WebPip } from './WebPip';
+import { WebEndy } from './WebEndy';
 
 export const ValleyControls = () => (
   <>
@@ -21,6 +21,6 @@ export const ValleyControls = () => (
 export const Valley = ({ awake }: { awake: boolean }) => (
   <div className="valley">
     <ValleyControls />
-    {__WEB__ ? <WebPip valley sleeping={!awake} /> : <img className="valley-pip" src={awake ? 'art/pip.svg' : 'art/pip.svg#sleep'} alt="" />}
+    {__WEB__ ? <WebEndy valley sleeping={!awake} /> : <img className="valley-endy" src={awake ? 'art/endy.svg' : 'art/endy.svg#sleep'} alt="" />}
   </div>
 );
