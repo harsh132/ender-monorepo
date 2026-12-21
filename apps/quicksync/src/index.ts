@@ -24,6 +24,8 @@ const NETWORKS = [
   { dir: 'sepolia', squid: 'squid-railgun-eth-sepolia-v2', finality: 64, maxBlocks: 50000 },
   { dir: 'arb', squid: 'squid-railgun-arbitrum-v2', finality: 1200, maxBlocks: 2000000 },
   { dir: 'polygon', squid: 'squid-railgun-polygon-v2', finality: 256, maxBlocks: 100000 },
+  // A block in less than 1 s: 200,000 blocks are about a day.
+  { dir: 'bsc', squid: 'squid-railgun-bsc-v2', finality: 64, maxBlocks: 200000 },
   // No Squid: from the chain, up to its final block.
   { dir: 'base', squid: null, finality: 0, maxBlocks: 10000 },
 ];

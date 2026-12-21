@@ -20,6 +20,7 @@ const BASES: Record<number, string> = {
   11155111: `${HOST}/sepolia`,
   42161: `${HOST}/arb`,
   137: `${HOST}/polygon`,
+  56: `${HOST}/bsc`,
   8453: `${HOST}/base`,
 };
 /** Networks whose copy has no TXID rows: RAILGUN has no TXID source for Base. */
