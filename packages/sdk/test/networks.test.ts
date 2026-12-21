@@ -599,7 +599,7 @@ test('native asset identity follows the chain, symbol and units, independent of 
   const labelled = { ...eth, nativeCurrency: { ...eth.nativeCurrency, name: 'My ether' } };
   expect(nativeAsset(labelled)).toMatchObject({ name: 'My ether', builtIn: true });
   const edited = { ...eth, nativeCurrency: { ...eth.nativeCurrency, decimals: 17 } };
-  expect(nativeAsset(edited)).toMatchObject({ symbol: 'ETH', decimals: 17, builtIn: false });
+  expect(nativeAsset(edited)).toMatchObject({ symbol: 'ETH', decimals: 17, builtIn: true, separateUnits: true });
   expect(nativeUnitPrice(edited, 3000)).toBe(300);
   expect(nativeUnitPrice(edited, null)).toBeNull();
   const renamed = { ...eth, nativeCurrency: { ...eth.nativeCurrency, symbol: 'POL' } };

@@ -287,17 +287,14 @@ try {
   await view('Settings', 'settings');
   check(!(await page.$$eval('button', (els) => els.some((b) => /A site asks|Reset the balances/.test(b.textContent)))), "the settings have the mock's developer part");
   await shoot('settings');
-  // "Enable test networks": off in a new wallet, with no Sepolia in the list. The rest of the check uses Sepolia: on.
-  const testnets = '[role="switch"][aria-label="Enable test networks"]';
-  check((await page.$eval(testnets, (el) => el.getAttribute('aria-checked'))) === 'false', 'a new wallet has the test networks on');
+  // "Show testnets": off in a new wallet, with no Sepolia in the list. The rest of the check uses Sepolia: on.
+  const testnets = '[role="switch"][aria-label="Show testnets"]';
   await click('Networks');
   await screen('networks');
+  check((await page.$eval(testnets, (el) => el.getAttribute('aria-checked'))) === 'false', 'a new wallet has the test networks on');
   check(!(await text('[data-screen="networks"]'))?.includes('Sepolia'), 'a new wallet shows Sepolia');
-  await back();
   await page.locator(testnets).click();
   await page.waitForSelector(`${testnets}[aria-checked="true"]`);
-  await click('Networks');
-  await screen('networks');
   check(!!(await text('[data-screen="networks"]'))?.includes('Sepolia'), 'Sepolia does not show with the test networks on');
   await back();
   await click('Connected sites');
@@ -464,7 +461,11 @@ try {
   // The choice of direct RPC is kept: a new browser's core read it from the app database. Then Nox again, for the rest of the check.
   await view('Settings', 'settings');
   check(!!(await page.waitForSelector('[data-rpc="direct"]', { timeout: 15_000 }).catch(() => null)), 'the choice of direct RPC is gone after a restart and an unlock');
-  check(!!(await page.$('[role="switch"][aria-label="Enable test networks"][aria-checked="true"]')), 'the test networks are off after a restart and an unlock');
+  await click('Networks');
+  await screen('networks');
+  check(!!(await page.$('[role="switch"][aria-label="Show testnets"][aria-checked="true"]')), 'the test networks are off after a restart and an unlock');
+  await back();
+  await screen('settings');
   await click('Nox', 'label');
   await page.waitForSelector('[data-rpc="nox"]', { timeout: 10_000 });
   check((await text('[data-rpc] .caption')) === 'The RPC does not see your IP address.', `Nox says "${await text('[data-rpc] .caption')}"`);

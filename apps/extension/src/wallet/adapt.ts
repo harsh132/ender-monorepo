@@ -75,6 +75,7 @@ export const networksOf = (s: PageNetworks | null): NetworksState => ({
   networks: s ? (shownNetworks(s) as Network[]) : [],
   active: s?.active ?? NO_NETWORK,
   showTestnets: s?.showTestnets ?? false,
+  hiddenSavedTestnets: s && !s.showTestnets ? s.networks.filter((n) => n.isTestnet && (n.userConfigured || !n.builtIn)).length : 0,
   hiddenTestnetIds: s && !s.showTestnets ? s.networks.filter((n) => n.isTestnet).map((n) => n.chainId) : [],
   removedDefaults: s ? BUILT_IN_NETWORKS.filter((d) => !s.networks.some((n) => n.key === d.key)).map((d) => d.key) : [],
 });

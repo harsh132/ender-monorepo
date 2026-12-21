@@ -131,6 +131,9 @@ test("the native currency of a network that the user added is not built in, and 
 test('with test networks off, a Sepolia token is not in the lists, but its name stays for a transaction', () => {
   const hidden = networksOf({ ...networks, networks: networks.networks.map((n) => ({ ...n, rpcHost: null })), active: null, showTestnets: false });
   expect(hidden.hiddenTestnetIds).toEqual([SEPOLIA]);
+  expect(hidden.hiddenSavedTestnets).toBe(0);
+  const customised = networksOf({ ...networks, networks: networks.networks.map((n) => ({ ...n, rpcHost: null, userConfigured: true })), active: null, showTestnets: false });
+  expect(customised.hiddenSavedTestnets).toBe(1);
   const p = portfolioOf({ ...states, networks: { ...networks, showTestnets: false } });
   expect(p.tokens.some((t) => t.network === 'sepolia')).toBe(false);
   expect(p.holdings.some((h) => h.network === 'sepolia')).toBe(false);

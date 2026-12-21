@@ -231,6 +231,13 @@ it('spend: make public checks the spendable balance and gets the estimate; the s
   expect(w.send.getState().transactions[0]).toMatchObject({ kind: 'unshield', to: getAddress(to), symbol: 'ETH', amount: '1500000000000000000' });
 });
 
+it('spend: a native decimal edit preserves asset identity and uses the chosen units for a private transfer', async () => {
+  const w = await setup({ networks: [{ ...SEPOLIA, nativeCurrency: { ...SEPOLIA.nativeCurrency, decimals: 17 } }] });
+  const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: null, amount: '1.5', to: OTHER_ZK });
+  expect(p).toMatchObject({ token: null, builtIn: true, decimals: 17, symbol: 'ETH', amount: '150000000000000000', spend: { token: WETH } });
+  expect(w.commands[0]).toMatchObject({ type: 'estimateSpend', spend: { to: OTHER_ZK, amount: 150000000000000000n } });
+});
+
 it('spend: a private send to a 0zk address, and the refusals', async () => {
   const w = await setup({ networks: [SEPOLIA, ADDED] });
   const p = await w.spend.preview({ kind: 'transfer', network: 'sepolia', from: 0, token: WETH, amount: '0.25', to: ` ${OTHER_ZK} ` });

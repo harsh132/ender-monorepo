@@ -712,10 +712,12 @@ export const createBalances = ({ engine, networks, tokens, unlockPhrase, beforeR
       const list = wanted();
       if (attempt !== mine || !db || !list || !changedProvider(list)) return;
       const currentDb = db;
-      const drained = close();
-      expected = attempt;
+      // stop advances the attempt once. A subscriber may lock synchronously
+      // when the updating state is published and advance it again.
+      expected = mine + 1;
+      const drained = stop(true);
       await Promise.all([drained, restarting]);
-      if (attempt === expected) await open(currentDb, unlockPhrase());
+      if (attempt === expected) await start(currentDb, unlockPhrase(), false, true);
     } catch (e) {
       if (attempt === expected) set({ phase: 'error', error: message(e) });
     } finally {
@@ -744,14 +746,13 @@ export const createBalances = ({ engine, networks, tokens, unlockPhrase, beforeR
   networks.subscribe(onLists);
   tokens.subscribe(onLists);
 
-  const open = async (d: SharedSql, phrase: string, isNew = false): Promise<void> => {
-    if (state.phase !== 'locked' && state.phase !== 'error') return;
+  const start = async (d: SharedSql, phrase: string, isNew: boolean, reconnecting: boolean): Promise<void> => {
     // A new attempt number stops the earlier attempt's pending writes from touching the state.
     const mine = ++attempt;
     db = null;
     walletId = null;
     run = null;
-    rows = [];
+    if (!reconnecting) rows = [];
     scans = new Map();
     updated = new Map();
     etas = new Map();
@@ -767,7 +768,7 @@ export const createBalances = ({ engine, networks, tokens, unlockPhrase, beforeR
     sweepAt = 0;
     dropRetries();
     tried = new Set();
-    set({ phase: 'opening', error: null, railgunAddress: null, balances: [], scans: [] });
+    if (!reconnecting) set({ phase: 'opening', error: null, railgunAddress: null, balances: [], scans: [] });
     await writes;
     try {
       current(mine);
@@ -849,16 +850,15 @@ export const createBalances = ({ engine, networks, tokens, unlockPhrase, beforeR
     return pump(r);
   };
 
-  /**
-   * At a lock: nothing of this wallet stays in the state, and the engine restarts. The promise ends
-   * when the balance writes that came before the lock are saved.
-   */
-  const close = (): Promise<void> => {
+  // A provider restart stays in the same unlocked wallet. Keep the last known
+  // rows and address visible while draining writes and stopping the old engine.
+  // A real lock (even mid-restart) always clears both immediately.
+  const stop = (reconnecting: boolean): Promise<void> => {
     attempt += 1;
     db = null;
     walletId = null;
     run = null;
-    rows = [];
+    if (!reconnecting) rows = [];
     scans = new Map();
     etas = new Map();
     paused = new Set();
@@ -873,8 +873,9 @@ export const createBalances = ({ engine, networks, tokens, unlockPhrase, beforeR
     sweepAt = 0;
     dropRetries();
     for (const finish of [...completes.values()]) finish(false);
-    set({ phase: 'locked', railgunAddress: null, balances: [], scans: [], error: null });
     restartEngine();
+    if (reconnecting) show({ phase: 'opening', error: null });
+    else set({ phase: 'locked', railgunAddress: null, balances: [], scans: [], error: null });
     return writes;
   };
 
@@ -884,11 +885,13 @@ export const createBalances = ({ engine, networks, tokens, unlockPhrase, beforeR
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    open,
+    open: async (d, phrase, isNew = false) => {
+      if (state.phase === 'locked' || state.phase === 'error') await start(d, phrase, isNew, false);
+    },
     refresh,
     loadNetwork,
     walletId: () => run?.id ?? null,
-    close,
+    close: () => stop(false),
     reset,
   };
 };

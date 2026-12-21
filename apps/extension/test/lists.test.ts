@@ -39,7 +39,7 @@ test('custom currency metadata keeps chain support but cannot impersonate a pric
   expect(nativeTokenOf(renamed, 500)).toMatchObject({ builtIn: false, price: null });
   expect(hasPrivate([renamed], renamed.key)).toBe(true);
   const changed = { ...eth, nativeCurrency: { ...eth.nativeCurrency, decimals: 19 } };
-  expect(nativeTokenOf(changed, 500)).toMatchObject({ builtIn: false, price: 5000 });
+  expect(nativeTokenOf(changed, 500)).toMatchObject({ builtIn: true, separateUnits: true, price: 5000 });
   expect(hasPrivate([changed], changed.key)).toBe(true);
 });
 

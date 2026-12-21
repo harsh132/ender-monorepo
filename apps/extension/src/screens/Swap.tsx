@@ -3,7 +3,7 @@
  * form of a payment: what pays, the amount, then what comes back. The review is a sheet: it is a
  * check, with the quote, as for a payment and a move.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { chainShowsSwap, divide, fromUnits, short, toUnits } from '@ender/design';
 
@@ -54,7 +54,8 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   const amountInput = useRef<HTMLInputElement>(null);
   /** The check of the swap for its review, with the draft that it is for: `review` or the error, in words for the user. */
   const [checked, setChecked] = useState<{ key: string; review?: Review; estimate?: SwapReview | null; problem?: string } | null>(null);
-  const [checking, setChecking] = useState<string | null>(null);
+  const [checking, setChecking] = useState<'estimate' | 'review' | null>(null);
+  const request = useRef(0);
 
   const source: Source | undefined = sources.find((s) => s.owner === owner) ?? sources[0];
   const asset = assetOf(source?.assets ?? [], chosen);
@@ -77,9 +78,13 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
   const review = checked?.key === key ? checked.review : undefined;
   const estimate = checked?.key === key ? checked.estimate : undefined;
   const problem = checked?.key === key ? checked.problem : undefined;
-  useEffect(() => {
-    if (checked && checked.key !== key) setChecked(null);
-  }, [checked, key]);
+  // RPC calls can outlive the form. Invalidate by request number even if
+  // the user edits a draft and then returns to its original amount.
+  useLayoutEffect(() => {
+    setChecked(null);
+    setChecking(null);
+    return () => { request.current++; };
+  }, [key]);
   const reviewGone = sheet === 'review' && !review;
   useEffect(() => {
     if (reviewGone) setSheet(null);
@@ -105,22 +110,26 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
    */
   const check = async (estimateOnly = false): Promise<void> => {
     if (!draft || checking !== null) return;
-    setChecking(key);
+    const id = ++request.current;
+    setChecking(estimateOnly ? 'estimate' : 'review');
     setChecked(null);
     try {
       if (estimateOnly) {
-        setChecked({ key, estimate: await wallet.transfers.estimateSwap(draft) });
+        const estimate = await wallet.transfers.estimateSwap(draft);
+        if (id === request.current) setChecked({ key, estimate });
       } else {
         // Always get a fresh quote before confirmation.
         const review = await wallet.transfers.review({ kind: 'swap', ...draft });
+        if (id !== request.current) return;
         setChecked({ key, review, estimate: review.swap ?? null });
         setSheet('review');
       }
     } catch (e) {
+      if (id !== request.current) return;
       if (e instanceof NotYet) fail(e);
       else setChecked({ key, problem: e instanceof Error ? e.message : String(e) });
     } finally {
-      setChecking(null);
+      if (id === request.current) setChecking(null);
     }
   };
   const submit = (e: FormEvent): void => {
@@ -166,7 +175,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
         footer={
           asset && get ? (
             <Button type="submit" size="lg" block disabled={!ready || checking !== null}>
-              {checking === key ? 'Checking…' : 'Review'}
+              {checking === 'estimate' ? 'Getting estimate…' : checking === 'review' ? 'Checking…' : 'Review'}
             </Button>
           ) : undefined
         }
@@ -197,7 +206,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
               />
               <div className="swap-estimate">
                 <span role="status">
-                  {checking === key ? 'Getting quote…' : estimate ? (
+                  {checking ? 'Getting quote…' : estimate ? (
                     <>{estimate.backFee ? 'Estimate before return fee' : 'Estimated'} <strong>{of(estimate.quote)}</strong></>
                   ) : estimate === null ? 'Quote available after approval' :
                     ready ? 'Quote available on request' : 'Enter an amount to get a quote'}

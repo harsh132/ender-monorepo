@@ -10,7 +10,7 @@ import { NetworkIcon } from '../ui/NetworkIcon';
 import { useWallet, type Network, type NetworkForm } from '../wallet';
 import { worthText } from '../wallet/holdings';
 import { Screen } from './parts';
-import { ConfirmChange, DecimalWarning } from './ConfirmChange';
+import { ConfirmChange, DecimalDefault, DecimalWarning } from './ConfirmChange';
 
 const chevron = <span className="chev"><Icon name="chevronRight" size={16} /></span>;
 const samples = [{ name: 'Base', chainId: 8453 }, { name: 'Optimism', chainId: 10 }, { name: 'Avalanche', chainId: 43114 }];
@@ -19,7 +19,7 @@ export const Networks = () => {
   const wallet = useWallet();
   const nav = useNav();
   const fail = useFail();
-  const { networks, showTestnets, removedDefaults, hiddenTestnetIds = [] } = useStore(wallet.networks);
+  const { networks, showTestnets, removedDefaults, hiddenTestnetIds = [], hiddenSavedTestnets = 0 } = useStore(wallet.networks);
   const removed = BUILT_IN_NETWORKS.filter((n) => removedDefaults?.includes(n.key) && (showTestnets || !n.isTestnet));
   const { tokens, holdings, loading } = useStore(wallet.portfolio);
   const [open, setOpen] = useState<string | null>(null);
@@ -35,9 +35,9 @@ export const Networks = () => {
             <h2>My networks</h2>
             <span>Testnets <Switch label="Show testnets" checked={showTestnets} onChange={(on) => void wallet.networks.setShowTestnets(on).catch(fail)} /></span>
           </div>
-          {!!hiddenTestnetIds.length && (
+          {!!hiddenSavedTestnets && (
             <p className="caption" role="status">
-              {hiddenTestnetIds.length} {hiddenTestnetIds.length === 1 ? 'testnet' : 'testnets'} hidden.{' '}
+              {hiddenSavedTestnets} {hiddenSavedTestnets === 1 ? 'testnet' : 'testnets'} hidden.{' '}
               <button type="button" className="link" onClick={() => void wallet.networks.setShowTestnets(true).catch(fail)}>Show testnets</button>
             </p>
           )}
@@ -155,6 +155,15 @@ const Directory = ({ configured, showTestnets, onPick }: {
   );
 };
 
+const TypeChange = ({ testnet }: { testnet: boolean }) => (
+  <>
+    <KeyValue label="Network type">{testnet ? 'Mainnet → Testnet' : 'Testnet → Mainnet'}</KeyValue>
+    <Notice tone="negative">{testnet
+      ? 'Ender will value these assets at $0 and hide this network when testnets are off.'
+      : 'Ender may combine these balances with mainnet assets of the same symbol. Test funds could inflate the quantity shown.'}</Notice>
+  </>
+);
+
 const NetworkDetails = ({ network: n, onClose }: { network: Network; onClose: () => void }) => {
   const wallet = useWallet();
   const nav = useNav();
@@ -162,6 +171,7 @@ const NetworkDetails = ({ network: n, onClose }: { network: Network; onClose: ()
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<'remove' | 'restore' | null>(null);
   const { mode } = useStore(wallet.rpc);
+  const defaults = BUILT_IN_NETWORKS.find((d) => d.chainId === n.chainId);
   const pending = useStore(wallet.activity).some((a) => a.network === n.key && a.status === 'pending');
   const change = (action: 'restore' | 'remove'): void => {
     setBusy(true);
@@ -192,6 +202,7 @@ const NetworkDetails = ({ network: n, onClose }: { network: Network; onClose: ()
           <p className="caption">{confirm === 'remove'
             ? 'Balances, tokens and activity will be hidden until you add this network again. Your funds stay on the chain.'
             : 'Ender will restore the original name, currency, decimals, explorer, network type and RPC providers.'}</p>
+          {confirm === 'restore' && defaults && defaults.isTestnet !== n.isTestnet && <TypeChange testnet={defaults.isTestnet} />}
           <p className="caption">This deletes any custom RPC URL and API key saved for this network.</p>
           {confirm === 'remove' && pending && <Notice tone="negative">Tracking for pending transactions will pause until you add the network again.</Notice>}
         </ConfirmChange>
@@ -214,7 +225,7 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
   const nav = useNav();
   const { showTestnets, hiddenTestnetIds } = useStore(wallet.networks);
   const { mode: transport } = useStore(wallet.rpc);
-  const [review, setReview] = useState<{ draft: NetworkForm & { decimals: number }; scanFailed: boolean; previous: number } | null>(null);
+  const [review, setReview] = useState<{ draft: NetworkForm & { decimals: number; isTestnet: boolean }; scanFailed: boolean; previous: number } | null>(null);
   const [mode, setMode] = useState<'keep' | 'public' | 'custom'>(edit ? 'keep' : preset ? 'public' : 'custom');
   const [provider, setProvider] = useState('');
   const [form, setForm] = useState({
@@ -250,6 +261,9 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
   const known = BUILT_IN_NETWORKS.find((n) => n.chainId === chainId);
   const previous = (!changedChain && edit ? edit.nativeCurrency.decimals : known?.nativeCurrency.decimals) ?? 18;
   const hidden = isTestnet && !showTestnets;
+  const previousType = edit?.isTestnet ?? preset?.isTestnet ?? known?.isTestnet ?? false;
+  const typeChanged = isTestnet !== previousType;
+  const defaultDecimals = known?.nativeCurrency.decimals;
   const add = async (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy || chainId === null) return;
@@ -261,7 +275,7 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
     setError(null);
     const draft = { ...form, rpcUrl, chainId, decimals, isTestnet, currencyName: form.currencyName.trim() || undefined };
     const scanFailed = !!known && !!rpcUrl && !(await wallet.networks.supportsScan(rpcUrl).catch(() => false));
-    if (scanFailed || decimals !== previous || changedChain || hidden) {
+    if (scanFailed || decimals !== previous || changedChain || hidden || typeChanged) {
       setBusy(false);
       setReview({ draft, scanFailed, previous });
     } else save(draft);
@@ -282,6 +296,7 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
               <KeyValue label="Explorer">{preset.explorer ? hostOf(preset.explorer) : 'None'}</KeyValue>
             </div>
             <Field label="Decimals" name="decimals" inputMode="numeric" value={form.decimals} onText={set('decimals')} error={decimals <= 36 ? null : 'Use 0 to 36.'} />
+            <DecimalDefault decimals={defaultDecimals} value={decimals} onReset={set('decimals')} />
           </>
         ) : (
           <>
@@ -293,6 +308,7 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
               <Field label="Currency symbol" name="symbol" placeholder="ETH" value={form.symbol} onText={set('symbol')} maxLength={12} />
               <Field label="Decimals" name="decimals" inputMode="numeric" value={form.decimals} onText={set('decimals')} error={decimals <= 36 ? null : 'Use 0 to 36.'} />
             </div>
+            <DecimalDefault decimals={defaultDecimals} value={decimals} onReset={set('decimals')} />
             <Field label="Explorer URL (optional)" name="explorer" type="url" placeholder="https://" autoComplete="off" spellCheck={false} value={form.explorer} onText={set('explorer')} />
             <Disclosure title="More settings">
               <Field label="Short name" name="shortName" placeholder={form.name} maxLength={64} value={form.shortName} onText={set('shortName')} />
@@ -348,7 +364,8 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
         <ConfirmChange title="Review network changes" action="Save changes" busy={busy}
           onConfirm={() => save(review.draft)} onCancel={() => setReview(null)}>
           <KeyValue label="Network">{review.draft.name} · {review.draft.chainId}</KeyValue>
-          {review.previous !== review.draft.decimals && <DecimalWarning previous={review.previous} next={review.draft.decimals} symbol={review.draft.symbol} />}
+          {review.previous !== review.draft.decimals && <DecimalWarning previous={review.previous} reference={defaultDecimals} next={review.draft.decimals} symbol={review.draft.symbol} />}
+          {review.draft.isTestnet !== previousType && <TypeChange testnet={review.draft.isTestnet} />}
           {changedChain && <Notice tone="negative">This replaces {edit?.name} and its RPC settings. Funds and activity stay on the original chain.</Notice>}
           {review.scanFailed && <Notice tone="negative">Ender couldn't verify private scanning on {hostOf(review.draft.rpcUrl)}. Private balances may stop updating. Choose another RPC or save anyway.</Notice>}
           {review.draft.isTestnet && !showTestnets && <p className="caption">This network will be hidden. Turn on Show testnets in Networks to see it.</p>}

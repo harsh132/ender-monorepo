@@ -556,7 +556,7 @@ export const createMockWallet = (pace = 1): Wallet => {
       key: original?.key ?? `custom-${chainId}`, chainId, name: name.trim(), shortName: form.shortName?.trim() || name.trim(),
       nativeCurrency: { symbol: symbol.trim(), name: form.currencyName?.trim() || `${name.trim()} ${symbol.trim()}`, decimals },
       rpcUrls: [], blockExplorer: explorer.trim().replace(/\/+$/, ''), color: original?.color ?? colorForChainId(chainId),
-      isTestnet, builtIn: !!original, rpcHost: host,
+      isTestnet, builtIn: !!original, userConfigured: true, rpcHost: host,
     };
     const removed = new Set(saved.removedDefaults);
     if (before?.builtIn) removed.add(before.key);
@@ -675,7 +675,7 @@ export const createMockWallet = (pace = 1): Wallet => {
       getState: networks.getState,
       subscribe: networks.subscribe,
       directory: fetchDirectory,
-      supportsScan: async () => true,
+      supportsScan: async (url) => !url.startsWith('https://no-logs.example/'),
       add: (form) => saveNetwork(form),
       update: (key, form) => saveNetwork(form, key),
       restore: async (key) => {
@@ -841,9 +841,12 @@ export const createMockWallet = (pace = 1): Wallet => {
       // The checks of a real review, with a fixed fee. A payment to `FAILING_ADDRESS` passes them,
       // and fails on its way to the network. A make private of a token is one transaction here: the
       // approve before it is the real wallet's, and its check proves it.
-      reverse: async (address) => address.toLowerCase() === fakeAddress('mira.eth').toLowerCase() ? 'mira.eth' : null,
+      reverse: async (address) => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('Offline');
+        return address.toLowerCase() === fakeAddress('mira.eth').toLowerCase() ? 'mira.eth' : null;
+      },
       estimateSwap: async (draft) => {
-        await sleep(300);
+        await sleep(800);
         reread();
         return previewSwap(draft, placed(draft)).swap;
       },

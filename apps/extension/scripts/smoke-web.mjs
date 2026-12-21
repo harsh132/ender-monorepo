@@ -285,8 +285,20 @@ try {
       await page.locator('input[inputmode="decimal"]').fill('10');
       await click('Review', '.actions button');
       await page.waitForSelector('.recipient-review');
-      const status = await page.$eval('.recipient-review [role="status"]', (el) => el.textContent);
-      check(status.includes(on ? 'No matching ENS' : 'Look up ENS'), `${theme}: ENS lookup when switch is ${on} says ${status}`);
+      const lookup = '.recipient-review button[aria-disabled]';
+      const ensStatus = (text) => page.waitForFunction((expected) => document.querySelector('.recipient-review [role="status"]')?.textContent.includes(expected), {}, text);
+      if (!on) {
+        check(await page.$eval(lookup, (el) => el.textContent.includes('Look up ENS')), 'Automatic lookup ran when disabled');
+        await page.setOfflineMode(true);
+        await page.focus(lookup);
+        await page.keyboard.press('Enter');
+        await ensStatus('ENS unavailable');
+        check(await page.$eval(lookup, (el) => el === document.activeElement && el.textContent.includes('Retry')), 'ENS failure lost focus or retry');
+        await page.setOfflineMode(false);
+        await page.keyboard.press('Enter');
+      }
+      await ensStatus('No matching ENS');
+      if (!on) check(await page.$eval(lookup, (el) => el === document.activeElement), 'ENS retry lost focus');
       check(await page.$eval('.recipient-review .mono', (el) => el.textContent) === recipient, 'Lookup changed recipient');
       await page.keyboard.press('Escape');
       await page.waitForSelector('dialog[open]', { hidden: true });
@@ -397,14 +409,21 @@ try {
       if (route === 'swap') {
         check(await page.$eval('.layer:not([hidden])', (el) => getComputedStyle(el).animationName === 'none'), 'Reduced motion still animates the swap screen');
         const input = page.locator('[data-screen="swap"] input[inputmode="decimal"]');
+        if (!await page.$('[data-screen="swap"] .amt-unit')) await page.locator('[data-screen="swap"] [data-tool="flip"]').click();
+        await page.waitForSelector('[data-screen="swap"] .amt-unit');
         await input.fill('0.5');
         await click('Get estimate', '.swap-estimate button');
         await page.waitForSelector('.swap-estimate strong');
         check(!await page.$('dialog[open]'), 'An estimate opened a review');
+        await click('Refresh', '.swap-estimate button');
+        await page.waitForSelector('.swap-estimate button:disabled');
         await input.fill('0.1');
         await page.waitForSelector('.swap-estimate strong', { hidden: true });
+        check(await page.$eval('[data-screen="swap"] + .actions button', (el) => !el.disabled), 'Old estimate still blocks the new draft');
         await click('Review', '[data-screen="swap"] + .actions button');
         await page.waitForSelector('dialog[open] [data-sheet="review"]');
+        await wait(850);
+        check(await page.$eval('[data-sheet="review"]', (el) => el.textContent.includes('0.1 ETH')), 'Old quote replaced the new swap review');
         await closeSheet();
       }
       check(await canvas() === irisCanvas, `${theme}: ${label} lost the Home background`);
@@ -416,13 +435,14 @@ try {
     await click('Edit built-in token decimals', '[data-screen="tokens"] summary');
     const editUsdc = async (value) => {
       await click('USDC · Ethereum', '.unit-option');
-      await page.locator('dialog[open] input[inputmode=numeric]').fill(value);
+      if (value === '6') await click('Use default', 'dialog[open] button');
+      else await page.locator('dialog[open] input[inputmode=numeric]').fill(value);
       await click('Review change', 'dialog[open] button');
       await page.waitForSelector('[data-sheet="confirm-change"]');
       if (value === '8') {
         check(await page.$eval('[data-sheet="confirm-change"]', (el) => el.textContent.includes('will send 100 USDC')), `${theme}: missing contract decimal example`);
         await shoot('token-decimals');
-      }
+      } else check(await page.$eval('[data-sheet="confirm-change"]', (el) => el.textContent.includes('default of 6') && !el.textContent.includes('will send')), 'Reset warning used the custom units');
       await click('Save change', '[data-sheet="confirm-change"] button');
       await page.waitForSelector('dialog[open]', { hidden: true });
       check(await page.$$eval('.unit-option', (rows, next) => rows.some((el) => el.textContent.includes('USDC · Ethereum') && el.textContent.includes(next + ' decimals')), value), `${theme}: contract decimal change did not save`);
@@ -436,13 +456,43 @@ try {
     check(await page.$eval('.layer:not([hidden])', (el) => getComputedStyle(el).animationName === 'none'), `${theme}: reduced motion still slides the page`);
     check(await page.evaluate(() => window.catalogRequests === 0), `${theme}: network catalog requested before browsing`);
     await page.$$eval('.net-group img', (icons) => Promise.all(icons.map((icon) => icon.decode())));
+    check(!await page.$('.net-page > p[role="status"]'), 'Untouched testnets should be quiet');
     await shoot('networks');
+    const toggleTestnets = () => page.locator('[role="switch"][aria-label="Show testnets"]').click();
+    await toggleTestnets();
+    for (const [name, direction] of [['Sepolia', 'Testnet → Mainnet'], ['Ethereum Mainnet', 'Mainnet → Testnet']]) {
+      await click(name, '.net-configured button');
+      await click('Edit network', 'dialog button');
+      await screen('add-network');
+      await click('More settings', '[data-screen="add-network"] summary');
+      await page.locator('[role="switch"][aria-label="Test network"]').click();
+      await click('Save changes');
+      await page.waitForSelector('[data-sheet="confirm-change"]');
+      check(await page.$eval('[data-sheet="confirm-change"]', (el, value) => el.textContent.includes(value), direction), 'Incorrect network type warning');
+      if (name === 'Sepolia') await shoot('network-type');
+      await click('Cancel', '[data-sheet="confirm-change"] button');
+      await page.waitForSelector('dialog[open]', { hidden: true });
+      await click('Networks', '.side-nav button');
+      await screen('networks');
+    }
+    await toggleTestnets();
     await click('Ethereum Mainnet', '.net-configured button');
     await click('Edit network', 'dialog button');
     await screen('add-network');
     await page.locator('[data-screen="add-network"] input[name="name"]').fill('Main account chain');
     await click('Custom RPC', '.seg label');
-    await page.type('[data-screen="add-network"] input[name="rpcUrl"]', 'https://mine.example.com/v1/mock-test-key');
+    await page.locator('[data-screen="add-network"] input[name="rpcUrl"]').fill('https://no-logs.example/v1/mock-test-key');
+    await click('Save changes');
+    await page.waitForSelector('[data-sheet="confirm-change"]');
+    check(await page.$eval('[data-sheet="confirm-change"]', (el) => el.textContent.includes('no-logs.example') && !el.textContent.includes('mock-test-key')), 'Scan warning should show only the host');
+    await shoot('network-scan-failed');
+    await click('Save changes', '[data-sheet="confirm-change"] button');
+    await screen('networks');
+    await click('Main account chain', '.net-configured button');
+    await click('Edit network', 'dialog button');
+    await screen('add-network');
+    await click('Custom RPC', '.seg label');
+    await page.locator('[data-screen="add-network"] input[name="rpcUrl"]').fill('https://mine.example.com/v1/mock-test-key');
     await click('Save changes');
     await screen('networks');
     await click('Main account chain', '.net-configured button');

@@ -42,6 +42,8 @@ export type NetworkInfo = {
   /** The colour of the network's dot in lists. */
   color: string;
   isTestnet: boolean;
+  /** Saved by the user, including edits to a pre-added network. */
+  userConfigured?: boolean;
   /** Identifies a supported chain by ID, independently of user edits. */
   builtIn: boolean;
 };
@@ -121,10 +123,14 @@ const matchingCurrency = (n: NetworkInfo) => {
 };
 
 /** Only identical units can be grouped. Display names and provider edits are independent. */
-export const nativeAsset = (n: NetworkInfo) => ({
-  ...n.nativeCurrency,
-  builtIn: matchingCurrency(n)?.decimals === n.nativeCurrency.decimals,
-});
+export const nativeAsset = (n: NetworkInfo) => {
+  const original = matchingCurrency(n);
+  return {
+    ...n.nativeCurrency,
+    builtIn: !!original,
+    ...(original && original.decimals !== n.nativeCurrency.decimals && { separateUnits: true }),
+  };
+};
 
 /** A decimal override changes the price per displayed unit, preserving the value of the balance. */
 export const nativeUnitPrice = (n: NetworkInfo, price: number | null): number | null => {
@@ -354,6 +360,7 @@ const checked = (d: NetworkDraft): NetworkInfo => {
     color: known?.color ?? colorForChainId(d.chainId),
     isTestnet: d.isTestnet ?? false,
     builtIn: !!known,
+    userConfigured: true,
   };
 };
 

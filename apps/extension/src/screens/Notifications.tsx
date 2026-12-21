@@ -25,7 +25,7 @@ export const NotificationsButton = ({ onOpen }: { onOpen: () => void }) => {
   if (!notes.length) return null;
   const failed = notes.some((s) => s.status === 'failed');
   const reading = notes.some((s) => s.status !== 'failed');
-  const label = failed ? 'Notifications: a read of the private balance failed' : 'Notifications: the wallet reads the private balance';
+  const label = failed ? 'Notifications: a read of the private balance failed' : 'Notifications: updating private balances';
   const read = Math.round(readOf(scans) * 100);
   return (
     <button type="button" className="icon-btn bell" data-notes={failed ? 'failed' : 'reading'} aria-label={label} title={label} onClick={onOpen}>
@@ -57,7 +57,7 @@ export const NotificationsSheet = ({ open, onClose }: { open: boolean; onClose: 
           <li key={error} className="note bad" data-note="failed" role="alert">
             <span className="note-main">
               <span className="note-title">Private balance</span>
-              <span className="note-text">The private balance did not load. {error}</span>
+              <span className="note-text">The private balance did not load. {error} Saved balances may be out of date.</span>
             </span>
           </li>
         ))}
@@ -72,14 +72,14 @@ export const NotificationsSheet = ({ open, onClose }: { open: boolean; onClose: 
                 <span className="note-main">
                   <span className="note-title">{name}</span>
                   {s.status === 'failed' ? (
-                    <span className="note-text">The private balance did not load. {s.error} The wallet tries again.</span>
+                    <span className="note-text">The private balance did not load. {s.error} The wallet tries again. Saved balances may be out of date.</span>
                   ) : s.status === 'scanning' ? (
                     <>
                       <span className="note-text">Reading the private balance · {Math.round(s.progress * 100)}%</span>
                       <Meter value={s.progress} label={`The read of the private balance on ${name}`} />
                     </>
                   ) : (
-                    <span className="note-text">The private balance waits for its read</span>
+                    <span className="note-text">Updating private balance…</span>
                   )}
                 </span>
                 {s.status === 'failed' && (

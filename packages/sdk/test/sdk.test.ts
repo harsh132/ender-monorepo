@@ -816,6 +816,55 @@ test('balances: replacing the RPC mid-scan reloads the existing wallet once with
   await svc.close();
 });
 
+test('balances: a slow RPC restart retains the private address and amount until refreshed or locked', async () => {
+  let release!: () => void;
+  const stopping = new Promise<void>((resolve) => { release = resolve; });
+  const e = scanEngine((command) => command.type === 'stop' ? stopping : undefined);
+  const networks = networksOf();
+  const words = phrase();
+  const svc = balancesOn(memorySql([]), { engine: e.engine, networks, unlockPhrase: () => words });
+  const opening = svc.openWith(words);
+  await e.answer('load Ethereum_Sepolia');
+  e.emit(balancesEvent('w', 5n));
+  await e.answer('scan 11155111');
+  await opening;
+  await until(() => svc.getState().balances.length > 0);
+  const before = svc.getState();
+  const snapshots: typeof before[] = [];
+  const unsubscribe = svc.subscribe(() => snapshots.push(svc.getState()));
+  networks.patch({ networks: [{ ...network('sepolia'), rpcUrls: ['https://fresh.example'] }] });
+  await until(() => e.log.includes('stop'));
+  expect(svc.getState().phase).toBe('opening');
+  expect(statuses(svc)).toEqual(['sepolia:waiting']);
+  release();
+  await e.answer('load Ethereum_Sepolia', 'RPC unavailable');
+  await until(() => svc.getState().phase === 'ready');
+  unsubscribe();
+  for (const snapshot of snapshots) {
+    expect(snapshot.railgunAddress).toBe('0zk');
+    expect(snapshot.balances).toEqual(before.balances);
+    expect(snapshot.phase).not.toBe('locked');
+  }
+  await svc.close();
+  expect(svc.getState()).toMatchObject({ phase: 'locked', railgunAddress: null, balances: [] });
+});
+
+test('balances: a lock while publishing the restart state wins and clears the address', async () => {
+  const networks = networksOf();
+  const unlockPhrase = jest.fn(phrase);
+  const svc = balancesOn(memorySql([]), { engine: fakeEngine(() => {}), networks, unlockPhrase });
+  await svc.openWith(phrase());
+  const off = svc.subscribe(() => {
+    if (svc.getState().phase === 'opening') void svc.close();
+  });
+  networks.patch({ networks: [] });
+  await until(() => svc.getState().phase === 'locked');
+  await Bun.sleep(5);
+  expect(unlockPhrase).not.toHaveBeenCalled();
+  expect(svc.getState()).toMatchObject({ phase: 'locked', balances: [], railgunAddress: null });
+  off();
+});
+
 test('balances: a lock cancels a pending provider restart', async () => {
   const networks = networksOf();
   const unlockPhrase = jest.fn(phrase);

@@ -73,13 +73,12 @@ export const Screen = ({ name, title, onBack, footer, children }: { name: string
  * it from a built-in token with the same symbol. Nothing for a built-in token.
  */
 export const TokenNote = ({ token }: { token: TokenInfo }) =>
-  token.builtIn ? null : (
+  token.builtIn || !token.address ? null : (
     <span className="unlisted">
       <span role="img" aria-label="Not a built-in token" title="Not a built-in token: you added it, or the wallet found it">
         <Icon name="scan" size={13} />
       </span>
-      {/* The native currency of a network that the user added has no contract. */}
-      {token.address && <span className="mono">{short(token.address)}</span>}
+      <span className="mono">{short(token.address)}</span>
     </span>
   );
 

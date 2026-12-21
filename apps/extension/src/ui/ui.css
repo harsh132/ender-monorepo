@@ -346,7 +346,7 @@ button { cursor: pointer; }
 .net-heading > span { color: var(--fg-2); font-size: var(--size-label); }
 .net-page > h2 { margin: 26px 4px 12px; }
 .net-privacy { padding-top: 8px; }
-.net-page > .caption { margin: 10px 4px 0; }
+.net-page > .caption { margin: 10px 4px 12px; }
 .net-group { display: grid; grid-template-columns: minmax(0, 1fr); background: var(--surface); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; }
 .net-group .row, .net-action {
   position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 74px; margin: 0; padding: 12px 16px;
@@ -708,6 +708,7 @@ button { cursor: pointer; }
 .nets td { min-width: 62px; }
 /* A short row in a part: an address, a holding, a setting. */
 .arow { display: flex; align-items: center; gap: 10px; min-height: 46px; }
+.decimal-default { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .unit-option { width: 100%; padding: 8px 0; border: 0; background: none; text-align: left; font-size: var(--size-label); }
 .unit-option:hover { color: var(--accent); }
 .sheet-acts { display: flex; gap: 8px; padding: 14px 20px 4px; }
@@ -830,7 +831,8 @@ button.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .recipient-review > div bdi { color: var(--fg); font-weight: 600; }
 .recipient-review > .mono { line-height: 19px; user-select: text; }
 .recipient-review button { color: var(--accent); border: 0; background: none; padding: 3px 0; font: inherit; font-weight: 600; }
-.recipient-review button:hover { text-decoration: underline; }
+.recipient-review button[aria-disabled=true] { cursor: wait; color: var(--fg-2); }
+.recipient-review button:hover:not([aria-disabled=true]) { text-decoration: underline; }
 .recipient-review button[aria-expanded] { margin-left: auto; }
 .sheet .part .fact { padding: 0; border: 0; }
 /* The sender's claims: two facts and their note. */
@@ -1096,7 +1098,7 @@ html.web .unlock-card .btn-primary:disabled { opacity: .65; }
     flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; height: 66px; padding: 12px;
     background: none; border: 0; border-radius: inherit; text-align: left;
   }
-  .side-who > span:not(.sigil) { flex: 1; min-width: 0; display: grid; gap: 2px; height: 40px; align-content: start; }
+  .side-who > span:not(.sigil, .sr) { flex: 1; min-width: 0; display: grid; gap: 2px; height: 40px; align-content: start; }
   .side-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--size-row)/20px var(--font-ui); }
   .side-who .icon, .side-who .mono { color: var(--fg-2); }
   .side-who .mono { font-size: var(--size-small); line-height: 18px; }

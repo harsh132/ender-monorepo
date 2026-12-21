@@ -155,7 +155,7 @@ export const Sidebar = ({
         </button>
 
         <div className={home ? 'side-wallet' : 'side-wallet side-total'}>
-          <button type="button" className="side-who" title="View receiving addresses"
+          <button type="button" className="side-who" title="Receive funds"
             onClick={() => nav.home({ name: 'receive' })}>
             <Sigil seed={privateAddress} palette={palette} size={36} />
             <span>
@@ -163,7 +163,8 @@ export const Sidebar = ({
               {home ? <span className="mono">{short(privateAddress)}</span> :
                 <Amount>{loading && !holdings.length ? '…' : total ?? '—'}</Amount>}
             </span>
-            {home && <Icon name="chevronRight" size={16} />}
+            <span className="sr">Receive funds</span>
+            <Icon name="receive" size={16} />
           </button>
           {!home && (
             <>

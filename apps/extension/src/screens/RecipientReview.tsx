@@ -47,14 +47,16 @@ export function RecipientReview({ address, network, name, owner, fresh }: Props)
       </div>
       <bdi dir="ltr" className="mono">{compact && !expanded ? short(address) : address}</bdi>
       {eligible && (
-        <div role="status">
-          {(result === 'idle' || result === 'error') && (
-            <button type="button" onClick={lookup}>{result === 'idle' ? 'Look up ENS via Ethereum RPC' : 'Retry ENS lookup'}</button>
-          )}
-          {result === 'loading' && 'Checking ENS…'}
-          {result === 'empty' && 'No matching ENS name on this network'}
-          {result === 'error' && 'ENS unavailable'}
-          {typeof result === 'object' && 'ENS matches this address'}
+        <div>
+          <button type="button" aria-disabled={result === 'loading'} onClick={() => { if (result !== 'loading') lookup(); }}>
+            {result === 'idle' ? 'Look up ENS via Ethereum RPC' : result === 'error' ? 'Retry ENS lookup' : 'Check ENS again'}
+          </button>
+          <span role="status">
+            {result === 'loading' && 'Checking ENS…'}
+            {result === 'empty' && 'No matching ENS name on this network'}
+            {result === 'error' && 'ENS unavailable'}
+            {typeof result === 'object' && 'ENS matches this address'}
+          </span>
         </div>
       )}
     </div>
