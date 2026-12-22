@@ -51,12 +51,12 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 // The files of the web build are public: no keyed RPC is in them. The build gets a made-up keyed URL
 // for each RPC variable (in the environment, which comes before `.env`), and none may be in the files;
 // nor may a keyed RPC of `.env`.
-const RPC_NAMES = ['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'SEPOLIA_RPC'];
+const RPC_NAMES = ['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'BSC_RPC', 'SEPOLIA_RPC'];
 const fake = Object.fromEntries(RPC_NAMES.map((name) => [name, `https://rpc.invalid/ender-key-mark-path-${name}?key=ender-key-mark-query-${name}`]));
 const built = spawnSync('bun', ['scripts/build.mjs', '--web'], { cwd: app, stdio: 'inherit', env: { ...process.env, ...fake } });
 if (built.status !== 0) throw new Error('The web build failed.');
 const env = existsSync(join(app, '.env')) ? readFileSync(join(app, '.env'), 'utf8') : '';
-const keyed = [...env.matchAll(/^\s*(?:ETHEREUM|ARBITRUM|POLYGON|SEPOLIA)_RPC\s*=\s*["']?([^"'\s]+)["']?\s*$/gm)].map((m) => m[1]);
+const keyed = [...env.matchAll(/^\s*(?:ETHEREUM|ARBITRUM|POLYGON|BSC|SEPOLIA)_RPC\s*=\s*["']?([^"'\s]+)["']?\s*$/gm)].map((m) => m[1]);
 // The URL, and its path and query alone: a key is in one of them. A value that is no URL counts whole
 // (and no error shows it).
 const parts = (url) => {

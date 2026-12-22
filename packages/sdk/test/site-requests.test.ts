@@ -529,7 +529,7 @@ it('site requests: refusals, a network switch, and a lock', async () => {
   // same for every user: not the user's other network (0x9). Another address or no site: 4100.
   const none = { atomic: { status: 'unsupported' } };
   const ready = { atomic: { status: 'ready' } };
-  expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address] })).toEqual({ '0x1': ready, '0xa4b1': ready, '0x89': ready, '0xaa36a7': ready, '0x7a69': none });
+  expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address] })).toEqual({ '0x1': ready, '0xa4b1': ready, '0x89': ready, '0x38': ready, '0xaa36a7': ready, '0x7a69': none });
   expect(await w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address, ['0x7A69', '0x1', '0x9', '0x7a69']] })).toEqual({ '0x7a69': none, '0x1': ready });
   // A chain ID that is not hex with 0x and no leading zero: -32602.
   for (const bad of ['junk', '1', '0x01', '0x', 1]) expect((await refused(w.requests.request(SITE, { method: 'wallet_getCapabilities', params: [site.address, [bad]] })))?.code).toBe(-32602);

@@ -187,7 +187,7 @@ test('the scans: a network says that it failed at its third failure in a row, an
   // The wallet's own failure: no retry repairs it.
   const broken = portfolioOf({ ...states, balances: { ...balances, phase: 'error', scans: [], error: 'The engine did not start.' } });
   expect(broken.scans.map((s) => [s.network, s.status, s.error, s.retry])).toEqual(
-    ['ethereum', 'arbitrum', 'polygon', 'sepolia'].map((n) => [n, 'failed', 'The engine did not start.', false]),
+    ['ethereum', 'arbitrum', 'polygon', 'bsc', 'sepolia'].map((n) => [n, 'failed', 'The engine did not start.', false]),
   );
 });
 

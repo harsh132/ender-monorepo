@@ -355,6 +355,8 @@ export const authorization = (a: NonNullable<NonNullable<SendPreview['call']>['a
 export const fees = async (provider: AbstractProvider) => {
   const f = await provider.getFeeData();
   if (f.maxFeePerGas != null) return { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas ?? 0n, gasPrice: null };
+  // BNB Smart Chain has EIP-1559 fees with a base fee of 0, which ethers takes for none. EIP-7702 needs them.
+  if (f.gasPrice != null && (await provider.getBlock('latest'))?.baseFeePerGas === 0n) return { maxFeePerGas: f.gasPrice, maxPriorityFeePerGas: f.gasPrice, gasPrice: null };
   if (f.gasPrice != null) return { maxFeePerGas: null, maxPriorityFeePerGas: null, gasPrice: f.gasPrice };
   throw new SendError('The network did not give a gas price.', 'network');
 };

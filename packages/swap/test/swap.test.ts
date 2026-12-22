@@ -189,6 +189,11 @@ test('a bridge that is not the asked one is refused', async () => {
   for (const via of ['across', 'cctp'] as const) {
     for (const [bad, what] of [...wrong, ...(via === 'across' ? across : cctp)]) await expect(bridged({ via, ...bad }).router.route(over())).rejects.toThrow(`LI.FI gave a transaction with another ${what}.`);
   }
+  // CCTP does not make the USDC of BNB Smart Chain; Across gives it, with its 18 decimals.
+  const BSC_USDC = '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d';
+  const toBsc = over({ buy: { token: BSC_USDC, decimals: 18 }, arrives: { chainId: 56, receiver: THEM } });
+  await expect(bridged({ via: 'cctp', toChain: 56n }).router.route(toBsc)).rejects.toThrow('another token');
+  expect(await bridged({ toChain: 56n, there: BSC_USDC, rate: 10n ** 30n }).router.route(toBsc)).toMatchObject({ least: 990n * 10n ** 12n });
   // The right asset for the call, but not the asked one.
   await expect(bridged().router.route(over({ buy: { token: MAIN.usdt, decimals: 6 } }))).rejects.toThrow('another token');
   // A call that does not say who gets what.

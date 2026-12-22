@@ -4,7 +4,7 @@
 //
 // For Ethereum the fork's upstream is ETHEREUM_RPC, or a public RPC when that is not set; the swap
 // back sells 2 USDC, as 0.002 ETH buys less USDC there than on Sepolia's pools. NETWORK=arbitrum and
-// NETWORK=polygon need an RPC that serves old state in ARBITRUM_RPC or POLYGON_RPC.
+// NETWORK=polygon need an RPC that serves old state in ARBITRUM_RPC or POLYGON_RPC. NETWORK=bsc has a public one.
 //
 // It starts `anvil --fork-url <SEPOLIA_RPC>` (anvil must be on the PATH; SEPOLIA_RPC from the
 // environment or `.env`), builds the extension into `.cache/dist-fork` with Sepolia's RPC on the
@@ -42,6 +42,8 @@ const NETS = {
   arbitrum: { chainId: 42161, rpcEnv: 'ARBITRUM_RPC', native: 'ETH', wrapped: 'WETH', weth: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', swapBack: '2', scanMinutes: 40 },
   // POL is worth little: the swap back sells 0.0001 USDC. The same archive need as Arbitrum (2 s blocks).
   polygon: { chainId: 137, rpcEnv: 'POLYGON_RPC', native: 'POL', wrapped: 'WPOL', weth: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270', usdc: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', swapBack: '0.0001', scanMinutes: 40 },
+  // The public RPC keeps the state of more than the last hour. USDC has 18 decimals here.
+  bsc: { chainId: 56, rpcEnv: 'BSC_RPC', native: 'BNB', wrapped: 'WBNB', weth: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c', usdc: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d', usdcDecimals: 18, swapBack: '0.5', scanMinutes: 40, publicRpc: 'https://bsc-rpc.publicnode.com' },
 };
 const NET = process.env.NETWORK ?? 'sepolia';
 const net = NETS[NET];
@@ -307,7 +309,8 @@ check(result.unshieldWeth.ok, `the WETH make public did not leave the private ba
 // Private swaps on Uniswap v4: WETH for USDC, then USDC for WETH. RAILGUN keeps 0.25% going out
 // and 0.25% coming back.
 const USDC = net.usdc;
-const minOf = (review, symbol) => parseUnits(new RegExp(`at least ([\\d.]+)`).exec(review ?? '')?.[1] ?? '0', symbol === 'USDC' ? 6 : 18);
+const USDC_DECIMALS = net.usdcDecimals ?? 6;
+const minOf = (review, symbol) => parseUnits(new RegExp(`at least ([\\d.]+)`).exec(review ?? '')?.[1] ?? '0', symbol === 'USDC' ? USDC_DECIMALS : 18);
 const swapStep = async (asset, amount, kind) => {
   await page.select('#send-asset', asset);
   await fill('#send-amount', amount);
@@ -338,11 +341,11 @@ const growsAtLeast = async (symbol, decimals, start, least) => {
   return { ok, now: formatUnits(BigInt(await privateSum(symbol, decimals)), decimals) };
 };
 
-let usdcStart = BigInt(await privateSum('USDC', 6));
+let usdcStart = BigInt(await privateSum('USDC', USDC_DECIMALS));
 result.swapToUsdc = await swapStep(`${NET}|`, '0.002', 'swap to USDC');
 check(new RegExp(`^Swap 0\\.002 ${N} privately for USDC: quote [\\d.]+, at least [\\d.]+ · RAILGUN fee 0\\.000005 ${N}, and 0\\.25% of what comes back · gas from `).test(result.swapToUsdc.review ?? ''), `the swap review is not right: ${result.swapToUsdc.review}`);
 const usdcLeast = minOf(result.swapToUsdc.review, 'USDC');
-Object.assign(result.swapToUsdc, await growsAtLeast('USDC', 6, usdcStart, usdcLeast - (usdcLeast * 25n) / 10_000n));
+Object.assign(result.swapToUsdc, await growsAtLeast('USDC', USDC_DECIMALS, usdcStart, usdcLeast - (usdcLeast * 25n) / 10_000n));
 check(result.swapToUsdc.ok && usdcLeast > 0n, `the swap's USDC did not come into the private balance: ${result.swapToUsdc.now}`);
 result.swapToUsdc.weth = await grows(-parseUnits('0.002', 18));
 check(result.swapToUsdc.weth.ok, `the swap did not take exactly 0.002 WETH: ${result.swapToUsdc.weth.now}`);

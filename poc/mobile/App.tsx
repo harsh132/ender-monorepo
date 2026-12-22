@@ -34,6 +34,7 @@ const keyed: Record<string, string> = {
   ethereum: process.env.EXPO_PUBLIC_ETHEREUM_RPC ?? '',
   arbitrum: process.env.EXPO_PUBLIC_ARBITRUM_RPC ?? '',
   polygon: process.env.EXPO_PUBLIC_POLYGON_RPC ?? '',
+  bsc: process.env.EXPO_PUBLIC_BSC_RPC ?? '',
   sepolia: RPC,
 };
 const rpcOverrides = Object.fromEntries(Object.entries(keyed).filter(([, url]) => url).map(([key, url]) => [key, [url]]));

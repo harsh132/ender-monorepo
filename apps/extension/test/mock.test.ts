@@ -417,8 +417,8 @@ test("a network that the user adds: the SDK's refusals, its native currency with
   await expect(wallet.networks.add({ ...form, rpcUrl: 'http://rpc.example.com/a-key' })).rejects.toThrow('Not an HTTPS URL: rpc.example.com');
   await expect(wallet.networks.add({ ...form, rpcUrl: 'https://dead.example.com/a-key' })).rejects.toThrow('dead.example.com did not answer');
   await expect(wallet.networks.add({ ...form, rpcUrl: 'https://other.example.com/a-key' })).rejects.toThrow('is an RPC of chain ID 1, not 31337.');
-  // The three mainnets: the test networks are off in a new wallet.
-  expect(wallet.networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon']);
+  // The four mainnets: the test networks are off in a new wallet.
+  expect(wallet.networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'bsc']);
   expect(await wallet.networks.add(form)).toBe('custom-31337');
   // The page has the host only: never the URL, with its key.
   const local = wallet.networks.getState().networks.find((n) => n.key === 'custom-31337')!;

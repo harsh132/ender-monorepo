@@ -156,7 +156,7 @@ test('prices: testnet visibility never requests quotes and reclassification clea
   expect(calls).toHaveLength(2);
   await prices.refresh();
   expect(calls).toHaveLength(3);
-  networks.set({ networks: [BUILT_IN_NETWORKS[3]!] });
+  networks.set({ networks: BUILT_IN_NETWORKS.filter((n) => n.key === 'sepolia') });
   expect(prices.getState()).toEqual({ phase: 'ready', prices: {}, error: null });
   expect(calls).toHaveLength(3);
 });

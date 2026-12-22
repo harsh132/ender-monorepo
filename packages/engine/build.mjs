@@ -100,6 +100,11 @@ const PATCHES = [
         'const railgunTransactionWithTxid = (0, railgun_txid_1.createRailgunTransactionWithHash)(railgunTransaction);\n            if (railgunTransactionWithTxid.version !== formatted_types_1.RailgunTransactionVersion.V2)',
         'const railgunTransactionWithTxid = railgunTransaction.railgunTxid && railgunTransaction.hash ? railgunTransaction : (0, railgun_txid_1.createRailgunTransactionWithHash)(railgunTransaction);\n            if (railgunTransactionWithTxid.version !== formatted_types_1.RailgunTransactionVersion.V2)',
       ],
+      // The scan over the RPC starts after the copy's last block (`src/quick-sync-r2.ts`).
+      [
+        'endProgress * 0.8); // 40% / 50%\n            }\n',
+        `endProgress * 0.8); // 40% / 50%\n            }\n            await require(${r2}).keepCopyEnd(this, utxoMerkletree, txidVersion, chain);\n`,
+      ],
       // A finished tree's root is checked after the balance shows (`proveTrees` in `src/fast-trees.ts`).
       [
         'const index = await utxoMerkletree.getLatestIndexForTree(treeIndex);',
