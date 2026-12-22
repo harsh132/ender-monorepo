@@ -163,7 +163,11 @@ test('the RPC scan starts after the copy, only when each event up to there is wr
     return first;
   };
   expect(await saved()).toBe(59);
-  expect(await saved({ files: { bad: ['chunks/2'] } })).toBe(59); // the Squid gave its blocks
+  // The Squid gave a file's blocks: it can be behind them.
+  expect(await saved({ files: { bad: ['chunks/2'] } })).toBeUndefined();
+  expect(await saved({ files: { bad: ['tail/59'] } })).toBeUndefined();
+  // A cursor after the last file.
+  expect(await saved({ files: { files: (name: string) => (name === 'head.json' ? JSON.stringify({ ...head, cursor: 100 }) : fileOf(name)) } })).toBeUndefined();
   expect(await saved({ last: 40 })).toBe(59);
   expect(await saved({ last: 80 })).toBe(80);
   expect(await saved({ invalid: 0 })).toBeUndefined();

@@ -37,7 +37,7 @@ export const distrustCopy = (chainId: number): void => {
   copyEnds.delete(chainId);
 };
 
-/** The last block of a QuickSync that gave every event up to there, by chain ID, until `keepCopyEnd` takes it. */
+/** The last block of a QuickSync whose events all came from the copy, by chain ID, until `keepCopyEnd` takes it. */
 const copyEnds = new Map<number, number>();
 
 type Engine = {
@@ -148,6 +148,7 @@ const load = async (root: string, fromBlock: number, kinds: Kind[], other?: (par
     if (part.fromBlock !== next) throw new Error(`QuickSync R2: gap before ${part.file}`);
     next = part.toBlock + 1;
   }
+  if (head.cursor !== next - 1) throw new Error(`QuickSync R2: the files end at ${next - 1}, not at the cursor ${head.cursor}`);
   const readChunk = async (part: Part): Promise<Rows> => {
     const gz = (await get(`${root}/${part.file}`)).stream().pipeThrough(new DecompressionStream('gzip'));
     return JSON.parse(await new Response(gz).text()) as Rows;
@@ -180,7 +181,9 @@ const load = async (root: string, fromBlock: number, kinds: Kind[], other?: (par
       for (const row of body[k] ?? []) if (Number(row.blockNumber) >= fromBlock) rows[k].push(row);
     }
   }
-  return { cursor: head.cursor, rows, missing, whole: fromBlock <= first };
+  // All from the copy: the Squid can be behind the file's blocks, and its answer does not say so.
+  const complete = failed === 0 && !kinds.some((k) => k !== 'transactions' && missing.has(k));
+  return { cursor: head.cursor, rows, missing, whole: fromBlock <= first, complete };
 };
 
 /** The Squid's rows of one kind in a part's blocks, in pages as RAILGUN asks for them. `from`: the query's start, for the first page and after a row. */
@@ -268,14 +271,14 @@ export const r2EventsSdk = async (chain: { type: number; id: number }, startingB
     };
     // The TXIDs with the events: they are in the same files, and the events need their links.
     const withTxids = !NO_TXIDS.includes(chain.id);
-    const { cursor, rows, missing, whole } = await load(root, startingBlock, withTxids ? [...EVENT_KINDS, 'transactions'] : EVENT_KINDS, eventsOf);
+    const { cursor, rows, missing, whole, complete } = await load(root, startingBlock, withTxids ? [...EVENT_KINDS, 'transactions'] : EVENT_KINDS, eventsOf);
     if (withTxids) {
       link(rows);
       // With a gap, the TXID sync loads them again, and has its own Squid for a file that fails.
       if (missing.has('transactions')) txids = undefined;
       else keepTxids(chain.id, whole ? 0 : startingBlock, rows.transactions);
     }
-    if (!EVENT_KINDS.some((k) => missing.has(k))) copyEnds.set(chain.id, cursor);
+    if (complete) copyEnds.set(chain.id, cursor);
     console.log(`QuickSync R2: chain ${chain.id} from block ${startingBlock} to ${cursor} in ${Date.now() - started} ms`);
     // RAILGUN asks again from the last row's block only when a page has exactly PAGE rows: then
     // it gets the same rows again and removes them as duplicates.
@@ -333,8 +336,8 @@ export const r2BaseEvents = async (startingBlock: number, indexer: () => Promise
   if (!BASES[8453]) return indexer();
   try {
     const started = Date.now();
-    const { cursor, rows, missing } = await load(BASES[8453], startingBlock, EVENT_KINDS);
-    if (!missing.size) copyEnds.set(8453, cursor);
+    const { cursor, rows, complete } = await load(BASES[8453], startingBlock, EVENT_KINDS);
+    if (complete) copyEnds.set(8453, cursor);
     console.log(`QuickSync R2: chain 8453 from block ${startingBlock} to ${cursor} in ${Date.now() - started} ms`);
     return rows;
   } catch (err) {
