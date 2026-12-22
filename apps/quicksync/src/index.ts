@@ -24,14 +24,19 @@ const NETWORKS = [
   { dir: 'sepolia', squid: 'squid-railgun-eth-sepolia-v2', finality: 64, maxBlocks: 50000 },
   { dir: 'arb', squid: 'squid-railgun-arbitrum-v2', finality: 1200, maxBlocks: 2000000 },
   { dir: 'polygon', squid: 'squid-railgun-polygon-v2', finality: 256, maxBlocks: 100000 },
-  // A block in less than 1 s: 200,000 blocks are about a day.
-  { dir: 'bsc', squid: 'squid-railgun-bsc-v2', finality: 64, maxBlocks: 200000 },
+  // A block in less than 1 s: 200,000 blocks are about a day. 256 blocks also cover a stop of fast finality.
+  { dir: 'bsc', squid: 'squid-railgun-bsc-v2', finality: 256, maxBlocks: 200000 },
   // No Squid: from the chain, up to its final block.
   { dir: 'base', squid: null, finality: 0, maxBlocks: 10000 },
 ];
 const KINDS: Kind[] = ['commitments', 'nullifiers', 'unshields', 'transactions'];
 const PAGE = 10000;
 const CHUNK_BYTES = 5 * 1024 * 1024; // compressed
+/**
+ * The lowest compression ratio for the seal estimate. A chunk of spam (BSC's 0007: 21 MB of near-equal
+ * shields in 1 MB) gives a ratio near 0.05, and the tail would then seal only at about 100 MB of text.
+ */
+const MIN_RATIO = 0.24;
 /** The most RAILGUN transactions that one run hashes, about 9 ms each. A wallet calculates the others. */
 const MAX_HASHES = 100;
 const OLD_TAIL_MS = 10 * 60 * 1000; // a client's cached head.json (60 s) can still name it
@@ -105,7 +110,7 @@ const sync = async (env: Env, net: (typeof NETWORKS)[number]) => {
     // The Worker has 128 MB, and a full tail is about 20 MB: keep few copies of it.
     const added = lines.join('\n');
     const tailFile = `tail/${safe}.ndjson`;
-    if ((old.length + added.length) * (head.ratio ?? 0.25) >= CHUNK_BYTES) {
+    if ((old.length + added.length) * Math.max(head.ratio ?? 0.25, MIN_RATIO) >= CHUNK_BYTES) {
       const { gz, sha256, ratio } = await seal(old ? [...old.split('\n'), ...lines] : lines, head.tail.fromBlock, safe);
       const file = `chunks/${String(head.chunks.length).padStart(4, '0')}-${sha256.slice(0, 16)}.json.gz`;
       await env.BUCKET.put(`${net.dir}/${file}`, gz, { httpMetadata: { contentType: 'application/gzip', cacheControl: IMMUTABLE } });

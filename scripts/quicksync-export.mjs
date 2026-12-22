@@ -26,7 +26,7 @@ const NETWORKS = {
   sepolia: { dir: 'sepolia', squid: 'squid-railgun-eth-sepolia-v2', finality: 64 },
   arbitrum: { dir: 'arb', squid: 'squid-railgun-arbitrum-v2', finality: 1200 },
   polygon: { dir: 'polygon', squid: 'squid-railgun-polygon-v2', finality: 256 },
-  bsc: { dir: 'bsc', squid: 'squid-railgun-bsc-v2', finality: 64 },
+  bsc: { dir: 'bsc', squid: 'squid-railgun-bsc-v2', finality: 256 },
   base: { dir: 'base', fromBlock: 50224711 },
 };
 const PAGE = 10000;
@@ -145,7 +145,7 @@ for (let i = 0; i < rows.length; i++) {
   open.rows.push(rows[i]);
   open.bytes += JSON.stringify(rows[i].row).length;
   const blockEnds = i + 1 === rows.length || rows[i + 1].b !== rows[i].b;
-  if (blockEnds && open.bytes * ratio >= CHUNK_BYTES) seal(rows[i].b);
+  if (blockEnds && open.bytes * Math.max(ratio, 0.24) >= CHUNK_BYTES) seal(rows[i].b); // MIN_RATIO in the Worker
 }
 
 // What is left is the tail: one row on each line, so the cron can add rows with a string join.

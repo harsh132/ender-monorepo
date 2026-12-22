@@ -21,7 +21,7 @@ Question: can Ender serve RAILGUN's QuickSync data from its own copy in Cloudfla
 
 ## Cron Worker
 
-`apps/quicksync` runs every 5 minutes. It gets the Squid's rows after the cursor and up to the Squid's height minus 64 blocks, writes them in a new tail file (`tail/<cursor>.ndjson`), and seals the tail as a chunk when it is about 5 MB compressed (the tail's size × the `ratio` of the last seal). It builds a chunk from the tail's text with no JSON parse, as a Worker has 128 MB. It writes `head.json` last, only if its ETag did not change, and deletes tail files older than 10 minutes. With no new rows, only the cursor moves. One run reads at most 50,000 blocks, so a run after a long stop stays inside 128 MB.
+`apps/quicksync` runs every 5 minutes. It gets the Squid's rows after the cursor and up to the Squid's height minus 64 blocks, writes them in a new tail file (`tail/<cursor>.ndjson`), and seals the tail as a chunk when it is about 5 MB compressed (the tail's size × the `ratio` of the last seal, never less than 0.24: a chunk of spam compresses much more). It builds a chunk from the tail's text with no JSON parse, as a Worker has 128 MB. It writes `head.json` last, only if its ETag did not change, and deletes tail files older than 10 minutes. With no new rows, only the cursor moves. One run reads at most 50,000 blocks, so a run after a long stop stays inside 128 MB.
 
 First runs: the first sealed chunk 0035 (5.1 MB, 12 s); a run with no rows moved the cursor; the deployed cron added 24 rows to a new tail. After them, `bun scripts/quicksync-check.ts` gave the same rows as the Squid.
 
@@ -38,6 +38,8 @@ First runs: the first sealed chunk 0035 (5.1 MB, 12 s); a run with no rows moved
 Sepolia (`sepolia/`, chain 11155111) and Arbitrum (`arb/`, chain 42161, finality 1,200 blocks) have copies too: Sepolia is 1 chunk (3.1 MB) and a tail, exported in 7 s; Arbitrum is 16 chunks (82 MB) and a tail. `bun scripts/quicksync-check.ts sepolia` and `... arbitrum 2000000` gave the same rows as the Squid for each kind, and `bun scripts/e2e-private.mjs` (a Sepolia fork) passed every check with the R2 load of Sepolia's history in 1.8 s. The Worker keeps them; its block cap for each run is set for each network (Arbitrum's blocks are many and nearly empty).
 
 Polygon (`polygon/`, chain 137, finality 256 blocks) was added on 2026-12-13: 12 chunks and a tail (61 MB), 107,586 commitments to block 98960177. `bun scripts/quicksync-check.ts polygon 200000` gave the same rows as the Squid for each kind (269 commitments, 266 nullifiers, 117 unshields, 138 TXIDs), and the full history loaded from R2 in 6.8 s.
+
+BNB Smart Chain (`bsc/`, chain 56, finality 256 blocks) was added on 2026-12-21: 8 chunks and a tail (36 MB), 85,206 commitments to block 140697032, exported in 69 s. `bun scripts/quicksync-check.ts bsc 3000000` gave the same rows as the Squid for each kind, every TXID row has its hashes, and RAILGUN's node accepts the root of the TXID tree. A review compared every row with the Squid, and the contract accepted the roots of both commitment trees. Its last chunk is mostly spam shields: 21 MB of text in 1 MB, a ratio of 0.05. The seal estimate therefore uses at least 0.24, or the tail would grow to about 100 MB before a seal.
 
 ## Base (2026-12-11)
 
