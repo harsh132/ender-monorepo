@@ -251,14 +251,24 @@ export const Sigil = ({ seed, size = 40, palette }: { seed: string; size?: numbe
   return <span className="disc sigil" style={{ width: size, height: size }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 };
 
+// A background SVG can have different media settings from its host document.
+const watchMotion = (refresh: () => void) => {
+  const query = matchMedia('(prefers-reduced-motion: reduce)');
+  query.addEventListener('change', refresh);
+  return () => query.removeEventListener('change', refresh);
+};
+
 /** Isolate the SVG gradients from other accounts on the page. CSS picks the theme. */
-export const useLandscape = (address: string, layout: Parameters<typeof landscapeSvg>[2], palette?: WalletPalette): CSSProperties => useMemo(() => {
-  const image = (art: string) => 'url("data:image/svg+xml,' + encodeURIComponent(art) + '")';
-  return {
-    '--landscape-day': image(landscapeSvg(address, 'light', layout, palette)),
-    '--landscape-night': image(landscapeSvg(address, 'dark', layout, palette)),
-  } as CSSProperties;
-}, [address, layout, palette]);
+export const useLandscape = (address: string, layout: Parameters<typeof landscapeSvg>[2], palette?: WalletPalette): CSSProperties => {
+  const still = useSyncExternalStore(watchMotion, lessMotion);
+  return useMemo(() => {
+    const image = (theme: 'light' | 'dark') => {
+      const art = landscapeSvg(address, theme, layout, palette, still ? 'still' : 'cycle');
+      return 'url("data:image/svg+xml,' + encodeURIComponent(art) + '")';
+    };
+    return { '--landscape-day': image('light'), '--landscape-night': image('dark') } as CSSProperties;
+  }, [address, layout, palette, still]);
+};
 
 /** A round holder for an icon, where a row has no sigil. */
 export const Disc = ({ icon, size = 40 }: { icon: IconName; size?: number }) => (
