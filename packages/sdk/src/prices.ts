@@ -24,8 +24,7 @@ export type PriceSource = (assets: readonly Asset[], fetch: HttpFetch) => Promis
 export const priceKey = (chainId: number, address: string | null): string => `${chainId}:${address?.toLowerCase() ?? 'native'}`;
 
 /**
- * Fixed values, not market prices, set on 2026-12-03. They let the dollar parts of the UI show on
- * every network, Sepolia too, so a token has the same price on each network. They never change.
+ * Fixed development values for mainnets, set on 2026-12-03. They never change.
  */
 const FIXED_USD: Readonly<Record<string, number>> = {
   ETH: 3000,
@@ -43,7 +42,7 @@ const FIXED_USD: Readonly<Record<string, number>> = {
 
 /** By `priceKey`, from the SDK's own lists: a token that the user adds is not in them, also with the symbol "USDC". */
 const FIXED: ReadonlyMap<string, number> = new Map(
-  BUILT_IN_NETWORKS.flatMap((n) => [
+  BUILT_IN_NETWORKS.filter((n) => !n.isTestnet).flatMap((n) => [
     [priceKey(n.chainId, null), FIXED_USD[n.nativeCurrency.symbol]],
     ...(BUILT_IN_TOKENS[n.chainId] ?? []).map((t) => [priceKey(n.chainId, t.address), FIXED_USD[t.symbol]] as const),
   ]).filter((e): e is [string, number] => e[1] !== undefined),
@@ -97,11 +96,11 @@ export const createPrices = ({ networks, fetch, source = fixedPrices, timeoutMs 
   /** Moves at each request and at each close: only the newest request's answer shows. */
   let generation = 0;
   /** The assets of the last request, as one string: a change of the networks that does not change them asks nothing. */
-  let asked = '';
+  let asked: string | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
   /**
-   * The native currency and every built-in token of each built-in network that shows, not what the
+   * The native currency and every built-in token of each built-in mainnet, not what the
    * wallet holds: the source then cannot learn the user's tokens. A network that the user added is
    * not in the request: the source must not learn which networks the user added, either. Null
    * until the network list is open.
@@ -110,14 +109,17 @@ export const createPrices = ({ networks, fetch, source = fixedPrices, timeoutMs 
     const s = networks.getState();
     if (s.phase !== 'ready') return null;
     return shownNetworks(s)
-      .filter((n) => n.builtIn)
+      .filter((n) => n.builtIn && !n.isTestnet)
       .flatMap((n) => [{ chainId: n.chainId, address: null }, ...(BUILT_IN_TOKENS[n.chainId] ?? []).map((t) => ({ chainId: n.chainId, address: t.address }))]);
   };
 
   const load = async (list: Asset[]): Promise<void> => {
     const mine = ++generation;
     asked = list.map((a) => priceKey(a.chainId, a.address)).join(' ');
-    set({ phase: 'loading' });
+    if (!list.length) return set({ phase: 'ready', prices: {}, error: null });
+    // Discard stale quotes immediately when a network is removed or marked as a testnet.
+    const keys = new Set(list.map((a) => priceKey(a.chainId, a.address)));
+    set({ phase: 'loading', prices: Object.fromEntries(Object.entries(state.prices).filter(([key]) => keys.has(key))) });
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
       const answer = await Promise.race([
@@ -161,7 +163,7 @@ export const createPrices = ({ networks, fetch, source = fixedPrices, timeoutMs 
     },
     open: async () => {
       opened = true;
-      asked = '';
+      asked = null;
       set({ phase: 'loading', error: null });
       if (timer) clearInterval(timer);
       if (refreshMs) timer = setInterval(() => void refresh(), refreshMs);

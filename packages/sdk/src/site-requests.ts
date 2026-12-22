@@ -336,9 +336,13 @@ export const createSiteRequests = ({
    * A network that no longer shows (the user turned test networks off): the active one again, and
    * the host tells the site `chainChanged`.
    */
-  const chainFor = (origin: string): number => {
+  const chainFor = (origin: string): number | null => {
     let c = chains.get(origin);
-    if (c == null || !network(c)) chains.set(origin, (c = networks.getState().active.chainId));
+    if (c == null || !network(c)) {
+      const active = networks.getState().active;
+      if (!active) return null;
+      chains.set(origin, (c = active.chainId));
+    }
     return c;
   };
   const connected = (origin: string) => sites.getState().sites.find((x) => x.origin === origin && x.connected) ?? null;
@@ -444,6 +448,7 @@ export const createSiteRequests = ({
       const params = Array.isArray(call.params) ? call.params : [];
       const since = generation;
       const chainId = meta.chainId ?? chainFor(origin);
+      if (chainId == null) throw new ProviderError(4902, 'Add a network in Ender first.');
       // A network that the request names (WalletConnect) must show too: a session from before the
       // user turned test networks off can still name one.
       if (meta.chainId != null && hidden(meta.chainId)) throw new ProviderError(4902, 'Ender does not have that network.');

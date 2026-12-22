@@ -427,13 +427,16 @@ test("a network that the user adds: the SDK's refusals, its native currency with
   expect(tokenAt(wallet.portfolio.getState().tokens, 'custom-31337', null)).toMatchObject({ builtIn: false, price: null });
   const token = await wallet.portfolio.addToken('custom-31337', '0x' + '12'.repeat(20));
   expect(wallet.portfolio.getState().holdings.some((h) => h.network === 'custom-31337' && h.token === token.address)).toBe(true);
-  await expect(wallet.networks.remove('ethereum')).rejects.toThrow('A built-in network cannot be removed.');
+  await wallet.networks.remove('ethereum');
+  expect(wallet.portfolio.getState().tokens.some((t) => t.network === 'ethereum')).toBe(false);
+  await wallet.networks.restore('ethereum');
+  expect(wallet.portfolio.getState().tokens.some((t) => t.network === 'ethereum')).toBe(true);
   await wallet.networks.remove('custom-31337');
   const { tokens, holdings } = wallet.portfolio.getState();
   expect([...tokens, ...holdings, ...wallet.activity.getState()].some((x) => x.network === 'custom-31337')).toBe(false);
 });
 
-test('"Enable test networks": off in a new wallet, Sepolia with it on, and the page that opens again has the choice', async () => {
+test('"Show testnets" defaults to off and keeps Sepolia visible after reopening when enabled', async () => {
   const { wallet } = await openWallet();
   expect(wallet.networks.getState()).toMatchObject({ showTestnets: false });
   expect(wallet.networks.getState().networks.some((n) => n.isTestnet)).toBe(false);

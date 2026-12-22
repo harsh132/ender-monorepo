@@ -4,6 +4,7 @@ import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { Button, Caution, Card, Checkbox, Disc, Disclosure, Fact, Help, KeyValue, Notice, Num, Usd } from '../ui';
+import { NetworkIcon } from '../ui/NetworkIcon';
 import { useWallet } from '../wallet';
 import type { SiteRequest, TxPreview } from '../wallet';
 import { tokenAt } from '../wallet/holdings';
@@ -73,6 +74,40 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
   // A transaction whose check runs, or that has a warning with danger, takes a second step: the box.
   const care = sends(request) ? (request.preview.status === 'pending' ? AGREE_PENDING : request.preview.warnings.some((w) => w.danger) ? AGREE_DANGER : null) : null;
   const [agreed, setAgreed] = useState<string | null>(null);
+  return (
+    <div className="request" data-request={request.kind}>
+      <RequestDetails request={request} error={error} />
+      <div className="request-actions">
+        {error !== null ? (
+          <Button variant="secondary" size="lg" onClick={dismiss}>
+            Close
+          </Button>
+        ) : (
+          <>
+            {sending && <p className="caption center">You can close this: it goes on.</p>}
+            {care && !sending && (
+              <Checkbox checked={agreed === care} onChange={(on) => setAgreed(on ? care : null)}>
+                {care}
+              </Checkbox>
+            )}
+            <div className="trio">
+              <Button variant="secondary" size="lg" onClick={() => (sending ? leave() : answer(false))}>
+                {sending ? 'Close' : 'Reject'}
+              </Button>
+              <Button size="lg" busy={sending} disabled={!!care && agreed !== care} onClick={() => answer(true)}>
+                {request.kind === 'connect' ? 'Connect' : request.kind === 'sign' ? 'Sign' : sending ? 'Sending…' : 'Send'}
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const RequestDetails = ({ request, error }: { request: SiteRequest; error: string | null }) => {
+  const { networks } = useStore(useWallet().networks);
+  const network = sends(request) ? networks.find((n) => n.key === request.network) : undefined;
   // The title says what the site asks: a connect and a signature need no line more.
   const meta =
     request.kind === 'connect' || request.kind === 'sign'
@@ -81,13 +116,19 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
         ? 'From its own address'
         : `${request.calls.length === 1 ? 'A call' : `${request.calls.length} calls`} in one transaction, from its own address`;
   return (
-    <div className="request" data-request={request.kind}>
+    <div className="request-details">
       <div className="request-site">
         <Disc icon="globe" size={34} />
         <span className="row-main">
           <span className="row-title" data-origin>
             {siteName(request.origin)}
           </span>
+          {sends(request) && (
+            <span className="request-network">
+              {network && <NetworkIcon network={network} size={18} />}
+              <span>{network ? `${network.name} · Chain ID ${network.chainId}` : `Network: ${request.network}`}</span>
+            </span>
+          )}
           {meta && <span className="row-meta">{meta}</span>}
         </span>
       </div>
@@ -133,34 +174,14 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
           )}
         </>
       ) : (
-        <TransactionPart request={request} />
+        <TransactionPart request={request} symbol={network?.nativeCurrency.symbol} />
       )}
-      {error !== null ? (
+      {error !== null && (
         <>
           <Notice tone="negative">
             <span data-part="refused">Ender could not send it. The network said: {error}</span>
           </Notice>
           {/insufficient funds|not enough/i.test(error) && <p className="caption">{fundsHint(request)}</p>}
-          <Button variant="secondary" size="lg" onClick={dismiss}>
-            Close
-          </Button>
-        </>
-      ) : (
-        <>
-          {sending && <p className="caption center">You can close this: it goes on.</p>}
-          {care && !sending && (
-            <Checkbox checked={agreed === care} onChange={(on) => setAgreed(on ? care : null)}>
-              {care}
-            </Checkbox>
-          )}
-          <div className="trio">
-            <Button variant="secondary" size="lg" onClick={() => (sending ? leave() : answer(false))}>
-              {sending ? 'Close' : 'Reject'}
-            </Button>
-            <Button size="lg" busy={sending} disabled={!!care && agreed !== care} onClick={() => answer(true)}>
-              {request.kind === 'connect' ? 'Connect' : request.kind === 'sign' ? 'Sign' : sending ? 'Sending…' : 'Send'}
-            </Button>
-          </div>
         </>
       )}
     </div>
@@ -173,16 +194,14 @@ const fundsHint = (request: SiteRequest): string =>
 
 /**
  * A site's transaction or batch. The result first: what each call would do, what the site's address
- * would lose and get, and the most fee. A danger stays on top. Who pays, the receiver, the network,
+ * would lose and get, and the most fee. A danger stays on top. Who pays, the receiver,
  * each call's parts and the data are one click away, in "Details".
  */
-const TransactionPart = ({ request }: { request: Transaction }) => {
+const TransactionPart = ({ request, symbol: currency }: { request: Transaction; symbol?: string }) => {
   const wallet = useWallet();
-  const { networks } = useStore(wallet.networks);
   const { tokens } = useStore(wallet.portfolio);
   const native = tokenAt(tokens, request.network, null);
-  const network = networks.find((n) => n.key === request.network);
-  const symbol = network?.nativeCurrency.symbol ?? native.symbol;
+  const symbol = currency ?? native.symbol;
   // What the site's address pays: rounded up.
   const money = (text: string) => (
     <>
@@ -250,7 +269,6 @@ const TransactionPart = ({ request }: { request: Transaction }) => {
               </KeyValue>
             </>
           )}
-          <KeyValue label="Network">{network?.name ?? request.network}</KeyValue>
         </Card>
         {request.kind === 'calls' && request.calls.map((c, i) => <CallPart key={i} index={i} call={c} money={money} />)}
         {request.kind === 'transaction' && <DataPart data={request.data} />}

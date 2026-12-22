@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 200 200">
+<title>Ender Wallet · Endy with the Prism eye</title>
+<defs>
+ <radialGradient id="coat" cx=".32" cy=".22" r=".82">
+ <stop stop-color="#baffb7"/><stop offset=".44" stop-color="#69fda3"/><stop offset=".8" stop-color="#33e198"/><stop offset="1" stop-color="#0da77d"/>
+ </radialGradient>
+ <linearGradient id="limb" x2=".25" y2="1"><stop stop-color="#78ffb3"/><stop offset="1" stop-color="#21c78b"/></linearGradient>
+<radialGradient id="cream" cx=".45" cy=".37" r=".65">
+ <stop stop-color="#fffff3"/><stop offset=".68" stop-color="#fffde4"/><stop offset=".94" stop-color="#bbf3d1"/><stop offset="1" stop-color="#58ba98"/>
+</radialGradient>
+<linearGradient id="iris" x1=".3" y1="0" x2=".6" y2="1">
+ <stop stop-color="#052531"/><stop offset=".5" stop-color="#077165"/><stop offset=".85" stop-color="#39f0a3"/><stop offset="1" stop-color="#d0ff9d"/>
+</linearGradient>
+<linearGradient id="glass" x1=".35" y1="0" x2=".6" y2=".95">
+ <stop stop-color="white" stop-opacity=".52"/><stop offset=".85" stop-color="#82fbdf" stop-opacity="0"/>
+</linearGradient>
+<clipPath id="rim"><ellipse rx="43" ry="36"/></clipPath>
+<g id="Prism-base"><ellipse rx="43" ry="36" fill="url(#cream)"/></g>
+
+<g id="body">
+
+<g stroke="#06241d" stroke-width="4.5" stroke-linejoin="round">
+ <path fill="url(#limb)" d="M48 103C32 100 6 115 8 128C10 139 29 136 49 126Z"/>
+ <path fill="#12b47e" d="M54 142C45 158 46 173 58 176Q72 180 86 153M115 157C125 173 142 175 146 165Q150 154 137 142"/>
+ <path fill="url(#coat)" d="M35 105C37 76 54 55 79 46C87 33 105 15 131 16C138 17 138 22 132 27Q122 34 120 43Q137 36 151 39C158 40 157 46 151 49Q141 54 139 62C153 75 163 92 162 114C161 147 133 163 97 163C53 163 30 144 35 105Z"/>
+</g>
+<path fill="#0c9b7a" opacity=".43" d="M39 128C61 162 137 155 157 98C168 136 142 160 98 160Q51 160 39 128"/>
+<path d="M50 82Q59 63 80 56M91 50Q100 34 117 28" fill="none" stroke="#e2ffca" stroke-width="6" stroke-linecap="round"/>
+</g>
+<path id="wing" fill="url(#limb)" stroke="#06241d" stroke-width="4.5" stroke-linecap="round" d="M142 113C153 101 179 85 188 94C198 106 171 137 150 137"/>
+<g id="cheeks">
+<path fill="#11966c" d="M42 119h5v5h-5zM49 126h5v5h-5zM132 126h5v5h-5zM139 119h5v5h-5z"/>
+</g>
+<path id="closed" d="M59 101Q93 129 127 101" fill="none" stroke="#06241d" stroke-width="7" stroke-linecap="round"/>
+<g id="open">
+<ellipse cx="93" cy="106" rx="46" ry="39" fill="#159665"/>
+<g id="eye" transform="translate(93 103)"><ellipse rx="45.3" ry="38.3" fill="#06241d"/>
+ <g clip-path="url(#rim)"><use href="#Prism-base"/>
+ <g class="gaze" transform="translate(-1 0)">
+  <g transform="scale(1.1611111111111112 1)">
+   <ellipse rx="27" ry="33" fill="url(#iris)" stroke="#042a26" stroke-width="3"/>
+   <path d="M-25 1L-16 4-24 6ZM-23 11L-15 12-20 16ZM-17 20L-9 17-14 24ZM-8 28L-5 20-4 30ZM3 30L3 22 9 28ZM14 24L9 17 18 20ZM21 15L14 11 24 10ZM24 4L18 2 25-1Z" fill="#baffc9" opacity=".73"/>
+  </g>
+  <ellipse cy="-2" rx="17" ry="26" fill="#03171d"/>
+  <path transform="scale(1.1611111111111112 1)" fill="url(#glass)" d="M-24-7C-21-36 11-43 24-11Q8-20-24-7"/>
+  <path transform="translate(0 0) scale(1)" fill="#ffffef" d="M-15-21h13v13h-13zM0-6h5v5H0z"/>
+  <path transform="scale(1 1)" fill="#7dfdce" d="M11 8h4v4h-4zM7 13h4v4H7z"/>
+ </g></g></g>
+</g>
+</defs>
+<use href="#body"/>
+<use href="#wing"/>
+<use id="sleep" href="#closed"/>
+<use id="awake" href="#open"/>
+<style>#sleep:not(:target), #sleep:target ~ #awake { display: none; }</style>
+<use href="#cheeks"/>
+</svg>

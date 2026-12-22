@@ -1,19 +1,14 @@
-/**
- * The web build's sidebar, on a wide screen (`ui.css` shows it from 1024 px wide): the wallet with
- * its total and its three actions, the places of the wallet, the search, and where the RPC requests
- * go. On a narrow screen the dock and the search circle do this.
- */
+/** The wide web sidebar. Home owns the balance and actions while its header is in view. */
 import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import type { IconName } from '@ender/design';
-import { usd } from '@ender/design';
+import type { IconName, WalletPalette } from '@ender/design';
+import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import type { Route, View } from '../nav';
-import { Amount, Button, Eye, Help, Icon, Sigil, Veiled } from '../ui';
+import { Amount, Help, Icon, Sigil } from '../ui';
 import { useWallet } from '../wallet';
-import { notCounted, unpriced, worthOf, worthText } from '../wallet/holdings';
+import { notCounted, unpriced, worthText } from '../wallet/holdings';
 import { NO_NAME } from './Settings';
 import type { HomeTab } from './Home';
 
@@ -89,22 +84,24 @@ const Grip = () => {
   );
 };
 
-type Link = { label: string; icon: IconName; to: { view: View; tab?: HomeTab } | { screen: Route }; end?: ReactNode; accent?: boolean };
+type Link = { label: string; icon: IconName; to: { view: View; tab?: HomeTab } | { screen: Route } };
 
 export const Sidebar = ({
+  palette,
   view,
   tab,
-  based,
+  screen,
   onView,
   onSearch,
   hidden,
   onHide,
   inert,
 }: {
+  palette?: WalletPalette;
   view: View;
   tab: HomeTab;
-  /** No screen is open above the views. */
-  based: boolean;
+  /** The current screen above the views, if any. */
+  screen?: Route;
   /** Shows a view (and home's list), with no screen above it. */
   onView: (view: View, tab?: HomeTab) => void;
   onSearch: () => void;
@@ -115,29 +112,28 @@ export const Sidebar = ({
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { holdings, tokens, scans } = useStore(wallet.portfolio);
+  const { holdings, tokens, scans, loading } = useStore(wallet.portfolio);
   const name = useStore(wallet.walletName).name;
   const { privateAddress } = useStore(wallet.accounts);
-  const { networks } = useStore(wallet.networks);
   const { mode, worker } = useStore(wallet.rpc);
-  const total = worthOf(holdings, tokens);
-  const open = worthOf(holdings, tokens, { side: 'public' });
-  // As home: a token with no price is not "$0.00", and the total says what it does not count.
-  const missing = notCounted(unpriced(holdings, tokens));
-  const shutText = worthText(holdings, tokens, { side: 'private' }) ?? 'no price';
-  const openText = worthText(holdings, tokens, { side: 'public' }) ?? 'no price';
-  // The private part is not yet known while a network's read runs, and not known after it failed.
-  const unread = scans.some((s) => s.status === 'failed') ? 'not read' : scans.some((s) => s.status !== 'done') ? 'reading' : null;
+  const home = view === 'home' && !screen;
+  const total = home ? null : worthText(holdings, tokens);
+  const missing = home ? null : notCounted(unpriced(holdings, tokens));
+  const unread = scans.some((s) => s.status === 'failed') ? 'Some private balances could not be read.' :
+    scans.some((s) => s.status !== 'done') ? 'Private balances are still updating.' : null;
 
   const go = (to: Link['to']): void => ('view' in to ? onView(to.view, to.tab) : nav.home(to.screen));
-  const current = (to: Link['to']): boolean => based && 'view' in to && to.view === view && (to.tab === undefined || to.tab === tab);
+  const current = (to: Link['to']): boolean => {
+    if ('view' in to) return !screen && to.view === view && (to.tab === undefined || to.tab === tab);
+    if (to.screen.name === 'move') return screen?.name === 'move' && screen.to === to.screen.to;
+    return screen?.name === to.screen.name;
+  };
   const links = (list: Link[]) => (
     <nav className="side-nav">
       {list.map((l) => (
         <button key={l.label} type="button" aria-current={current(l.to) ? 'page' : undefined} onClick={() => go(l.to)}>
           <Icon name={l.icon} size={18} />
           <span>{l.label}</span>
-          {l.end !== undefined && <em className={l.accent ? 'accent' : undefined}>{l.end}</em>}
         </button>
       ))}
     </nav>
@@ -149,7 +145,7 @@ export const Sidebar = ({
     <>
       <aside className="side" aria-label="Wallet" inert={inert}>
         <div className="side-brand">
-          <Eye size={32} still label="Ender" />
+          <img src="art/iris.svg" width="32" height="32" alt="" />
           <span>Ender</span>
         </div>
         <button type="button" className="side-find" onClick={onSearch}>
@@ -158,40 +154,26 @@ export const Sidebar = ({
           <kbd>Ctrl K</kbd>
         </button>
 
-        <div className="side-wallet">
-          <div className="side-who">
-            <Sigil seed={privateAddress} size={30} />
-            <b>{name ?? NO_NAME}</b>
-          </div>
-          <div className="side-total">
-            <Amount>{usd(total, 'down')}</Amount>
-            {missing && <Help name="Not in the total">{missing}</Help>}
-            <button type="button" className="icon-btn" aria-pressed={hidden} aria-label={hidden ? 'Show the balances' : 'Hide the balances'} title={hidden ? 'Show the balances' : 'Hide the balances'} onClick={onHide}>
-              <Icon name="show" size={17} />
-            </button>
-          </div>
-          <p className="side-split">
+        <div className={home ? 'side-wallet' : 'side-wallet side-total'}>
+          <button type="button" className="side-who" title="Receive funds"
+            onClick={() => nav.home({ name: 'receive' })}>
+            <Sigil seed={privateAddress} palette={palette} size={36} />
             <span>
-              <i className="dot-private" />
-              Private <Veiled>{shutText}</Veiled>
-              {unread && <em> {unread}</em>}
+              <b>{name ?? NO_NAME}</b>
+              {home ? <span className="mono">{short(privateAddress)}</span> :
+                <Amount>{loading && !holdings.length ? '…' : total ?? '—'}</Amount>}
             </span>
-            <span>
-              <i className="dot-public" />
-              Public <Veiled>{openText}</Veiled>
-            </span>
-          </p>
-          <div className="side-acts">
-            <Button variant="secondary" icon="send" onClick={() => nav.home({ name: 'send' })}>
-              Send
-            </Button>
-            <Button variant="primary" icon="receive" onClick={() => nav.home({ name: 'receive' })}>
-              Receive
-            </Button>
-            <Button variant="secondary" icon="swap" onClick={() => nav.home({ name: 'swap' })}>
-              Swap
-            </Button>
-          </div>
+            <span className="sr">Receive funds</span>
+            <Icon name="receive" size={16} />
+          </button>
+          {!home && (
+            <>
+              {(missing || unread) && <Help name="About the total">{[unread, missing].filter(Boolean).join(' ')}</Help>}
+              <button type="button" className="icon-btn" aria-pressed={hidden} aria-label={hidden ? 'Show the balances' : 'Hide the balances'} onClick={onHide}>
+                <Icon name="show" size={17} />
+              </button>
+            </>
+          )}
         </div>
 
         {links([
@@ -202,8 +184,8 @@ export const Sidebar = ({
         ])}
         <i className="side-rule" />
         {links([
-          { label: 'Make private', icon: 'shield', to: { screen: { name: 'move', to: 'private' } }, ...(open > 0 && { end: <Veiled>{usd(open, 'down')}</Veiled>, accent: true }) },
-          { label: 'Networks', icon: 'nodes', to: { screen: { name: 'networks' } }, end: String(networks.length) },
+          { label: 'Make private', icon: 'shield', to: { screen: { name: 'move', to: 'private' } } },
+          { label: 'Networks', icon: 'nodes', to: { screen: { name: 'networks' } } },
         ])}
 
         <div className="side-foot">

@@ -141,7 +141,12 @@ try {
   };
   /** A place in the sidebar. */
   const side = (label) => click(label, '.side-nav button');
-  const shoot = (name, on = page) => on.screenshot({ path: join(shots, `${name}.png`) });
+  const shoot = async (name, on = page) => {
+    await on.evaluate(() => Promise.all(document.getAnimations()
+      .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime) && a.playState === 'running')
+      .map((a) => a.finished.catch(() => {}))));
+    await on.screenshot({ path: join(shots, `${name}.png`) });
+  };
 
   // Import anvil's test phrase.
   await screen('welcome');
@@ -207,9 +212,9 @@ try {
   check(/3 ETH/.test((await anvilRow()) ?? ''), `home does not show 3 ETH of the local network: ${await anvilRow()}`);
   log('local network');
 
-  // A public payment from Account 1, from the sidebar's Send. The chain says what arrived.
+  // A public payment from Account 1, from Home. The chain says what arrived.
   const before = await balanceOf(OUTSIDE);
-  await click('Send', '.side-acts button');
+  await click('Send', '.acts button');
   await screen('send');
   await page.type('input[placeholder^="0zk"]', OUTSIDE);
   await page.waitForSelector('.send-rest', { timeout: 10_000 });
@@ -227,6 +232,7 @@ try {
   // A sheet is a dialog in the middle of a wide window.
   const dialog = await page.$eval(sheet, (el) => el.getBoundingClientRect().toJSON());
   check(dialog.bottom < 860 - 8 && dialog.top > 8, `the review is not a dialog in the middle: ${JSON.stringify(dialog)}`);
+  check(!await page.$('dialog[open] .unlisted'), 'A native currency has a contract warning');
   await shoot('review');
   await click('Send', 'button', sheet);
   await page.waitForSelector('[data-screen="send-done"]', { timeout: 90_000 }).catch(async () => check(false, `the payment did not end: ${await text('.run')}`));

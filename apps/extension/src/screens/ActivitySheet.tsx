@@ -1,5 +1,5 @@
 /** The details of one activity, in a sheet over the view that it was opened from. Home has the list. */
-import { addressKind, chainShowsMove, chainShowsReceive, chainShowsSend, chainShowsSwap, short } from '@ender/design';
+import { addressKind, clock, chainShowsMove, chainShowsReceive, chainShowsSend, chainShowsSwap, short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { Caution, Disc, Fact, Num, OnChain, Sheet, SheetTop, Sigil, Signed, Usd, Veiled } from '../ui';
@@ -85,7 +85,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
       <div className="part" data-sheet="activity" data-status={item.status}>
         {/* Only the exception: a confirmed transaction is the usual case. */}
         {item.status !== 'confirmed' && <ReviewLine label="Status">{statusOf(item)}</ReviewLine>}
-        <ReviewLine label="Time">{item.at === null ? 'Not known' : new Date(item.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</ReviewLine>
+        <ReviewLine label="Time">{item.at === null ? 'Not known' : `${new Date(item.at).toLocaleDateString('en-US', { dateStyle: 'medium' })} · ${clock(item.at)}`}</ReviewLine>
         {/* The title of a move names both balances already. */}
         {item.kind !== 'shield' && item.kind !== 'unshield' && <ReviewLine label="Balance">{item.side === 'private' ? 'Private' : 'Public'}</ReviewLine>}
         {/* The public address of the wallet that paid or received. */}

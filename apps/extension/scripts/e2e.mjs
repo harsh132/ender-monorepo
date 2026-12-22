@@ -287,17 +287,14 @@ try {
   await view('Settings', 'settings');
   check(!(await page.$$eval('button', (els) => els.some((b) => /A site asks|Reset the balances/.test(b.textContent)))), "the settings have the mock's developer part");
   await shoot('settings');
-  // "Enable test networks": off in a new wallet, with no Sepolia in the list. The rest of the check uses Sepolia: on.
-  const testnets = '[role="switch"][aria-label="Enable test networks"]';
-  check((await page.$eval(testnets, (el) => el.getAttribute('aria-checked'))) === 'false', 'a new wallet has the test networks on');
+  // "Show testnets": off in a new wallet, with no Sepolia in the list. The rest of the check uses Sepolia: on.
+  const testnets = '[role="switch"][aria-label="Show testnets"]';
   await click('Networks');
   await screen('networks');
+  check((await page.$eval(testnets, (el) => el.getAttribute('aria-checked'))) === 'false', 'a new wallet has the test networks on');
   check(!(await text('[data-screen="networks"]'))?.includes('Sepolia'), 'a new wallet shows Sepolia');
-  await back();
   await page.locator(testnets).click();
   await page.waitForSelector(`${testnets}[aria-checked="true"]`);
-  await click('Networks');
-  await screen('networks');
   check(!!(await text('[data-screen="networks"]'))?.includes('Sepolia'), 'Sepolia does not show with the test networks on');
   await back();
   await click('Connected sites');
@@ -464,7 +461,11 @@ try {
   // The choice of direct RPC is kept: a new browser's core read it from the app database. Then Nox again, for the rest of the check.
   await view('Settings', 'settings');
   check(!!(await page.waitForSelector('[data-rpc="direct"]', { timeout: 15_000 }).catch(() => null)), 'the choice of direct RPC is gone after a restart and an unlock');
-  check(!!(await page.$('[role="switch"][aria-label="Enable test networks"][aria-checked="true"]')), 'the test networks are off after a restart and an unlock');
+  await click('Networks');
+  await screen('networks');
+  check(!!(await page.$('[role="switch"][aria-label="Show testnets"][aria-checked="true"]')), 'the test networks are off after a restart and an unlock');
+  await back();
+  await screen('settings');
   await click('Nox', 'label');
   await page.waitForSelector('[data-rpc="nox"]', { timeout: 10_000 });
   check((await text('[data-rpc] .caption')) === 'The RPC does not see your IP address.', `Nox says "${await text('[data-rpc] .caption')}"`);
@@ -601,7 +602,7 @@ try {
   check((await networkForm({ chainId: 31337, rpcUrl: ANVIL_RPC })) === null, 'the form did not add the local chain');
   check((await networkForm({ name: 'Keyed', chainId: 31338, rpcUrl: KEYED_RPC })) === null, 'the form did not add the network of the keyed RPC');
   const netRows = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((r) => r.textContent));
-  check(netRows.some((t) => t.startsWith('AnvilChain 31337 · You added it127.0.0.1:18545')) && netRows.some((t) => t.startsWith('KeyedChain 31338 · You added it127.0.0.1:18546')), `the networks after the add: ${netRows.join(' | ')}`);
+  check(netRows.some((t) => t.startsWith('AnvilChain 31337 · 127.0.0.1:18545')) && netRows.some((t) => t.startsWith('KeyedChain 31338 · 127.0.0.1:18546')), `the networks after the add: ${netRows.join(' | ')}`);
   await shoot('networks-added');
   // An error of a payment on the keyed network, whose RPC fails: ethers quotes the URL, and the page gets its host.
   proxyDown = true;
@@ -612,9 +613,10 @@ try {
   await click('Keyed', 'button.row');
   await page.waitForSelector(`${sheet} [data-sheet="network"]`, { visible: true });
   const keyedSheet = (await text(`${sheet} [data-sheet="network"]`)) ?? '';
-  check(keyedSheet.includes('Reads from127.0.0.1:18546') && keyedSheet.includes('The funds stay on the chain'), `the sheet of the keyed network: ${keyedSheet}`);
+  check(keyedSheet.includes('Reads from127.0.0.1:18546'), `the sheet of the keyed network: ${keyedSheet}`);
   await shoot('network-sheet');
   await click('Remove the network', 'button', sheet);
+  await click('Remove', 'button', '[data-sheet="confirm-change"]');
   await sheetGone();
   await page.waitForFunction(() => !document.querySelector('[data-screen="networks"]').textContent.includes('Keyed'), { timeout: 10_000 }).catch(() => check(false, 'the keyed network is still in the list after its removal'));
   check(!(await networkKeys()).includes('custom-31338') && (await networkKeys()).includes('custom-31337'), `the networks after the removal: ${await networkKeys()}`);
@@ -1998,6 +2000,7 @@ window.dispatchEvent(new Event('eip6963:requestProvider'));
   await page.waitForSelector(`${sheet} [data-sheet="network"]`, { visible: true });
   await shoot('network-remove');
   await click('Remove the network', 'button', sheet);
+  await click('Remove', 'button', '[data-sheet="confirm-change"]');
   await sheetGone();
   await page.waitForFunction(() => !document.querySelector('[data-screen="networks"]').textContent.includes('Anvil'), { timeout: 10_000 }).catch(() => check(false, 'the local network is in the list after its removal'));
   await back('settings');

@@ -19,7 +19,7 @@ import { IDLE, recordOf } from '../core/payment';
 import { connect } from '../link';
 import { accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, nftDraftOf, nftsOf, payRequestOf, portfolioOf, siteOrigin, sitesOf, tokenInfoOf } from './adapt';
 import { NotYet } from './index';
-import type { Accounts, Networks, Nfts, Portfolio, RpcState, Sites, TransferState, Transfers, Wallet, WalletName } from './index';
+import type { Accounts, Networks, Nfts, Portfolio, RpcState, Sites, Transfer, TransferState, Transfers, Wallet, WalletName } from './index';
 import { PRIVATE_NFT, nftImageSrc, nftKey } from './nfts';
 import { answerPasskey } from './passkey';
 
@@ -28,7 +28,7 @@ const NOT_LOCKING: LockState = { running: null, waits: false };
 const LOCKED: SessionState = { status: 'locked', error: null };
 const NO_NAME = { name: null };
 /** The SDK's mode until it reads the user's choice. */
-const NOX: RpcState = { mode: 'nox', worker: 'off', error: null };
+const NOX: RpcState = { autoEns: false, mode: 'nox', worker: 'off', error: null };
 
 /** A store whose state does not change. */
 const fixed = <S>(state: S): Store<S> => ({ getState: () => state, subscribe: () => () => {} });
@@ -122,11 +122,20 @@ export const createRemoteWallet = (): Wallet => {
     return route.address;
   };
 
+  const place = <T extends Transfer>(draft: T) => ({
+    ...draft,
+    network: draft.network ?? nets.getState()?.active?.key ?? '',
+    address: draft.address ?? accountsOf(book.getState(), null).accounts[0]?.address ?? '',
+  });
+  const payment = (draft: Exclude<Transfer, { kind: 'nft' }> & { network: string }, to: string) =>
+    payRequestOf(draft, to, book.getState(), nets.getState()?.networks.find((n) => n.key === draft.network));
+
   const transfers: Transfers = {
     ...transferState,
+    reverse: (address, network) => payments.call('reverse', address, network),
+    estimateSwap: async (draft) => payments.call('estimateSwap', payment(place({ ...draft, kind: 'swap' }), '')),
     review: async (draft) => {
-      const active = nets.getState()?.active.key ?? '';
-      const placed = { ...draft, network: draft.network ?? active, address: draft.address ?? accountsOf(book.getState(), null).accounts[0]?.address ?? '' };
+      const placed = place(draft);
       if (placed.kind === 'nft') {
         // The holder first: a send that cannot start does not resolve a name. Never to a private address.
         nftDraftOf(placed, '', book.getState());
@@ -134,7 +143,7 @@ export const createRemoteWallet = (): Wallet => {
         if (addressKind(to) === 'private') throw new Error(PRIVATE_NFT);
         return payments.call('previewNft', nftDraftOf(placed, to, book.getState()));
       }
-      const request = (to: string) => payRequestOf(placed, to, book.getState(), nets.getState()?.networks.find((n) => n.key === placed.network));
+      const request = (to: string) => payment(placed, to);
       // The source first: a payment that cannot start does not resolve a name.
       const first = request('');
       return payments.call('preview', placed.kind === 'send' ? request(await receiverOf(placed.to.trim(), placed.network)) : first);
@@ -152,7 +161,11 @@ export const createRemoteWallet = (): Wallet => {
   };
   const networks: Networks = {
     ...derive([nets], () => networksOf(nets.getState())),
+    directory: (refresh) => nets.call('directory', refresh),
+    supportsScan: (url) => nets.call('supportsScan', url),
     add: (form) => nets.call('add', networkDraftOf(form)),
+    update: (key, form) => nets.call('update', key, networkDraftOf(form)),
+    restore: (key) => nets.call('restore', key),
     remove: (key) => nets.call('remove', key),
     setShowTestnets: (on) => nets.call('setShowTestnets', on),
   };
@@ -186,6 +199,7 @@ export const createRemoteWallet = (): Wallet => {
     // A new read of the private balance reads its activity again too.
     refresh: () => Promise.all([publicBalances.call('refresh'), balances.call('refresh'), prices.call('refresh')]).then(() => {}),
     addToken: async (network, address) => tokenInfoOf(await tokens.call('add', chainOf(network), address), network),
+    setDecimals: (network, address, decimals) => tokens.call('setDecimals', chainOf(network), address, decimals),
     removeToken: async (network, address) => tokens.call('remove', chainOf(network), address),
   };
   /**
@@ -247,7 +261,12 @@ export const createRemoteWallet = (): Wallet => {
     // In this page: the phrase leaves it only for `vault.create`.
     newPhrase: async () => generateMnemonic(),
     walletName: name,
-    rpc: { getState: () => transport.getState() ?? NOX, subscribe: transport.subscribe, setMode: (mode) => transport.call('setMode', mode) },
+    rpc: {
+      getState: () => transport.getState() ?? NOX,
+      subscribe: transport.subscribe,
+      setMode: (mode) => transport.call('setMode', mode),
+      setAutoEns: (on) => transport.call('setAutoEns', on),
+    },
     accounts,
     networks,
     portfolio,

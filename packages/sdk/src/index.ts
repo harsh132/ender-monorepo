@@ -11,7 +11,7 @@ export { createPublicBalances } from './public-balances';
 export { createPublicSwap } from './public-swap';
 export type { PublicSwapDraft, PublicSwapService } from './public-swap';
 export type { AssetBalance, PublicBalancesService, PublicBalancesState } from './public-balances';
-export { RAILGUN_ADDRESS, checkAddress, isName, nameLookups, normalizeName, parseScan, resolveName, routeForName } from './recipients';
+export { RAILGUN_ADDRESS, checkAddress, isName, nameLookups, normalizeName, parseScan, resolveName, reverseName, routeForName } from './recipients';
 export type { AddressCheck, EnsProvider, NameLookups, NameRoute, ScanResult } from './recipients';
 export { providerFor } from './rpc';
 export { SendError, createSend } from './send';
@@ -32,7 +32,7 @@ export type { RecoverDraft, SpendDraft, SpendService, SpendState, SponsorOptions
 export type { ShieldDraft, ShieldService } from './shield';
 export type { SendDraft, SendPreview, SendService, SendState, SwapDetails, TrackEntry, TxRecord } from './send';
 export { createTokens } from './tokens';
-export { createTransport } from './transport';
+export { createTransport, isLocalRpc } from './transport';
 export type { HttpFetch, TransportService, TransportState } from './transport';
 export type { ListedToken, TokensService, TokensState } from './tokens';
 export { createSession } from './session';
@@ -45,7 +45,7 @@ export { MIN_PASSWORD_LENGTH, isAcceptablePassword, scorePassword, type Password
 export { accountPath, appDbKeyFromPhrase, deriveAccount, generateMnemonic, normaliseMnemonic } from './keys';
 export * from './db';
 export type * from './engine/protocol';
-export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SAME_ASSETS, colorForChainId, createNetworks, probeRpc, shownNetworks } from './networks';
+export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SAME_ASSETS, colorForChainId, createNetworks, nativeAsset, nativeUnitPrice, probeRpc, supportsScanRpc, shownNetworks } from './networks';
 export type { NetworkDraft, NetworkInfo, NetworksService, NetworksState, TokenInfo } from './networks';
 export { unclosedOf, withUnclosed } from './ports';
 export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';

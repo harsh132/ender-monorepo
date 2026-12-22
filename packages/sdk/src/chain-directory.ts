@@ -8,7 +8,7 @@ import { HIDDEN } from './tokens';
  * Two community lists from the ethereum-lists/chains repository: chainid.network's `chains.json`
  * (names, chain IDs, native currencies, explorers, `status`, `redFlags`), and chainlist.org's
  * `rpcs.json` (more RPCs, each with a `tracking` label: which RPC the user picks decides who sees
- * the wallet's addresses). `chains.json` is needed; `rpcs.json` only adds to it.
+ * the wallet's addresses). Either source can supply chain metadata on its own.
  *
  * The requests are ethers' `FetchRequest`, so they go through the transport (Nox in `nox` mode).
  * Nothing in the lists is trusted: a name is text without hidden characters, and a network is added
@@ -27,6 +27,7 @@ export type DirectoryChain = {
   chainId: number;
   name: string;
   shortName: string;
+  chainSlug?: string;
   nativeCurrency: { symbol: string; name: string; decimals: number };
   rpcs: DirectoryRpc[];
   blockExplorer: string | null;
@@ -40,6 +41,7 @@ type RawChain = {
   name?: unknown;
   title?: unknown;
   shortName?: unknown;
+  chainSlug?: unknown;
   chainId?: unknown;
   status?: unknown;
   redFlags?: unknown;
@@ -111,10 +113,12 @@ export const mergeChainDirectory = (chains: unknown, rpcs: unknown): DirectoryCh
     const decimals = c.nativeCurrency?.decimals;
     if (!list.length || !symbol || typeof decimals !== 'number' || !Number.isInteger(decimals) || decimals < 0 || decimals > 36) continue;
     const name = text(c.name) ?? `Chain ${chainId}`;
+    const chainSlug = text(extra?.chainSlug);
     out.push({
       chainId,
       name,
       shortName: text(c.shortName, 32) ?? name,
+      ...(chainSlug && { chainSlug }),
       nativeCurrency: { symbol, name: text(c.nativeCurrency?.name) ?? symbol, decimals },
       rpcs: list,
       blockExplorer: explorerFrom(c.explorers ?? extra?.explorers),
@@ -125,21 +129,24 @@ export const mergeChainDirectory = (chains: unknown, rpcs: unknown): DirectoryCh
   return out.sort((a, b) => a.name.localeCompare(b.name));
 };
 
-// ponytail: one copy for the process (about 3.6 MB of JSON, which changes over days); a reload is the refresh.
-let cache: Promise<DirectoryChain[]> | null = null;
+// Keep one copy across page visits, with an explicit refresh from the directory.
+let cache: DirectoryChain[] | null = null;
+let loading: Promise<DirectoryChain[]> | null = null;
 
-/** The directory, through the transport: `chains.json` is needed, `rpcs.json` only adds RPCs and labels. */
-export const fetchChainDirectory = (): Promise<DirectoryChain[]> => {
-  cache ??= Promise.allSettled([getJson(CHAINS_URL), getJson(RPCS_URL)])
+/** Prefer the registry's metadata, with Chainlist as a standalone backup. */
+export const fetchChainDirectory = (refresh = false): Promise<DirectoryChain[]> => {
+  if (cache && !refresh) return Promise.resolve(cache);
+  loading ??= Promise.allSettled([getJson(CHAINS_URL), getJson(RPCS_URL)])
     .then(([chains, rpcs]) => {
-      if (chains.status === 'rejected') throw chains.reason instanceof Error ? chains.reason : new Error('chainid.network did not answer.');
-      return mergeChainDirectory(chains.value, rpcs.status === 'fulfilled' ? rpcs.value : []);
+      const providers = rpcs.status === 'fulfilled' ? rpcs.value : [];
+      const registry = chains.status === 'fulfilled' ? mergeChainDirectory(chains.value, providers) : [];
+      const list = registry.length ? registry : mergeChainDirectory(providers, providers);
+      if (!list.length) throw new Error('The network directory is empty.');
+      cache = list;
+      return list;
     })
-    .catch((e: unknown) => {
-      cache = null;
-      throw e;
-    });
-  return cache;
+    .finally(() => { loading = null; });
+  return loading;
 };
 
 /** The chains whose name, short name or chain ID match, an exact chain ID first; at most `limit`. */

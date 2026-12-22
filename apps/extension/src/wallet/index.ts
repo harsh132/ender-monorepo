@@ -8,6 +8,7 @@ import type { Side } from '@ender/design';
 import type { Account, NetworkInfo, SessionState, Store, TransportState, VaultService, VaultState } from '@ender/sdk';
 
 import type { Locker } from '../core/lock';
+import type { DirectoryNetwork } from '../network-directory';
 
 /** The SDK's vault, without the parts that only the core calls. `destroy` deletes the whole wallet from this browser (the SDK's `session.reset`). */
 export type Vault = Store<VaultState> &
@@ -41,6 +42,7 @@ export type WalletName = Store<{ name: string | null }> & {
 /** Where the wallet's RPC requests go: through a mixnet (Nox, Nym), or straight to the RPC, which then sees this computer's IP address. */
 export type RpcMode = TransportState['mode'];
 export type RpcState = {
+  autoEns: boolean;
   mode: RpcMode;
   /** The worker of the mixnet. It starts at the choice of a mixnet. In `direct` mode it says nothing of the requests. */
   worker: TransportState['nox'];
@@ -50,34 +52,34 @@ export type RpcState = {
 export type Rpc = Store<RpcState> & {
   /** The choice, at once, and kept for the next unlock. */
   setMode(mode: RpcMode): Promise<void>;
+  setAutoEns(on: boolean): Promise<void>;
 };
 
 /**
  * A network as a page gets it: with no RPC URL (`rpcUrls` is empty), as a URL can have a key.
- * `rpcHost`: the host that a network that the user added reads from, which the core makes from its
- * URL. Null for a built-in network.
+ * `rpcHost`: the host of the first RPC, without a private path or query.
  */
 export type Network = NetworkInfo & { rpcHost: string | null };
 
 /** `active`: the network of a transaction that names none. No screen changes it: a form chooses the network with the token. */
 /** `networks`: the networks that show; the test networks only while `showTestnets` is on. */
-export type NetworksState = { networks: Network[]; active: Network; showTestnets: boolean };
+export type NetworksState = { networks: Network[]; active: Network; showTestnets: boolean; removedDefaults?: string[]; hiddenTestnetIds?: number[]; hiddenSavedTestnets?: number };
 
-/**
- * What the user gives for a new network. The wallet sets the rest: the currency's name is the
- * network's name and the symbol, with 18 decimals; the short name is the name; it is not a test network.
- */
-export type NetworkForm = { name: string; chainId: number; rpcUrl: string; symbol: string; explorer: string };
+/** Directory entries supply decimals and testnet status. Manual entries use the original defaults. */
+export type NetworkForm = { name: string; shortName?: string; chainId: number; rpcUrl: string; symbol: string; currencyName?: string; explorer: string; decimals?: number; isTestnet?: boolean };
 
 export type Networks = Store<NetworksState> & {
+  directory(refresh: boolean): Promise<DirectoryNetwork[]>;
+  supportsScan(url: string): Promise<boolean>;
   /**
    * Adds a network after its RPC answers with its chain ID: the network's `key`. It fails with a
    * message for the user, which names an RPC by its host only.
    */
   add(form: NetworkForm): Promise<string>;
-  /** Only a network that the user added. Its tokens, balances and activity do not show any more; the funds stay on the chain. */
+  update(key: string, form: NetworkForm): Promise<string>;
+  restore(key: string): Promise<void>;
   remove(key: string): Promise<void>;
-  /** "Enable test networks": off, the test networks, their balances and their private reads do not show. Kept for each wallet. */
+  /** Each wallet hides test networks, their balances and private scans when "Show testnets" is off. */
   setShowTestnets(on: boolean): Promise<void>;
 };
 
@@ -203,7 +205,11 @@ export type TokenInfo = {
    * contract gives its symbol and name, and they can copy another token's ("USDC").
    */
   builtIn: boolean;
-  /** US dollars for one token. Null: no price. A token that is not built in has none. */
+  /** Inherited from the network when building the portfolio. */
+  isTestnet?: boolean;
+  /** Units differ across chains, so amounts cannot be summed by symbol. */
+  separateUnits?: boolean;
+  /** US dollars for one token. Zero for test funds, null for a missing price. */
   price: number | null;
 };
 
@@ -298,6 +304,7 @@ export type Portfolio = Store<PortfolioState> & {
    * the list already, a network that did not answer.
    */
   addToken(network: string, address: string): Promise<TokenInfo>;
+  setDecimals(network: string, address: string, decimals: number): Promise<void>;
   /**
    * Only a token that is not built in. Its funds stay on the chain, and the lists do not show them.
    * A private balance that holds it brings it back at a later unlock.
@@ -564,6 +571,10 @@ export type Transfers = Store<TransferState> & {
    * fails with a message for the user: a `NotYet` for a transaction that the wallet cannot make yet.
    */
   review(draft: Transfer): Promise<Review>;
+  /** Display only. A swap that needs an approval first may have no quote yet. */
+  estimateSwap(draft: SwapDraft): Promise<SwapReview | null>;
+  /** Display only. Never use a reverse result to select a recipient. */
+  reverse(address: string, network: string): Promise<string | null>;
   /**
    * Sends the transaction of a review. It returns when the transaction starts, and fails when it
    * cannot start (a review that is not valid any more, another transaction on its way): the state

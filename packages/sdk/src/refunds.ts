@@ -1,6 +1,6 @@
 import type { BalancesService } from './balances';
 import type { UsedAddress } from './engine/protocol';
-import { RAILGUN_NETWORKS, type NetworksState } from './networks';
+import { nativeAsset, RAILGUN_NETWORKS, type NetworksState } from './networks';
 import type { Engine, Store } from './ports';
 import { read } from './public-balances';
 import { providerFor } from './rpc';
@@ -104,7 +104,7 @@ export const createRefunds = ({
   const readAddress = async (key: string, address: string, mine: number): Promise<boolean> => {
     const n = networks.getState().networks.find((m) => m.key === key);
     if (!n) return true;
-    const assets = [{ token: null, ...n.nativeCurrency, builtIn: true }, ...tokens.getState().tokens.filter((t) => t.chainId === n.chainId).map((t) => ({ ...t, token: t.address }))];
+    const assets = [{ token: null, ...nativeAsset(n) }, ...tokens.getState().tokens.filter((t) => t.chainId === n.chainId).map((t) => ({ ...t, token: t.address }))];
     const provider = providerFor(n);
     try {
       const raws = await Promise.allSettled(assets.map((a) => read(provider, a.token, address)));

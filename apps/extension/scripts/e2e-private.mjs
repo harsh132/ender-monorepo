@@ -381,8 +381,12 @@ try {
     // A new wallet shows no test network: this check runs on Sepolia (a fork), so it turns them on.
     await page.locator('.dock button[aria-label="Settings"]').click();
     await screen('settings');
-    await page.locator('[role="switch"][aria-label="Enable test networks"]').click();
-    await page.waitForSelector('[role="switch"][aria-label="Enable test networks"][aria-checked="true"]');
+    await click('Networks');
+    await screen('networks');
+    await page.locator('[role="switch"][aria-label="Show testnets"]').click();
+    await page.waitForSelector('[role="switch"][aria-label="Show testnets"][aria-checked="true"]');
+    await page.locator('button[aria-label="Back"]').click();
+    await screen('settings');
     await page.locator('.dock button[aria-label="Home"]').click();
     await screen('home');
     return words;

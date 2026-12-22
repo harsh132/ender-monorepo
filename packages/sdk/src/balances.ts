@@ -91,6 +91,9 @@ export type BalancesOptions = {
   engine: Engine;
   /** The RAILGUN networks that show are the ones that the service scans, with their RPCs. */
   networks: Store<NetworksState>;
+  /** Read only while the vault is unlocked. Never retain the phrase between scans. */
+  unlockPhrase?: () => string;
+  beforeRestart?: () => Promise<void>;
   /** For the symbols. A token that the list does not have is learned. */
   tokens: Pick<TokensService, 'getState' | 'subscribe' | 'learn'>;
   log?: (level: 'log' | 'error', message: string) => void;
@@ -185,7 +188,7 @@ type Run = { mine: number; id: string; queued: string[]; pumping: Promise<void> 
  * past RAILGUN's page timeouts and gave wrong balances (wallet2's `sync-queue.ts`). A network that
  * shows later (the testnet setting) joins the queue.
  */
-export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000, retryMs = 5000 }: BalancesOptions): BalancesService => {
+export const createBalances = ({ engine, networks, tokens, unlockPhrase, beforeRestart, log, sweepMs = 60_000, retryMs = 5000 }: BalancesOptions): BalancesService => {
   let state: BalancesState = {
     phase: 'locked',
     railgunAddress: null,
@@ -220,7 +223,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
   /** How long a lock waits for the engine's stop. The new document clears the memory either way. */
   const STOP_MS = 5000;
   /** By network key: the provider load of the engine document. A new document has none. */
-  const providers = new Map<string, Promise<void>>();
+  const providers = new Map<string, { urls: string[]; load: Promise<void> }>();
   // RAILGUN reports a failed scan as an `Incomplete` status and can still resolve the refresh.
   const incomplete = new Set<number>();
   /** By chain: the scan that waits for RAILGUN's `Complete`. True at the event; false after `COMPLETE_MS`, or at a lock. */
@@ -544,13 +547,13 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     let p = providers.get(n.key);
     if (!p) {
       const load = engine.send({ type: 'loadProvider', networkName: RAILGUN_NETWORKS[n.key]!, providerConfig: providerConfig(n), pollingInterval: POLL_MS }).then(() => {});
-      providers.set(n.key, load);
+      p = { urls: n.scanRpcUrls ?? n.rpcUrls, load };
+      providers.set(n.key, p);
       load.catch(() => {
-        if (providers.get(n.key) === load) providers.delete(n.key);
+        if (providers.get(n.key)?.load === load) providers.delete(n.key);
       });
-      p = load;
     }
-    return p;
+    return p.load;
   };
 
   /**
@@ -636,7 +639,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
    * the others, each part in list order. A network that waits or scans keeps its place.
    */
   const enqueue = (r: Run, list: NetworkInfo[]): void => {
-    const active = networks.getState().active.key;
+    const active = networks.getState().active?.key;
     const rank = (n: NetworkInfo): number => (n.key === active ? 0 : rows.some((x) => x.chain_id === n.chainId) ? 1 : 2);
     for (const n of [0, 1, 2].flatMap((k) => list.filter((m) => rank(m) === k))) {
       if (r.queued.includes(n.key) || scans.get(n.key)?.status === 'scanning') continue;
@@ -691,13 +694,48 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     else if (n.phase === 'error') set({ phase: 'error', error: n.error ?? 'The network list did not open.' });
   };
 
+  // A loaded provider owns a poller in the shared engine. Only a fresh engine document
+  // releases it. Reuse the open database and the engine's persisted trees, as on unlock.
+  const changedProvider = (list: NetworkInfo[]) => [...providers].some(([key, loaded]) => {
+    const n = list.find((item) => item.key === key);
+    if (!n) return true;
+    const urls = n.scanRpcUrls ?? n.rpcUrls;
+    return urls.length !== loaded.urls.length || urls.some((url, i) => url !== loaded.urls[i]);
+  });
+  let pendingRestart: number | null = null;
+  const reconnect = async (mine: number) => {
+    if (!unlockPhrase || pendingRestart === mine) return;
+    pendingRestart = mine;
+    let expected = mine;
+    try {
+      await beforeRestart?.();
+      const list = wanted();
+      if (attempt !== mine || !db || !list || !changedProvider(list)) return;
+      const currentDb = db;
+      // stop advances the attempt once. A subscriber may lock synchronously
+      // when the updating state is published and advance it again.
+      expected = mine + 1;
+      const drained = stop(true);
+      await Promise.all([drained, restarting]);
+      if (attempt === expected) await start(currentDb, unlockPhrase(), false, true);
+    } catch (e) {
+      if (attempt === expected) set({ phase: 'error', error: message(e) });
+    } finally {
+      if (pendingRestart === mine) pendingRestart = null;
+    }
+  };
+
   /** A change of the network list or the token list: the rows again, and a scan of each network that shows and waits. */
   const onLists = (): void => {
     if (state.phase === 'locked') return;
     show();
+    const list = wanted();
+    if (list && unlockPhrase && changedProvider(list)) {
+      void reconnect(attempt);
+      return;
+    }
     const r = run;
     if (!r || state.phase === 'error') return;
-    const list = wanted();
     if (!list) return settle(r);
     // Waiting and in no queue: a network that was not shown when its turn came, or never before.
     const fresh = list.filter((n) => !r.queued.includes(n.key) && (scans.get(n.key)?.status ?? 'waiting') === 'waiting');
@@ -708,14 +746,13 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
   networks.subscribe(onLists);
   tokens.subscribe(onLists);
 
-  const open = async (d: SharedSql, phrase: string, isNew = false): Promise<void> => {
-    if (state.phase !== 'locked' && state.phase !== 'error') return;
+  const start = async (d: SharedSql, phrase: string, isNew: boolean, reconnecting: boolean): Promise<void> => {
     // A new attempt number stops the earlier attempt's pending writes from touching the state.
     const mine = ++attempt;
     db = null;
     walletId = null;
     run = null;
-    rows = [];
+    if (!reconnecting) rows = [];
     scans = new Map();
     updated = new Map();
     etas = new Map();
@@ -731,7 +768,7 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     sweepAt = 0;
     dropRetries();
     tried = new Set();
-    set({ phase: 'opening', error: null, railgunAddress: null, balances: [], scans: [] });
+    if (!reconnecting) set({ phase: 'opening', error: null, railgunAddress: null, balances: [], scans: [] });
     await writes;
     try {
       current(mine);
@@ -813,16 +850,15 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     return pump(r);
   };
 
-  /**
-   * At a lock: nothing of this wallet stays in the state, and the engine restarts. The promise ends
-   * when the balance writes that came before the lock are saved.
-   */
-  const close = (): Promise<void> => {
+  // A provider restart stays in the same unlocked wallet. Keep the last known
+  // rows and address visible while draining writes and stopping the old engine.
+  // A real lock (even mid-restart) always clears both immediately.
+  const stop = (reconnecting: boolean): Promise<void> => {
     attempt += 1;
     db = null;
     walletId = null;
     run = null;
-    rows = [];
+    if (!reconnecting) rows = [];
     scans = new Map();
     etas = new Map();
     paused = new Set();
@@ -837,8 +873,9 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
     sweepAt = 0;
     dropRetries();
     for (const finish of [...completes.values()]) finish(false);
-    set({ phase: 'locked', railgunAddress: null, balances: [], scans: [], error: null });
     restartEngine();
+    if (reconnecting) show({ phase: 'opening', error: null });
+    else set({ phase: 'locked', railgunAddress: null, balances: [], scans: [], error: null });
     return writes;
   };
 
@@ -848,11 +885,13 @@ export const createBalances = ({ engine, networks, tokens, log, sweepMs = 60_000
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    open,
+    open: async (d, phrase, isNew = false) => {
+      if (state.phase === 'locked' || state.phase === 'error') await start(d, phrase, isNew, false);
+    },
     refresh,
     loadNetwork,
     walletId: () => run?.id ?? null,
-    close,
+    close: () => stop(false),
     reset,
   };
 };

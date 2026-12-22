@@ -1,3 +1,4 @@
+import { pictureSeed } from './pictureSeed';
 import draw from '@urbit/sigil-js/core';
 
 /**
@@ -25,25 +26,6 @@ const FIRST =
 const SECOND =
   'zodnecbudwessevpersutletfulpensytdurwepserwylsunrypsyxdyrnuphebpeglupdepdysputlughecryttyvsydnexlunmeplutseppesdelsulpedtemledtulmetwenbynhexfebpyldulhetmevruttylwydtepbesdexsefwycburderneppurrysrebdennutsubpetrulsynregtydsupsemwynrecmegnetsecmulnymtevwebsummutnyxrextebfushepbenmuswyxsymselrucdecwexsyrwetdylmynmesdetbetbeltuxtugmyrpelsyptermebsetdutdegtexsurfeltudnuxruxrenwytnubmedlytdusnebrumtynseglyxpunresredfunrevrefmectedrusbexlebduxrynnumpyxrygryxfeptyrtustyclegnemfermertenlusnussyltecmexpubrymtucfyllepdebbermughuttunbylsudpemdevlurdefbusbeprunmelpexdytbyttyplevmylwedducfurfexnulluclennerlexrupnedlecrydlydfenwelnydhusrelrudneshesfetdesretdunlernyrsebhulrylludremlysfynwerrycsugnysnyllyndyndemluxfedsedbecmunlyrtesmudnytbyrsenwegfyrmurtelreptegpecnelnevfes';
 
-/**
- * FNV-1a (32 bits), then the last step of MurmurHash3. Not for security: it only spreads the seeds
- * over the symbols. FNV-1a alone moves few bits for a change in the last characters, so two
- * addresses that differ at the end got faces that were partly the same.
- */
-const hash = (text: string): number => {
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x85ebca6b);
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35);
-  h ^= h >>> 16;
-  return h >>> 0;
-};
-
 const syllable = (list: string, byte: number): string => list.slice(byte * 3, byte * 3 + 3);
 
 export type SigilOptions = {
@@ -61,7 +43,7 @@ export type SigilOptions = {
  * lower-case form give the same sigil.
  */
 export const sigilSvg = (seed: string, { size = 28, foreground = '#fff', background = '#000' }: SigilOptions = {}): string => {
-  const h = hash(seed.toLowerCase());
+  const h = pictureSeed(seed.toLowerCase());
   const point = syllable(FIRST, h >>> 24) + syllable(SECOND, (h >>> 16) & 255) + syllable(FIRST, (h >>> 8) & 255) + syllable(SECOND, h & 255);
   // The library's own rule: the fine lines of the full symbols do not show below 48 pixels.
   const svg = draw({ point, size, foreground, background, detail: size < 48 ? 'none' : 'default', space: 'none' });

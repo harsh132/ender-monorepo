@@ -16,6 +16,8 @@ import type { AppService } from './session';
  */
 export type TransportState = {
   mode: RpcMode;
+  /** Allow automatic reverse lookups for public recipients at review time. */
+  autoEns: boolean;
   /** The engine document's worker (Nym's in `nym` mode, else Nox's), as it reported last. */
   nox: NoxStatus['state'];
   error: string | null;
@@ -31,6 +33,7 @@ export type TransportService = Store<TransportState> &
   AppService & {
     /** Saves the mode in the app database and tells the engine document. */
     setMode(mode: RpcMode): Promise<void>;
+    setAutoEns(on: boolean): Promise<void>;
     /**
      * An HTTP request of the SDK's that is not an ethers request (Ender's sponsor), sent as the RPC
      * requests are: through the mixnet in a mixnet mode. Text bodies.
@@ -47,10 +50,10 @@ export type TransportService = Store<TransportState> &
 export type HttpFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<Response>;
 
 /** An RPC on this device. */
-const LOCAL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
+export const isLocalRpc = (url: string): boolean => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|\?|$)/i.test(url);
 
 export const createTransport = ({ engine }: { engine: Engine }): TransportService => {
-  let state: TransportState = { mode: 'nox', nox: 'off', error: null, bootMs: null, mixed: 0, clear: 0, engine: { mixed: 0, clear: 0 } };
+  let state: TransportState = { mode: 'nox', autoEns: false, nox: 'off', error: null, bootMs: null, mixed: 0, clear: 0, engine: { mixed: 0, clear: 0 } };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<TransportState>): void => {
     state = { ...state, ...patch };
@@ -61,7 +64,7 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
 
   let db: Sql | null = null;
   /**
-   * The saves of the mode, in their order, each in the database that was open at its call. They need
+   * The preference saves, in their order, each in the database that was open at its call. They need
    * the database only, never the engine: a close waits for them, and the session closes the database
    * after that. Never rejected: each call gets its own save's error.
    */
@@ -80,7 +83,7 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
   const direct = FetchRequest.createGetUrlFunc();
   FetchRequest.registerGetUrl(async (req, signal) => {
     // A chain on this device (a test chain) is out of reach of a mixnet exit, and its requests leave nothing.
-    if (state.mode === 'direct' || LOCAL.test(req.url)) {
+    if (state.mode === 'direct' || isLocalRpc(req.url)) {
       set({ clear: state.clear + 1 });
       return direct(req, signal);
     }
@@ -118,16 +121,18 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
         await before;
         // A setting that cannot be read leaves `nox`: closed, not open.
         const saved = await readSetting(d, SETTING.rpcMode).catch(() => null);
-        set({ mode: saved === 'direct' || saved === 'nym' ? saved : 'nox' });
+        const autoEns = await readSetting(d, SETTING.autoEns).catch(() => null);
+        set({ mode: saved === 'direct' || saved === 'nym' ? saved : 'nox', autoEns: db === d && autoEns === '1' });
         await tell();
       });
     },
     close: () => {
       db = null;
+      set({ autoEns: false });
       return saves.then(() => {});
     },
     fetch: async (url, init) => {
-      if (state.mode === 'direct' || LOCAL.test(url)) {
+      if (state.mode === 'direct' || isLocalRpc(url)) {
         set({ clear: state.clear + 1 });
         return fetch(url, init);
       }
@@ -144,6 +149,16 @@ export const createTransport = ({ engine }: { engine: Engine }): TransportServic
       const res = await engine.send<RpcResponse>({ type: 'rpcFetch', url, method: 'GET', headers: {}, body: null, base64: true, maxBytes });
       const type = Object.entries(res.headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
       return { status: res.status, type, bytes: decodeBase64(res.body) };
+    },
+    setAutoEns: (on) => {
+      const d = db;
+      if (!d) return Promise.reject(new Error('Unlock the wallet first.'));
+      const saved = saves.then(async () => {
+        await writeSetting(d, SETTING.autoEns, on ? '1' : '0');
+        if (db === d) set({ autoEns: on });
+      });
+      saves = saved.catch(() => {});
+      return saved;
     },
     // The new mode here and in the engine document, in the order of the calls, and its save at once in
     // the database of the call: a lock while the engine answers must not drop the save (the next unlock

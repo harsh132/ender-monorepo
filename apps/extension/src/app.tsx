@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import type { IconName } from '@ender/design';
+import type { IconName, WalletPalette } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { NavContext } from './nav';
@@ -14,7 +14,8 @@ import { Onboarding } from './screens/Onboarding';
 import { Public } from './screens/Public';
 import type { PublicSheet } from './screens/Public';
 import { Security } from './screens/Security';
-import { AddNetwork, NO_NAME, Networks, Settings, Sites } from './screens/Settings';
+import { NO_NAME, Settings, Sites } from './screens/Settings';
+import { AddNetwork, Networks } from './screens/Networks';
 import { AddToken, Tokens } from './screens/Tokens';
 import { AddNft, NftSheet, SendNft } from './screens/Nfts';
 import { NotificationsButton, NotificationsSheet } from './screens/Notifications';
@@ -27,7 +28,8 @@ import { Swap } from './screens/Swap';
 import { TokenSheet } from './screens/TokenSheet';
 import { Transfer } from './screens/Transfer';
 import { Unlock } from './screens/Unlock';
-import { Button, Eye, HiddenProvider, Icon, Notice, Sheet, Sigil, ToastProvider, useSlide, wide } from './ui';
+import { usePagePalette } from './theme';
+import { Button, HiddenProvider, Icon, Notice, Sheet, Sigil, ToastProvider, useSlide, wide } from './ui';
 import { useWallet } from './wallet';
 
 const screenOf = (route: Route) => {
@@ -45,7 +47,7 @@ const screenOf = (route: Route) => {
     case 'networks':
       return <Networks />;
     case 'add-network':
-      return <AddNetwork />;
+      return <AddNetwork preset={route.preset} edit={route.edit} />;
     case 'tokens':
       return <Tokens />;
     case 'add-token':
@@ -85,12 +87,12 @@ const HIDDEN_KEY = 'ender.hidden';
  * the user left it: its filter, its typed text, its scroll position. A screen that a button opens
  * is new.
  */
-const Wallet = () => {
+const Wallet = ({ privateAddress, palette }: { privateAddress: string; palette?: WalletPalette }) => {
   const wallet = useWallet();
   const [stack, setStack] = useState<Layer[]>([]);
   const [view, setView] = useState<View>('home');
-  // The side that a screen or a view comes in from: 1 from the right, -1 from the left, 0 at the start.
-  const [dir, setDir] = useState(0);
+  // Each transition belongs to the destination. The old screen becomes inert immediately.
+  const [motion, setMotion] = useState<'unlock' | 'push' | 'back' | 'left' | 'right'>('unlock');
   const [hidden, setHidden] = useState(() => localStorage.getItem(HIDDEN_KEY) === '1');
   const [search, setSearch] = useState(false);
   // The content is below the bar: the bar gets a ground.
@@ -114,7 +116,7 @@ const Wallet = () => {
 
   const show = (to: View): void => {
     if (to === view) return;
-    setDir(place(to) > place(view) ? 1 : -1);
+    setMotion(place(to) > place(view) ? 'right' : 'left');
     setView(to);
     scroller.current?.scrollTo(0, 0);
   };
@@ -123,15 +125,15 @@ const Wallet = () => {
   const nav = useMemo<Nav>(
     () => ({
       go: (route) => {
-        setDir(1);
+        setMotion('push');
         setStack((s) => [...s, layer(route)]);
       },
       back: () => {
-        setDir(-1);
+        setMotion('back');
         setStack((s) => s.slice(0, -1));
       },
       home: (then) => {
-        setDir(then ? 1 : -1);
+        setMotion(then ? 'push' : 'back');
         setView('home');
         setStack(then ? [layer(then)] : []);
       },
@@ -169,13 +171,13 @@ const Wallet = () => {
   /** The web build's sidebar: a view with no screen above it, and home's list. */
   const toView = (to: View, list?: HomeTab): void => {
     setSearch(false);
+    if (!based) setMotion('back');
     setStack([]);
     show(to);
     if (list) setTab(list);
   };
 
   const name = useStore(wallet.walletName).name;
-  const { privateAddress } = useStore(wallet.accounts);
   // A site's request comes over the screen, whatever it is, and the screen keeps its state below.
   // On a wide screen the search opens from a screen too: home comes under it.
   const openSearch = (open: boolean): void => {
@@ -184,15 +186,15 @@ const Wallet = () => {
   };
   const question = useQuestion();
   const { request } = question;
-  const side = { '--dir': dir } as CSSProperties;
   return (
     <NavContext.Provider value={nav}>
       <HiddenProvider value={hidden}>
         {__WEB__ && (
           <Sidebar
+            palette={palette}
             view={view}
             tab={tab}
-            based={based}
+            screen={stack.at(-1)?.route}
             onView={toView}
             onSearch={() => openSearch(true)}
             hidden={hidden}
@@ -203,16 +205,16 @@ const Wallet = () => {
         {/* The top screen is first in the document, so a search of the page finds it before a hidden one. */}
         {stack
           .map((l, depth) => (
-            <div key={l.id} className="layer" hidden={depth < stack.length - 1} style={side}>
+            <div key={l.id} className="layer" hidden={depth < stack.length - 1} data-motion={motion}>
               {screenOf(l.route)}
             </div>
           ))
           .reverse()}
-        <div className={`layer base${scrolled ? ' scrolled' : ''}${search ? ' search-open' : ''}${hidden ? ' is-hidden' : ''}`} hidden={!based} style={side}>
+        <div className={`layer base${scrolled ? ' scrolled' : ''}${search ? ' search-open' : ''}${hidden ? ' is-hidden' : ''}`} hidden={!based} data-motion={motion} data-view={view}>
           <main ref={scroller} className="scroll" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 6)} inert={search}>
             <header className="bar bar-top">
               <span className="wname">
-                <Sigil seed={privateAddress} size={30} />
+                <Sigil seed={privateAddress} palette={palette} size={30} />
                 <span>{name ?? NO_NAME}</span>
               </span>
               <span className="grow" />
@@ -222,7 +224,7 @@ const Wallet = () => {
             {VIEWS.map((v) => (
               <section key={v.name} className="view" data-screen={v.name} aria-label={v.label} hidden={v.name !== view}>
                 {v.name === 'home' ? (
-                  <Home hidden={hidden} onHide={hide} tab={tab} onTab={setTab} network={network} onNetwork={setNetwork} />
+                  <Home palette={palette} hidden={hidden} onHide={hide} tab={tab} onTab={setTab} network={network} onNetwork={setNetwork} />
                 ) : v.name === 'public' ? (
                   <Public open={sheet} onOpen={setSheet} />
                 ) : (
@@ -237,7 +239,8 @@ const Wallet = () => {
               <i className="lens" />
               {VIEWS.map((v) => (
                 <button key={v.name} type="button" aria-label={v.label} title={v.label} aria-current={v.name === view ? 'page' : undefined} onClick={() => show(v.name)}>
-                  <Icon name={v.icon} size={22} />
+                  <Icon name={v.icon} size={20} />
+                  {view === v.name && <span>{v.name === 'public' ? 'Public' : v.label}</span>}
                 </button>
               ))}
             </div>
@@ -264,6 +267,8 @@ const Wallet = () => {
 export const App = () => {
   const wallet = useWallet();
   const { status } = useStore(wallet.vault);
+  const { privateAddress } = useStore(wallet.accounts);
+  const palette = usePagePalette(status === 'unlocked' ? privateAddress : '', status === 'none');
   const data = useStore(wallet.session);
   // The setup flow goes on after this page made the vault: it still offers the passkey.
   const [offer, setOffer] = useState(false);
@@ -288,7 +293,7 @@ export const App = () => {
           <Onboarding key={session} onOffer={setOffer} />
         ) : opening ? (
           <main className="page" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }} data-screen="opening">
-            <Eye size={64} still label="Ender" />
+            <img src="art/endy.svg" alt="Ender" width="92" height="92" />
             {data.status === 'error' && (
               <div className="page-actions">
                 <Notice tone="negative">{data.error ?? 'The wallet could not open.'}</Notice>
@@ -299,9 +304,9 @@ export const App = () => {
             )}
           </main>
         ) : status === 'locked' ? (
-          <Unlock />
+          <Unlock palette={palette} />
         ) : (
-          <Wallet />
+          <Wallet privateAddress={privateAddress} palette={palette} />
         )}
       </div>
     </ToastProvider>

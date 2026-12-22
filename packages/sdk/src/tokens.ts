@@ -20,6 +20,7 @@ export type TokensService = Store<TokensState> &
   WalletService & {
     /** Reads the token's symbol, name and decimals on its chain, then adds it. */
     add(chainId: number, address: string): Promise<ListedToken>;
+    setDecimals(chainId: number, address: string, decimals: number): Promise<void>;
     /**
      * Adds a token that the wallet found, as `add` does, marked in the database as found. A token that
      * is in the list already: that token, with no read. `from: 'logs'`: found in a transfer log only;
@@ -44,6 +45,7 @@ const META = new Interface([
 const ADDED = '{"added":"user"}';
 /** `tokens.metadata` of a token that the wallet found in a private balance. */
 const LEARNED = '{"added":"private"}';
+const CUSTOM_UNIT = '{"customUnit":true}';
 
 /**
  * `meta`: the contracts of a chain that the user removed. The discovery reads old blocks again, and a
@@ -206,6 +208,11 @@ export const createTokens = ({ networks }: { networks: Store<NetworksState> }): 
           if (session !== s) return;
           const tokens = builtIns();
           for (const r of rows) {
+            if (r.metadata === CUSTOM_UNIT) {
+              const token = tokens.find((t) => t.chainId === r.chain_id && t.address === r.address);
+              if (token && Number.isInteger(r.decimals) && r.decimals >= 0 && r.decimals <= 36) token.decimals = r.decimals;
+              continue;
+            }
             if ((r.metadata !== ADDED && r.metadata !== LEARNED) || tokens.some((t) => t.chainId === r.chain_id && t.address === r.address)) continue;
             tokens.push({ chainId: r.chain_id, address: r.address, symbol: r.symbol, name: r.name, decimals: r.decimals, builtIn: false });
           }
@@ -224,6 +231,24 @@ export const createTokens = ({ networks }: { networks: Store<NetworksState> }): 
     },
 
     add: (chainId, input) => put(chainId, input, ADDED),
+    setDecimals: (chainId, input, decimals) => change(async (s) => {
+      if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error('Use a whole number from 0 to 36.');
+      const address = addressOf(input);
+      const token = find(chainId, address);
+      if (!token) throw new Error('That token is not in the list.');
+      if (token.decimals === decimals) return;
+      if (token.builtIn) {
+        await s.db.run(
+          `INSERT INTO tokens (chain_id, address, symbol, name, decimals, logo_uri, metadata, updated_at)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+           ON CONFLICT (chain_id, address) DO UPDATE SET decimals = excluded.decimals, metadata = excluded.metadata, updated_at = excluded.updated_at`,
+          [chainId, address, token.symbol, token.name, decimals, CUSTOM_UNIT, Date.now()],
+        );
+      } else {
+        await s.db.run('UPDATE tokens SET decimals = ?, updated_at = ? WHERE chain_id = ? AND address = ?', [decimals, Date.now(), chainId, address]);
+      }
+      if (session === s) set({ tokens: state.tokens.map((t) => t === token ? { ...t, decimals } : t) });
+    }),
     learn: (chainId, input, from = 'private') => put(chainId, input, LEARNED, from === 'logs'),
 
     remove: (chainId, input) =>

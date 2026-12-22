@@ -2,7 +2,7 @@ import { Interface, type AbstractProvider } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { SharedSql } from './db';
-import { shownNetworks, type NetworkInfo, type NetworksState } from './networks';
+import { nativeAsset, shownNetworks, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { providerFor } from './rpc';
 import type { WalletService } from './session';
@@ -26,8 +26,8 @@ export type AssetBalance = {
   name: string;
   decimals: number;
   /**
-   * False for a token that the user added. Its symbol and name come from its contract, and can copy
-   * another token's ("USDC"): a UI marks it and shows its address.
+   * False for custom native units or an added token. For a contract, show its address
+   * alongside its claimed symbol since another token can use the same symbol.
    */
   builtIn: boolean;
   /** Base units, from the last read that worked. Null: no read has worked, which is not 0. */
@@ -71,7 +71,7 @@ const describe = (e: unknown): string => {
 type Asset = Pick<AssetBalance, 'token' | 'symbol' | 'name' | 'decimals' | 'builtIn'>;
 
 const assetsOf = (n: NetworkInfo, tokens: ListedToken[]): Asset[] => [
-  { token: null, ...n.nativeCurrency, builtIn: true },
+  { token: null, ...nativeAsset(n) },
   ...tokens
     .filter((t) => t.chainId === n.chainId)
     .map((t) => ({ token: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals, builtIn: t.builtIn })),
@@ -160,12 +160,14 @@ export const createPublicBalances = ({
     db.transaction(async (tx) => {
       for (const r of reads) {
         const token = r.token ?? NATIVE;
-        if (r.builtIn) {
+        // Custom native currencies also need their own row to cache balances.
+        if (r.token === null || r.builtIn) {
           await tx.run(
             `INSERT INTO tokens (chain_id, address, symbol, name, decimals, logo_uri, metadata, updated_at)
              VALUES (?, ?, ?, ?, ?, NULL, '{}', ?)
              ON CONFLICT (chain_id, address) DO UPDATE SET
-               symbol = excluded.symbol, name = excluded.name, decimals = excluded.decimals, updated_at = excluded.updated_at`,
+               symbol = excluded.symbol, name = excluded.name,
+               decimals = CASE WHEN tokens.metadata = '{}' THEN excluded.decimals ELSE tokens.decimals END, updated_at = excluded.updated_at`,
             [n.chainId, token, r.symbol, r.name, r.decimals, r.readAt],
           );
         }
@@ -247,7 +249,7 @@ export const createPublicBalances = ({
     }
     const started = nets.flatMap((n) => {
       const assets = assetsOf(n, listed);
-      const key = [n.rpcUrls.join(','), ...assets.map((a) => a.token ?? NATIVE), ...addresses].join(' ');
+      const key = JSON.stringify([n.rpcUrls, n.nativeCurrency, assets.map((a) => [a.token, a.decimals]), addresses]);
       if (!all && s.reads.get(n.key)?.key === key) return [];
       return [readNetwork(s, n, key, addresses, assets)];
     });

@@ -181,7 +181,7 @@ it('public balances: the live read, then the cache with an error when the RPC fa
   await balances.open(w.db, w.words);
   expect(balances.getState().phase).toBe('ready');
   expect(balances.getState().balances).toMatchObject([
-    { network: 'custom-31337', chainId: 31337, address: w.address, token: null, symbol: 'ETH', raw: '1500000000000000000', error: null },
+    { network: 'custom-31337', chainId: 31337, address: w.address, token: null, symbol: 'ETH', builtIn: false, raw: '1500000000000000000', error: null },
     { network: 'custom-31337', chainId: 31337, address: w.address, token: token.address, symbol: 'TST', decimals: 6, raw: '250000000', error: null },
   ]);
   const readAt = balances.getState().balances[0]!.readAt!;
@@ -292,7 +292,7 @@ it('tokens: added from its address on chain, read by the public balances and the
   await until(() => rowsOf(balances.getState(), w.address).some((r) => r.token === other && r.raw === '7000000'));
   // Its symbol copies the built-in token's: the row says that the user added it.
   expect(rowsOf(balances.getState(), w.address).map((r) => [r.symbol, r.token, r.builtIn])).toEqual([
-    ['ETH', null, true],
+    ['ETH', null, false], // The local chain uses ETH as its symbol.
     ['TST', token.address, true],
     ['TST', other, false],
   ]);
@@ -313,10 +313,12 @@ it('tokens: added from its address on chain, read by the public balances and the
 
   // It stays after a lock.
   await balances.close();
+  await tokens.setDecimals(31337, other, 8);
+  expect(await send.preview({ network: 'custom-31337', from: 0, to: Wallet.createRandom().address, token: other, amount: '0.01' })).toMatchObject({ amount: '1000000' });
   await tokens.close();
   expect(tokens.getState().tokens.some((t) => t.address === other)).toBe(false);
   await tokens.open(w.db, w.words);
-  expect(tokens.getState().tokens.filter((t) => !t.builtIn)).toEqual([added]);
+  expect(tokens.getState().tokens.filter((t) => !t.builtIn)).toEqual([{ ...added, decimals: 8 }]);
 
   await balances.open(w.db, w.words);
   await tokens.remove(31337, other);
@@ -471,7 +473,7 @@ it('send: native and token, recorded at once, then confirmed; the record stays a
 
   const to = Wallet.createRandom().address;
   const preview = await send.preview({ network: 'custom-31337', from: 0, to: to.toLowerCase(), token: null, amount: '0.25' });
-  expect(preview).toMatchObject({ network: 'custom-31337', chainId: 31337, from: 0, fromAddress: w.address, to, token: null, symbol: 'ETH', builtIn: true, amount: '250000000000000000' });
+  expect(preview).toMatchObject({ network: 'custom-31337', chainId: 31337, from: 0, fromAddress: w.address, to, token: null, symbol: 'ETH', builtIn: false, amount: '250000000000000000' });
   expect(preview).toMatchObject({ gasPrice: null });
   expect(BigInt(preview.maxFee)).toBe(BigInt(preview.gasLimit) * BigInt(preview.maxFeePerGas!));
   // 20% above the estimate of a plain transfer.

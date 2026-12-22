@@ -28,11 +28,11 @@ export const tokenAt = (tokens: TokenInfo[], network: string, address: string | 
 
 /**
  * What makes tokens on several networks one asset in the lists: the symbol of a built-in token (ETH
- * on two networks is one row). A token that is not built in is an asset of its own, also with a
+ * on two mainnets is one row). Test funds always stay on their own network. A token that is not built in is an asset of its own, also with a
  * built-in token's symbol: it can call itself "USDC", and it must never be in the real USDC's row.
  * The routes, the search and the token sheet name an asset with this key.
  */
-export const assetKey = (token: TokenInfo): string => (token.builtIn ? token.symbol : `${token.network}:${token.address}`);
+export const assetKey = (token: TokenInfo): string => (token.builtIn && !token.isTestnet && !token.separateUnits ? token.symbol : `${token.network}:${token.address}`);
 
 /** The holdings to sum. Each part that is not given takes all: `{}` is the whole wallet. */
 export type Where = {

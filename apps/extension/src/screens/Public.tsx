@@ -4,12 +4,12 @@
  */
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { short } from '@ender/design';
+import { addressPalette, short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
-import { Button, Eye, Field, Help, Icon, IconButton, Num, Row, Sheet, SheetTop, Sigil, Switch, TokenMark, Usd, Veiled, useFail } from '../ui';
+import { Button, Field, Help, Icon, IconButton, Num, Row, Sheet, SheetTop, Sigil, Switch, TokenMark, Usd, Veiled, useFail, useLandscape } from '../ui';
 import { useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
@@ -28,7 +28,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
   const nav = useNav();
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
-  const { tokens, holdings } = useStore(wallet.portfolio);
+  const { tokens, holdings, loading } = useStore(wallet.portfolio);
   const { networks } = useStore(wallet.networks);
   const fail = useFail();
   const close = (): void => setOpen(null);
@@ -54,7 +54,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
           <div className="sum-value">
             <span data-balance="public">
               <Veiled>
-                <Usd value={worthOf(holdings, tokens, { side: 'public' })} round="down" />
+                {loading && !holdings.length ? '…' : worthText(holdings, tokens, { side: 'public' }) ?? '—'}
               </Veiled>
             </span>
             {/* What the sum does not count: information, behind the "?". */}
@@ -62,7 +62,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
           </div>
           {/* The open eye: what the chain shows. */}
           <p className="sum-eye">
-            <Eye size={16} still />
+            <Icon name="globe" size={16} />
             Anyone can see it
           </p>
         </div>
@@ -95,6 +95,7 @@ export const Public = ({ open, onOpen: setOpen }: { open: PublicSheet; onOpen: (
       <div className="tail" />
 
       <Sheet
+        palette={entry && addressPalette(entry.address)}
         title={entry?.label ?? (open ? TITLES[open.kind] : '')}
         open={!!open && (open.kind !== 'address' || !!entry)}
         onClose={close}
@@ -174,6 +175,7 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
   const nav = useNav();
   const fail = useFail();
   const { account, site } = entry;
+  const landscape = useLandscape(entry.address, 'banner');
   // Only an empty address goes to the archive: what it has must not go out of view with it. Funds
   // that arrive after that bring the address back into the list, until they leave.
   const keeps = account?.archived
@@ -190,6 +192,7 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
   };
   return (
     <div data-sheet="address">
+      <div className="address-cover landscape" style={landscape} aria-hidden="true" />
       <div className="part stack">
         <code className="address">{entry.address}</code>
         <CopyButton text={entry.address} variant="secondary" block>

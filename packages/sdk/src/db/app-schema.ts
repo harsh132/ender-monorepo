@@ -7,8 +7,8 @@ import type { Migration } from './migrate';
  * here on that basis.
  */
 const APP_TABLES = `
--- User-added networks, merged into the built-in registry at boot. Built-ins are not stored: they
--- are compiled in, and a copy on disk would be a second source of truth.
+-- User-added networks and edits to defaults. An empty RPC array on an edited
+-- default inherits the host's configuration, which may contain private URLs.
 CREATE TABLE IF NOT EXISTS networks (
   key             TEXT PRIMARY KEY NOT NULL,
   chain_id        INTEGER NOT NULL UNIQUE,

@@ -5,7 +5,7 @@ import type { BalancesService } from './balances';
 import type { SharedSql } from './db';
 import type { Broadcaster, PrivateRun, PrivateSpend, SpendCall, SpendEstimate, SpendFees } from './engine/protocol';
 import { engineKey, normaliseMnemonic } from './keys';
-import { RAILGUN_NETWORKS, RAILGUN_WRAPPED, type NetworkInfo, type NetworksState } from './networks';
+import { nativeAsset, RAILGUN_NETWORKS, RAILGUN_WRAPPED, type NetworkInfo, type NetworksState } from './networks';
 import type { Engine, Store } from './ports';
 import { read } from './public-balances';
 import { RAILGUN_ADDRESS } from './recipients';
@@ -510,7 +510,7 @@ export const createSpend = ({
       const sponsored = sponsors(draft.from, n);
       const viaBroadcaster = draft.from === 'broadcaster';
       const token = draft.token?.toLowerCase() ?? null;
-      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
+      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : nativeAsset(n);
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
       const spent = token ?? RAILGUN_WRAPPED[n.key]!;
       const amount = parseAmount(draft.amount, asset.decimals);
@@ -642,7 +642,7 @@ export const createSpend = ({
       if (!services.length && !pool) throw new SendError(`Only ${n.nativeCurrency.symbol} and USDC can be swapped privately on ${n.shortName}.`, 'invalid');
       if (!far && spent === got) throw new SendError('A swap needs two different tokens.', 'invalid');
       const assetOf = (token: string | null, on = n) => {
-        const asset = token ? tokens.getState().tokens.find((t) => t.chainId === on.chainId && t.address === token) : { ...on.nativeCurrency, builtIn: true };
+        const asset = token ? tokens.getState().tokens.find((t) => t.chainId === on.chainId && t.address === token) : nativeAsset(on);
         if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
         return asset;
       };
@@ -812,7 +812,7 @@ export const createSpend = ({
       const stamp = unlock;
       const sponsored = sponsors(draft.from, n);
       const token = draft.token?.toLowerCase() ?? null;
-      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
+      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : nativeAsset(n);
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
       const oneTime = draft.address.toLowerCase();
       const shielded = token ?? RAILGUN_WRAPPED[n.key]!;

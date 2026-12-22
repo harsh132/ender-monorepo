@@ -7,18 +7,20 @@
  * Chrome API. Its files are next to the page, as the extension's are next to this document.
  */
 import { fromUnits } from '@ender/design';
-import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store, type TxRecord } from '@ender/sdk';
+import { supportsScanRpc } from '@ender/sdk';
+import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, reverseName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store, type TxRecord } from '@ender/sdk';
 import { createSwapRouter } from '@ender/swap';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
 
 import { ask, expose, serve, type Port } from '../link';
+import { fetchDirectory } from '../network-directory';
 import type { PageNfts } from '../wallet/adapt';
 import type { RpcMode, RpcState } from '../wallet/index';
 import { nftImageSrc } from '../wallet/nfts';
 import { createLocker } from './lock';
 import { draftError, hideQuestions, hostOf, keyHider, serveSites, words } from './site';
-import { IDLE, clearable, outcomeOf, recordOf, reviewOf, runningOf, type Kept, type Running } from './payment';
+import { IDLE, clearable, outcomeOf, recordOf, reviewOf, runningOf, swapReviewOf, type Kept, type Running } from './payment';
 
 /**
  * ethers' async scrypt pauses on a timer every few milliseconds to report progress, and Chrome
@@ -160,6 +162,15 @@ const SPONSOR = process.env.SPONSOR_URL ? { url: process.env.SPONSOR_URL, chainI
 // Every service, wired by the SDK. The extension has no secure store that opens before an unlock, so
 // the session opens the app database (the network list, the wallet's name) at each unlock too.
 const wallet = createWallet({
+  beforeScanRestart: () => new Promise<void>((resolve) => {
+    const check = () => {
+      if (running.phase === 'proving' || running.phase === 'sending') return;
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = runningStore.subscribe(check);
+    check();
+  }),
   engine: channel.engine,
   secrets,
   gate,
@@ -167,7 +178,7 @@ const wallet = createWallet({
   deleteSql,
   appKey: appDbKeyFromPhrase,
   rpcOverrides,
-  // The test networks (Sepolia) show only after "Enable test networks" in the settings (the SDK keeps it for each wallet).
+  // The SDK remembers the Networks page's "Show testnets" choice for each wallet.
   sponsor: SPONSOR,
   swaps: createSwapRouter,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
@@ -206,7 +217,7 @@ const view = <S, T>(store: Store<S>, change: (state: S) => T): Store<T> => ({ ge
  */
 const userUrls = new Set<string>();
 networks.subscribe(() => {
-  for (const n of networks.getState().networks) if (!n.builtIn) for (const url of n.rpcUrls) userUrls.add(url);
+  for (const n of networks.getState().networks) for (const url of n.rpcUrls) userUrls.add(url);
 });
 const buildKeys = Object.values(keyed).filter(Boolean);
 const hideKeyed = (text: string): string => keyHider([...buildKeys, ...userUrls])(text);
@@ -220,13 +231,13 @@ const hideKeys = (text: string | null): string | null => (text === null ? null :
 const RPC_MODES: readonly RpcMode[] = ['nox', 'nym', 'direct'];
 const rpcOf = (): RpcState => {
   const s = transport.getState();
-  return { mode: s.mode, worker: s.nox, error: hideKeys(s.error) };
+  return { mode: s.mode, autoEns: s.autoEns, worker: s.nox, error: hideKeys(s.error) };
 };
 let rpcShown = rpcOf();
 const rpcListeners = new Set<() => void>();
 transport.subscribe(() => {
   const next = rpcOf();
-  if (next.mode === rpcShown.mode && next.worker === rpcShown.worker && next.error === rpcShown.error) return;
+  if (next.mode === rpcShown.mode && next.autoEns === rpcShown.autoEns && next.worker === rpcShown.worker && next.error === rpcShown.error) return;
   rpcShown = next;
   for (const l of rpcListeners) l();
 });
@@ -287,8 +298,8 @@ send.subscribe(() => {
 
 const locker = createLocker({ own: runningStore, sites: siteRequests, vault });
 
-/** A network as a page gets it: no RPC URL, and for a network that the user added, the host that it reads from. */
-const forPage = (n: NetworkInfo) => ({ ...n, rpcUrls: [], scanRpcUrls: undefined, rpcHost: n.builtIn ? null : hostOf(n.rpcUrls[0] ?? '') });
+/** Existing RPC URLs never leave the core, including during an edit. */
+const forPage = (n: NetworkInfo) => ({ ...n, rpcUrls: [], scanRpcUrls: undefined, rpcHost: hostOf(n.rpcUrls[0] ?? '') });
 
 /** The networks list, with its RPCs: only the core reads it. */
 const networkOf = (key: string) => {
@@ -475,6 +486,11 @@ const registry = (page: Port) => ({
   // sends no request through the core. Only with the wallet open: the SDK saves the choice in the
   // app database, and a choice that is not saved would hold only until the next unlock.
   transport: expose(rpcForPage, {
+    setAutoEns: (on: boolean) => {
+      if (typeof on !== 'boolean') return Promise.reject(new Error('Choose whether to look up ENS names.'));
+      if (session.getState().status !== 'open') return Promise.reject(new Error('Unlock the wallet first.'));
+      return hidden(transport.setAutoEns(on));
+    },
     setMode: (mode: RpcMode) => {
       if (!RPC_MODES.includes(mode)) return Promise.reject(new Error('That is not an RPC mode.'));
       if (session.getState().status !== 'open') return Promise.reject(new Error('Unlock the wallet first.'));
@@ -489,13 +505,25 @@ const registry = (page: Port) => ({
   }),
   // The networks with no RPC URL: the host of a user's network only, which the core makes. The add
   // gives the key, and its error names each URL of the draft by its host: the page does not get a URL
-  // back. No action reads or changes a built-in network's RPCs.
-  networks: expose(view(networks, (s) => ({ ...s, networks: s.networks.map(forPage), active: forPage(s.active) })), {
+  // back. A blank replacement keeps the previous endpoints on the same chain.
+  networks: expose(view(networks, (s) => ({ ...s, networks: s.networks.map(forPage), active: s.active && forPage(s.active) })), {
+    // Only public catalog entries, fetched through the SDK's configured transport.
+    directory: (refresh: boolean) => fetchDirectory(refresh === true),
+    supportsScan: (url: string) => {
+      if (session.getState().status !== 'open' || typeof url !== 'string') throw new Error('Unlock the wallet first.');
+      return supportsScanRpc(url);
+    },
     add: (draft: NetworkDraft) =>
       networks.add(draft).then(
         (n) => n.key,
         (e: unknown) => Promise.reject(draftError(e, [...(Array.isArray(draft?.rpcUrls) ? draft.rpcUrls : []), draft?.blockExplorer])),
       ),
+    update: (key: string, draft: NetworkDraft) =>
+      networks.update(key, draft).then(
+        (n) => n.key,
+        (e: unknown) => Promise.reject(draftError(e, [...(Array.isArray(draft?.rpcUrls) ? draft.rpcUrls : []), draft?.blockExplorer])),
+      ),
+    restore: (key: string) => hidden(networks.restore(key)),
     remove: (key: string) => hidden(networks.remove(key)),
     setShowTestnets: async (on: unknown) => {
       if (typeof on !== 'boolean') throw new Error('That is not on or off.');
@@ -504,6 +532,7 @@ const registry = (page: Port) => ({
   }),
   // A token by its contract: the SDK reads its words on its chain. The page gets them, to show what was read.
   tokens: expose(tokens, {
+    setDecimals: (chainId: number, address: string, decimals: number) => hidden(tokens.setDecimals(chainId, address, decimals)),
     add: (chainId: number, address: string) => hidden(tokens.add(chainId, address)),
     remove: (chainId: number, address: string) => hidden(tokens.remove(chainId, address)),
   }),
@@ -534,8 +563,11 @@ const registry = (page: Port) => ({
   // The public transactions, and their records. No `track`: only the core records what it sends.
   send: expose(send, {
     /** Where a payment to a name goes on a network: a public or a private (0zk) address. */
+    reverse: (address: string, network: string) => hidden(Promise.resolve().then(() => reverseName(networks.getState(), address, networkOf(network).chainId))),
     resolve: (name: string, network: string) => hidden(Promise.resolve().then(() => resolveName(networks.getState(), name, networkOf(network).chainId))),
     /** A payment, a make private, a make public or a swap: the SDK chooses the transaction, and who pays its network fee. */
+    // An estimate has no confirmation ID and never enters the previews map.
+    estimateSwap: (request: PayRequest) => hidden(pay.preview(request).then((p) => swapReviewOf(p) ?? null)),
     preview: (request: PayRequest) => hidden(pay.preview(request).then(keep)),
     /** The send of an NFT from the account that holds it, which pays the network fee. */
     previewNft: (draft: NftSendDraft) => hidden(previewNft(draft)),

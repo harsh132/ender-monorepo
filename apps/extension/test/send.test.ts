@@ -60,6 +60,9 @@ test('a source has each token on each network, the largest value first', () => {
 test('a token that is not built in is its own asset, with no dollar value, also with a built-in symbol', () => {
   // Built-in tokens with one symbol are one asset on every network. The copy of USDC is not in it.
   expect(assetKey(ETH_1)).toBe(assetKey(ETH_42161));
+  const bridged = { ...ETH_1, network: 'custom-56', address: '0x' + 'a'.repeat(40), builtIn: false };
+  expect(assetKey(bridged)).not.toBe(assetKey(ETH_1));
+  expect(assetKey({ ...ETH_1, separateUnits: true })).not.toBe(assetKey(ETH_42161));
   expect(assetKey(COPY_1)).not.toBe(assetKey(USDC_1));
   expect(amountOf(holdings, tokens, { asset: 'USDC' })).toBe('500');
   expect(amountOf(holdings, tokens, { asset: assetKey(COPY_1) })).toBe('1000');

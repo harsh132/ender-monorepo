@@ -5,11 +5,13 @@ import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import { Button, Caution, Field, Help, KeyValue, Notice, Num, Row, Sheet, TokenMark, Veiled, useFail } from '../ui';
+import { NetworkIcon } from '../ui/NetworkIcon';
 import { useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { amountOf, assetKey } from '../wallet/holdings';
 import { Pick, chosenMark } from './form';
 import { Screen, TokenNote } from './parts';
+import { TokenUnits } from './TokenUnits';
 
 /** Each token that is not built in: the ones that the user added, and the ones that the wallet found. One opens in its sheet. */
 export const Tokens = () => {
@@ -19,6 +21,7 @@ export const Tokens = () => {
   const { networks } = useStore(wallet.networks);
   // The native currency of a network that the user added is not built in either: it goes with its network.
   const added = tokens.filter((t) => !t.builtIn && t.address !== null);
+  const defaults = tokens.filter((t) => t.builtIn && t.address !== null);
   return (
     <Screen
       name="tokens"
@@ -61,6 +64,7 @@ export const Tokens = () => {
         );
       })}
       {added.length === 0 && <p className="list-note">No token yet.</p>}
+      {!!defaults.length && <TokenUnits choices={defaults} label="Edit built-in token decimals" />}
     </Screen>
   );
 };
@@ -166,7 +170,7 @@ export const AddToken = ({ network: first }: { network?: string }) => {
       >
         <h2 className="send-label">Network</h2>
         <div className="send-card">
-          {chosen && <Pick name="network" picture={<i className="net-dot" style={{ background: chosen.color }} />} title={chosen.name} onClick={() => setChoosing(true)} />}
+          {chosen && <Pick name="network" picture={<NetworkIcon network={chosen} size={30} />} title={chosen.name} onClick={() => setChoosing(true)} />}
         </div>
         <form id="add-token" className="sheet-pad" style={{ paddingTop: 12 }} onSubmit={read}>
           <Field
@@ -195,7 +199,7 @@ export const AddToken = ({ network: first }: { network?: string }) => {
           {networks.map((n) => (
             <Row
               key={n.key}
-              leading={<i className="net-dot" style={{ background: n.color }} />}
+              leading={<NetworkIcon network={n} size={32} />}
               title={n.name}
               meta={`Chain ${n.chainId}`}
               end={n.key === chosen?.key ? chosenMark : undefined}

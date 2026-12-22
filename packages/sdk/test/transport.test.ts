@@ -356,3 +356,24 @@ it('transport: an answer with no body (204) through Nox is a Response, not an er
   expect(res.status).toBe(204);
   expect(await res.text()).toBe('');
 });
+
+test('automatic ENS lookup is opt-in per wallet and persists independently of the RPC mode', async () => {
+  const transport = createTransport({ engine: fakeEngine().engine });
+  const db = await openAppDb(memorySql(), 'first');
+  await transport.open(db);
+  expect(transport.getState().autoEns).toBe(false);
+  await transport.setAutoEns(true);
+  await transport.setMode('direct');
+  await transport.close();
+  expect(transport.getState().autoEns).toBe(false);
+  await transport.open(await openAppDb(memorySql(), 'second'));
+  expect(transport.getState().autoEns).toBe(false);
+  await transport.close();
+  await transport.open(db);
+  expect(transport.getState()).toMatchObject({ autoEns: true, mode: 'direct' });
+  await transport.setAutoEns(false);
+  await transport.close();
+  await transport.open(db);
+  expect(transport.getState().autoEns).toBe(false);
+  await transport.close();
+});

@@ -2,7 +2,7 @@ import { Interface, JsonRpcProvider, Transaction, formatUnits, getAddress, hexli
 
 import type { AccountsService } from './accounts';
 import type { SharedSql } from './db';
-import type { NetworkInfo, NetworksState } from './networks';
+import { nativeAsset, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
 import { delegationOf } from './eip7702';
 import { providerFor } from './rpc';
@@ -48,7 +48,7 @@ export type SendPreview = {
   to: string;
   token: string | null;
   symbol: string;
-  /** False for a token that the user added: its symbol can copy another token's, so a UI shows `token` with it. */
+  /** False for user-added tokens and custom native units. A symbol alone cannot identify them. */
   builtIn: boolean;
   decimals: number;
   amount: string;
@@ -716,7 +716,7 @@ export const createSend = ({
       // It succeeds on the chain, and pays a fee to move nothing.
       if (to === fromAddress) throw new SendError('That is the address that pays. Give another address.', 'invalid');
       const token = draft.token?.toLowerCase() ?? null;
-      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : { ...n.nativeCurrency, builtIn: true };
+      const asset = token ? tokens.getState().tokens.find((t) => t.chainId === n.chainId && t.address === token) : nativeAsset(n);
       if (!asset) throw new SendError('That token is not in the list of this network.', 'invalid');
       const amount = parseAmount(draft.amount, asset.decimals);
 

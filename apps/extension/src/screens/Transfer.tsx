@@ -7,7 +7,7 @@ import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
-import { Button, Eye, Icon, Notice, Num, Signed, Stages } from '../ui';
+import { Button, Icon, Notice, Num, Signed, Stages } from '../ui';
 import { PRIVATE, useWallet } from '../wallet';
 import type { Transfer as Asked } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
@@ -57,7 +57,7 @@ export const Transfer = () => {
         };
   const held = !paidWith || holdings.some((h) => h.network === draft.network && h.token === paidWith.token && h.owner.toLowerCase() === paidWith.owner);
   const hidden = (
-    <p className="caption center">{shown ? 'You can try again when the balance that paid shows.' : 'To go on, turn on "Enable test networks" in Settings.'}</p>
+    <p className="caption center">{shown ? 'You can try again when the balance that paid shows.' : 'Open Networks and turn on "Show testnets" or add the missing network again.'}</p>
   );
   /** Leaves the result. The wallet forgets it. */
   const leave = (then?: Route): void => {
@@ -97,9 +97,7 @@ export const Transfer = () => {
       <main className="run" data-screen={`${draft.kind}-${running ? 'running' : phase}`} data-phase={phase}>
         <div className="stage-bg" aria-hidden="true" />
         <div className="run-eye">
-          {/* The proof hides the details: the eye shuts as the proof is made, and opens at the result. A public transaction hides nothing. */}
-          <Eye size={128} shut={phase === 'proving' ? (progress ?? 0) : phase === 'sending' && parts.proof} />
-          <i className="floor" aria-hidden="true" />
+          <img src="art/endy.svg" width="130" height="130" alt="" />
         </div>
         <p className="run-amt" data-len={lengthOf(count) + parts.token.symbol.length > 9 ? 'l' : 's'}>
           <Signed value={count} /> <i>{parts.token.symbol}</i>

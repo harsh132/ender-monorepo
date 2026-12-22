@@ -246,7 +246,7 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 /** Logs a network action for the e2e. */
 const logged = (label: string, action: Promise<unknown>): void =>
   void action.then(
-    () => console.log('[poc]', `network ${label} -> ${networks.getState().active.key}`),
+    () => console.log('[poc]', `network ${label} -> ${networks.getState().active?.key ?? 'none'}`),
     (e) => console.log('[poc]', `network ${label} failed: ${e instanceof Error ? e.message : String(e)}`),
   );
 

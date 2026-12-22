@@ -224,3 +224,27 @@ export const resolveName = async (networks: Pick<NetworksState, 'networks'>, nam
   const railgun = !!paid && paid.builtIn && !!RAILGUN_NETWORKS[paid.key];
   return routeForName(normal, nameLookups(ethereum, normal, chainId), (zk) => railgun && RAILGUN_ADDRESS.test(zk));
 };
+
+/** Optional, display-only. ethers checks the Ethereum primary name against its
+ * forward record. On other chains require the payment network's record too. */
+export async function reverseName(
+  networks: Pick<NetworksState, 'networks'>,
+  input: string,
+  chainId: number,
+  open: (n: NetworkInfo) => EnsProvider & Pick<AbstractProvider, 'lookupAddress'> = providerFor,
+): Promise<string | null> {
+  const address = checkAddress(input);
+  if (!address.valid) return null;
+  const ethereum = networks.networks.find((n) => n.chainId === 1);
+  if (!ethereum) throw new Error('Names need the Ethereum network.');
+  const provider = open(ethereum);
+  try {
+    const primary = await provider.lookupAddress(address.checksummed);
+    const name = primary && normalizeName(primary);
+    if (!name || !isName(name)) return null;
+    if (chainId !== 1 && (await nameLookups(ethereum, name, chainId, open).address()) !== address.checksummed) return null;
+    return name;
+  } finally {
+    provider.destroy();
+  }
+}

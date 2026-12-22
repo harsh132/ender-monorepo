@@ -6,11 +6,14 @@ import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
-import { Button, Icon, Num, Sheet, SheetTop, Signed, TokenMark, Usd, Veiled, useFail } from '../ui';
+import { Button, Icon, Num, Sheet, SheetTop, Signed, TokenMark, Usd, Veiled, useFail, useHidden } from '../ui';
+import { TokenUnits } from './TokenUnits';
+import { NetworkIcon } from '../ui/NetworkIcon';
 import { hasPrivate, useWallet } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, tokenAt, worthOf } from '../wallet/holdings';
 import type { Where } from '../wallet/holdings';
+import { ActivityRow, tokensIn } from './rows';
 import { AddressMark, BlockedHelp, TokenNote } from './parts';
 
 /** No amount in a cell of the table. */
@@ -31,6 +34,8 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
   const fail = useFail();
+  const hidden = useHidden();
+  const activity = useStore(wallet.activity);
   // The removal asks first: the question replaces the actions.
   const [removing, setRemoving] = useState<'ask' | 'busy' | null>(null);
   useEffect(() => setRemoving(null), [asset]);
@@ -42,6 +47,11 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
   const priced = token.price !== null;
   const privately = count({ side: 'private' });
   const publicly = count({ side: 'public' });
+  const recent = activity.filter((entry) => {
+    if (entry.kind === 'nft') return false;
+    const pair = tokensIn(entry, tokens);
+    return assetKey(pair.token) === asset || (pair.to && assetKey(pair.to) === asset);
+  }).slice(0, 2);
   // Private funds that RAILGUN still holds: apart from what the user can spend, with when they can clear.
   const held = pending.filter((p) => assetKey(tokenAt(tokens, p.network, p.token)) === asset);
   const heldEta = held.reduce<number | null>((t, p) => (p.readyAt === null ? t : Math.max(t ?? 0, p.readyAt)), null);
@@ -111,6 +121,16 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
       }
     >
       <div className="part" data-sheet="token">
+        <div className="asset-summary">
+          <h2>Your balance</h2>
+          {token.price !== null && <span>1 {token.symbol} = <Usd value={token.price} /></span>}
+        </div>
+        {!hidden && count() !== '0' && (
+          <div className="split-balance" aria-hidden="true">
+            <i style={{ flex: Number(privately) }} />
+            <i style={{ flex: Number(publicly) }} />
+          </div>
+        )}
         <div className="kvrow">
           <span className="k private">
             <Icon name="shield" size={15} />
@@ -190,6 +210,17 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
           )}
         </div>
       </div>
+      {recent.length > 0 && !removing && (
+        <section className="asset-activity">
+          <h2>Recent activity</h2>
+          {recent.map((entry) => (
+            <ActivityRow key={entry.id} activity={entry} onClick={() => {
+              onClose();
+              nav.open({ activity: entry.id });
+            }} />
+          ))}
+        </section>
+      )}
       {/* On one network only, the table repeats the two lines above. */}
       {networks.filter((n) => count({ network: n.key }) !== '0').length > 1 && (
         <div className="part">
@@ -210,7 +241,7 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
                     <tr key={n.key}>
                       <th scope="row">
                         <span>
-                          <i className="net-dot" style={{ background: n.color }} />
+                          <NetworkIcon network={n} size={16} />
                           {n.shortName}
                         </span>
                       </th>
@@ -257,6 +288,9 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
             </div>
           ))}
         </div>
+      )}
+      {token.address && !removing && (
+        <TokenUnits key={asset} choices={tokens.filter((t) => t.address && assetKey(t) === asset)} onSaved={onClose} />
       )}
       {removing ? (
         <div className="part stack" data-part="remove">

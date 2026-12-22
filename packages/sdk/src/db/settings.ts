@@ -3,9 +3,12 @@ import type { Sql } from '../ports';
 /** Named settings keys, so that a typo is a compile error, not a lost value. */
 export const SETTING = {
   activeNetwork: 'settings.activeNetwork',
+  /** Comma-separated keys of pre-added networks removed from this wallet. */
+  removedNetworks: 'settings.removedNetworks',
   /** '1' or '0'. */
   showTestnets: 'settings.showTestnets',
-  /** `nox` or `direct` (`createTransport`). */
+  autoEns: 'settings.autoEns',
+  /** `nox`, `nym` or `direct` (`createTransport`). */
   rpcMode: 'settings.rpcMode',
   walletName: 'wallet.name',
 } as const;

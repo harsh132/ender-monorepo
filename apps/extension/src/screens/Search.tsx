@@ -11,6 +11,7 @@ import { TILES, find, recentOf, searchIndex } from '../search';
 import { useNav } from '../nav';
 import type { Hit, Lead } from '../search';
 import { Disc, Icon, IconButton, Num, Sigil, TokenMark, Veiled, wide } from '../ui';
+import { NetworkIcon } from '../ui/NetworkIcon';
 import { useWallet } from '../wallet';
 import { listedAddresses } from '../wallet/addresses';
 
@@ -23,12 +24,7 @@ const Picture = ({ lead, size }: { lead: Lead; size: number }) => {
         {lead.site.name.slice(0, 1)}
       </span>
     );
-  if ('dot' in lead)
-    return (
-      <span className="disc" style={{ width: size, height: size }}>
-        <i className="net-dot" style={{ background: lead.dot }} />
-      </span>
-    );
+  if ('chainId' in lead) return <NetworkIcon network={lead} size={size} />;
   return <Disc icon={lead.icon} size={size} />;
 };
 
@@ -181,6 +177,7 @@ export const Search = ({
                     {/* A list: what the user has, rounded down, with no mark. */}
                     {h.sub && (
                       <span className={h.mono ? 'row-meta mono' : 'row-meta'}>
+                        {h.networkNames && <span title={h.networkNames}>{h.networkNames} · </span>}
                         {h.unit ? (
                           <Veiled unit={h.unit}>
                             <Num value={h.sub} round="down" mark={false} />

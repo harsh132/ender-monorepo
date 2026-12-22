@@ -38,6 +38,8 @@ import { createWalletName } from './wallet-name';
  */
 
 export type WalletOptions = {
+  /** Let an active transfer finish before replacing a private scan provider. */
+  beforeScanRestart?: () => Promise<void>;
   /** The engine document's client (`createEngineChannel(...).engine`). */
   engine: Engine;
   secrets: SecretStore;
@@ -74,7 +76,7 @@ export const createWallet = (o: WalletOptions) => {
   const sites = createSites();
   const networks = createNetworks({ rpcOverrides: o.rpcOverrides, showTestnets: o.showTestnets });
   const tokens = createTokens({ networks });
-  const balances = createBalances({ engine, networks, tokens, log: o.engineLog });
+  const balances = createBalances({ engine, networks, tokens, log: o.engineLog, unlockPhrase: () => vault.phrase(), beforeRestart: o.beforeScanRestart });
   const privateHistory = createPrivateHistory({ engine, balances, tokens, networks });
   const publicBalances = createPublicBalances({ networks, accounts, tokens });
   const tokenDiscovery = createTokenDiscovery({ networks, accounts, tokens });
