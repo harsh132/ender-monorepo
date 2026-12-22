@@ -57,7 +57,7 @@ export const Transfer = () => {
         };
   const held = !paidWith || holdings.some((h) => h.network === draft.network && h.token === paidWith.token && h.owner.toLowerCase() === paidWith.owner);
   const hidden = (
-    <p className="caption center">{shown ? 'You can try again when the balance that paid shows.' : 'To go on, turn on "Enable test networks" in Settings.'}</p>
+    <p className="caption center">{shown ? 'You can try again when the balance that paid shows.' : 'Open Networks and turn on "Show testnets" or add the missing network again.'}</p>
   );
   /** Leaves the result. The wallet forgets it. */
   const leave = (then?: Route): void => {

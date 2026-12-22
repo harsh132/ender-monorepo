@@ -85,7 +85,7 @@ type Saved = {
   /** Additions and overrides, without RPC keys. */
   networks: Network[];
   removedDefaults?: string[];
-  /** "Enable test networks": off (or absent, in an older sample) hides Sepolia. */
+  /** Sepolia stays hidden when "Show testnets" is off or absent in an older sample. */
   showTestnets?: boolean;
   autoEns?: boolean;
   /** The tokens that are not built in: added, or found. A network that is not in the list hides its own. */

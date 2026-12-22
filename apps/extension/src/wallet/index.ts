@@ -79,7 +79,7 @@ export type Networks = Store<NetworksState> & {
   update(key: string, form: NetworkForm): Promise<string>;
   restore(key: string): Promise<void>;
   remove(key: string): Promise<void>;
-  /** "Enable test networks": off, the test networks, their balances and their private reads do not show. Kept for each wallet. */
+  /** Each wallet hides test networks, their balances and private scans when "Show testnets" is off. */
   setShowTestnets(on: boolean): Promise<void>;
 };
 

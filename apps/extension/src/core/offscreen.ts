@@ -178,7 +178,7 @@ const wallet = createWallet({
   deleteSql,
   appKey: appDbKeyFromPhrase,
   rpcOverrides,
-  // The test networks (Sepolia) show only after "Enable test networks" in the settings (the SDK keeps it for each wallet).
+  // The SDK remembers the Networks page's "Show testnets" choice for each wallet.
   sponsor: SPONSOR,
   swaps: createSwapRouter,
   engineLog: (level, text) => (level === 'error' ? console.error : console.log)('[engine]', text.slice(0, 400)),
