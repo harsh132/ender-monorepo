@@ -34,6 +34,29 @@ const base = (chain: { type: number; id: number }) => (chain.type === 0 ? BASES[
 export const distrustCopy = (chainId: number): void => {
   delete BASES[chainId];
   if (txids?.chainId === chainId) txids = undefined;
+  copyEnds.delete(chainId);
+};
+
+/** The last block of a QuickSync whose events all came from the copy, by chain ID, until `keepCopyEnd` takes it. */
+const copyEnds = new Map<number, number>();
+
+type Engine = {
+  getLastSyncedBlock(version: string, chain: object): Promise<number | undefined>;
+  setLastSyncedBlock(version: string, chain: object, block: number): Promise<void>;
+};
+type Tree = { getFirstInvalidMerklerootTree(): number | undefined; hasPendingWrites(): boolean };
+
+/**
+ * At the end of the engine's QuickSync, with its events written: the scan over the RPC starts after the
+ * copy. RAILGUN starts it at the last private transaction, which can be hours old: more requests, and
+ * on BNB Smart Chain older logs than a free RPC keeps. The engine's own rule holds: no block is saved
+ * while a tree is invalid or a note is not written. Not on a fork: the copy soon passes the fork's block.
+ */
+export const keepCopyEnd = async (engine: Engine, tree: Tree, version: string, chain: { id: number }): Promise<void> => {
+  const end = copyEnds.get(chain.id);
+  copyEnds.delete(chain.id);
+  if (end === undefined || process.env.ENDER_FORK === '1' || tree.getFirstInvalidMerklerootTree() != null || tree.hasPendingWrites()) return;
+  if (end > ((await engine.getLastSyncedBlock(version, chain)) ?? 0)) await engine.setLastSyncedBlock(version, chain, end);
 };
 
 /** A response that gives no byte for this long is stopped. */
@@ -125,6 +148,7 @@ const load = async (root: string, fromBlock: number, kinds: Kind[], other?: (par
     if (part.fromBlock !== next) throw new Error(`QuickSync R2: gap before ${part.file}`);
     next = part.toBlock + 1;
   }
+  if (head.cursor !== next - 1) throw new Error(`QuickSync R2: the files end at ${next - 1}, not at the cursor ${head.cursor}`);
   const readChunk = async (part: Part): Promise<Rows> => {
     const gz = (await get(`${root}/${part.file}`)).stream().pipeThrough(new DecompressionStream('gzip'));
     return JSON.parse(await new Response(gz).text()) as Rows;
@@ -157,7 +181,9 @@ const load = async (root: string, fromBlock: number, kinds: Kind[], other?: (par
       for (const row of body[k] ?? []) if (Number(row.blockNumber) >= fromBlock) rows[k].push(row);
     }
   }
-  return { cursor: head.cursor, rows, missing, whole: fromBlock <= first };
+  // All from the copy: the Squid can be behind the file's blocks, and its answer does not say so.
+  const complete = failed === 0 && !kinds.some((k) => k !== 'transactions' && missing.has(k));
+  return { cursor: head.cursor, rows, missing, whole: fromBlock <= first, complete };
 };
 
 /** The Squid's rows of one kind in a part's blocks, in pages as RAILGUN asks for them. `from`: the query's start, for the first page and after a row. */
@@ -233,6 +259,7 @@ const keepTxids = (chainId: number, fromBlock: number, rows: Row[]): void => {
 /** For `quickSyncEventsGraphV2`: the events from R2, and the Squid for blocks after the copy. */
 export const r2EventsSdk = async (chain: { type: number; id: number }, startingBlock: number, squid: () => Sdk): Promise<Sdk> => {
   const root = base(chain);
+  copyEnds.delete(chain.id);
   if (!root) return squid();
   try {
     const started = Date.now();
@@ -244,13 +271,14 @@ export const r2EventsSdk = async (chain: { type: number; id: number }, startingB
     };
     // The TXIDs with the events: they are in the same files, and the events need their links.
     const withTxids = !NO_TXIDS.includes(chain.id);
-    const { cursor, rows, missing, whole } = await load(root, startingBlock, withTxids ? [...EVENT_KINDS, 'transactions'] : EVENT_KINDS, eventsOf);
+    const { cursor, rows, missing, whole, complete } = await load(root, startingBlock, withTxids ? [...EVENT_KINDS, 'transactions'] : EVENT_KINDS, eventsOf);
     if (withTxids) {
       link(rows);
       // With a gap, the TXID sync loads them again, and has its own Squid for a file that fails.
       if (missing.has('transactions')) txids = undefined;
       else keepTxids(chain.id, whole ? 0 : startingBlock, rows.transactions);
     }
+    if (complete) copyEnds.set(chain.id, cursor);
     console.log(`QuickSync R2: chain ${chain.id} from block ${startingBlock} to ${cursor} in ${Date.now() - started} ms`);
     // RAILGUN asks again from the last row's block only when a page has exactly PAGE rows: then
     // it gets the same rows again and removes them as duplicates.
@@ -304,10 +332,12 @@ export const copyCursors = async (networks: { name: string; chain: { type: numbe
  * of RAILGUN's `projectBlocks`. `indexer` asks RAILGUN's own Base indexer.
  */
 export const r2BaseEvents = async (startingBlock: number, indexer: () => Promise<Record<string, Row[]>>): Promise<Record<string, Row[]>> => {
+  copyEnds.delete(8453);
   if (!BASES[8453]) return indexer();
   try {
     const started = Date.now();
-    const { cursor, rows } = await load(BASES[8453], startingBlock, EVENT_KINDS);
+    const { cursor, rows, complete } = await load(BASES[8453], startingBlock, EVENT_KINDS);
+    if (complete) copyEnds.set(8453, cursor);
     console.log(`QuickSync R2: chain 8453 from block ${startingBlock} to ${cursor} in ${Date.now() - started} ms`);
     return rows;
   } catch (err) {

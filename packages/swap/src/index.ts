@@ -14,7 +14,7 @@
 import { BUILT_IN_NETWORKS, RAILGUN_WRAPPED, SAME_ASSETS, type Arrival, type HttpFetch, type SwapAsk, type SwapRoute, type SwapRouter } from '@ender/sdk';
 import { Interface, ZeroHash, getAddress, zeroPadValue } from 'ethers';
 
-/** The contract that a service's swaps call, and that takes the sold token. Each was read on the three networks on 2026-12-16. */
+/** The contract that a service's swaps call, and that takes the sold token. Each was read on Ethereum, Polygon and Arbitrum on 2026-12-16, on BNB Smart Chain on 2026-12-22. */
 export const CONTRACTS = {
   KyberSwap: '0x6131b5fae19ea4f9d964eac0408e4408b66337b5',
   Velora: '0x6a000f20005980200259b80c5102003040001068',
@@ -23,7 +23,7 @@ export const CONTRACTS = {
 type Service = keyof typeof CONTRACTS;
 
 /** KyberSwap's names of the networks: Ender's mainnets. */
-const CHAINS: Readonly<Record<number, string>> = { 1: 'ethereum', 137: 'polygon', 42161: 'arbitrum' };
+const CHAINS: Readonly<Record<number, string>> = { 1: 'ethereum', 137: 'polygon', 42161: 'arbitrum', 56: 'bsc' };
 
 /** How KyberSwap and Velora write the native currency; LI.FI writes the zero address. */
 const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
@@ -58,8 +58,8 @@ const CCTP = '(uint256 polymerTokenFee,uint256 maxCCTPFee,bytes32 nonEVMReceiver
 const BRIDGES = new Interface([`function swapAndStartBridgeTokensViaAcrossV4(${BRIDGE},${STEP}[] steps,${ACROSS}) payable`, `function swapAndStartBridgeTokensViaPolymerCCTP(${BRIDGE},${STEP}[] steps,${CCTP}) payable`]);
 /** The wrapped native token, by chain ID. */
 const WRAPPED: Readonly<Record<number, string>> = Object.fromEntries(BUILT_IN_NETWORKS.flatMap((n) => (RAILGUN_WRAPPED[n.key] ? [[n.chainId, RAILGUN_WRAPPED[n.key]!]] : [])));
-/** `SAME_ASSETS`' USDC: CCTP burns and makes only this one. */
-const USDC = SAME_ASSETS.find((a) => a[1] === '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48')!;
+/** `SAME_ASSETS`' USDC: CCTP burns and makes only this one. Not on BNB Smart Chain: its USDC is Binance's. */
+const { 56: _, ...USDC }: Readonly<Record<number, string>> = SAME_ASSETS.find((a) => a[1] === '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48')!;
 
 /** A service's price, and its transaction for the address. */
 type Offer = { service: Service; out: bigint; build(): Promise<SwapRoute> };

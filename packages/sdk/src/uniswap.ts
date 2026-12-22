@@ -26,6 +26,12 @@ export const SWAPS: Readonly<Record<string, { router: string; quoter: string; us
     quoter: '0xb3d5c3dfc3a7aebff71895a7191796bffc2c81b9',
     usdc: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359',
   },
+  // Read on 2026-12-22, with a quote of 0.01 BNB.
+  bsc: {
+    router: '0x1906c1d672b88cd1b9ac7593301ca990f94eae07',
+    quoter: '0x9f75dd27d6664c475b90e105573e550ff69437b0',
+    usdc: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
+  },
   sepolia: {
     router: '0x3a9d48ab9751398bbfa63ad67599bb04e4bdf98b',
     quoter: '0x61b3f2011a92d183c7dbadbda940a7555ccf9227',

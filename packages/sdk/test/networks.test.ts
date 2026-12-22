@@ -68,7 +68,7 @@ const draft = (over: Partial<NetworkDraft> = {}): NetworkDraft => ({
 test('networks: the built-ins before the open, Sepolia active, and no change until the open', async () => {
   const networks = createNetworks({ showTestnets: true, probe: ok });
   expect(networks.getState().phase).toBe('closed');
-  expect(networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'sepolia']);
+  expect(networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'bsc', 'sepolia']);
   expect(networks.getState().active?.key).toBe('sepolia');
   await expect(networks.select('arbitrum')).rejects.toThrow('not open');
 });
@@ -85,7 +85,7 @@ test('networks: the choice and the added networks stay after a close; a removed 
   expect(networks.getState().active?.key).toBe('arbitrum');
   await networks.close();
   expect(networks.getState()).toMatchObject({ phase: 'closed', active: { key: 'sepolia' } });
-  expect(networks.getState().networks).toHaveLength(4);
+  expect(networks.getState().networks).toHaveLength(5);
 
   await networks.open(await openAppDb(openSql, KEY));
   expect(networks.getState().active?.key).toBe('arbitrum');
@@ -96,7 +96,7 @@ test('networks: the choice and the added networks stay after a close; a removed 
   await networks.close();
   await networks.open(await openAppDb(openSql, KEY));
   expect(networks.getState().active?.key).toBe('sepolia');
-  expect(networks.getState().networks).toHaveLength(4);
+  expect(networks.getState().networks).toHaveLength(5);
 });
 
 test('networks: the testnet setting starts at the host default, and the choice of the user stays after a close', async () => {
@@ -106,11 +106,11 @@ test('networks: the testnet setting starts at the host default, and the choice o
   await expect(networks.setShowTestnets(false)).rejects.toThrow('not open');
   await networks.open(await openAppDb(openSql, KEY));
   expect(networks.getState().showTestnets).toBe(true);
-  expect(shownNetworks(networks.getState()).map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'sepolia']);
+  expect(shownNetworks(networks.getState()).map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'bsc', 'sepolia']);
   await networks.add(draft());
   await networks.setShowTestnets(false);
   // Sepolia and the added Base Sepolia are testnets.
-  expect(shownNetworks(networks.getState()).map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon']);
+  expect(shownNetworks(networks.getState()).map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'bsc']);
   await networks.close();
   expect(networks.getState().showTestnets).toBe(true);
 
@@ -250,7 +250,7 @@ test('networks: host RPCs replace a built-in\'s, and an unknown stored key or a 
   const networks = createNetworks({ showTestnets: true, probe: ok, rpcOverrides: { sepolia: ['https://rpc.ankr.com/eth_sepolia/k'] } });
   await networks.open(db);
   expect(networks.getState().active).toMatchObject({ key: 'sepolia', rpcUrls: ['https://rpc.ankr.com/eth_sepolia/k'] });
-  expect(networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'sepolia']);
+  expect(networks.getState().networks.map((n) => n.key)).toEqual(['ethereum', 'arbitrum', 'polygon', 'bsc', 'sepolia']);
   // Ethereum has RPCs for the scan alone: a host's RPC replaces them too, or the scan would not use it.
   const ethereum = (n: typeof networks) => n.getState().networks.find((x) => x.key === 'ethereum')!;
   expect(ethereum(networks).scanRpcUrls).toEqual(['https://mainnet.gateway.tenderly.co']);
@@ -259,6 +259,25 @@ test('networks: host RPCs replace a built-in\'s, and an unknown stored key or a 
   const keyed = ethereum(createNetworks({ rpcOverrides: { ethereum: ['https://rpc.example/k'] } }));
   expect(keyed.rpcUrls).toEqual(['https://rpc.example/k']);
   expect(keyed.scanRpcUrls).toBeUndefined();
+});
+
+test('networks: one that the user added before it was built in becomes the user\'s edit of the built-in one', async () => {
+  const openSql = memorySql();
+  const db = await openAppDb(openSql, KEY);
+  await writeSetting(db, SETTING.activeNetwork, 'custom-56');
+  await db.run(
+    `INSERT INTO networks (key, chain_id, name, native_symbol, native_name, rpc_urls, color, created_at)
+     VALUES ('custom-56', 56, 'My BNB', 'BNB', 'BNB', '["https://bnb.example/k"]', '#000', 1)`,
+  );
+  const networks = createNetworks({ probe: ok });
+  await networks.open(db);
+  // Its own RPC stays, for the scan too: no request goes to another one.
+  const mine = networks.getState().networks.filter((n) => n.chainId === 56);
+  expect(mine).toMatchObject([{ key: 'bsc', name: 'My BNB', rpcUrls: ['https://bnb.example/k'], builtIn: true, userConfigured: true, logBlocks: 1000 }]);
+  expect(mine[0]!.scanRpcUrls).toBeUndefined();
+  expect(networks.getState().active?.key).toBe('bsc');
+  await networks.restore('bsc');
+  expect(networks.getState().networks.find((n) => n.key === 'bsc')).toMatchObject({ name: 'BNB Smart Chain', scanRpcUrls: ['https://bsc-rpc.publicnode.com'] });
 });
 
 /** A secret store in memory. */

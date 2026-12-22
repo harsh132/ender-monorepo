@@ -154,6 +154,7 @@ export const createLogDiscovery = ({
   const scanNetwork = async (d: SharedSql, n: NetworkInfo, to: string[], mine: number): Promise<void> => {
     const filters = spec.filters(to.map((a) => zeroPadValue(a, 32)));
     let last: unknown = new Error('The network has no RPC.');
+    const chunk = Math.min(chunkBlocks, n.logBlocks ?? chunkBlocks);
     for (const url of n.rpcUrls) {
       if (!shows(n)) return;
       const provider = new JsonRpcProvider(url, n.chainId, { staticNetwork: true, batchMaxCount: 1 });
@@ -170,7 +171,7 @@ export const createLogDiscovery = ({
         let from = start;
         while (from <= latest) {
           if (mine !== generation || !shows(n)) return;
-          const end = Math.min(latest, from + chunkBlocks - 1);
+          const end = Math.min(latest, from + chunk - 1);
           // One query for each filter, in turn (batches of one), then in the chain's order.
           const logs: Log[] = [];
           for (const topics of filters) logs.push(...(await provider.getLogs({ fromBlock: from, toBlock: end, topics })));

@@ -111,7 +111,7 @@ const core = () => {
     }
   }
   // The web build's files are public, and so would be a key in them: it has none.
-  const rpcs = Object.fromEntries(['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'SEPOLIA_RPC'].map((name) => [`process.env.${name}`, JSON.stringify(web ? '' : (process.env[name] ?? env[name] ?? ''))]));
+  const rpcs = Object.fromEntries(['ETHEREUM_RPC', 'ARBITRUM_RPC', 'POLYGON_RPC', 'BSC_RPC', 'SEPOLIA_RPC'].map((name) => [`process.env.${name}`, JSON.stringify(web ? '' : (process.env[name] ?? env[name] ?? ''))]));
   if (!web && rpcs['process.env.SEPOLIA_RPC'] === '""') console.warn('SEPOLIA_RPC is not set: the engine cannot scan Sepolia.');
   // Ender's sponsor: the default, another one, or none.
   const none = process.argv.includes('--no-sponsor');

@@ -3,7 +3,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { gzipSync } from 'node:zlib';
 
 import { poolSize } from '../src/cpu-pool';
-import { copyCursors, distrustCopy, r2EventsSdk, r2TxidsSdk } from '../src/quick-sync-r2';
+import { copyCursors, distrustCopy, keepCopyEnd, r2EventsSdk, r2TxidsSdk } from '../src/quick-sync-r2';
 
 const ETH = { type: 0, id: 1 };
 const id = (block: number, n = 0) => `0x${block.toString(16).padStart(64, '0')}${n.toString(16).padStart(64, '0')}`;
@@ -144,6 +144,37 @@ test('a later sync from a block asks only for the files after it', async () => {
   const asked = cdn();
   expect(blocks((await events(squid(), 45)).commitments)).toEqual(range(45, 59));
   expect(asked).toEqual(['head.json', 'chunks/4', 'tail/59']);
+});
+
+// A block that is saved and not read hides a payment.
+test('the RPC scan starts after the copy, only when each event up to there is written', async () => {
+  const saved = async (o: { files?: object; last?: number; invalid?: number; pending?: boolean } = {}) => {
+    cdn(o.files);
+    await events(squid());
+    let block = o.last;
+    const engine = { getLastSyncedBlock: async () => block, setLastSyncedBlock: async (_v: string, _c: object, b: number) => void (block = b) };
+    const tree = { getFirstInvalidMerklerootTree: () => o.invalid, hasPendingWrites: () => o.pending ?? false };
+    await keepCopyEnd(engine, tree, 'V2', ETH);
+    const first = block;
+    // One QuickSync gives one block: the next one has its own.
+    block = undefined;
+    await keepCopyEnd(engine, tree, 'V2', ETH);
+    expect(block).toBeUndefined();
+    return first;
+  };
+  expect(await saved()).toBe(59);
+  // The Squid gave a file's blocks: it can be behind them.
+  expect(await saved({ files: { bad: ['chunks/2'] } })).toBeUndefined();
+  expect(await saved({ files: { bad: ['tail/59'] } })).toBeUndefined();
+  // A cursor after the last file.
+  expect(await saved({ files: { files: (name: string) => (name === 'head.json' ? JSON.stringify({ ...head, cursor: 100 }) : fileOf(name)) } })).toBeUndefined();
+  expect(await saved({ last: 40 })).toBe(59);
+  expect(await saved({ last: 80 })).toBe(80);
+  expect(await saved({ invalid: 0 })).toBeUndefined();
+  expect(await saved({ pending: true })).toBeUndefined();
+  expect(await saved({ files: { bad: ['head.json'] } })).toBeUndefined();
+  const noNullifiers = (name: string) => (name === 'chunks/2' ? gzipSync(JSON.stringify({ ...between(20, 29), nullifiers: undefined })) : fileOf(name));
+  expect(await saved({ files: { files: noNullifiers } })).toBeUndefined();
 });
 
 // None for Sepolia: RAILGUN would store an array with 11 million places. None for a chain with no copy.

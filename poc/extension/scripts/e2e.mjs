@@ -236,7 +236,7 @@ mkdirSync(profile, { recursive: true });
   if (statusOf(result.firstOpen.sepolia) !== 'done') throw new Error(`the first scan of Sepolia did not end: ${result.firstOpen.sepolia} ${result.firstOpen.error}`);
   // Every RAILGUN network is in the queue, in the order of the list.
   const scanned = result.firstOpen.scans.map((l) => l.split(':')[0]);
-  check(JSON.stringify(scanned) === '["ethereum","arbitrum","polygon","sepolia"]', `not every RAILGUN network is in the private balances: ${scanned}`);
+  check(JSON.stringify(scanned) === '["ethereum","arbitrum","polygon","bsc","sepolia"]', `not every RAILGUN network is in the private balances: ${scanned}`);
   if (wallet.zk) check(result.firstOpen.address === wallet.zk, `the 0zk address is not the wallet file's: ${result.firstOpen.address}`);
   check(result.firstOpen.balances.length > 0, 'the first open shows no balances');
   // The private activity, from the engine's own history: the test wallet's Sepolia shields at least.
@@ -337,8 +337,8 @@ mkdirSync(profile, { recursive: true });
   await page.waitForFunction(() => /^Public: ready$/.test(document.querySelector('#public')?.textContent ?? ''), { timeout: 90_000, polling: 200 }).catch(() => {});
   result.publicRows = await publicRows(page);
   const count = (key) => result.publicRows.filter((r) => r.startsWith(`${key} ${index0} `)).length;
-  result.publicCounts = Object.fromEntries(['ethereum', 'arbitrum', 'polygon', 'sepolia'].map((k) => [k, count(k)]));
-  check(JSON.stringify(result.publicCounts) === '{"ethereum":6,"arbitrum":8,"polygon":8,"sepolia":3}', `not every network was listed: ${JSON.stringify(result.publicCounts)}`);
+  result.publicCounts = Object.fromEntries(['ethereum', 'arbitrum', 'polygon', 'bsc', 'sepolia'].map((k) => [k, count(k)]));
+  check(JSON.stringify(result.publicCounts) === '{"ethereum":6,"arbitrum":8,"polygon":8,"bsc":7,"sepolia":3}', `not every network was listed: ${JSON.stringify(result.publicCounts)}`);
   // A free mainnet RPC can refuse: its rows then show an error. Sepolia's keyed RPC must not.
   result.publicErrors = result.publicRows.filter((r) => r.includes(' · ')).length;
   const sepoliaRows = result.publicRows.filter((r) => r.startsWith('sepolia '));

@@ -2,7 +2,7 @@ import { concat } from 'ethers';
 
 /** EIP-7702's pieces that the batch and the send share. */
 
-/** Simple7702Account, built against EntryPoint v0.9; read on Ethereum, Arbitrum, Polygon and Sepolia on 2026-11-14. */
+/** Simple7702Account, built against EntryPoint v0.9; read on Ethereum, Arbitrum, Polygon and Sepolia on 2026-11-14, on BNB Smart Chain on 2026-12-22. */
 export const SIMPLE_7702_ACCOUNT = '0xa46cc63eBF4Bd77888AA327837d20b23A63a56B5';
 /** keccak256 of its runtime code, the same on each of those networks: other code there is not it. */
 export const SIMPLE_7702_ACCOUNT_CODE_HASH = '0xc443c078781889c491bf2b29230504c029e910018b6be8ee67f4e36422b9d8cb';

@@ -83,6 +83,25 @@ const setup = async () => {
 
 const it = ANVIL ? test : test.skip;
 
+it('batch: a chain with a base fee of 0 (BNB Smart Chain) has EIP-1559 fees at its gas price', async () => {
+  const w = await setup();
+  await chain.send('anvil_setNextBlockBaseFeePerGas', ['0x0']);
+  await chain.send('anvil_mine', ['0x1']);
+  try {
+    // ethers says that such a chain has no EIP-1559 fees.
+    expect((await chain.getFeeData()).maxFeePerGas).toBeNull();
+    const p = await w.batch.preview({ network: 'custom-31337', from: 0, calls: [{ to: Wallet.createRandom().address, value: 1n }] });
+    expect(p.gasPrice).toBeNull();
+    expect(BigInt(p.maxFeePerGas!)).toBeGreaterThan(0n);
+    expect(p.maxPriorityFeePerGas).toBe(p.maxFeePerGas);
+    const receipt = (await chain.waitForTransaction(await w.send.send(p)))!;
+    expect([receipt.type, receipt.status]).toEqual([4, 1]);
+  } finally {
+    await chain.send('anvil_setNextBlockBaseFeePerGas', ['0x3b9aca00']);
+    await chain.send('anvil_mine', ['0x1']);
+  }
+});
+
 it('batch: an address with no code delegates in the same transaction; the next batch needs no authorization', async () => {
   const w = await setup();
   const [a, b] = [Wallet.createRandom().address, Wallet.createRandom().address];

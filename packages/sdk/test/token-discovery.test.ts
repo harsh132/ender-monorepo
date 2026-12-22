@@ -66,7 +66,8 @@ const until = async (check: () => boolean) => {
   expect(check()).toBe(true);
 };
 
-const LOCAL: NetworkInfo = { ...BUILT_IN_NETWORKS[0]!, key: 'custom-31337', chainId: 31337, name: 'Local', shortName: 'Local', rpcUrls: [RPC], builtIn: false, isTestnet: false };
+/** `logBlocks`: this chain's RPC takes fewer blocks than the discovery's default. */
+const LOCAL: NetworkInfo = { ...BUILT_IN_NETWORKS[0]!, logBlocks: 5, key: 'custom-31337', chainId: 31337, name: 'Local', shortName: 'Local', rpcUrls: [RPC], builtIn: false, isTestnet: false };
 const ERC20 = new Interface(['function transfer(address,uint256)']);
 
 const it = ANVIL ? test : test.skip;

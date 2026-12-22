@@ -959,18 +959,18 @@ try {
   await click('Save', 'button', 'dialog[open]');
   await sheetGone();
   if ((await text('.wname')) !== 'My wallet') errors.push('a wallet without a name is not "My wallet"');
-  // "Show testnets": off in a new wallet, with the three mainnets only. On, Sepolia shows; the rest of the walk has it on.
+  // "Show testnets": off in a new wallet, with the four mainnets only. On, Sepolia shows; the rest of the walk has it on.
   const testnets = '[role="switch"][aria-label="Show testnets"]';
   await click('Networks');
   await screen('networks');
   if ((await page.$eval(testnets, (el) => el.getAttribute('aria-checked'))) !== 'false') errors.push('a new wallet has the test networks on');
   const mainnets = await page.$$eval('[data-screen="networks"] .row .row-title', (titles) => titles.map((el) => el.textContent));
-  if (mainnets.join() !== 'Ethereum Mainnet,Arbitrum One,Polygon') errors.push(`with the test networks off, the networks are ${mainnets}`);
+  if (mainnets.join() !== 'Ethereum Mainnet,Arbitrum One,Polygon,BNB Smart Chain') errors.push(`with the test networks off, the networks are ${mainnets}`);
   await page.locator(testnets).click();
   await page.waitForSelector(`${testnets}[aria-checked="true"]`);
   const nets = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((row) => row.textContent));
-  if (nets.length !== 4 || !/^Ethereum MainnetChain 1 · eth\.drpc\.org\$[\d,]+\.\d\d$/.test(nets[0]) || !nets[3].endsWith('$0.00')) errors.push('the networks are ' + nets.join(' | '));
-  if ((await page.$$('.net-configured button.row')).length !== 4) errors.push('a pre-added network cannot be opened');
+  if (nets.length !== 5 || !/^Ethereum MainnetChain 1 · eth\.drpc\.org\$[\d,]+\.\d\d$/.test(nets[0]) || !nets[4].endsWith('$0.00')) errors.push('the networks are ' + nets.join(' | '));
+  if ((await page.$$('.net-configured button.row')).length !== 5) errors.push('a pre-added network cannot be opened');
   await shoot('networks');
   await back('settings');
 
@@ -1479,9 +1479,9 @@ try {
   }
   if ((await addNetwork('31337', `http://127.0.0.1:8545/${KEY_IN_URL}`)) !== null) errors.push('the network was not added');
   const netRows = await page.$$eval('[data-screen="networks"] .row', (rows) => rows.map((row) => row.textContent));
-  if (netRows.length !== 5 || !netRows[4].startsWith('LocalChain 31337 · 127.0.0.1:8545')) errors.push(`the networks after the add: ${netRows.join(' | ')}`);
+  if (netRows.length !== 6 || !netRows[5].startsWith('LocalChain 31337 · 127.0.0.1:8545')) errors.push(`the networks after the add: ${netRows.join(' | ')}`);
   // Every network opens, regardless of how it was added.
-  if ((await page.$$('.net-configured button.row')).length !== 5) errors.push('a network could not be opened');
+  if ((await page.$$('.net-configured button.row')).length !== 6) errors.push('a network could not be opened');
   await shoot('networks-added');
   await back('settings');
 
@@ -1590,14 +1590,14 @@ try {
   await sheetIs('network');
   const about = await text(`${sheet} [data-sheet="network"]`);
   if (!(await text('dialog[open]')).includes('Local network') || !about.includes('local node')) errors.push('local network classification or privacy message missing');
-  if (!about.includes('Reads from127.0.0.1:8545') || netRows[4].includes('$')) errors.push(`the sheet of the added network: ${about}`);
+  if (!about.includes('Reads from127.0.0.1:8545') || netRows[5].includes('$')) errors.push(`the sheet of the added network: ${about}`);
   await shoot('network-sheet');
   await click('Remove the network', 'button', sheet);
   await sheetIs('confirm-change');
   if (!(await text('[data-sheet="confirm-change"]')).includes('funds stay on the chain')) errors.push('missing network removal explanation');
   await click('Remove', 'button', '[data-sheet="confirm-change"]');
   await sheetGone();
-  await page.waitForFunction(() => document.querySelectorAll('[data-screen="networks"] .row').length === 4);
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="networks"] .row').length === 5);
   // No page has the URL, with its key: only its host.
   if ((await page.content()).includes(KEY_IN_URL) || JSON.stringify(await page.evaluate(() => ({ ...localStorage }))).includes(KEY_IN_URL)) errors.push('a page or its storage has the URL of the network that the user added');
   await back('settings');

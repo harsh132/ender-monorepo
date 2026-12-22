@@ -11,6 +11,7 @@ export const RAILGUN_NETWORKS: Readonly<Record<string, string>> = {
   ethereum: 'Ethereum',
   arbitrum: 'Arbitrum',
   polygon: 'Polygon',
+  bsc: 'BNB_Chain',
   sepolia: 'Ethereum_Sepolia',
 };
 
@@ -22,6 +23,7 @@ export const RAILGUN_WRAPPED: Readonly<Record<string, string>> = {
   ethereum: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
   arbitrum: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1',
   polygon: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270',
+  bsc: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
   sepolia: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14',
 };
 
@@ -37,6 +39,8 @@ export type NetworkInfo = {
   rpcUrls: string[];
   /** The RPCs of RAILGUN's engine, when `rpcUrls` cannot serve its scan (a built-in's only). */
   scanRpcUrls?: string[];
+  /** The most blocks in one `eth_getLogs` of the token and NFT discovery, when its RPCs take fewer than the default (a built-in's only). */
+  logBlocks?: number;
   /** '' means no explorer. */
   blockExplorer: string;
   /** The colour of the network's dot in lists. */
@@ -49,7 +53,7 @@ export type NetworkInfo = {
 };
 
 /**
- * Ender's built-in networks: the four RAILGUN chains. Each RPC was checked by Ender's
+ * Ender's built-in networks: the five RAILGUN chains. Each RPC was checked by Ender's
  * `scripts/check-networks.ts`. The RAILGUN scan asks for 500 blocks in one `eth_getLogs`, which many
  * free RPCs refuse. A host can replace a network's RPCs, the scan's too (`rpcOverrides`).
  */
@@ -97,6 +101,24 @@ export const BUILT_IN_NETWORKS: readonly NetworkInfo[] = [
     scanRpcUrls: ['https://polygon.gateway.tenderly.co'],
     blockExplorer: 'https://polygonscan.com',
     color: '#8247E5',
+    isTestnet: false,
+    builtIn: true,
+  },
+  {
+    key: 'bsc',
+    chainId: 56,
+    name: 'BNB Smart Chain',
+    shortName: 'BSC',
+    nativeCurrency: { symbol: 'BNB', name: 'BNB', decimals: 18 },
+    // Checked on 2026-12-22. PublicNode keeps the logs of about the last 75 minutes. That is enough for the
+    // scan, which starts after the QuickSync copy (some minutes old). thirdweb's serves old logs and a
+    // log query with no contract, 1,000 blocks at most: it is last here, for the logs of the discovery.
+    // It is not in the scan, because it refuses more than about one request in 2 s (HTTP 429).
+    rpcUrls: ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org', 'https://56.rpc.thirdweb.com'],
+    scanRpcUrls: ['https://bsc-rpc.publicnode.com'],
+    logBlocks: 1_000,
+    blockExplorer: 'https://bscscan.com',
+    color: '#F0B90B',
     isTestnet: false,
     builtIn: true,
   },
@@ -179,6 +201,15 @@ export const BUILT_IN_TOKENS: Readonly<Record<number, readonly TokenInfo[]>> = {
     { address: '0x1bfd67037b42cf73acf2047067bd4f2c47d9bfd6', symbol: 'WBTC', name: 'Wrapped BTC', decimals: 8 },
     { address: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270', symbol: 'WPOL', name: 'Wrapped POL', decimals: 18 },
   ],
+  // Read on chain on 2026-12-22. Binance's own bridged tokens: USDC and USDT have 18 decimals here, not 6.
+  56: [
+    { address: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d', symbol: 'USDC', name: 'USD Coin', decimals: 18 },
+    { address: '0x55d398326f99059ff775485246999027b3197955', symbol: 'USDT', name: 'Tether USD', decimals: 18 },
+    { address: '0x2170ed0880ac9a755fd29b2688956bd959f933f8', symbol: 'ETH', name: 'Ethereum Token', decimals: 18 },
+    { address: '0x1af3f329e8be154074d8769d1ffa4ee058b1dbc3', symbol: 'DAI', name: 'Dai Token', decimals: 18 },
+    { address: '0x7130d2a12b9bcbfae4f2634d864a1ee1ce3ead9c', symbol: 'BTCB', name: 'BTCB Token', decimals: 18 },
+    { address: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c', symbol: 'WBNB', name: 'Wrapped BNB', decimals: 18 },
+  ],
   11155111: [
     { address: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14', symbol: 'WETH', name: 'Wrapped Ether', decimals: 18 },
     { address: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238', symbol: 'USDC', name: 'USD Coin', decimals: 6 },
@@ -188,11 +219,12 @@ export const BUILT_IN_TOKENS: Readonly<Record<number, readonly TokenInfo[]>> = {
 /**
  * One asset on each network, by chain ID: what a bridge carries from one to another, and gives back
  * when it cannot arrive. Tokens of `BUILT_IN_TOKENS`; the native currency as its wrapped token.
+ * On BNB Smart Chain, no DAI and no BTCB: no bridge carries them with no other swap there.
  */
 export const SAME_ASSETS: readonly Readonly<Record<number, string>>[] = [
-  { 1: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', 137: '0x7ceb23fd6bc0add59e62ac25578270cff1b9f619', 42161: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1' }, // ETH
-  { 1: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 137: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', 42161: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' }, // USDC
-  { 1: '0xdac17f958d2ee523a2206206994597c13d831ec7', 137: '0xc2132d05d31c914a87c6611c10748aeb04b58e8f', 42161: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9' }, // USDT
+  { 1: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', 137: '0x7ceb23fd6bc0add59e62ac25578270cff1b9f619', 42161: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', 56: '0x2170ed0880ac9a755fd29b2688956bd959f933f8' }, // ETH
+  { 1: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 137: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', 42161: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', 56: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d' }, // USDC
+  { 1: '0xdac17f958d2ee523a2206206994597c13d831ec7', 137: '0xc2132d05d31c914a87c6611c10748aeb04b58e8f', 42161: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9', 56: '0x55d398326f99059ff775485246999027b3197955' }, // USDT
   { 1: '0x6b175474e89094c44da98b954eedeac495271d0f', 137: '0x8f3cf7ad23cd3cadbd9735aff958023239c6a063', 42161: '0xda10009cbd5d07dd0cecc66161fc93d7c9000da1' }, // DAI
   { 1: '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599', 137: '0x1bfd67037b42cf73acf2047067bd4f2c47d9bfd6', 42161: '0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f' }, // WBTC
 ];
@@ -361,6 +393,7 @@ const checked = (d: NetworkDraft): NetworkInfo => {
     isTestnet: d.isTestnet ?? false,
     builtIn: !!known,
     userConfigured: true,
+    ...(known?.logBlocks && { logBlocks: known.logBlocks }),
   };
 };
 
@@ -539,6 +572,12 @@ export const createNetworks = ({
       const done = queue.then(async () => {
         if (session !== s) return;
         try {
+          // A network that the user added before it was built in: it stays as the user's edit of the built-in one.
+          for (const { key, chainId } of builtIns) {
+            const old = customKey(chainId);
+            await db.run('UPDATE networks SET key = ? WHERE key = ?', [key, old]);
+            if ((await readSetting(db, SETTING.activeNetwork)) === old) await writeSetting(db, SETTING.activeNetwork, key);
+          }
           const rows = await db.all<Row>(
             `SELECT key, chain_id, name, short_name, native_symbol, native_name, native_decimals,
                     rpc_urls, block_explorer, color, is_testnet

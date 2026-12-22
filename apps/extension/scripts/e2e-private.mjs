@@ -242,7 +242,7 @@ try {
   const closed = 'http://127.0.0.1:9';
   const built = spawnSync('bun', ['scripts/build.mjs', ...(PAY === 'account' ? ['--no-sponsor'] : [])], {
     cwd: app,
-    env: { ...process.env, DIST: dist, SEPOLIA_RPC: FORK, ETHEREUM_RPC: closed, ARBITRUM_RPC: closed, POLYGON_RPC: closed, ENDER_FORK: '1', SPONSOR_URL, SPONSOR_CHAINS: String(CHAIN_ID) },
+    env: { ...process.env, DIST: dist, SEPOLIA_RPC: FORK, ETHEREUM_RPC: closed, ARBITRUM_RPC: closed, POLYGON_RPC: closed, BSC_RPC: closed, ENDER_FORK: '1', SPONSOR_URL, SPONSOR_CHAINS: String(CHAIN_ID) },
     stdio: 'inherit',
     shell: true,
   });

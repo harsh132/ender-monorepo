@@ -537,10 +537,16 @@ try {
     await click('Remove', '[data-sheet="confirm-change"] button');
     await page.waitForSelector('.net-restore button');
     await page.waitForSelector('dialog[open]', { hidden: true });
-    check(await page.$$eval('.net-configured button', (items) => items.length === 2), `${theme}: default was not removed`);
+    check(await page.$$eval('.net-configured button', (items) => items.length === 3), `${theme}: default was not removed`);
     await click('Ethereum Mainnet', '.net-restore button');
     await page.waitForFunction(() => !document.querySelector('.net-restore'));
     check(await page.$eval('.net-configured', (el) => el.textContent.includes('Ethereum Mainnet') && !el.textContent.includes('mine.example.com')), `${theme}: default not restored`);
+    // The built-in network whose directory entry has several providers: the directory offers it once it is removed.
+    await click('BNB Smart Chain', '.net-configured button');
+    await click('Remove the network', 'dialog button');
+    await click('Remove', '[data-sheet="confirm-change"] button');
+    await page.waitForSelector('.net-restore button');
+    await page.waitForSelector('dialog[open]', { hidden: true });
     await click('Browse Chainlist', '.net-action');
     await page.waitForSelector('.net-results[data-status="failed"] .row');
     check(await page.$eval('.net-results', (el) => el.textContent.includes('Base') && !el.textContent.includes('Sepolia')), `${theme}: missing built-in results or disabled testnets visible`);
