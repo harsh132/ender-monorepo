@@ -220,7 +220,7 @@ const App = () => {
       </div>
       {session.error && <div className="error" id="session-error">{session.error}</div>}
       <div className="dim" id="network">
-        Network: {networks.active.key} · {networks.phase} · {networks.networks.length} networks
+        Network: {networks.active?.key ?? 'none'} · {networks.phase} · {networks.networks.length} networks
       </div>
       {networks.error && <div className="error" id="network-error">{networks.error}</div>}
       {networks.phase === 'ready' &&

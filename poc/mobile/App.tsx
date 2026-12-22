@@ -80,7 +80,7 @@ appDbKeyFrom(secrets)
   .catch((e) => console.log('[poc]', `app database failed: ${e instanceof Error ? e.message : String(e)}`));
 networks.subscribe(() => {
   const n = networks.getState();
-  console.log('[poc]', `network ${n.active.key} ${n.phase} n=${n.networks.length} testnets=${n.showTestnets}`);
+  console.log('[poc]', `network ${n.active?.key ?? 'none'} ${n.phase} n=${n.networks.length} testnets=${n.showTestnets}`);
 });
 
 /** The phone check's added network. */
@@ -362,7 +362,7 @@ export default function App() {
         )}
 
         <Text style={styles.line} testID="network">
-          Network: {nets.active.key} · {nets.phase} · {nets.networks.length} networks
+          Network: {nets.active?.key ?? 'none'} · {nets.phase} · {nets.networks.length} networks
         </Text>
         {nets.error && <Text style={styles.error}>{nets.error}</Text>}
         {nets.phase === 'ready' && (
