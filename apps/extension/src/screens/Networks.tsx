@@ -261,8 +261,9 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
   const known = BUILT_IN_NETWORKS.find((n) => n.chainId === chainId);
   const previous = (!changedChain && edit ? edit.nativeCurrency.decimals : known?.nativeCurrency.decimals) ?? 18;
   const hidden = isTestnet && !showTestnets;
-  const previousType = edit?.isTestnet ?? preset?.isTestnet ?? known?.isTestnet ?? false;
-  const typeChanged = isTestnet !== previousType;
+  // A new manual chain has no previous classification to change.
+  const previousType = edit?.isTestnet ?? preset?.isTestnet ?? known?.isTestnet;
+  const typeChanged = (testnet: boolean) => previousType !== undefined && testnet !== previousType;
   const defaultDecimals = known?.nativeCurrency.decimals;
   const add = async (e: FormEvent) => {
     e.preventDefault();
@@ -275,7 +276,7 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
     setError(null);
     const draft = { ...form, rpcUrl, chainId, decimals, isTestnet, currencyName: form.currencyName.trim() || undefined };
     const scanFailed = !!known && !!rpcUrl && !(await wallet.networks.supportsScan(rpcUrl).catch(() => false));
-    if (scanFailed || decimals !== previous || changedChain || hidden || typeChanged) {
+    if (scanFailed || decimals !== previous || changedChain || hidden || typeChanged(isTestnet)) {
       setBusy(false);
       setReview({ draft, scanFailed, previous });
     } else save(draft);
@@ -365,7 +366,7 @@ export const AddNetwork = ({ preset, edit }: { preset?: DirectoryNetwork; edit?:
           onConfirm={() => save(review.draft)} onCancel={() => setReview(null)}>
           <KeyValue label="Network">{review.draft.name} · {review.draft.chainId}</KeyValue>
           {review.previous !== review.draft.decimals && <DecimalWarning previous={review.previous} reference={defaultDecimals} next={review.draft.decimals} symbol={review.draft.symbol} />}
-          {review.draft.isTestnet !== previousType && <TypeChange testnet={review.draft.isTestnet} />}
+          {typeChanged(review.draft.isTestnet) && <TypeChange testnet={review.draft.isTestnet} />}
           {changedChain && <Notice tone="negative">This replaces {edit?.name} and its RPC settings. Funds and activity stay on the original chain.</Notice>}
           {review.scanFailed && <Notice tone="negative">Ender couldn't verify private scanning on {hostOf(review.draft.rpcUrl)}. Private balances may stop updating. Choose another RPC or save anyway.</Notice>}
           {review.draft.isTestnet && !showTestnets && <p className="caption">This network will be hidden. Turn on Show testnets in Networks to see it.</p>}

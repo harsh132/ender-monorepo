@@ -458,6 +458,22 @@ try {
     await page.$$eval('.net-group img', (icons) => Promise.all(icons.map((icon) => icon.decode())));
     check(!await page.$('.net-page > p[role="status"]'), 'Untouched testnets should be quiet');
     await shoot('networks');
+    // A new testnet will be hidden, but it has never been a mainnet.
+    await click('Add a network', '.net-page button');
+    await screen('add-network');
+    for (const [name, value] of Object.entries({ name: 'Local', chainId: '31337', rpcUrl: 'http://127.0.0.1:8545', symbol: 'ETH' })) {
+      await page.locator(`[data-screen="add-network"] input[name="${name}"]`).fill(value);
+    }
+    await click('More settings', '[data-screen="add-network"] summary');
+    await page.locator('[role="switch"][aria-label="Test network"]').click();
+    await click('Add the network');
+    await page.waitForSelector('[data-sheet="confirm-change"]');
+    check(await page.$eval('[data-sheet="confirm-change"]', (el) =>
+      el.textContent.includes('will be hidden') && !el.textContent.includes('Mainnet → Testnet')), 'New testnet reported as a network type change');
+    await click('Cancel', '[data-sheet="confirm-change"] button');
+    await page.waitForSelector('dialog[open]', { hidden: true });
+    await click('Networks', '.side-nav button');
+    await screen('networks');
     const toggleTestnets = () => page.locator('[role="switch"][aria-label="Show testnets"]').click();
     await toggleTestnets();
     for (const [name, direction] of [['Sepolia', 'Testnet → Mainnet'], ['Ethereum Mainnet', 'Mainnet → Testnet']]) {

@@ -69,16 +69,16 @@ export const Screen = ({ name, title, onBack, footer, children }: { name: string
 };
 
 /**
- * The mark of a token that is not built in, with its contract cut short, so that the user can tell
- * it from a built-in token with the same symbol. Nothing for a built-in token.
+ * Distinguish custom assets from built-in ones with the same symbol.
+ * Native currencies have no contract address to show beside the mark.
  */
 export const TokenNote = ({ token }: { token: TokenInfo }) =>
-  token.builtIn || !token.address ? null : (
+  token.builtIn ? null : (
     <span className="unlisted">
       <span role="img" aria-label="Not a built-in token" title="Not a built-in token: you added it, or the wallet found it">
         <Icon name="scan" size={13} />
       </span>
-      <span className="mono">{short(token.address)}</span>
+      {token.address && <span className="mono">{short(token.address)}</span>}
     </span>
   );
 
