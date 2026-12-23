@@ -49,8 +49,6 @@ export type PublicBalancesState = {
    * `mixnet`: the requests go through a mixnet that was not connected, so the network is not the cause.
    */
   failed: Array<{ network: string; error: string; mixnet: boolean }>;
-  /** The networks whose live read still runs, for as long as the phase is `loading`. */
-  reading: string[];
   /**
    * Every address on every network that the wallet shows, in the list's order: by network, then
    * by address, the native currency first. A filter by network or token is the UI's.
@@ -194,7 +192,7 @@ export const createPublicBalances = ({
   limits?: { direct?: ReadLimits; mixnet?: ReadLimits };
   retryMs?: number;
 }): PublicBalancesService => {
-  let state: PublicBalancesState = { phase: 'locked', balances: [], failed: [], reading: [] };
+  let state: PublicBalancesState = { phase: 'locked', balances: [], failed: [] };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<PublicBalancesState>): void => {
     state = { ...state, ...patch };
@@ -295,7 +293,6 @@ export const createPublicBalances = ({
         const { error, mixnet } = s.reads.get(n.key)!;
         return error === null ? [] : [{ network: n.key, error, mixnet }];
       }),
-      reading: nets.filter((n) => !s.reads.get(n.key)!.done).map((n) => n.key),
     });
   };
 
@@ -413,7 +410,7 @@ export const createPublicBalances = ({
   const load = (s: Session, all = false): Promise<void> => {
     if (networks.getState().phase !== 'ready' || tokens.getState().phase !== 'ready') {
       stopAll(s);
-      set({ phase: 'loading', balances: [], failed: [], reading: [] });
+      set({ phase: 'loading', balances: [], failed: [] });
       return Promise.resolve();
     }
     const nets = shownNetworks(networks.getState());
@@ -477,7 +474,7 @@ export const createPublicBalances = ({
       session = null;
       s?.offs.forEach((off) => off());
       if (s) stopAll(s);
-      set({ phase: 'locked', balances: [], failed: [], reading: [] });
+      set({ phase: 'locked', balances: [], failed: [] });
       return writes.then(() => {});
     },
     refresh: () => (session ? load(session, true) : Promise.reject(new Error('Unlock the wallet first.'))),

@@ -113,8 +113,8 @@ export const Home = ({
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { tokens, allTokens, holdings, pending, blocked, loading, scans, ...portfolio } = useStore(wallet.portfolio);
-  const { mode, worker } = useStore(wallet.rpc);
+  const { tokens, allTokens, holdings, pending, blocked, loading, complete, scans, unread: notRead } = useStore(wallet.portfolio);
+  const { mode } = useStore(wallet.rpc);
   const activity = useStore(wallet.activity);
   const { networks } = useStore(wallet.networks);
   const { accounts, privateAddress } = useStore(wallet.accounts);
@@ -166,18 +166,12 @@ export const Home = ({
   }, [pending.length]);
 
   const empty = holdings.length === 0 && pending.length === 0 && blocked.length === 0;
-  // Before the first read ends, an empty wallet is not yet known to be empty.
-  const reading = empty && loading;
   const nameOf = (key: string): string => networks.find((n) => n.key === key)?.shortName ?? key;
   // The networks whose public balances did not load. The mixnet can be the cause: then it is one problem, not one for each network.
-  const failed = portfolio.unread.filter((u) => !network || u.network === network);
+  const failed = notRead.filter((u) => !network || u.network === network);
   const silent = failed.filter((u) => !u.mixnet).map((u) => nameOf(u.network));
   const offline = failed.some((u) => u.mixnet);
   const mixnet = mode === 'nym' ? 'Nym' : 'Nox';
-  const readingText =
-    mode !== 'direct' && (worker === 'off' || worker === 'booting') ? `${mixnet} is starting. Your balances come after it…` :
-    // The last ones: the user sees which network the wallet waits for.
-    portfolio.reading.length > 0 && portfolio.reading.length <= 2 ? `Still reading ${AND.format(portfolio.reading.map(nameOf))}…` : 'Reading your balances…';
   const waiting = pending.filter((p) => !network || p.network === network);
   const refused = blocked.filter((b) => !network || b.network === network);
   // One row for each asset: a built-in token on several networks is one row, and a token that is not built in has its own.
@@ -219,7 +213,7 @@ export const Home = ({
       <>
         <div className="ghost">
           <i />
-          {reading ? readingText : failed.length ? 'No tokens found yet.' : 'Your tokens show here.'}
+          {!loading && 'Your tokens show here.'}
         </div>
         <div className="ghost">
           <i />
@@ -396,7 +390,7 @@ export const Home = ({
         {/* `data-counts`: the total in view is not yet the total, because it counts. */}
         <p className="total-line" data-counts={counted !== total || undefined}>
           <span className="total-wrap" title={!hidden && total >= 1_000_000 ? usd(total, 'down', true) : undefined}>
-            <Amount className="total">{reading ? '…' : (empty && failed.length) || worthText(holdings, tokens) === null ? '—' : usd(counted, 'down')}</Amount>
+            <Amount className="total">{(empty && !complete) || worthText(holdings, tokens) === null ? '—' : usd(counted, 'down')}</Amount>
             {/* What the total does not count: information, behind the "?" at its end. */}
             {notCounted(unpriced(holdings, tokens)) && (
               <span className="total-note">
@@ -421,7 +415,8 @@ export const Home = ({
           Swap
         </Button>
       </div>
-      {empty && !reading && !failed.length && <div className="total-none"><h2>Nothing here yet</h2><p>Receive a token to start.</p></div>}
+      {/* It does not wait for the networks: a token shows when its read finds it. */}
+      {empty && !loading && <div className="total-none"><h2>No tokens yet</h2><p>Receive a token to start.</p></div>}
       {/* The reads of the private balance, and the ones that failed, are in the notifications (the top bar). */}
       <div className="tabrow stag" style={nth(3)}>
         <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />
@@ -445,7 +440,7 @@ export const Home = ({
       <div ref={list} data-list={tab}>
         {lists[tab]}
       </div>
-      {tab === 'tokens' && !reading && <Row leading={<Disc icon="plus" />} title="Add a token" meta="By its contract" onClick={() => nav.go({ name: 'add-token', ...(network && { network }) })} />}
+      {tab === 'tokens' && <Row leading={<Disc icon="plus" />} title="Add a token" meta="By its contract" onClick={() => nav.go({ name: 'add-token', ...(network && { network }) })} />}
       {tab === 'nfts' && !nftsReading && <Row leading={<Disc icon="plus" />} title="Add an NFT" meta="By its contract and token ID" onClick={() => nav.go({ name: 'add-nft', ...(network && { network }) })} />}
       <div className="tail" />
     </div>

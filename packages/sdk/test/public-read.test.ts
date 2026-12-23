@@ -167,9 +167,9 @@ test('a silent network ends at its limit, holds back no other, and its late answ
   const w = await setUp([network('good', 101, good.url), network('silent', 102, silent.url)], { limits: FAST, retryMs: 60_000 });
   const opened = w.open();
   await until(() => w.raws('good')[0] === '1');
-  expect(w.balances.getState()).toMatchObject({ phase: 'loading', reading: ['silent'], failed: [] });
+  expect(w.balances.getState()).toMatchObject({ phase: 'loading', failed: [] });
   await opened;
-  expect(w.balances.getState()).toMatchObject({ phase: 'ready', reading: [], failed: [{ network: 'silent', mixnet: false }] });
+  expect(w.balances.getState()).toMatchObject({ phase: 'ready', failed: [{ network: 'silent', mixnet: false }] });
   expect(w.raws('silent')).toEqual([null, null, null]);
 
   silent.release();
@@ -200,7 +200,7 @@ test('a network that failed is read again by itself, with no "loading" in betwee
   const asked = node.calls.length;
   await Bun.sleep(200);
   expect(node.calls.length).toBe(asked);
-  expect(w.balances.getState()).toEqual({ phase: 'locked', balances: [], failed: [], reading: [] });
+  expect(w.balances.getState()).toEqual({ phase: 'locked', balances: [], failed: [] });
 });
 
 test('a change to direct RPC reads again at once only what did not answer', async () => {

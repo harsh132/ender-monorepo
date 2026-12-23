@@ -289,10 +289,10 @@ export type PortfolioState = {
   holdings: Holding[];
   pending: Pending[];
   blocked: Blocked[];
-  /** A read runs before the wallet has any amount: an empty list is not yet "nothing". */
+  /** Just after an unlock: the saved amounts are not here yet, so an empty list says nothing. It does not wait for a network. */
   loading: boolean;
-  /** The networks whose public balances are not read yet, while `loading`. */
-  reading: string[];
+  /** Each public balance was read, now or at an earlier time. If not, an empty wallet has no total: what is not read is never 0. */
+  complete: boolean;
   /**
    * The networks whose public balances did not load: what the wallet shows of them can be missing or
    * old, and is never 0. The wallet reads them again by itself, and `refresh` does it now.

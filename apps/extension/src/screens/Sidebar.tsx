@@ -112,7 +112,7 @@ export const Sidebar = ({
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { holdings, tokens, scans, loading, unread: notRead } = useStore(wallet.portfolio);
+  const { holdings, tokens, scans, complete, unread: notRead } = useStore(wallet.portfolio);
   const name = useStore(wallet.walletName).name;
   const { privateAddress } = useStore(wallet.accounts);
   const { mode, worker } = useStore(wallet.rpc);
@@ -161,7 +161,7 @@ export const Sidebar = ({
             <span>
               <b>{name ?? NO_NAME}</b>
               {home ? <span className="mono">{short(privateAddress)}</span> :
-                <Amount>{loading && !holdings.length ? '…' : total ?? '—'}</Amount>}
+                <Amount>{(!holdings.length && !complete) || total === null ? '—' : total}</Amount>}
             </span>
             <span className="sr">Receive funds</span>
             <Icon name="receive" size={16} />

@@ -186,7 +186,7 @@ it('public balances: the live read, then the cache with an error when the RPC fa
   ]);
   const readAt = balances.getState().balances[0]!.readAt!;
   await balances.close();
-  expect(balances.getState()).toEqual({ phase: 'locked', balances: [], failed: [], reading: [] });
+  expect(balances.getState()).toEqual({ phase: 'locked', balances: [], failed: [] });
 
   // The RPC is down: the cached amounts stay, with their time and an error.
   networks.select(DEAD_NET);
@@ -684,7 +684,7 @@ it('public balances and the preview: nothing before the network list and the tok
   const tokens = tokensStore('opening');
   const balances = createPublicBalances({ networks, accounts: w.accounts, tokens });
   await balances.open(w.db, w.words);
-  expect(balances.getState()).toEqual({ phase: 'loading', balances: [], failed: [], reading: [] });
+  expect(balances.getState()).toEqual({ phase: 'loading', balances: [], failed: [] });
   const send = createSend({ networks, accounts: w.accounts, tokens });
   await send.open(w.db, w.words);
   const draft = { network: 'custom-31337', from: 0, to: Wallet.createRandom().address, token: null, amount: '0.1' };
@@ -692,7 +692,7 @@ it('public balances and the preview: nothing before the network list and the tok
 
   networks.select(ANVIL_NET);
   await Bun.sleep(50);
-  expect(balances.getState()).toEqual({ phase: 'loading', balances: [], failed: [], reading: [] });
+  expect(balances.getState()).toEqual({ phase: 'loading', balances: [], failed: [] });
   // The native currency too: the estimate and the balance read would give the address to the RPC.
   await expect(send.preview(draft)).rejects.toThrow('The token list is not open yet.');
   tokens.open();

@@ -182,8 +182,8 @@ export type SdkStates = {
 /** How many failures in a row of a network's read before the wallet says so: the SDK reads again by itself after each. */
 const LOUD = 3;
 
-/** Before the core gives the lists (just after an unlock): nothing is read, so nothing is known to be empty. */
-const EMPTY: PortfolioState = { tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: true, reading: [], unread: [], scans: [] };
+/** Before the core gives the lists (just after an unlock). */
+const EMPTY: PortfolioState = { tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: true, complete: false, unread: [], scans: [] };
 
 /**
  * The private balance holds the native currency as its wrapped token, and the SDK's private flows
@@ -204,10 +204,13 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
   const list = allTokens.filter((t) => shown.some((n) => n.key === t.network));
   const decimalsOf = (network: string, token: string | null): number | undefined => list.find((t) => t.network === network && t.address === token)?.decimals;
 
+  // Each network that shows has its rows as soon as the SDK has read its saved balances, before any request.
+  const rows = publicBalances?.phase === 'locked' ? [] : (publicBalances?.balances ?? []).filter((b) => shown.some((n) => n.key === b.network));
+  const loading = !shown.every((n) => rows.some((b) => b.network === n.key));
   const holdings: Holding[] = [];
-  for (const b of publicBalances?.phase === 'locked' ? [] : (publicBalances?.balances ?? [])) {
+  for (const b of rows) {
     // A read that never worked is not zero: no row.
-    if (!shown.some((n) => n.key === b.network) || b.raw === null || BigInt(b.raw) <= 0n) continue;
+    if (b.raw === null || BigInt(b.raw) <= 0n) continue;
     // A cached balance can predate a unit change. Use the same decimals as the displayed price.
     const decimals = decimalsOf(b.network, b.token) ?? b.decimals;
     holdings.push({ network: b.network, token: b.token, owner: b.address, amount: fromUnits(BigInt(b.raw), decimals), ...(b.error && { old: b.error }) });
@@ -261,8 +264,8 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
     holdings,
     pending,
     blocked,
-    loading: publicBalances?.phase !== 'ready' || open?.phase === 'opening',
-    reading: publicBalances?.reading ?? [],
+    loading,
+    complete: !loading && rows.every((b) => b.raw !== null),
     unread: (publicBalances?.failed ?? []).filter((f) => shown.some((n) => n.key === f.network)),
     scans,
   };
