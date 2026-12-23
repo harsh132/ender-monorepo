@@ -183,7 +183,7 @@ export type SdkStates = {
 const LOUD = 3;
 
 /** Before the core gives the lists (just after an unlock). */
-const EMPTY: PortfolioState = { tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: true, complete: false, unread: [], scans: [] };
+const EMPTY: PortfolioState = { tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: true, unread: [], scans: [] };
 
 /**
  * The private balance holds the native currency as its wrapped token, and the SDK's private flows
@@ -265,7 +265,6 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
     pending,
     blocked,
     loading,
-    complete: !loading && rows.every((b) => b.raw !== null),
     unread: (publicBalances?.failed ?? []).filter((f) => shown.some((n) => n.key === f.network)),
     scans,
   };

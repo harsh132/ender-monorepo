@@ -197,15 +197,15 @@ test('the lists wait for the saved balances only, not for a network', () => {
   const rows = (raw: string | null) => shownNetworks(networks).map((n) => row(n.key, raw));
   const at = (state: Partial<PublicBalancesState>) => portfolioOf({ ...states, balances: { ...balances, balances: [] }, publicBalances: { ...read, phase: 'loading', ...state } });
   // Just after an unlock, before the saved balances: an empty list says nothing.
-  expect(portfolioOf({ ...states, publicBalances: null })).toMatchObject({ loading: true, complete: false });
-  expect(at({ phase: 'locked', balances: rows('0') })).toMatchObject({ loading: true, complete: false });
-  expect(at({ balances: rows('0').slice(1) })).toMatchObject({ loading: true, complete: false });
-  // A new wallet: no token yet, and no total.
-  expect(at({ balances: rows(null) })).toMatchObject({ loading: false, complete: false, holdings: [] });
-  expect(at({ balances: [...rows('0').slice(1), row(shownNetworks(networks)[0]!.key, null)] })).toMatchObject({ loading: false, complete: false });
-  // Read at an earlier time: the saved zeros are a total, while the live reads run and also while the private balance opens.
-  expect(at({ balances: rows('0') })).toMatchObject({ loading: false, complete: true, holdings: [] });
-  expect(portfolioOf({ ...states, publicBalances: { ...read, balances: rows('0') }, balances: { ...balances, phase: 'opening' } })).toMatchObject({ loading: false, complete: true });
+  expect(portfolioOf({ ...states, publicBalances: null })).toMatchObject({ loading: true });
+  expect(at({ phase: 'locked', balances: rows('0') })).toMatchObject({ loading: true });
+  expect(at({ balances: rows('0').slice(1) })).toMatchObject({ loading: true });
+  // A new wallet, with nothing read: no token yet, and a total of 0.
+  const fresh = at({ balances: rows(null) });
+  expect(fresh).toMatchObject({ loading: false, holdings: [] });
+  expect(worthText(fresh.holdings, fresh.tokens)).toBe('$0.00');
+  // Also while the private balance opens.
+  expect(portfolioOf({ ...states, publicBalances: { ...read, balances: rows('0') }, balances: { ...balances, phase: 'opening' } })).toMatchObject({ loading: false });
 });
 
 test('a network that did not answer is named', () => {
@@ -222,7 +222,7 @@ test('a locked wallet gives nothing', () => {
     publicBalances: { ...read, phase: 'locked' },
     balances: { ...balances, phase: 'locked' },
   });
-  expect(locked).toEqual({ tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: true, complete: false, unread: [], scans: [] });
+  expect(locked).toEqual({ tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: true, unread: [], scans: [] });
   // Before the core sends a state.
   expect(portfolioOf({ networks: null, tokens: null, prices: null, publicBalances: null, balances: null }).holdings).toEqual([]);
   const book: AccountsState = { phase: 'locked', accounts: [], next: null, error: null };

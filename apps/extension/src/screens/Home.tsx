@@ -113,7 +113,7 @@ export const Home = ({
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { tokens, allTokens, holdings, pending, blocked, loading, complete, scans, unread: notRead } = useStore(wallet.portfolio);
+  const { tokens, allTokens, holdings, pending, blocked, loading, scans, unread: notRead } = useStore(wallet.portfolio);
   const { mode } = useStore(wallet.rpc);
   const activity = useStore(wallet.activity);
   const { networks } = useStore(wallet.networks);
@@ -390,7 +390,7 @@ export const Home = ({
         {/* `data-counts`: the total in view is not yet the total, because it counts. */}
         <p className="total-line" data-counts={counted !== total || undefined}>
           <span className="total-wrap" title={!hidden && total >= 1_000_000 ? usd(total, 'down', true) : undefined}>
-            <Amount className="total">{(empty && !complete) || worthText(holdings, tokens) === null ? '—' : usd(counted, 'down')}</Amount>
+            <Amount className="total">{worthText(holdings, tokens) === null ? '—' : usd(counted, 'down')}</Amount>
             {/* What the total does not count: information, behind the "?" at its end. */}
             {notCounted(unpriced(holdings, tokens)) && (
               <span className="total-note">

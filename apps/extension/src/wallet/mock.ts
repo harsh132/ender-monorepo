@@ -342,7 +342,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const activeAddress = (): string => (saved.accounts.find((a) => a.index === saved.active) ?? saved.accounts[0])?.address ?? '';
   // The mock reads no network: all is read, and nothing waits, but for the reads that the walk stores. What is on a network that is not in the list does not show.
   const shown = <T extends { network: string }>(list: T[]): T[] => list.filter((x) => allNetworks().some((n) => n.key === x.network));
-  const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), allTokens: allTokens(true), holdings: shown(saved.holdings), pending: [], blocked: shown(saved.blocked ?? []), loading: false, complete: true, unread: [], scans: shown(saved.scans ?? []) });
+  const portfolioOf = (): PortfolioState => ({ tokens: allTokens(), allTokens: allTokens(true), holdings: shown(saved.holdings), pending: [], blocked: shown(saved.blocked ?? []), loading: false, unread: [], scans: shown(saved.scans ?? []) });
   const networks = cell<NetworksState>(networkState());
   const sites = cell<SitesState>({ sites: saved.sites, requests: saved.requests, held: [], failed: [] });
   const portfolio = cell<PortfolioState>(portfolioOf());

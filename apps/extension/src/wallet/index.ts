@@ -291,11 +291,9 @@ export type PortfolioState = {
   blocked: Blocked[];
   /** Just after an unlock: the saved amounts are not here yet, so an empty list says nothing. It does not wait for a network. */
   loading: boolean;
-  /** Each public balance was read, now or at an earlier time. If not, an empty wallet has no total: what is not read is never 0. */
-  complete: boolean;
   /**
    * The networks whose public balances did not load: what the wallet shows of them can be missing or
-   * old, and is never 0. The wallet reads them again by itself, and `refresh` does it now.
+   * old, and the total does not count what was never read. The wallet reads them again by itself, and `refresh` does it now.
    * `mixnet`: the mixnet was not connected, so the network is not the cause.
    */
   unread: Array<{ network: string; error: string; mixnet: boolean }>;
