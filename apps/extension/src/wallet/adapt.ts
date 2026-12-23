@@ -182,7 +182,8 @@ export type SdkStates = {
 /** How many failures in a row of a network's read before the wallet says so: the SDK reads again by itself after each. */
 const LOUD = 3;
 
-const EMPTY: PortfolioState = { tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: false, scans: [] };
+/** Before the core gives the lists (just after an unlock): nothing is read, so nothing is known to be empty. */
+const EMPTY: PortfolioState = { tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: true, reading: [], unread: [], scans: [] };
 
 /**
  * The private balance holds the native currency as its wrapped token, and the SDK's private flows
@@ -260,7 +261,9 @@ export const portfolioOf = ({ networks, tokens, prices, publicBalances, balances
     holdings,
     pending,
     blocked,
-    loading: publicBalances?.phase === 'loading' || open?.phase === 'opening',
+    loading: publicBalances?.phase !== 'ready' || open?.phase === 'opening',
+    reading: publicBalances?.reading ?? [],
+    unread: (publicBalances?.failed ?? []).filter((f) => shown.some((n) => n.key === f.network)),
     scans,
   };
 };

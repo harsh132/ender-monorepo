@@ -112,14 +112,14 @@ export const Sidebar = ({
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { holdings, tokens, scans, loading } = useStore(wallet.portfolio);
+  const { holdings, tokens, scans, loading, unread: notRead } = useStore(wallet.portfolio);
   const name = useStore(wallet.walletName).name;
   const { privateAddress } = useStore(wallet.accounts);
   const { mode, worker } = useStore(wallet.rpc);
   const home = view === 'home' && !screen;
   const total = home ? null : worthText(holdings, tokens);
   const missing = home ? null : notCounted(unpriced(holdings, tokens));
-  const unread = scans.some((s) => s.status === 'failed') ? 'Some private balances could not be read.' :
+  const unread = notRead.length ? 'Some public balances could not be read.' : scans.some((s) => s.status === 'failed') ? 'Some private balances could not be read.' :
     scans.some((s) => s.status !== 'done') ? 'Private balances are still updating.' : null;
 
   const go = (to: Link['to']): void => ('view' in to ? onView(to.view, to.tab) : nav.home(to.screen));

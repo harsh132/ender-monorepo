@@ -78,7 +78,7 @@ export const createWallet = (o: WalletOptions) => {
   const tokens = createTokens({ networks });
   const balances = createBalances({ engine, networks, tokens, log: o.engineLog, unlockPhrase: () => vault.phrase(), beforeRestart: o.beforeScanRestart });
   const privateHistory = createPrivateHistory({ engine, balances, tokens, networks });
-  const publicBalances = createPublicBalances({ networks, accounts, tokens });
+  const publicBalances = createPublicBalances({ networks, accounts, tokens, rpc: transport });
   const tokenDiscovery = createTokenDiscovery({ networks, accounts, tokens });
   const send = createSend({ networks, accounts, tokens });
   const batch = createBatch({ networks, accounts });
