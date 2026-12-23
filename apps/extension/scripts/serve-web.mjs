@@ -35,7 +35,9 @@ export const serveWeb = (folder = join(app, 'dist-web'), port = 4620) => {
     fetch: (req) => {
       const url = new URL(req.url);
       const path = url.pathname;
-      if (path.endsWith('.html')) return Response.redirect(new URL(path.replace(/(index)?\.html$/, '') + url.search, url), 307);
+      // A relative address: behind an HTTPS proxy (`tailscale serve`) this server sees `http:`, and the page
+      // refuses a redirect to it. One leading slash only: `//name` is another site.
+      if (path.endsWith('.html')) return new Response(null, { status: 307, headers: { location: path.replace(/(index)?\.html$/, '').replace(/^\/+/, '/') + url.search } });
       const file = normalize(join(folder, path === '/' ? 'index.html' : extname(path) ? path : `${path}.html`));
       if (!file.startsWith(folder) || !existsSync(file) || !statSync(file).isFile() || path.startsWith('/_headers')) return new Response('Not found', { status: 404 });
       const headers = new Headers({ 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });

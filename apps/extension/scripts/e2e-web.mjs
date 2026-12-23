@@ -77,7 +77,12 @@ log(`no keyed RPC in the files (${RPC_NAMES.length} made up, ${keyed.length} in 
 const server = serveWeb(dist, 4622);
 const origin = `http://localhost:${server.port}`;
 // Nox's frame, after the HTML redirect (`/nox-frame.html` to `/nox-frame`), has the sandbox's policy only.
+// The redirect has no origin, so it also works behind an HTTPS proxy, and never goes to another site.
 {
+  for (const [path, to] of [['/nox-frame.html?a=1', '/nox-frame?a=1'], ['/index.html', '/'], ['//other.invalid/a.html', '/other.invalid/a']]) {
+    const { status, headers } = await fetch(`${origin}${path}`, { redirect: 'manual' });
+    check(status === 307 && headers.get('location') === to, `${path} goes to ${headers.get('location')} (${status}), not to ${to}`);
+  }
   const res = await fetch(`${origin}/nox-frame.html`);
   const csp = res.headers.get('content-security-policy') ?? '';
   check(res.ok && new URL(res.url).pathname === '/nox-frame' && csp.startsWith('sandbox allow-scripts;') && !csp.includes(','), `Nox's frame: ${res.url} has the policy ${csp}`);
