@@ -3,7 +3,7 @@
 import { expect, test } from 'bun:test';
 import { decryptKeystoreJson, Mnemonic, Wallet } from 'ethers';
 
-import { createVault, deriveAccount, VAULT_KEY, WALLET_PASSKEY_KEY, type SecretStore, type WalletKey, type WalletKeyRefusal, type WalletPasskey } from '../src';
+import { createVault, deriveAccount, VAULT_KEY, type SecretStore, type WalletKey, type WalletKeyRefusal, type WalletPasskey } from '../src';
 import { passkeyKeys } from '../src/keys';
 
 const memoryStore = () => {
@@ -11,6 +11,10 @@ const memoryStore = () => {
   const store: SecretStore = { get: async (k) => map.get(k) ?? null, set: async (k, v) => void map.set(k, v), delete: async (k) => void map.delete(k) };
   return { store, map };
 };
+
+/** What the keystore says of its passkey. */
+const noteIn = (map: Map<string, string>): unknown => (JSON.parse(map.get(VAULT_KEY)!) as { ender?: { passkey?: unknown } }).ender?.passkey;
+const setNote = (map: Map<string, string>, passkey: unknown): void => void map.set(VAULT_KEY, JSON.stringify({ ...JSON.parse(map.get(VAULT_KEY)!), ender: { passkey } }));
 
 /** An account with a passkey provider: its passkeys are on each device that uses it. `next` answers the next prompt in place of a passkey. */
 const provider = () => {
@@ -75,7 +79,7 @@ test(
     const stored = [...map.values()].join('\n');
     expect(stored).not.toContain(password);
     expect(stored).not.toContain(phrase);
-    expect(JSON.parse(map.get(WALLET_PASSKEY_KEY)!)).toEqual({ id: 'key-1', synced: true, saved: false });
+    expect(noteIn(map)).toEqual({ id: 'key-1', synced: true, saved: false });
 
     // A new process.
     const again = createVault({ secrets: { ...store }, passkey: p.port });
@@ -167,14 +171,14 @@ test(
     await expect(vault.unlockWithPasskey()).rejects.toThrow(/does not open this wallet/);
     expect(new Map(map)).toEqual(before);
     expect(vault.getState()).toMatchObject({ status: 'locked', passkey: { synced: true, saved: false } });
-    // A record that is damaged still opens: the prompt offers every passkey, and the record is written again.
-    map.set(WALLET_PASSKEY_KEY, '{');
+    // A damaged note still opens: the prompt offers every passkey, and the note is written again.
+    setNote(map, { id: 7, saved: 'yes' });
     await vault.load();
     expect(vault.getState().passkey).toEqual({ synced: false, saved: false });
     expect(await vault.unlockWithPasskey()).toBe(true);
     expect(p.asked.at(-1)).toBeNull();
     expect(vault.phrase()).toBe(phrase);
-    expect(JSON.parse(map.get(WALLET_PASSKEY_KEY)!)).toEqual({ id: 'key-1', synced: true, saved: false });
+    expect(noteIn(map)).toEqual({ id: 'key-1', synced: true, saved: false });
     expect(vault.getState().passkey).toEqual({ synced: true, saved: false });
   },
   LONG,
@@ -187,11 +191,11 @@ test(
     const p = provider();
     const vault = createVault({ secrets: store, passkey: p.port });
     await vault.load();
-    // A record that a crash left must not make a wallet with a password look like a passkey's.
-    map.set(WALLET_PASSKEY_KEY, JSON.stringify({ id: 'old', synced: true }));
     const phrase = Wallet.createRandom().mnemonic!.phrase;
     await vault.create(phrase, 'correct Horse 9');
-    expect(map.has(WALLET_PASSKEY_KEY)).toBe(false);
+    // One value in the store for each wallet: nothing beside it can say that another way opens it.
+    expect([...map.keys()]).toEqual([VAULT_KEY]);
+    expect(noteIn(map)).toBeUndefined();
     expect(vault.getState().passkey).toBeNull();
     await expect(vault.createWithPasskey()).rejects.toThrow(/already has a wallet/);
     await expect(vault.restoreWithPasskey()).rejects.toThrow(/already has a wallet/);
@@ -210,6 +214,42 @@ test(
     expect(vault.getState()).toMatchObject({ status: 'locked', address: null, passkey: { synced: true, saved: false } });
     expect(() => vault.phrase()).toThrow(/locked/);
     expect(await vault.unlockWithPasskey()).toBe(true);
+  },
+  LONG,
+);
+
+test(
+  'a lock during the prompt or the check gives no phrase, with a passkey or with a password',
+  async () => {
+    const p = provider();
+    const vault = createVault({ secrets: memoryStore().store, passkey: p.port });
+    await vault.load();
+    await vault.createWithPasskey();
+    const get = p.port.get;
+    p.port.get = async (id) => {
+      vault.lock();
+      return get(id);
+    };
+    await expect(vault.revealPhraseWithPasskey()).rejects.toThrow(/locked before it showed/);
+    p.port.get = get;
+    await vault.unlockWithPasskey();
+    /** Locks as soon as the keystore's check has started. */
+    const lockAtCheck = (v: typeof vault): void => {
+      const off = v.subscribe(() => {
+        if (v.getState().progress === null) return;
+        off();
+        v.lock();
+      });
+    };
+    lockAtCheck(vault);
+    await expect(vault.revealPhraseWithPasskey()).rejects.toThrow(/locked before it showed/);
+    expect(vault.getState().status).toBe('locked');
+
+    const other = createVault({ secrets: memoryStore().store });
+    await other.load();
+    await other.create(Wallet.createRandom().mnemonic!.phrase, 'correct Horse 9');
+    lockAtCheck(other);
+    await expect(other.revealPhrase('correct Horse 9')).rejects.toThrow(/locked before it showed/);
   },
   LONG,
 );

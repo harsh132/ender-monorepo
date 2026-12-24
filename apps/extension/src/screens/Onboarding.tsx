@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
+import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 import { isAcceptablePassword, scorePassword } from '@ender/sdk';
 
@@ -112,6 +113,9 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   const [again, setAgain] = useState('');
   const [show, setShow] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const asking = useRef(false);
+  // A passkey of the user opened this wallet: the last page says which one it is.
+  const [restored, setRestored] = useState(false);
   // False: this browser says that no passkey can hold a wallet.
   const [passkeys, setPasskeys] = useState(true);
   useEffect(() => void canHoldWallet().then(setPasskeys), []);
@@ -123,7 +127,17 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     setMotion(steps.indexOf(next) < steps.indexOf(step) ? 'back' : 'push');
     setStep(next);
   };
-  const back = (): void => go(steps[steps.indexOf(step) - 1] ?? (mode === 'create' ? 'choose' : 'open'));
+  const forget = (): void => {
+    setPhrase('');
+    setPassword('');
+    setAgain('');
+  };
+  const back = (): void => {
+    const before = steps[steps.indexOf(step) - 1];
+    // The user leaves this way of making a wallet: its phrase and its password go too.
+    if (!before) forget();
+    go(before ?? (mode === 'create' ? 'choose' : 'open'));
+  };
   const home = (): void => {
     setError(null);
     setMotion('back');
@@ -150,6 +164,10 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
 
   /** The passkey's prompt, then the wallet. A cancel leaves the page as it is. */
   const withPasskey = (which: 'create' | 'restore'): void => {
+    // The core's "busy" comes a moment after the click: a second click must not start a second one, and end the offer of the first.
+    if (asking.current) return;
+    asking.current = true;
+    setRestored(which === 'restore');
     setError(null);
     onOffer(true);
     const made = which === 'create' ? wallet.vault.createWithPasskey() : wallet.vault.restoreWithPasskey();
@@ -163,8 +181,10 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
         onOffer(false);
         setError(message(err));
       },
-    );
+    ).finally(() => (asking.current = false));
   };
+  /** The user chose a passkey of another wallet: this one goes from the browser, and its passkey stays. */
+  const another = (): void => void wallet.vault.destroy().catch((err) => setError(message(err)));
   const showWords = (): void => {
     setError(null);
     wallet.vault.revealPhraseWithPasskey().then(
@@ -200,9 +220,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
 
   /** The wallet is made: the page forgets the phrase and the password. */
   const ready = (): void => {
-    setPhrase('');
-    setPassword('');
-    setAgain('');
+    forget();
     go('ready');
   };
   const turnOnPasskey = (): void =>
@@ -289,11 +307,22 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
       <main className="page ready" key={step} data-screen={step} data-motion={motion}>
         <ReadyLandscape address={privateAddress} />
         <h1 className="center">Your wallet is ready</h1>
+        {restored && vault.address && (
+          <p className="lead center">
+            Its public address is <span className="mono">{short(vault.address)}</span>
+          </p>
+        )}
         {privateAddress && <p className="lead center">This landscape is drawn from your private address. It greets you each time you unlock.</p>}
         <div className="page-actions">
           <Button size="lg" block onClick={() => onOffer(false)}>
             Open the wallet
           </Button>
+          {error && <Notice tone="negative">{error}</Notice>}
+          {restored && (
+            <Button size="lg" variant="secondary" block busy={vault.busy === 'destroy'} onClick={another}>
+              Use another passkey
+            </Button>
+          )}
         </div>
       </main>
     );

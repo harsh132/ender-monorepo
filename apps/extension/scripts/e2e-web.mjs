@@ -219,6 +219,7 @@ try {
   await screen('open');
   await click('Passkey');
   await screen('ready', 60_000);
+  check(/0x[0-9a-fA-F]{4}…/.test((await text('.ready')) ?? ''), 'the restore does not say which wallet it opened');
   await click('Open the wallet');
   await screen('home', 60_000);
   check((await phraseShown()) === words, 'the passkey opened another wallet after the delete');

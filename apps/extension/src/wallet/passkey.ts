@@ -77,7 +77,11 @@ const holdsWallet = (handle: ArrayBuffer | null): boolean => {
   return WALLET_MARK.every((b, i) => bytes[i] === b);
 };
 
-/** A passkey that was just made and holds no wallet: the password manager can hide it. Never for a passkey that gave a key. */
+/**
+ * A passkey that was just made and whose provider says that it has no PRF: it can never hold a wallet, so
+ * the password manager can hide it. Never after a cancel or a missing answer: that passkey can hold a
+ * wallet, here later or on another device that it syncs to.
+ */
 const forget = async (credentialId: string): Promise<void> => {
   const signal = (PublicKeyCredential as { signalUnknownCredential?: (o: { rpId: string; credentialId: string }) => Promise<void> }).signalUnknownCredential;
   const url = credentialId.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
@@ -104,8 +108,9 @@ const getWallet = async (id: string | null): Promise<WalletKeyResult> => {
 };
 
 const createWallet = async (): Promise<WalletKeyResult> => {
-  // The list of a password manager shows this name: it says which Ender, and which wallet of two.
-  const name = `Ender ${__WEB__ ? 'web' : 'extension'} wallet, ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  // The list of a password manager shows this name: it says which Ender, and which wallet of two, also of
+  // two from the same minute (a setup that was started again).
+  const name = `Ender ${__WEB__ ? 'web' : 'extension'} wallet, ${new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
   const cred = (await navigator.credentials.create({
     publicKey: {
       rp: { name: 'Ender Wallet' },
@@ -124,14 +129,12 @@ const createWallet = async (): Promise<WalletKeyResult> => {
   const id = b64(new Uint8Array(cred.rawId));
   const prf = cred.getClientExtensionResults().prf;
   if (prf?.results?.first) return { id, key: prfOf(cred), synced: isSynced((cred.response as AuthenticatorAttestationResponse).getAuthenticatorData()) };
-  let got: WalletKeyResult = 'no-secret';
-  try {
-    // Some authenticators give the key only at a sign-in: a second prompt.
-    if (prf?.enabled !== false) got = await getWallet(id);
-    return got;
-  } finally {
-    if (typeof got === 'string') await forget(id);
+  if (prf?.enabled === false) {
+    await forget(id);
+    return 'no-secret';
   }
+  // Some authenticators give the key only at a sign-in: a second prompt.
+  return getWallet(id);
 };
 
 /** False when this browser says that no passkey can hold a wallet here. Not sure before a passkey is made: the provider decides. */

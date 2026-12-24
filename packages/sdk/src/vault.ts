@@ -44,10 +44,21 @@ export const VAULT_KEY = 'wallet.vault.v1';
  */
 export const QUICK_UNLOCK_KEY = 'wallet.quick-unlock.v1';
 
-/** Beside the keystore of a wallet that a passkey opens: which passkey, if it syncs, and if the user saved the phrase. No secret. */
-export const WALLET_PASSKEY_KEY = 'wallet.passkey-wallet.v1';
+/**
+ * What the keystore of a wallet that a passkey opens says of it, in the clear (`ender.passkey` in the
+ * JSON): which passkey, if it syncs, and if the user saved the phrase. No secret. It is in the keystore
+ * and not beside it, so that one write makes both, and neither can be there without the other. The
+ * format's readers skip a field that they do not know.
+ */
+type PasskeyNote = { id: string | null; synced: boolean; saved: boolean };
+type Noted = { ender?: { passkey?: { [K in keyof PasskeyNote]?: unknown } | null } };
 
-type PasskeyRecord = { id: string | null; synced: boolean; saved: boolean };
+/** Null: a password opens this keystore. A note with a damaged ID names no passkey: the prompt then offers every one that the user has. */
+const noteOf = (json: string): PasskeyNote | null => {
+  const note = (JSON.parse(json) as Noted).ender?.passkey;
+  return note ? { id: typeof note.id === 'string' ? note.id : null, synced: note.synced === true, saved: note.saved === true } : null;
+};
+const withNote = (json: string, passkey: PasskeyNote): string => JSON.stringify({ ...(JSON.parse(json) as object), ender: { passkey } });
 
 const REFUSED: Record<WalletKeyRefusal, string> = {
   'no-secret': 'This passkey cannot hold a wallet. Try another place to save it, or use a recovery phrase.',
@@ -322,23 +333,6 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
     if (!swept) set({ error: COPY_STAYS });
   };
 
-  /**
-   * Which passkey opens this wallet, or null for a wallet with a password. A record that is damaged
-   * names no passkey: the prompt then offers every one that the user has.
-   */
-  const passkeyRecord = async (): Promise<PasskeyRecord | null> => {
-    const text = await secrets.get(WALLET_PASSKEY_KEY);
-    if (text === null) return null;
-    try {
-      const { id, synced, saved } = JSON.parse(text) as { [K in keyof PasskeyRecord]?: unknown };
-      return { id: typeof id === 'string' ? id : null, synced: synced === true, saved: saved === true };
-    } catch {
-      return { id: null, synced: false, saved: false };
-    }
-  };
-
-  const keepRecord = (record: PasskeyRecord): Promise<void> => secrets.set(WALLET_PASSKEY_KEY, JSON.stringify(record));
-
   /** The answer of a prompt: the key, or null for a cancel. */
   const keyOf = (answer: WalletKey | WalletKeyRefusal | null): WalletKey | null => {
     if (typeof answer === 'string') throw new VaultError(REFUSED[answer]);
@@ -371,11 +365,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
     // A new wallet never takes over quick unlock from an earlier one: the user turns it on.
     const swept = await quickOff();
     const { json, address } = await encrypt(phrase, password);
-    // The record goes first: a keystore without it would ask for a password that nobody knows. A
-    // record without a keystore means nothing, and the next wallet writes or deletes it.
-    if (key) await keepRecord({ id: key.id, synced: key.synced, saved: false });
-    else await secrets.delete(WALLET_PASSKEY_KEY);
-    await secrets.set(VAULT_KEY, json);
+    await secrets.set(VAULT_KEY, key ? withNote(json, { id: key.id, synced: key.synced, saved: false }) : json);
     set({ passkey: key && { synced: key.synced, saved: false } });
     // The keystore is written. A lock that came meanwhile leaves it locked.
     if (generation !== started) set({ status: 'locked', address: null });
@@ -396,9 +386,9 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
   /** Asks for this wallet's passkey and opens the keystore with it. Null when the user cancels. */
   const openWithPasskey = async (): Promise<{ phrase: string; address: string } | null> => {
     const json = await keystore();
-    const record = await passkeyRecord();
-    if (!record) throw new VaultError('This wallet opens with its password.');
-    const key = await prompt((port) => port.get(record.id));
+    const note = noteOf(json);
+    if (!note) throw new VaultError('This wallet opens with its password.');
+    const key = await prompt((port) => port.get(note.id));
     if (!key) return null;
     let opened: { phrase: string; address: string };
     try {
@@ -408,12 +398,18 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
       if (e instanceof IncorrectPasswordError) throw new VaultError('That passkey does not open this wallet. Choose the one that made it.');
       throw e;
     }
-    if (key.id !== record.id || key.synced !== record.synced) {
+    if (key.id !== note.id || key.synced !== note.synced) {
       // A passkey can start to sync later. If the write fails, the next unlock tries again.
-      await keepRecord({ ...record, id: key.id, synced: key.synced }).catch(() => {});
-      set({ passkey: { synced: key.synced, saved: record.saved } });
+      await secrets.set(VAULT_KEY, withNote(json, { ...note, id: key.id, synced: key.synced })).catch(() => {});
+      set({ passkey: { synced: key.synced, saved: note.saved } });
     }
     return opened;
+  };
+
+  /** The phrase for a screen, unless a lock or a destroy came while this operation ran: a locked wallet shows none. */
+  const shown = (phrase: string, started: number): string => {
+    if (generation !== started) throw new VaultError('The wallet was locked before it showed the phrase.');
+    return phrase;
   };
 
   const checkPassword = (password: string): void => {
@@ -441,7 +437,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
         // A cleanup that fails again must not stop the load.
         if (flag === 'off' && gate) await sweep(gate).catch(() => {});
         const quick = !!json && !!gate && flag === '1';
-        const record = json ? await passkeyRecord() : null;
+        const note = json ? noteOf(json) : null;
         if (json) {
           // A keystore that is not JSON fails here. One with an address (an earlier build's, or
           // Ender's) is written again without it; if that write fails, the next load tries again.
@@ -454,7 +450,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
             }
           }
         }
-        set({ status: json ? 'locked' : 'none', address: null, quickUnlock: quick, passkey: record && { synced: record.synced, saved: record.saved } });
+        set({ status: json ? 'locked' : 'none', address: null, quickUnlock: quick, passkey: note && { synced: note.synced, saved: note.saved } });
       }),
 
     create: (phrase, password, isNew) =>
@@ -556,16 +552,21 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
         }
       }),
 
-    revealPhrase: (password) => run('reveal', async () => (await decrypt(await keystore(), password)).phrase),
+    revealPhrase: (password) => run('reveal', async (started) => shown((await decrypt(await keystore(), password)).phrase, started)),
 
-    revealPhraseWithPasskey: () => run('reveal', async () => (await openWithPasskey())?.phrase ?? null),
+    revealPhraseWithPasskey: () =>
+      run('reveal', async (started) => {
+        const opened = await openWithPasskey();
+        return opened && shown(opened.phrase, started);
+      }),
 
     phraseSaved: () =>
       run('phrase-saved', async () => {
-        const record = await passkeyRecord();
-        if (!record || state.status !== 'unlocked') throw new VaultError('There is no open passkey wallet.');
-        await keepRecord({ ...record, saved: true });
-        set({ passkey: { synced: record.synced, saved: true } });
+        const json = await keystore();
+        const note = noteOf(json);
+        if (!note || state.status !== 'unlocked') throw new VaultError('There is no open passkey wallet.');
+        await secrets.set(VAULT_KEY, withNote(json, { ...note, saved: true }));
+        set({ passkey: { synced: note.synced, saved: true } });
       }),
 
     destroy: () =>
@@ -577,8 +578,6 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
         const swept = await quickOff();
         await secrets.delete(VAULT_KEY);
         set({ status: 'none', address: null, passkey: null });
-        // It names a passkey and no address. A record that stays means nothing without the keystore.
-        await secrets.delete(WALLET_PASSKEY_KEY).catch(() => {});
         reportCopy(swept);
       }),
 

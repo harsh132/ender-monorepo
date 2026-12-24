@@ -39,7 +39,7 @@ export { createSession } from './session';
 export { createWallet } from './wallet';
 export type { Wallet, WalletOptions } from './wallet';
 export type { AppService, SessionOptions, SessionService, SessionState, WalletService } from './session';
-export { createVault, IncorrectPasswordError, QUICK_UNLOCK_KEY, VAULT_KEY, WALLET_PASSKEY_KEY } from './vault';
+export { createVault, IncorrectPasswordError, QUICK_UNLOCK_KEY, VAULT_KEY } from './vault';
 export type { VaultService, VaultState } from './vault';
 export { MIN_PASSWORD_LENGTH, isAcceptablePassword, scorePassword, type PasswordStrength } from './password';
 export { accountPath, appDbKeyFromPhrase, deriveAccount, generateMnemonic, normaliseMnemonic } from './keys';
