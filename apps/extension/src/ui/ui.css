@@ -563,6 +563,8 @@ button { cursor: pointer; }
 .acts .btn-secondary, .unlock .btn-secondary { background: light-dark(#dce1df,var(--dark-raised)); border-color: var(--line); }
 
 .list-note { padding: 14px 24px 0; color: var(--fg-3); font: 400 var(--size-label)/18px var(--font-ui); }
+/* The empty lists of home. */
+[data-list] > .list-note { padding-block: 20px 10px; text-align: center; }
 .ghost { display: flex; align-items: center; gap: 12px; height: 54px; margin: 6px 24px 0; padding: 0 12px; border: 1px dashed var(--line-2); border-radius: 16px; color: var(--fg-3); font: 400 var(--size-label)/18px var(--font-ui); }
 .qr-wait { flex-direction: column; justify-content: center; width: 208px; height: 208px; margin: 0; padding: 20px; border-radius: 18px; text-align: center; }
 /* A transaction that runs, at the top of the activity. */
