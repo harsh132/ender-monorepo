@@ -30,9 +30,17 @@ export const Unlock = ({ palette }: { palette?: WalletPalette }) => {
   };
   // A cancelled prompt is not an error: the page stays as it is.
   const quick = (): void => void wallet.vault.quickUnlock().catch((err) => setError(message(err)));
-  const withPasskey = (): void => {
+  // The prompt gives the same answer for a cancel and for a passkey that is gone: after one, the user can choose among all.
+  const [other, setOther] = useState(false);
+  const withPasskey = (any = false): void => {
     setError(null);
-    wallet.vault.unlockWithPasskey().catch((err) => setError(message(err)));
+    wallet.vault.unlockWithPasskey(any).then(
+      (opened) => opened || setOther(true),
+      (err) => {
+        setError(message(err));
+        setOther(true);
+      },
+    );
   };
 
   return (
@@ -50,9 +58,14 @@ export const Unlock = ({ palette }: { palette?: WalletPalette }) => {
         {vault.passkey ? (
           <div className="page-actions">
             {error && <Notice tone="negative">{error}</Notice>}
-            <Button size="lg" block busy={busy} onClick={withPasskey}>
+            <Button size="lg" block busy={busy} onClick={() => withPasskey()}>
               {busy ? 'Unlocking…' : 'Unlock with your passkey'}
             </Button>
+            {other && (
+              <Button variant="secondary" size="lg" block disabled={busy} onClick={() => withPasskey(true)}>
+                Choose another passkey
+              </Button>
+            )}
           </div>
         ) : (
           <form className="page-actions" onSubmit={unlock}>

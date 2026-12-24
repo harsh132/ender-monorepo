@@ -174,6 +174,8 @@ try {
   await screen('ready');
   await page.waitForFunction(() => document.querySelector('.ready .lead'), { timeout: 60_000 });
   await shoot('ready');
+  // The restore that failed above must not leave its button, which deletes the wallet, on a new one.
+  check(!(await text('.ready'))?.includes('Use another passkey'), 'a new wallet offers to delete itself for another passkey');
   await click('Open the wallet');
   await screen('home', 60_000);
   const [made] = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
@@ -219,6 +221,7 @@ try {
   await screen('open');
   await click('Passkey');
   await screen('ready', 60_000);
+  check((await text('.ready'))?.includes('Use another passkey'), 'a restore does not offer another passkey');
   check(/0x[0-9a-fA-F]{4}…/.test((await text('.ready')) ?? ''), 'the restore does not say which wallet it opened');
   await click('Open the wallet');
   await screen('home', 60_000);

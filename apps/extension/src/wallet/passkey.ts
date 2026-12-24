@@ -91,12 +91,22 @@ const forget = async (credentialId: string): Promise<void> => {
 /** "Backup state" in the authenticator's data: the passkey is in the user's account with its provider. */
 const isSynced = (data: ArrayBuffer): boolean => (new Uint8Array(data)[32]! & 0x10) !== 0;
 
-const getWallet = async (id: string | null): Promise<WalletKeyResult> => {
+/** The ID as the prompt wants it, or null when the stored one is damaged: then the prompt offers every passkey. */
+const idOf = (id: string | null): Uint8Array<ArrayBuffer> | null => {
+  try {
+    return id ? unb64(id) : null;
+  } catch {
+    return null;
+  }
+};
+
+const getWallet = async (stored: string | null): Promise<WalletKeyResult> => {
+  const id = idOf(stored);
   const cred = (await navigator.credentials.get({
     publicKey: {
       challenge: random(32),
       timeout: 120_000,
-      allowCredentials: id === null ? [] : [{ type: 'public-key', id: unb64(id) }],
+      allowCredentials: id === null ? [] : [{ type: 'public-key', id }],
       userVerification: 'required',
       extensions: { prf: { eval: { first: WALLET_SALT } } },
     },

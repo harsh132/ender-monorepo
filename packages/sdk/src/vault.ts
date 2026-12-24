@@ -143,8 +143,11 @@ export type VaultService = Store<VaultState> & {
   /** On a device with no wallet: opens the wallet of a passkey that the user has already. False when the user cancels. */
   restoreWithPasskey(): Promise<boolean>;
   unlock(password: string): Promise<void>;
-  /** Opens a wallet that a passkey made. False when the user cancels. */
-  unlockWithPasskey(): Promise<boolean>;
+  /**
+   * Opens a wallet that a passkey made. False when the user cancels. `any`: the prompt offers every
+   * passkey with a wallet, for a user whose stored one does not answer; only this wallet's own opens it.
+   */
+  unlockWithPasskey(any?: boolean): Promise<boolean>;
   /**
    * Opens the vault with the password behind the gate. False when the user cancels the check. When
    * the copy is unreadable or out of date, it turns quick unlock off and throws.
@@ -384,11 +387,11 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
   };
 
   /** Asks for this wallet's passkey and opens the keystore with it. Null when the user cancels. */
-  const openWithPasskey = async (): Promise<{ phrase: string; address: string } | null> => {
+  const openWithPasskey = async (any = false): Promise<{ phrase: string; address: string } | null> => {
     const json = await keystore();
     const note = noteOf(json);
     if (!note) throw new VaultError('This wallet opens with its password.');
-    const key = await prompt((port) => port.get(note.id));
+    const key = await prompt((port) => port.get(any ? null : note.id));
     if (!key) return null;
     let opened: { phrase: string; address: string };
     try {
@@ -406,9 +409,17 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
     return opened;
   };
 
-  /** The phrase for a screen, unless a lock or a destroy came while this operation ran: a locked wallet shows none. */
-  const shown = (phrase: string, started: number): string => {
-    if (generation !== started) throw new VaultError('The wallet was locked before it showed the phrase.');
+  /**
+   * The phrase for a screen, unless a lock or a destroy came meanwhile: a locked wallet shows none. The
+   * check is after `run`, whose last notice a listener can answer with a lock.
+   */
+  const reveal = async (open: () => Promise<string | null>): Promise<string | null> => {
+    let from = generation;
+    const phrase = await run('reveal', (started) => {
+      from = started;
+      return open();
+    });
+    if (phrase !== null && generation !== from) throw new VaultError('The wallet was locked before it showed the phrase.');
     return phrase;
   };
 
@@ -470,9 +481,9 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
         unlocked(phrase, address, started);
       }),
 
-    unlockWithPasskey: () =>
+    unlockWithPasskey: (any) =>
       run('unlock', async (started) => {
-        const opened = await openWithPasskey();
+        const opened = await openWithPasskey(any === true);
         if (!opened) return false;
         unlocked(opened.phrase, opened.address, started);
         return true;
@@ -537,6 +548,8 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
         const { phrase } = await decrypt(await keystore(), current);
         // The new keystore replaces the old in one write: there is never a moment with no keystore.
         await secrets.set(VAULT_KEY, (await encrypt(phrase, next)).json);
+        // The new keystore has no note of a passkey: a password opens it.
+        if (state.passkey) set({ passkey: null });
         // If this fails, the old copy stays; the next quick unlock finds it out of date and turns off.
         reportCopy(await quickOff());
       }),
@@ -552,13 +565,9 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
         }
       }),
 
-    revealPhrase: (password) => run('reveal', async (started) => shown((await decrypt(await keystore(), password)).phrase, started)),
+    revealPhrase: async (password) => (await reveal(async () => (await decrypt(await keystore(), password)).phrase))!,
 
-    revealPhraseWithPasskey: () =>
-      run('reveal', async (started) => {
-        const opened = await openWithPasskey();
-        return opened && shown(opened.phrase, started);
-      }),
+    revealPhraseWithPasskey: () => reveal(async () => (await openWithPasskey())?.phrase ?? null),
 
     phraseSaved: () =>
       run('phrase-saved', async () => {

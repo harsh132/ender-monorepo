@@ -245,11 +245,60 @@ test(
     await expect(vault.revealPhraseWithPasskey()).rejects.toThrow(/locked before it showed/);
     expect(vault.getState().status).toBe('locked');
 
+    /** Locks at the last notice of the reveal, when it has the phrase already. */
+    const lockAtEnd = (v: typeof vault): void => {
+      let seen = false;
+      const off = v.subscribe(() => {
+        if (v.getState().busy === 'reveal') seen = true;
+        else if (seen) {
+          off();
+          v.lock();
+        }
+      });
+    };
+    await vault.unlockWithPasskey();
+    lockAtEnd(vault);
+    await expect(vault.revealPhraseWithPasskey()).rejects.toThrow(/locked before it showed/);
+
     const other = createVault({ secrets: memoryStore().store });
     await other.load();
     await other.create(Wallet.createRandom().mnemonic!.phrase, 'correct Horse 9');
     lockAtCheck(other);
     await expect(other.revealPhrase('correct Horse 9')).rejects.toThrow(/locked before it showed/);
+    await other.unlock('correct Horse 9');
+    lockAtEnd(other);
+    await expect(other.revealPhrase('correct Horse 9')).rejects.toThrow(/locked before it showed/);
+  },
+  LONG,
+);
+
+test(
+  'a stored passkey that does not answer: the user chooses among all, and only the right one opens; a password then takes its place',
+  async () => {
+    const { store, map } = memoryStore();
+    const p = provider();
+    const vault = createVault({ secrets: store, passkey: p.port });
+    await vault.load();
+    await vault.createWithPasskey();
+    const phrase = vault.phrase();
+    vault.lock();
+    setNote(map, { id: 'gone', synced: true, saved: true });
+    await vault.load();
+    // No passkey with that ID: the prompt ends as a cancel.
+    expect(await vault.unlockWithPasskey()).toBe(false);
+    p.answers.push({ id: 'key-9', secret: new Uint8Array(32).fill(9), synced: true });
+    await expect(vault.unlockWithPasskey(true)).rejects.toThrow(/does not open this wallet/);
+    expect(noteIn(map)).toMatchObject({ id: 'gone' });
+    expect(await vault.unlockWithPasskey(true)).toBe(true);
+    expect(vault.phrase()).toBe(phrase);
+    expect(noteIn(map)).toEqual({ id: 'key-1', synced: true, saved: true });
+
+    await vault.changePassword(passkeyKeys(p.keys[0]!.secret).password, 'correct Horse 9');
+    expect(vault.getState().passkey).toBeNull();
+    expect(noteIn(map)).toBeUndefined();
+    vault.lock();
+    await vault.unlock('correct Horse 9');
+    expect(vault.phrase()).toBe(phrase);
   },
   LONG,
 );

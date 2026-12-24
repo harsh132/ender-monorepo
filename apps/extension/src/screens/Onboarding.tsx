@@ -167,13 +167,14 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     // The core's "busy" comes a moment after the click: a second click must not start a second one, and end the offer of the first.
     if (asking.current) return;
     asking.current = true;
-    setRestored(which === 'restore');
     setError(null);
     onOffer(true);
     const made = which === 'create' ? wallet.vault.createWithPasskey() : wallet.vault.restoreWithPasskey();
     made.then(
       (done) => {
         if (!done) return onOffer(false);
+        // Only now: a restore that was cancelled must not offer to delete a wallet that is made after it.
+        setRestored(which === 'restore');
         // A new passkey that does not sync is lost with this device: the phrase is offered at once.
         go(which === 'create' && wallet.vault.getState().passkey?.synced === false ? 'device' : 'ready');
       },
@@ -303,11 +304,13 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   }
 
   if (step === 'ready') {
+    // The passkey still holds the wallet, so it can go from this browser. Never for a wallet with a password.
+    const opened = restored && vault.passkey !== null;
     return (
       <main className="page ready" key={step} data-screen={step} data-motion={motion}>
         <ReadyLandscape address={privateAddress} />
         <h1 className="center">Your wallet is ready</h1>
-        {restored && vault.address && (
+        {opened && vault.address && (
           <p className="lead center">
             Its public address is <span className="mono">{short(vault.address)}</span>
           </p>
@@ -318,7 +321,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
             Open the wallet
           </Button>
           {error && <Notice tone="negative">{error}</Notice>}
-          {restored && (
+          {opened && (
             <Button size="lg" variant="secondary" block busy={vault.busy === 'destroy'} onClick={another}>
               Use another passkey
             </Button>

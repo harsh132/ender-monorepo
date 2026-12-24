@@ -485,7 +485,7 @@ const registry = (page: Port) => ({
     // The passkey prompts run in the page that asked.
     createWithPasskey: () => fromPage(page, () => vault.createWithPasskey()),
     restoreWithPasskey: () => fromPage(page, () => vault.restoreWithPasskey()),
-    unlockWithPasskey: () => fromPage(page, () => vault.unlockWithPasskey()),
+    unlockWithPasskey: (any?: boolean) => fromPage(page, () => vault.unlockWithPasskey(any)),
     phraseSaved: () => vault.phraseSaved(),
     revealPhraseWithPasskey: () => fromPage(page, () => vault.revealPhraseWithPasskey()),
     quickUnlock: () => fromPage(page, () => vault.quickUnlock()),
