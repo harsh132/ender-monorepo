@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import type { IconName, WalletPalette } from '@ender/design';
 import { useStore } from '@ender/react';
 
+import { useBrowserBack } from './back';
 import { useForgetKeepPublic } from './keep-public';
 import { NavContext } from './nav';
 import type { Nav, Route, Target, View } from './nav';
@@ -187,6 +188,8 @@ const Wallet = ({ privateAddress, palette, first }: { privateAddress: string; pa
     if (open && wide()) setStack([]);
     setSearch(open);
   };
+  // The search is over the view, a screen is over both, and home is the first view.
+  useBrowserBack(stack.length + (search ? 1 : 0) + (view === 'home' ? 0 : 1), () => (search ? setSearch(false) : stack.length ? nav.back() : show('home')));
   const question = useQuestion();
   const { request } = question;
   return (

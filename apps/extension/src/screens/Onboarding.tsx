@@ -12,6 +12,7 @@ import { useStore } from '@ender/react';
 import { isAcceptablePassword, scorePassword } from '@ender/sdk';
 
 import { Button, Checkbox, Field, IconButton, Meter, Notice, Segmented, useLandscape } from '../ui';
+import { useBrowserBack } from '../back';
 import type { Route } from '../nav';
 import { useWallet } from '../wallet';
 import { canHoldWallet } from '../wallet/passkey';
@@ -22,6 +23,9 @@ import { CopyPhrase } from './parts';
 
 type Step = 'welcome' | 'choose' | 'open' | 'phrase' | 'import' | 'password' | 'quick' | 'device' | 'words' | 'ready';
 const STEPS: Record<'create' | 'import', Step[]> = { create: ['phrase', 'password', 'quick'], import: ['import', 'password', 'quick'] };
+
+/** How far each page is from the first one, for the browser's Back. */
+const DEPTH: Record<Step, number> = { welcome: 0, choose: 1, open: 1, ready: 1, phrase: 2, import: 2, device: 2, quick: 2, password: 3, words: 3 };
 
 /** The engine takes a block from well before this time as the wallet's first one (`PHRASE_BLOCKS` in `packages/engine/src/quick-sync-r2.ts`). */
 const NEW_PHRASE_MS = 10 * 60_000;
@@ -213,6 +217,17 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean, then?: Rout
     forget();
     go('ready');
   };
+  // The browser's Back does what the page's own way back does. A wallet that is made has none: Back is "Not now" there, and then it opens the wallet.
+  useBrowserBack(DEPTH[step], () => {
+    if (asking.current || wallet.vault.getState().busy) return;
+    if (step === 'choose' || step === 'open') home();
+    else if (step === 'phrase' || step === 'import' || step === 'password') back();
+    else if (step === 'words') {
+      forget();
+      go('device');
+    } else if (step === 'device' || step === 'quick') ready();
+    else if (step === 'ready') onOffer(false);
+  });
   const turnOnPasskey = (): void =>
     void wallet.vault.enableQuickUnlock(password).then(
       // False: the user closed the prompt. The offer stays.
