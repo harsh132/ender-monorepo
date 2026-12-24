@@ -1,10 +1,10 @@
-import { Interface, isError, type AbstractProvider } from 'ethers';
+import { Interface, isError } from 'ethers';
 
 import type { AccountsService } from './accounts';
 import type { SharedSql } from './db';
 import { nativeAsset, shownNetworks, type NetworkInfo, type NetworksState } from './networks';
 import type { Store } from './ports';
-import { providerFor } from './rpc';
+import { readerFor, type Reader } from './rpc';
 import type { WalletService } from './session';
 import type { ListedToken, TokensState } from './tokens';
 import type { TransportState } from './transport';
@@ -70,8 +70,6 @@ const MULTICALL3 = new Interface([
   'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] results)',
   'function getEthBalance(address addr) view returns (uint256 balance)',
 ]);
-/** The most balances in one call: an RPC limits the gas of an `eth_call`. */
-const PER_CALL = 100;
 
 /** `tokens.address` for the native currency: half of a primary key, and SQLite NULLs are not equal. */
 const NATIVE = 'native';
@@ -95,47 +93,52 @@ const assetsOf = (n: NetworkInfo, tokens: ListedToken[]): Asset[] => [
 ];
 
 /** One balance of one address, in base units. */
-export const read = async (provider: AbstractProvider, token: string | null, address: string): Promise<bigint> => {
+export const read = async (provider: Reader, token: string | null, address: string): Promise<bigint> => {
   if (!token) return provider.getBalance(address);
   const data = await provider.call({ to: token, data: ERC20.encodeFunctionData('balanceOf', [address]) });
   return ERC20.decodeFunctionResult('balanceOf', data)[0] as bigint;
 };
 
-/** The call itself did not run (no Multicall3 there, out of gas), so each balance alone can still work. Not an RPC that is down, slow or refuses more requests. */
+/** The call itself did not run (out of gas, a revert), so each balance alone can still work. Not an RPC that is down, slow or refuses more requests. */
 const notRun = (e: unknown): boolean =>
-  isError(e, 'BAD_DATA') || isError(e, 'CALL_EXCEPTION') || (isError(e, 'UNKNOWN_ERROR') && !/rate limit|too many requests|-32005|429/i.test(e.message));
+  isError(e, 'CALL_EXCEPTION') || (isError(e, 'UNKNOWN_ERROR') && !/rate limit|too many requests|-32005|429/i.test(e.message));
 
 /**
- * The balances of one address, in the order of `tokens`: one request (Multicall3), where a network
- * needed one for each three tokens. What that call cannot read is read alone: on a network with no
- * Multicall3, everything; else a token that fails, or the ones after a token that used all the gas.
- * `multicall`: what is known of the network. A missing contract is noted there, so that the next read does not ask.
+ * The balances of one address, in the order of `assets`. The native currency and the built-in tokens
+ * are one request (Multicall3); what that request does not give is read alone, so a network with no
+ * Multicall3 works too.
+ *
+ * A token that the user added is always read alone. Multicall3 does not use STATICCALL, so in one
+ * request the code of a hostile token can change what the tokens after it answer.
  */
-export const readAll = async (provider: AbstractProvider, tokens: Array<string | null>, address: string, multicall = { missing: false }): Promise<Array<PromiseSettledResult<bigint>>> => {
-  if (tokens.length > PER_CALL) {
-    const parts = [];
-    for (let i = 0; i < tokens.length; i += PER_CALL) parts.push(readAll(provider, tokens.slice(i, i + PER_CALL), address, multicall));
-    return (await Promise.all(parts)).flat();
-  }
-  let together: Array<bigint | null> = tokens.map(() => null);
-  if (!multicall.missing) try {
-    const calls = tokens.map((t) => ({
-      target: t ?? MULTICALL,
+export const readAll = (provider: Reader, assets: Array<{ token: string | null; builtIn: boolean }>, address: string): Promise<Array<PromiseSettledResult<bigint>>> => {
+  const known = assets.filter((a) => !a.token || a.builtIn);
+  const readKnown = async (): Promise<Array<bigint | null>> => {
+    if (known.length < 2) return [];
+    const calls = known.map(({ token }) => ({
+      target: token ?? MULTICALL,
       allowFailure: true,
-      callData: t ? ERC20.encodeFunctionData('balanceOf', [address]) : MULTICALL3.encodeFunctionData('getEthBalance', [address]),
+      callData: token ? ERC20.encodeFunctionData('balanceOf', [address]) : MULTICALL3.encodeFunctionData('getEthBalance', [address]),
     }));
-    const data = await provider.call({ to: MULTICALL, data: MULTICALL3.encodeFunctionData('aggregate3', [calls]) });
-    if (data === '0x') multicall.missing = true;
-    const results = multicall.missing ? [] : MULTICALL3.decodeFunctionResult('aggregate3', data)[0] as Array<{ success: boolean; returnData: string }>;
-    together = tokens.map((_, i) => {
-      const r = results[i];
-      // No data, or not a number: not a balance, and never 0.
-      return r?.success && r.returnData.length >= 66 ? (ERC20.decodeFunctionResult('balanceOf', r.returnData)[0] as bigint) : null;
+    const data = await provider.call({ to: MULTICALL, data: MULTICALL3.encodeFunctionData('aggregate3', [calls]) }).catch((e) => {
+      if (notRun(e)) return '0x';
+      throw e;
     });
-  } catch (reason) {
-    if (!notRun(reason)) return tokens.map(() => ({ status: 'rejected', reason }));
-  }
-  return Promise.allSettled(together.map((value, i) => value ?? read(provider, tokens[i]!, address)));
+    try {
+      const results = [...(MULTICALL3.decodeFunctionResult('aggregate3', data)[0] as Array<{ success: boolean; returnData: string }>)];
+      // An answer for each call, or none counts: a list of another length does not say which one is missing.
+      if (results.length !== known.length) return [];
+      // One word is a balance. No data, or more of it, is not read here, and is never 0.
+      return results.map((r) => (r.success && r.returnData.length === 66 ? BigInt(r.returnData) : null));
+    } catch {
+      return [];
+    }
+  };
+  const together = readKnown();
+  return Promise.allSettled(assets.map(async (a) => {
+    const i = known.indexOf(a);
+    return (i < 0 ? null : (await together)[i]) ?? read(provider, a.token, address);
+  }));
 };
 
 /** How long a network's read can take, by where the requests go: a mixnet is slower. In ms. */
@@ -170,8 +173,7 @@ const cacheKey = (address: string, token: string | null) => `${address}:${token 
  * not answered: a request that waits in a mixnet does not end when the user chooses direct RPC.
  *
  * A network has a time limit (`ReadLimits`): at its end the network is in `failed`, and is read again
- * later. One read is one request for each address, not one for all of them: the RPC is not told that
- * the addresses are one wallet's.
+ * later. No request has more than one address: the RPC is not told that the addresses are one wallet's.
  *
  * ponytail: each live read tells each network's RPC that the addresses are in use, at unlock and at
  * each refresh; an RPC that hides the user (Tor, a private relay) is the fix.
@@ -223,8 +225,6 @@ export const createPublicBalances = ({
   /** `reads`: by network key, the networks that show. */
   type Session = { db: SharedSql; offs: Array<() => void>; reads: Map<string, Read> };
   let session: Session | null = null;
-  /** By RPCs: the networks that the user added and that have no Multicall3. A built-in network has it: an answer that says no is an RPC's mistake. */
-  const multicalls = new Map<string, { missing: boolean }>();
   /** The cache writes, which a lock waits for. */
   let writes: Promise<unknown> = Promise.resolve();
 
@@ -303,7 +303,9 @@ export const createPublicBalances = ({
     let ended = (): void => {};
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let provider: AbstractProvider | null = null;
+    /** One for each address. */
+    let readers: Array<ReturnType<typeof readerFor>> = [];
+    const destroy = (): void => readers.forEach((x) => x.destroy());
     const r: Read = {
       key,
       // The earlier rows stay until the cache gives new ones.
@@ -317,7 +319,7 @@ export const createPublicBalances = ({
         if (stopped) return;
         stopped = true;
         clearTimeout(timer);
-        provider?.destroy();
+        destroy();
         ended();
       },
     };
@@ -337,18 +339,18 @@ export const createPublicBalances = ({
     if (!quiet) r.rows = rows((ad, a) => fromCache(ad, a, null));
     show(s);
 
-    /** The read gave nothing. The rows say it too, and the network is read again later. */
-    const fail = (error: string): void => {
+    /** The read gave nothing, or not all (`some`: the rows that it gave). The rows say it too, and the network is read again later. */
+    const fail = (error: string, some?: AssetBalance[]): void => {
       r.done = true;
       r.error = error;
       r.mixnet = mixed() && rpc!.getState().nox !== 'ready';
-      r.rows = r.rows.map((b) => ({ ...b, error }));
+      r.rows = some ?? r.rows.map((b) => ({ ...b, error }));
       clearTimeout(timer);
       timer = setTimeout(() => void r.again(true).catch(() => {}), Math.min(RETRY_MAX_MS, retryMs * 2 ** r.failures));
       show(s);
       ended();
     };
-    provider = providerFor(n, limit().stall);
+    readers = addresses.map(() => readerFor(n, limit().stall));
     // The limit is asked at each step: the user can change the mode, and the mixnet can still connect.
     const watch = (last: number, waited: number, connected: number): void => {
       const step = Math.max(10, Math.min(500, limit().read / 10));
@@ -363,11 +365,8 @@ export const createPublicBalances = ({
     };
     watch(Date.now(), 0, 0);
 
-    const live = async (p: AbstractProvider): Promise<void> => {
-      const where = `${n.chainId} ${n.rpcUrls.join(' ')}`;
-      const multicall = multicalls.get(where) ?? { missing: false };
-      if (!n.builtIn) multicalls.set(where, multicall);
-      const results = await Promise.all(addresses.map((ad) => readAll(p, assets.map((a) => a.token), ad, multicall)));
+    const live = async (): Promise<void> => {
+      const results = await Promise.all(addresses.map((ad, i) => readAll(readers[i]!, assets, ad)));
       if (stopped || !current()) return;
       const at = Date.now();
       const good: AssetBalance[] = [];
@@ -378,22 +377,24 @@ export const createPublicBalances = ({
         good.push(row);
         return row;
       });
-      // Only errors: nothing answered. One token that fails says it in its own row.
-      if (answer.length && !good.length) return fail(answer[0]!.error!);
+      // A cache: a failed write loses nothing that the next read does not give again.
+      if (good.length) writes = writes.then(() => writeCache(s.db, n, good)).catch(() => {});
+      // An address with no native balance (the first asset) was not read: the total can miss its funds.
+      // One token that fails says it in its own row.
+      const lost = results.map((x) => x[0]!).find((x) => x.status === 'rejected');
+      if (lost) return fail(describe(lost.reason), answer);
       clearTimeout(timer);
       r.rows = answer;
       r.done = true;
       r.error = null;
       r.failures = 0;
       show(s);
-      // A cache: a failed write loses nothing that the next read does not give again.
-      writes = writes.then(() => writeCache(s.db, n, good)).catch(() => {});
       ended();
     };
     await new Promise<void>((resolve) => {
       ended = resolve;
       // It can answer after its limit: `fail` ended the wait, and the answer still shows.
-      void live(provider!).finally(() => provider!.destroy());
+      void live().finally(destroy);
     });
   };
 
