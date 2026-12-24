@@ -11,9 +11,11 @@ import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 import { isAcceptablePassword, scorePassword } from '@ender/sdk';
 
-import { Button, Checkbox, Disc, Field, Icon, IconButton, Meter, Notice, Segmented, useLandscape } from '../ui';
+import { Button, Checkbox, Field, IconButton, Meter, Notice, Segmented, useLandscape } from '../ui';
+import type { Route } from '../nav';
 import { useWallet } from '../wallet';
 import { canHoldWallet } from '../wallet/passkey';
+import { Way } from './Receive';
 import { Valley } from './Valley';
 import { WebEndy } from './WebEndy';
 import { CopyPhrase } from './parts';
@@ -69,21 +71,6 @@ const PaymentDemo = () => {
   );
 };
 
-/** One way to make or to open a wallet. */
-const Way = ({ icon, title, tag, meta, busy, disabled, onClick }: { icon: 'fingerprint' | 'words'; title: string; tag?: string; meta: string; busy?: boolean; disabled?: boolean; onClick: () => void }) => (
-  <button type="button" className="way" data-main={tag ? '' : undefined} disabled={disabled} aria-busy={busy || undefined} onClick={onClick}>
-    <Disc icon={icon} />
-    <span className="row-main">
-      <span className="row-title">
-        {title}
-        {tag && <span className="way-tag">{tag}</span>}
-      </span>
-      <span className="way-meta">{meta}</span>
-    </span>
-    <Icon name="chevronRight" size={16} />
-  </button>
-);
-
 /** The wallet's own landscape, with Endy in it. The private address comes from RAILGUN's engine some seconds after the wallet is made: until then, the setup's landscape. */
 const ReadyLandscape = ({ address }: { address: string }) => {
   const landscape = useLandscape(address || 'Ender valley', 'banner', address ? undefined : 'Lagoon');
@@ -97,8 +84,9 @@ const ReadyLandscape = ({ address }: { address: string }) => {
 /**
  * `onOffer(true)` comes before this flow makes the vault: the flow must stay on the page when the
  * vault exists, for the passkey offer. `onOffer(false)` ends that: the flow is done, or it failed.
+ * `then`: the screen that the wallet opens with.
  */
-export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) => {
+export const Onboarding = ({ onOffer }: { onOffer: (active: boolean, then?: Route) => void }) => {
   const wallet = useWallet();
   const vault = useStore(wallet.vault);
   const { privateAddress } = useStore(wallet.accounts);
@@ -168,6 +156,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     if (asking.current) return;
     asking.current = true;
     setError(null);
+    setMode(which === 'create' ? 'create' : 'import');
     onOffer(true);
     const made = which === 'create' ? wallet.vault.createWithPasskey() : wallet.vault.restoreWithPasskey();
     made.then(
@@ -317,8 +306,13 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
         )}
         {privateAddress && <p className="lead center">This landscape is drawn from your private address. It greets you each time you unlock.</p>}
         <div className="page-actions">
-          <Button size="lg" block onClick={() => onOffer(false)}>
-            Open the wallet
+          {mode === 'create' && (
+            <Button size="lg" block onClick={() => onOffer(false, { name: 'add-funds' })}>
+              Add funds
+            </Button>
+          )}
+          <Button size="lg" variant={mode === 'create' ? 'secondary' : 'primary'} block onClick={() => onOffer(false)}>
+            {mode === 'create' ? 'Look around first' : 'Open the wallet'}
           </Button>
           {error && <Notice tone="negative">{error}</Notice>}
           {opened && (

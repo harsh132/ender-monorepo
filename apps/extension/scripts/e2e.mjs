@@ -279,7 +279,7 @@ try {
   await screen('quick');
   await click('Not now');
   await screen('ready');
-  await click('Open the wallet');
+  await click('Look around first');
   await screen('home');
   log('created');
   check(!(await text('.wname'))?.includes(NAME), 'a new wallet has a name');

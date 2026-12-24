@@ -109,7 +109,7 @@ try {
     await shoot('quick');
     await click('Not now');
     await screen('ready');
-    await click('Open the wallet');
+    await click('Look around first');
     await screen('home');
     await wait(2500);
 
@@ -688,7 +688,7 @@ try {
       && !document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) ?? false, { timeout: 20_000 }, label, within);
     await found.asElement().click();
   };
-  const reminder = () => page.$('.save-phrase').then(Boolean);
+  const reminder = () => page.$('[data-next-card="phrase"]').then(Boolean);
   const relock = async () => {
     await page.click('.bar-top [aria-label="Lock the wallet"]');
     await screen('unlock');
@@ -700,16 +700,16 @@ try {
   await screen('choose');
   await click('Passkey');
   await screen('ready');
-  await click('Open the wallet');
+  await click('Look around first');
   await screen('home');
   check(await reminder(), 'a passkey wallet with funds has no reminder of its phrase');
   await wait(1200);
   await page.screenshot({ path: join(shots, 'save-phrase.png') });
-  await click('Later', '.save-phrase');
+  await click('Later', '[data-next-card="phrase"]');
   check(!(await reminder()), '"Later" does not hide the reminder');
   await relock();
   check(await reminder(), 'the reminder does not come back after an unlock');
-  await click('Show the words', '.save-phrase');
+  await click('Show the words', '[data-next-card="phrase"]');
   await screen('security');
   await click('Show the phrase', 'dialog[open]');
   await page.waitForSelector('dialog[open] [data-phrase="shown"]', { timeout: 20_000 });
@@ -720,6 +720,45 @@ try {
   check(!(await reminder()), 'the reminder stays after the phrase is saved');
   await relock();
   check(!(await reminder()), 'the reminder comes back after the phrase is saved');
+
+  // The sample wallet emptied, as a new one: what to do first, and an address that an exchange can pay.
+  const cards = () => page.$$eval('[data-next-card], .get-started', (els) => els.map((el) => el.dataset.nextCard ?? 'start'));
+  const change = async (patch) => {
+    await page.evaluate((patch) => {
+      const key = Object.keys(localStorage).find((k) => k.startsWith('ender.mock.'));
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), ...patch, status: 'locked' }));
+    }, patch);
+    await page.reload();
+    await screen('unlock');
+    await click('Unlock with your passkey');
+    await screen('home');
+    await wait(1200);
+  };
+  await change({ holdings: [], activity: [], pending: [], blocked: [], nfts: [] });
+  check((await cards()).join() === 'start', `an empty wallet shows ${await cards()}, not what to do first`);
+  await page.screenshot({ path: join(shots, 'get-started.png') });
+  await click('Add funds', '.acts');
+  await screen('add-funds');
+  await wait(400);
+  await page.screenshot({ path: join(shots, 'add-funds.png') });
+  await click('An exchange or another wallet');
+  await page.waitForSelector('code[data-address="public"]', { visible: true, timeout: 20_000 });
+  check(await page.$eval('[data-screen="receive"]', (el) => /Ethereum.+ or .+: the address is the same/.test(el.textContent)), 'Receive does not name the networks for an exchange');
+  await wait(400);
+  await page.screenshot({ path: join(shots, 'receive-public.png') });
+  // The first deposit: public, and the wallet offers to make it private until the user says no.
+  const owner = await page.$eval('code[data-address="public"]', (el) => el.textContent.trim());
+  await change({ holdings: [{ network: 'ethereum', token: null, owner, amount: '0.05' }] });
+  check((await cards()).join() === 'private', `the first deposit shows ${await cards()}`);
+  await page.screenshot({ path: join(shots, 'first-deposit.png') });
+  await click('Make it private', '[data-next-card]');
+  await screen('move');
+  check(await page.$eval('[data-screen="move"]', (el) => el.textContent.includes('0.05') && el.textContent.includes('Private balance')), 'the move does not start with the deposit');
+  await page.click('[aria-label="Back"]');
+  await screen('home');
+  await click('Keep it public', '[data-next-card]');
+  await relock();
+  check((await cards()).length === 0, 'home asks again about a deposit that the user keeps public');
   await context.close();
 } finally {
   await browser.close();

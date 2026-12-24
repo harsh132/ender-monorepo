@@ -14,6 +14,8 @@ export type View = 'home' | 'public' | 'settings';
 export type Route =
   /** `address`: the address that the screen shows first, the private one or a public one. */
   | { name: 'receive'; address?: string }
+  /** Where the funds are now, then the address that can take them. */
+  | { name: 'add-funds' }
   /**
    * `token`: an asset, by its `assetKey`. `from`: the owner that pays, the private balance or a public
    * address. `again`: a whole payment, to check and send again.

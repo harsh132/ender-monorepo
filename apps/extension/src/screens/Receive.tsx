@@ -1,13 +1,49 @@
 /** The addresses of the wallet, each as a code to scan and as text to copy: the private one, and each public one. */
 import { useState } from 'react';
-import { short } from '@ender/design';
+import { short, type IconName } from '@ender/design';
 import { useStore } from '@ender/react';
 
-import { Qr, Row, Sheet } from '../ui';
-import { PRIVATE, useWallet } from '../wallet';
+import { useNav } from '../nav';
+import { Disc, Icon, Qr, Row, Sheet } from '../ui';
+import { PRIVATE, hasPrivate, useWallet } from '../wallet';
 import { listedAddresses, publicAddresses } from '../wallet/addresses';
 import { Pick, SourcePicture, chosenMark } from './form';
 import { CopyButton, Screen } from './parts';
+
+const OR = new Intl.ListFormat('en', { type: 'disjunction' });
+
+/** The first deposit: most senders, an exchange too, cannot pay a private address, so the wallet asks before it shows one. */
+export const AddFunds = () => {
+  const nav = useNav();
+  const { accounts } = useStore(useWallet().accounts);
+  const first = accounts.find((a) => !a.archived) ?? accounts[0];
+  return (
+    <Screen name="add-funds" title="Add funds">
+      <div className="body">
+        <h2 className="ask">Where are your funds now?</h2>
+        <div className="ways">
+          <Way icon="globe" title="An exchange or another wallet" meta="They arrive in public. You can then make them private." disabled={!first} onClick={() => nav.go({ name: 'receive', address: first?.address })} />
+          <Way icon="shield" title="A private wallet" meta="They arrive in private. The sender needs RAILGUN." onClick={() => nav.go({ name: 'receive' })} />
+        </div>
+      </div>
+    </Screen>
+  );
+};
+
+/** One of a few ways to go on, each with what it means. */
+export const Way = ({ icon, title, tag, meta, busy, disabled, onClick }: { icon: IconName; title: string; tag?: string; meta: string; busy?: boolean; disabled?: boolean; onClick: () => void }) => (
+  <button type="button" className="way" data-main={tag ? '' : undefined} disabled={disabled} aria-busy={busy || undefined} onClick={onClick}>
+    <Disc icon={icon} />
+    <span className="row-main">
+      <span className="row-title">
+        {title}
+        {tag && <span className="way-tag">{tag}</span>}
+      </span>
+      <span className="way-meta">{meta}</span>
+    </span>
+    <Icon name="chevronRight" size={16} />
+  </button>
+);
 
 /** `address`: the public address that shows first. Without it: the private address. */
 export const Receive = ({ address: first }: { address?: string }) => {
@@ -15,6 +51,7 @@ export const Receive = ({ address: first }: { address?: string }) => {
   const { accounts, privateAddress } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
   const { holdings } = useStore(wallet.portfolio);
+  const { networks } = useStore(wallet.networks);
   // `PRIVATE`, or one public address.
   const [chosen, setChosen] = useState(first ?? PRIVATE);
   const [choosing, setChoosing] = useState(false);
@@ -23,6 +60,9 @@ export const Receive = ({ address: first }: { address?: string }) => {
   // The address stays the choice when the list has it no more: its last funds went while this screen was open.
   const entry = publicAddresses(accounts, sites).find((a) => a.address === chosen);
   const address = entry?.address ?? privateAddress;
+  // Where a deposit can become private: the networks to name to an exchange.
+  const mains = networks.filter((n) => !n.isTestnet && hasPrivate(networks, n.key)).map((n) => n.name);
+  const publicFirst = accounts.find((a) => !a.archived)?.address;
   const choose = (next: string): void => {
     setChosen(next);
     setChoosing(false);
@@ -68,13 +108,18 @@ export const Receive = ({ address: first }: { address?: string }) => {
           <p className="caption center" style={{ maxWidth: 300 }}>
             {/* "Into" names where it goes: the line says only what is not plain from that. */}
             {!entry
-              ? 'The sender needs a wallet that knows RAILGUN addresses.'
+              ? 'The sender needs a wallet that knows RAILGUN addresses. An exchange does not.'
               : entry.site
                 ? `Public. Only ${entry.label} uses this address.`
                 : entry.account?.autoShield
                   ? 'Public when it arrives. Then the wallet makes it private.'
-                  : 'Public until you make it private.'}
+                  : `${mains.length > 1 ? `Send on ${OR.format(mains)}: the address is the same on each. ` : ''}Anyone can see the deposit until you make it private.`}
           </p>
+          {!entry && publicFirst && (
+            <button type="button" className="link" onClick={() => choose(publicFirst)}>
+              Receive from an exchange
+            </button>
+          )}
         </div>
       </Screen>
       <Sheet title="Receive into" open={choosing} onClose={() => setChoosing(false)}>
