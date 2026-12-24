@@ -74,8 +74,9 @@ try {
       await found.asElement().click();
     };
     const shoot = async (name) => {
-      await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) =>
-        Number.isFinite(a.effect?.getComputedTiming().endTime) && a.playState === 'running').map((a) => a.finished)));
+      // What still moves, not each animation's `finished`: that promise can stay open for one that another change of style ended.
+      await page.waitForFunction(() => !document.getAnimations().some((a) =>
+        Number.isFinite(a.effect?.getComputedTiming().endTime) && a.playState === 'running'), { timeout: 10_000 });
       await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
     };
     const reaction = (name) => page.waitForSelector(`.endy-play [data-trick="${name}"]`, { timeout: 2000 });
@@ -865,6 +866,50 @@ try {
       check(!(await page.$('dialog[open]')), 'back: a sheet stays open');
       check((await at('swap', 'Back from a sheet')) === 1, 'back: the sheet took the step of its screen');
     } else errors.push('back: no sheet to check');
+    await press();
+    await at('home', 'Back from Swap');
+    // A sheet above the first screen: Back closes it and stays on the page. Its own button takes its step out too.
+    const sheet = async (label) => {
+      await click(label);
+      await page.waitForSelector('dialog[open]', { timeout: 3_000 }).catch(() => errors.push('back: no sheet above home'));
+      await wait(150);
+      check((await page.evaluate(() => history.state?.step)) === 1, 'back: a sheet above home is not a step');
+    };
+    await sheet('Ether');
+    await press();
+    await wait(500);
+    check(!(await page.$('dialog[open]')), 'back: a sheet above home stays open');
+    check((await at('home', 'Back from a sheet above home')) === 0, 'back: a sheet above home leaves a step');
+    await sheet('Ether');
+    await click('Close', 'dialog[open]');
+    await wait(500);
+    check((await at('home', "a sheet's own way out")) === 0, "back: a sheet's own way out leaves a step");
+    // From a sheet to a screen: one step in all.
+    await sheet('Ether');
+    await click('Send', 'dialog[open]');
+    check((await at('send', 'Send from a sheet')) === 1, 'back: a sheet that opened a screen leaves its step');
+    await press();
+    await at('home', 'Back from Send');
+    // The search closes, and it does not keep its text.
+    await click('Search');
+    await page.waitForSelector('.search-open input[role="combobox"]', { visible: true });
+    await wait(400);
+    await page.keyboard.type('usdc');
+    await press();
+    await page.waitForFunction(() => !document.querySelector('.search-open'), { timeout: 3_000 }).catch(() => errors.push('back: the search stays open'));
+    await click('Search');
+    await wait(400);
+    check((await page.$eval('.search-open input[role="combobox"]', (el) => el.value)) === '', 'back: the search keeps its text');
+    await press();
+    await wait(400);
+    // Back two times at once, from two steps: both count.
+    await click('Settings', '.dock');
+    await click('Networks');
+    await at('networks', 'the networks again');
+    await page.evaluate(() => { history.back(); history.back(); });
+    check((await at('home', 'Back two times')) === 0, 'back: two Backs at once do not agree with the history');
+    await click('Swap', '.acts');
+    await at('swap', 'Swap again');
     // A lock starts at the first step again, and so does a reload.
     await page.reload();
     check((await at('home', 'a reload')) === 0, 'back: a reload keeps the steps');

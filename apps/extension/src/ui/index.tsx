@@ -8,6 +8,7 @@ import qrcode from 'qrcode-generator';
 import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, InputHTMLAttributes, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
 import { BLINK, EYE_16, EYE_32, avatarSvg, blinkClosure, exactParts, eyeRuns, icons, landscapeSvg, motion, rounded, usd } from '@ender/design';
 import type { ChainFacts, IconName, IconShape, Round, WalletPalette } from '@ender/design';
+import { useSheetStep } from '../back';
 import { paletteStyle } from '../theme';
 
 const cx = (...names: (string | false | null | undefined)[]): string => names.filter(Boolean).join(' ');
@@ -878,6 +879,7 @@ export const Sheet = ({ title, head, open, onClose, secret, children, palette }:
     const timer = setTimeout(() => setKept(false), motion.time.move);
     return () => clearTimeout(timer);
   }, [open]);
+  useSheetStep(open);
   return (
     // A click on the dialog itself is a click on its backdrop: the content is in the element below.
     <dialog
@@ -892,6 +894,8 @@ export const Sheet = ({ title, head, open, onClose, secret, children, palette }:
         e.stopPropagation();
         onClose();
       }}
+      // A second Back or Escape with no touch between them closes the dialog with no `cancel` before it.
+      onClose={(e) => e.target === e.currentTarget && open && !e.currentTarget.open && onClose()}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       {(open || (kept && !secret)) && (

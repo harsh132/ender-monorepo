@@ -68,8 +68,6 @@ export const Search = ({
   // still in view (on a wide screen, the sidebar's button). A pick does not: what it opens comes next.
   const opener = useRef<HTMLElement | null>(null);
   const close = (restore = true): void => {
-    setText('');
-    setChosen(0);
     onOpen(false);
     if (!restore) opener.current = null;
     // At once, in the key's own event: the field leaves the focus before the next screen comes.
@@ -82,7 +80,12 @@ export const Search = ({
   };
 
   // The field is in view only after the page has the open state: then it can take the focus.
+  // However it closed (the browser's Back closes it too), the next search starts empty.
   useEffect(() => {
+    if (!open) {
+      setText('');
+      setChosen(0);
+    }
     if (open) {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       input.current?.focus({ preventScroll: true });
