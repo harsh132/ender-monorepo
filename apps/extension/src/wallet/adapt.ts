@@ -282,11 +282,11 @@ const clip = (text: string | null, max: number): string | null => (typeof text =
 
 /**
  * The NFTs as the screens show them: one entry for each address that holds one, on the networks that
- * the wallet shows. The first read (`opening`, and the refresh after it) is `loading`. A list that did
+ * the wallet shows. `loading` waits for the saved list only, not for a network. A list that did
  * not open says why.
  */
 export const nftsOf = (s: PageNfts | null, networks: SdkNetworks | null): NftsState => {
-  if (!s || s.phase === 'locked' || !networks) return { nfts: [], loading: s?.phase === 'opening', error: null };
+  if (!s || s.phase === 'locked' || !networks) return { nfts: [], loading: true, error: null };
   const shown = shownNetworks(networks);
   const nfts = s.nfts.flatMap((x): Nft[] => {
     const n = shown.find((m) => m.chainId === x.chainId);
@@ -306,7 +306,7 @@ export const nftsOf = (s: PageNfts | null, networks: SdkNetworks | null): NftsSt
       },
     ];
   });
-  return { nfts, loading: s.phase === 'opening' || s.refreshing, error: s.phase === 'error' ? (s.error ?? 'The NFT list did not open.') : null };
+  return { nfts, loading: s.phase === 'opening', error: s.phase === 'error' ? (s.error ?? 'The NFT list did not open.') : null };
 };
 
 /**

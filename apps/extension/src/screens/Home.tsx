@@ -205,25 +205,12 @@ export const Home = ({
 
   // An NFT is one row for each address that holds it: each address sends its own.
   const nfts = nftState.nfts.filter((x) => !network || x.network === network);
-  const nftsReading = nftState.nfts.length === 0 && nftState.loading;
   const holderOf = (owner: string): string => addresses.find((a) => a.address.toLowerCase() === owner)?.label ?? owner;
 
   const lists: Record<HomeTab, ReactNode> = {
-    tokens: empty ? (
-      <>
-        <div className="ghost">
-          <i />
-          {!loading && 'Your tokens show here.'}
-        </div>
-        <div className="ghost">
-          <i />
-        </div>
-        <div className="ghost">
-          <i />
-        </div>
-      </>
-    ) : held.length === 0 && waiting.length === 0 ? (
-      <p className="list-note">No token on this network.</p>
+    // A list with nothing in it is one line, the same on each tab. It does not wait for the networks: what a read finds then shows.
+    tokens: held.length === 0 && waiting.length === 0 && refused.length === 0 ? (
+      !loading && <p className="list-note">{empty ? 'No tokens yet.' : 'No tokens on this network.'}</p>
     ) : (
       <>
         {held.map(({ key, token, held, worth, old, privatePart, publicPart }, i) => (
@@ -315,24 +302,8 @@ export const Home = ({
             <Notice tone="negative">{nftState.error}</Notice>
           </div>
         )}
-        {nftsReading ? (
-          <>
-            <div className="ghost">
-              <i />
-              Reading your NFTs…
-            </div>
-            <div className="ghost">
-              <i />
-            </div>
-          </>
-        ) : nftState.nfts.length === 0 ? (
-          <div className="void">
-            <img src="art/endy.svg" width="64" height="64" alt="" />
-            <h2>No NFTs yet</h2>
-            <p>An NFT that comes to your accounts shows here.</p>
-          </div>
-        ) : nfts.length === 0 ? (
-          <p className="list-note">No NFT on this network.</p>
+        {nfts.length === 0 ? (
+          !nftState.loading && !nftState.error && <p className="list-note">{nftState.nfts.length === 0 ? 'No NFTs yet.' : 'No NFTs on this network.'}</p>
         ) : (
           nfts.map((x, i) => (
             <div key={entryKey(x)} style={nth(i + 4)}>
@@ -344,7 +315,7 @@ export const Home = ({
     ),
     activity:
       days.size === 0 && !running && !unread.length ? (
-        <p className="list-note">{activity.length === 0 ? 'No activity yet.' : 'Nothing on this network yet.'}</p>
+        <p className="list-note">{activity.length === 0 ? 'No activity yet.' : 'No activity on this network.'}</p>
       ) : (
         <>
           {unread.length > 0 && (
@@ -415,8 +386,6 @@ export const Home = ({
           Swap
         </Button>
       </div>
-      {/* It does not wait for the networks: a token shows when its read finds it. */}
-      {empty && !loading && <div className="total-none"><h2>No tokens yet</h2><p>Receive a token to start.</p></div>}
       {/* The reads of the private balance, and the ones that failed, are in the notifications (the top bar). */}
       <div className="tabrow stag" style={nth(3)}>
         <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />
@@ -441,7 +410,7 @@ export const Home = ({
         {lists[tab]}
       </div>
       {tab === 'tokens' && <Row leading={<Disc icon="plus" />} title="Add a token" meta="By its contract" onClick={() => nav.go({ name: 'add-token', ...(network && { network }) })} />}
-      {tab === 'nfts' && !nftsReading && <Row leading={<Disc icon="plus" />} title="Add an NFT" meta="By its contract and token ID" onClick={() => nav.go({ name: 'add-nft', ...(network && { network }) })} />}
+      {tab === 'nfts' && <Row leading={<Disc icon="plus" />} title="Add an NFT" meta="By its contract and token ID" onClick={() => nav.go({ name: 'add-nft', ...(network && { network }) })} />}
       <div className="tail" />
     </div>
   );

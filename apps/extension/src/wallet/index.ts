@@ -351,7 +351,7 @@ export type Nft = {
 export type NftsState = {
   /** In the order that they came. */
   nfts: Nft[];
-  /** The first read runs: an empty list is not yet "none". */
+  /** Just after an unlock: the saved list is not here yet, so an empty list says nothing. It does not wait for a network. */
   loading: boolean;
   /** The list did not open: why, in words for the user. */
   error: string | null;
