@@ -261,7 +261,9 @@ try {
   // Create a wallet with a new phrase.
   await screen('welcome');
   await shoot('welcome');
-  await click('Create a new wallet');
+  await click('Create a wallet');
+  await screen('choose');
+  await click('Recovery phrase');
   await screen('phrase');
   const words = await page.$$eval('.words li', (items) => items.map((li) => li.textContent));
   check(words.length === 12, `the new phrase has ${words.length} words`);
@@ -276,6 +278,8 @@ try {
   await click('Create the wallet');
   await screen('quick');
   await click('Not now');
+  await screen('ready');
+  await click('Open the wallet');
   await screen('home');
   log('created');
   check(!(await text('.wname'))?.includes(NAME), 'a new wallet has a name');
@@ -519,7 +523,9 @@ try {
   const sendToken = async (token, to, units) => receiptOf(await rpc('eth_sendTransaction', [{ from: deployer, to: token, data: `0xa9059cbb${word(to)}${word(units.toString(16))}` }]));
   const TST = await deploy(TOKEN_CODE);
   const COPY = await deploy(COPY_CODE);
-  await click('I have a recovery phrase');
+  await click('I already have a wallet');
+  await screen('open');
+  await click('Recovery phrase');
   await screen('import');
   await page.type('textarea', ANVIL_PHRASE);
   await click('Continue');
@@ -530,6 +536,8 @@ try {
   await click('Import the wallet');
   await screen('quick');
   await click('Not now');
+  await screen('ready');
+  await click('Open the wallet');
   await screen('home');
   // Before the first read ends: the lists load.
   await shoot('read-home-loading');

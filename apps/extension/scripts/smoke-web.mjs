@@ -91,7 +91,9 @@ try {
     await page.tap('.valley-endy');
     await reaction('wave');
     await settled();
-    await click('Create a new wallet');
+    await click('Create a wallet');
+    await screen('choose');
+    await click('Recovery phrase');
     await screen('phrase');
     await click('I wrote the words down', 'label');
     await click('Continue');
@@ -106,6 +108,8 @@ try {
     check(await visible('.setup-landscape'), 'Passkey landscape missing');
     await shoot('quick');
     await click('Not now');
+    await screen('ready');
+    await click('Open the wallet');
     await screen('home');
     await wait(2500);
 
@@ -670,6 +674,53 @@ try {
     await shoot('unlock-narrow');
     await context.close();
   }
+
+  // A wallet with a passkey only (the mock asks for none): home reminds the user of the phrase until it is saved.
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(`passkey page error: ${e.message}`));
+  await page.setViewport({ width: 390, height: 844 });
+  await page.goto(`http://localhost:${server.port}/`);
+  const screen = (name) => page.waitForSelector(`[data-screen="${name}"]`, { visible: true, timeout: 20_000 });
+  const click = async (label, within = 'body') => {
+    const found = await page.waitForFunction((label, within) => [...document.querySelectorAll(`${within} button`)].find((el) =>
+      el.textContent.trim().includes(label) && !el.disabled && !el.closest('[inert]') && el.checkVisibility()
+      && !document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) ?? false, { timeout: 20_000 }, label, within);
+    await found.asElement().click();
+  };
+  const reminder = () => page.$('.save-phrase').then(Boolean);
+  const relock = async () => {
+    await page.click('.bar-top [aria-label="Lock the wallet"]');
+    await screen('unlock');
+    await click('Unlock with your passkey');
+    await screen('home');
+  };
+  await screen('welcome');
+  await click('Create a wallet');
+  await screen('choose');
+  await click('Passkey');
+  await screen('ready');
+  await click('Open the wallet');
+  await screen('home');
+  check(await reminder(), 'a passkey wallet with funds has no reminder of its phrase');
+  await wait(1200);
+  await page.screenshot({ path: join(shots, 'save-phrase.png') });
+  await click('Later', '.save-phrase');
+  check(!(await reminder()), '"Later" does not hide the reminder');
+  await relock();
+  check(await reminder(), 'the reminder does not come back after an unlock');
+  await click('Show the words', '.save-phrase');
+  await screen('security');
+  await click('Show the phrase', 'dialog[open]');
+  await page.waitForSelector('dialog[open] [data-phrase="shown"]', { timeout: 20_000 });
+  await click('I wrote them down', 'dialog[open]');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'), { timeout: 20_000 });
+  await page.click('[aria-label="Back"]');
+  await screen('home');
+  check(!(await reminder()), 'the reminder stays after the phrase is saved');
+  await relock();
+  check(!(await reminder()), 'the reminder comes back after the phrase is saved');
+  await context.close();
 } finally {
   await browser.close();
   server.stop(true);

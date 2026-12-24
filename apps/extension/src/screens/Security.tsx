@@ -57,6 +57,28 @@ const PasswordForm = <T,>({ action, onDone, submit, danger, children }: { action
   );
 };
 
+/** As `PasswordForm`, for a wallet that a passkey opens: the button brings its prompt. */
+const PasskeyForm = ({ action, submit, children }: { action: () => Promise<void>; submit: string; children: ReactNode }) => {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = (): void => {
+    setBusy(true);
+    setError(null);
+    action()
+      .catch((err) => setError(message(err)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="sheet-pad">
+      {children}
+      {error && <Notice tone="negative">{error}</Notice>}
+      <Button size="lg" block busy={busy} onClick={run}>
+        {submit}
+      </Button>
+    </div>
+  );
+};
+
 const ChangePassword = ({ onDone }: { onDone: (here: boolean) => void }) => {
   const wallet = useWallet();
   const onPage = useOnPage();
@@ -98,11 +120,19 @@ const ChangePassword = ({ onDone }: { onDone: (here: boolean) => void }) => {
  * (`secret`) takes the component off the page at once when it closes, and a lookup that ends later finds nothing to
  * give the phrase to.
  */
-const RevealPhrase = ({ onDone }: { onDone: () => void }) => {
+const RevealPhrase = ({ onDone, onSaved }: { onDone: () => void; onSaved: (here: boolean) => void }) => {
+  const onPage = useOnPage();
+  const [error, setError] = useState<string | null>(null);
   const wallet = useWallet();
+  const { passkey } = useStore(wallet.vault);
   const [phrase, setPhrase] = useState<string | null>(null);
   if (!phrase) {
-    return (
+    return passkey ? (
+      // Null: the user closed the prompt. The form stays.
+      <PasskeyForm submit="Show the phrase" action={() => wallet.vault.revealPhraseWithPasskey().then(setPhrase)}>
+        <Notice>Make sure that no person and no camera sees this window.</Notice>
+      </PasskeyForm>
+    ) : (
       <PasswordForm submit="Show the phrase" action={(password) => wallet.vault.revealPhrase(password).then(setPhrase)}>
         <Notice>Make sure that no person and no camera sees this window.</Notice>
       </PasswordForm>
@@ -117,17 +147,31 @@ const RevealPhrase = ({ onDone }: { onDone: () => void }) => {
         ))}
       </ol>
       <CopyPhrase phrase={phrase} />
-      <Button size="lg" block onClick={onDone}>
-        Done
-      </Button>
+      {passkey && !passkey.saved ? (
+        // Home reminds the user of the phrase until this.
+        <>
+          {error && <Notice tone="negative">{error}</Notice>}
+          <Button size="lg" block onClick={() => void wallet.vault.phraseSaved().then(() => onSaved(onPage()), (err) => setError(message(err)))}>
+            I wrote them down
+          </Button>
+          <Button size="lg" variant="secondary" block onClick={onDone}>
+            Not yet
+          </Button>
+        </>
+      ) : (
+        <Button size="lg" block onClick={onDone}>
+          Done
+        </Button>
+      )}
     </div>
   );
 };
 
-export const Security = () => {
+/** `phrase`: the screen starts with the sheet of the recovery phrase open. */
+export const Security = ({ phrase }: { phrase?: true }) => {
   const wallet = useWallet();
   const vault = useStore(wallet.vault);
-  const [sheet, setSheet] = useState<'passkey' | 'password' | 'phrase' | 'delete' | null>(null);
+  const [sheet, setSheet] = useState<'passkey' | 'password' | 'phrase' | 'delete' | null>(phrase ? 'phrase' : null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [kept, setKept] = useState(false);
@@ -162,14 +206,20 @@ export const Security = () => {
   return (
     <Screen name="security" title="Security">
       <SectionHeader title="Unlock" />
-      <Row
-        title="Unlock with a passkey"
-        meta="Fingerprint, face or PIN"
-        end={<Switch label="Unlock with a passkey" checked={vault.quickUnlock} disabled={vault.busy !== null} onChange={(on) => (on ? open('passkey') : passkeyOff())} />}
-      />
-      <Row title="Change the password" onClick={() => open('password')} />
+      {vault.passkey ? (
+        <Row title="Your passkey opens this wallet" meta={vault.passkey.synced ? 'Saved in your password manager' : 'On this device only'} />
+      ) : (
+        <>
+          <Row
+            title="Unlock with a passkey"
+            meta="Fingerprint, face or PIN"
+            end={<Switch label="Unlock with a passkey" checked={vault.quickUnlock} disabled={vault.busy !== null} onChange={(on) => (on ? open('passkey') : passkeyOff())} />}
+          />
+          <Row title="Change the password" onClick={() => open('password')} />
+        </>
+      )}
       <SectionHeader title="Recovery" />
-      <Row title="Show the recovery phrase" meta="The only way to get the wallet back" onClick={() => open('phrase')} />
+      <Row title="Show the recovery phrase" meta={vault.passkey ? `${vault.passkey.saved ? '' : 'Not saved yet. '}The way back if you lose your passkey` : 'The only way to get the wallet back'} onClick={() => open('phrase')} />
       <div className="body" aria-live="polite">
         {note && <Notice>{note}</Notice>}
         {error && <Notice tone="negative">{error}</Notice>}
@@ -195,14 +245,14 @@ export const Security = () => {
       </Sheet>
 
       <Sheet title="Recovery phrase" open={sheet === 'phrase'} onClose={close} secret>
-        <RevealPhrase onDone={close} />
+        <RevealPhrase onDone={close} onSaved={(here) => finish(here, 'Your recovery phrase is marked as saved.')} />
       </Sheet>
 
       <Sheet title="Delete the wallet" open={sheet === 'delete'} onClose={close}>
         <div className="sheet-pad">
-          <Notice tone="negative">This removes the wallet from this browser. The funds stay on the chain: only the recovery phrase gets them back.</Notice>
+          <Notice tone="negative">This removes the wallet from this browser. The funds stay on the chain: only {vault.passkey ? 'your passkey or the recovery phrase' : 'the recovery phrase'} gets them back.</Notice>
           <Checkbox checked={kept} onChange={setKept}>
-            I have my recovery phrase, written down.
+            {vault.passkey ? 'I have my passkey or my recovery phrase.' : 'I have my recovery phrase, written down.'}
           </Checkbox>
           <Button variant="danger" size="lg" block disabled={!kept} busy={vault.busy === 'destroy'} onClick={() => void wallet.vault.destroy().catch((err) => setError(message(err)))}>
             Delete the wallet

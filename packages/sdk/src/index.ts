@@ -48,7 +48,7 @@ export type * from './engine/protocol';
 export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SAME_ASSETS, colorForChainId, createNetworks, nativeAsset, nativeUnitPrice, probeRpc, supportsScanRpc, shownNetworks } from './networks';
 export type { NetworkDraft, NetworkInfo, NetworksService, NetworksState, TokenInfo } from './networks';
 export { unclosedOf, withUnclosed } from './ports';
-export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';
+export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store, WalletKey, WalletKeyRefusal, WalletPasskey } from './ports';
 export { createWalletConnect } from './walletconnect';
 export type { WalletConnectOptions, WalletConnectService, WalletConnectSession, WalletConnectState } from './walletconnect';
 export {

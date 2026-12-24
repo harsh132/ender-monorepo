@@ -23,7 +23,7 @@ import type { Accounts, Networks, Nfts, Portfolio, RpcState, Sites, Transfer, Tr
 import { PRIVATE_NFT, nftImageSrc, nftKey } from './nfts';
 import { answerPasskey } from './passkey';
 
-const LOADING: VaultState = { status: 'loading', address: null, quickUnlock: false, busy: null, progress: null, error: null };
+const LOADING: VaultState = { status: 'loading', address: null, quickUnlock: false, passkey: null, busy: null, progress: null, error: null };
 const NOT_LOCKING: LockState = { running: null, waits: false };
 const LOCKED: SessionState = { status: 'locked', error: null };
 const NO_NAME = { name: null };
@@ -242,7 +242,12 @@ export const createRemoteWallet = (): Wallet => {
       getState: () => vault.getState() ?? LOADING,
       subscribe: vault.subscribe,
       create: (phrase, password, isNew) => vault.call('create', phrase, password, isNew),
+      createWithPasskey: () => vault.call('createWithPasskey'),
+      restoreWithPasskey: () => vault.call('restoreWithPasskey'),
       unlock: (password) => vault.call('unlock', password),
+      unlockWithPasskey: (any) => vault.call('unlockWithPasskey', any),
+      phraseSaved: () => vault.call('phraseSaved'),
+      revealPhraseWithPasskey: () => vault.call('revealPhraseWithPasskey'),
       quickUnlock: () => vault.call('quickUnlock'),
       enableQuickUnlock: (password) => vault.call('enableQuickUnlock', password),
       disableQuickUnlock: () => vault.call('disableQuickUnlock'),

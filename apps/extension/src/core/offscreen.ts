@@ -8,7 +8,7 @@
  */
 import { fromUnits } from '@ender/design';
 import { supportsScanRpc } from '@ender/sdk';
-import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, reverseName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store, type TxRecord } from '@ender/sdk';
+import { appDbKeyFromPhrase, createEngineChannel, createWallet, resolveName, reverseName, type NetworkDraft, type NetworkInfo, type Nft, type NftSendDraft, type NftsState, type PasswordGate, type SecretStore, type IconsService, type PayPreview, type PayRequest, type SendPreview, type SitesState, type Store, type TxRecord, type WalletKey, type WalletKeyRefusal, type WalletPasskey } from '@ender/sdk';
 import { createSwapRouter } from '@ender/swap';
 import { createWebSqlite } from '@ender/web-sqlite';
 import { scrypt, scryptSync } from 'ethers';
@@ -90,9 +90,11 @@ const secrets: SecretStore = {
 const SEALED_KEY = 'wallet.passkey.v1';
 type Sealed = { id: string; iv: string; data: string };
 /** The core asks the page for a passkey prompt. */
-export type PasskeyAsk = { ask: 'create' } | { ask: 'get'; id: string };
+export type PasskeyAsk = { ask: 'create' } | { ask: 'get'; id: string } | { ask: 'create-wallet' } | { ask: 'get-wallet'; id: string | null };
 /** The credential and its PRF output (base64), or null when the user closed the prompt. */
 export type PasskeyResult = { id: string; key: string } | null;
+/** A wallet's passkey: its PRF output in base64, or why it gives none. Null when the user closed the prompt. */
+export type WalletKeyResult = { id: string; key: string; synced: boolean } | WalletKeyRefusal | null;
 
 const b64 = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes));
 const unb64 = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -109,9 +111,9 @@ const sealed = (): Sealed | null => {
 
 /** The page whose quick-unlock action runs. One at a time. */
 let asker: Port | null = null;
-const askPage = (question: PasskeyAsk): Promise<PasskeyResult> => {
+const askPage = <T = NonNullable<PasskeyResult>>(question: PasskeyAsk): Promise<T | null> => {
   if (!asker) return Promise.reject(new Error('No page to ask.'));
-  return ask<NonNullable<PasskeyResult>>(asker, question);
+  return ask<T>(asker, question);
 };
 const fromPage = <T>(page: Port, action: () => Promise<T>): Promise<T> => {
   if (asker) return Promise.reject(new Error('A passkey action is running.'));
@@ -139,6 +141,13 @@ const gate: PasswordGate = {
   },
   delete: async () => localStorage.removeItem(SEALED_KEY),
 };
+
+/** The passkey that is a wallet: the page shows its prompt too, and the core gets its key. */
+const walletKey = async (question: PasskeyAsk): Promise<WalletKey | WalletKeyRefusal | null> => {
+  const got = await askPage<NonNullable<WalletKeyResult>>(question);
+  return got === null || typeof got === 'string' ? got : { id: got.id, secret: unb64(got.key), synced: got.synced };
+};
+const passkey: WalletPasskey = { create: () => walletKey({ ask: 'create-wallet' }), get: (id) => walletKey({ ask: 'get-wallet', id }) };
 
 /**
  * Keyed RPCs from the build (`.env`), by network key. A network with none uses its free RPCs. The
@@ -175,6 +184,7 @@ const wallet = createWallet({
   engine: channel.engine,
   secrets,
   gate,
+  passkey,
   openSql,
   deleteSql,
   appKey: appDbKeyFromPhrase,
@@ -454,7 +464,7 @@ send.subscribe(() => {
  * `vault.phrase` and `accounts.signer` give keys, and the services' `open` and `close` take the
  * wallet database and the phrase. `vault.destroy` is not here either: `session.reset` deletes the
  * databases first, then calls it. `revealPhrase` is here, because a screen shows the phrase: it
- * checks the password first. A site's request is not here: a page of the web has its own way in
+ * checks the password first, or asks for the wallet's passkey. A site's request is not here: a page of the web has its own way in
  * (`./site.ts`), and a wallet page only answers a question by its ID: no `request`, and no `signer`,
  * `preview` or `connect` of `sites`.
  */
@@ -472,7 +482,12 @@ const registry = (page: Port) => ({
   vault: expose(vault, {
     create: (phrase: string, password: string, isNew?: boolean) => vault.create(phrase, password, isNew),
     unlock: (password: string) => vault.unlock(password),
-    // The passkey prompt runs in the page that asked.
+    // The passkey prompts run in the page that asked.
+    createWithPasskey: () => fromPage(page, () => vault.createWithPasskey()),
+    restoreWithPasskey: () => fromPage(page, () => vault.restoreWithPasskey()),
+    unlockWithPasskey: (any?: boolean) => fromPage(page, () => vault.unlockWithPasskey(any)),
+    phraseSaved: () => vault.phraseSaved(),
+    revealPhraseWithPasskey: () => fromPage(page, () => vault.revealPhraseWithPasskey()),
     quickUnlock: () => fromPage(page, () => vault.quickUnlock()),
     enableQuickUnlock: (password: string) => fromPage(page, () => vault.enableQuickUnlock(password)),
     disableQuickUnlock: () => vault.disableQuickUnlock(),

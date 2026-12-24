@@ -87,6 +87,28 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
   );
 };
 
+/**
+ * A wallet that a passkey opens, with something to lose and no written phrase. It blocks nothing:
+ * "Later" hides it until the next unlock (home is new then).
+ */
+const SavePhrase = ({ synced }: { synced: boolean }) => {
+  const nav = useNav();
+  const [later, setLater] = useState(false);
+  if (later) return null;
+  return (
+    <section className="save-phrase" aria-label="Save your recovery phrase">
+      <h2>Save your recovery phrase</h2>
+      <p>{synced ? 'If your passkey is deleted' : 'If you lose this device'}, these 12 words are the only way back to your funds.</p>
+      <div>
+        <Button onClick={() => nav.go({ name: 'security', phrase: true })}>Show the words</Button>
+        <Button variant="secondary" onClick={() => setLater(true)}>
+          Later
+        </Button>
+      </div>
+    </section>
+  );
+};
+
 /** The first reason of an old amount among some holdings. */
 const oldOf = (holdings: Holding[]): string | undefined => holdings.find((h) => h.old)?.old;
 
@@ -115,6 +137,7 @@ export const Home = ({
   const nav = useNav();
   const { tokens, allTokens, holdings, pending, blocked, loading, scans, unread: notRead } = useStore(wallet.portfolio);
   const { mode } = useStore(wallet.rpc);
+  const { passkey } = useStore(wallet.vault);
   const activity = useStore(wallet.activity);
   const { networks } = useStore(wallet.networks);
   const { accounts, privateAddress } = useStore(wallet.accounts);
@@ -166,6 +189,8 @@ export const Home = ({
   }, [pending.length]);
 
   const empty = holdings.length === 0 && pending.length === 0 && blocked.length === 0;
+  // Test funds are nothing to lose.
+  const hasFunds = [...holdings, ...pending, ...blocked, ...nftState.nfts].some((x) => !networks.find((n) => n.key === x.network)?.isTestnet);
   const nameOf = (key: string): string => networks.find((n) => n.key === key)?.shortName ?? key;
   // The networks whose public balances did not load. The mixnet can be the cause: then it is one problem, not one for each network.
   const failed = notRead.filter((u) => !network || u.network === network);
@@ -386,6 +411,7 @@ export const Home = ({
           Swap
         </Button>
       </div>
+      {passkey && !passkey.saved && hasFunds && <SavePhrase synced={passkey.synced} />}
       {/* The reads of the private balance, and the ones that failed, are in the notifications (the top bar). */}
       <div className="tabrow stag" style={nth(3)}>
         <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />

@@ -36,7 +36,8 @@ export type Route =
   /** `nft`: the NFT on the address that holds it (`entryKey`). `again`: a whole send, to check and send again. */
   | { name: 'send-nft'; nft?: string; again?: NftSendDraft }
   | { name: 'sites' }
-  | { name: 'security' };
+  /** `phrase`: with the sheet that shows the recovery phrase open. */
+  | { name: 'security'; phrase?: true };
 
 /** What a row, a button or a result of the search opens. */
 export type Target =

@@ -59,7 +59,7 @@ const screenOf = (route: Route) => {
     case 'sites':
       return <Sites />;
     case 'security':
-      return <Security />;
+      return <Security phrase={route.phrase} />;
   }
 };
 

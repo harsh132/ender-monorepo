@@ -12,7 +12,7 @@ import type { DirectoryNetwork } from '../network-directory';
 
 /** The SDK's vault, without the parts that only the core calls. `destroy` deletes the whole wallet from this browser (the SDK's `session.reset`). */
 export type Vault = Store<VaultState> &
-  Pick<VaultService, 'create' | 'unlock' | 'quickUnlock' | 'enableQuickUnlock' | 'disableQuickUnlock' | 'lock' | 'changePassword' | 'revealPhrase' | 'destroy'>;
+  Pick<VaultService, 'create' | 'createWithPasskey' | 'restoreWithPasskey' | 'unlock' | 'unlockWithPasskey' | 'revealPhraseWithPasskey' | 'phraseSaved' | 'quickUnlock' | 'enableQuickUnlock' | 'disableQuickUnlock' | 'lock' | 'changePassword' | 'revealPhrase' | 'destroy'>;
 
 export type AccountsState = {
   /** The public addresses, as the SDK's address book lists them. */

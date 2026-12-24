@@ -164,7 +164,9 @@ try {
     const shot = (name) => (pictures ? shoot(name) : null);
     await screen('welcome');
     await shot('welcome');
-    await click('Create a new wallet');
+    await click('Create a wallet');
+    await screen('choose');
+    await click('Recovery phrase');
     await screen('phrase');
     const words = await page.$$eval('.words li', (items) => items.map((li) => li.textContent));
     if (words.length !== 12) errors.push(`the phrase has ${words.length} words`);
@@ -202,6 +204,8 @@ try {
   await other.close();
   await toPasskeyOffer(false);
   await click('Not now');
+  await screen('ready');
+  await click('Open the wallet');
   await screen('home');
   // The first show of home: the eye opens, the total counts up, then the rest comes.
   await page.waitForSelector('.home.settled');
