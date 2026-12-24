@@ -23,8 +23,11 @@ export type Route =
   | { name: 'send'; token?: string; to?: string; from?: string; again?: SendDraft }
   /** The transaction that runs, or its result. */
   | { name: 'transfer' }
-  /** `token`: an `assetKey`. `address`: the public address of the move, the one that pays or the one that receives. */
-  | { name: 'move'; to: Side; token?: string; address?: string; again?: MoveDraft }
+  /**
+   * `token`: an `assetKey`. `address`: the public address of the move, the one that pays or the one that receives.
+   * `only`: this token (`assetKey`) on this network, with this public address, and no other in its place.
+   */
+  | { name: 'move'; to: Side; token?: string; address?: string; only?: { token: string; network: string; address: string }; again?: MoveDraft }
   /** `from`: the asset to pay, by its `assetKey`. */
   | { name: 'swap'; from?: string; again?: SwapDraft }
   | { name: 'networks' }

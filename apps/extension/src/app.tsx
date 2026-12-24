@@ -3,11 +3,12 @@ import type { CSSProperties } from 'react';
 import type { IconName, WalletPalette } from '@ender/design';
 import { useStore } from '@ender/react';
 
+import { useForgetKeepPublic } from './keep-public';
 import { NavContext } from './nav';
 import type { Nav, Route, Target, View } from './nav';
 import { ActivitySheet } from './screens/ActivitySheet';
 import { LockButton, LockSheet } from './screens/LockSheet';
-import { Home, KEEP_PUBLIC } from './screens/Home';
+import { Home } from './screens/Home';
 import type { HomeTab } from './screens/Home';
 import { Move } from './screens/Move';
 import { Onboarding } from './screens/Onboarding';
@@ -43,7 +44,7 @@ const screenOf = (route: Route) => {
     case 'transfer':
       return <Transfer />;
     case 'move':
-      return <Move to={route.to} token={route.token} address={route.address} again={route.again} />;
+      return <Move to={route.to} only={route.only} token={route.token} address={route.address} again={route.again} />;
     case 'swap':
       return <Swap from={route.from} again={route.again} />;
     case 'networks':
@@ -272,6 +273,7 @@ export const App = () => {
   const { privateAddress } = useStore(wallet.accounts);
   const palette = usePagePalette(status === 'unlocked' ? privateAddress : '', status === 'none');
   const data = useStore(wallet.session);
+  useForgetKeepPublic(status === 'none');
   // The setup flow goes on after this page made the vault: it still offers the passkey.
   const [offer, setOffer] = useState(false);
   // The screen that the setup ends with, for the first show of the wallet only.
@@ -286,10 +288,7 @@ export const App = () => {
       setOffer(false);
       setFirst(undefined);
     }
-    if (status === 'none') {
-      setSession(session + 1);
-      localStorage.removeItem(KEEP_PUBLIC);
-    }
+    if (status === 'none') setSession(session + 1);
   }
   const setup = status === 'none' || (offer && status === 'unlocked');
 

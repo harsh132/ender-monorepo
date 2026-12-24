@@ -159,6 +159,9 @@ test('the deposit to make private: the most valuable built-in token of an own ad
   const usdc = has({ token: '0xusdc', amount: '20' });
   expect(first(usdc, eth)).toBe(eth);
   expect(first(usdc)).toBe(usdc);
+  // An old amount, which the last read did not confirm: it can be gone.
+  expect(first({ ...eth, old: 'No answer.' }, usdc)).toBe(usdc);
+  expect(first({ ...eth, old: 'No answer.' })).toBeUndefined();
   // Bait, a site's address, a network with no private balance, test funds, what is private, and dust.
   expect(first(has({ token: '0xbait' }))).toBeUndefined();
   expect(first(has({ owner: '0xsite' }))).toBeUndefined();

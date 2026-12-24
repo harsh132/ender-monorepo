@@ -807,6 +807,7 @@ button { cursor: pointer; }
 .send-hint { padding: 8px 24px 0; color: var(--fg-2); font: 400 var(--size-caption)/18px var(--font-ui); }
 .send-hint:empty { display: none; }
 .send-hint.bad { color: var(--negative); }
+[data-gone] { margin: 10px 16px 0; }
 /* The source, then what it has: two rows of one card. */
 .pick { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 0 14px; border: 0; background: none; text-align: left; transition: background-color var(--time-quick); }
 .pick:first-child { border-radius: 21px 21px 0 0; }

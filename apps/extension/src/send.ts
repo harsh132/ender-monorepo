@@ -49,10 +49,11 @@ export const sameToken = (a?: TokenInfo, b?: TokenInfo): boolean => !!a && !!b &
 
 /**
  * The asset of a source for a wanted asset (`assetKey`): on the wanted network first, then on
- * another one. A source that does not have it gives its largest asset.
+ * another one. A source that does not have it gives its largest asset. `only`: the wanted one on the
+ * wanted network, or nothing.
  */
-export const assetOf = (assets: Asset[], want?: { asset?: string; network?: string } | null): Asset | undefined =>
-  assets.find((a) => assetKey(a.token) === want?.asset && a.token.network === want?.network) ?? assets.find((a) => assetKey(a.token) === want?.asset) ?? assets[0];
+export const assetOf = (assets: Asset[], want?: { asset?: string; network?: string; only?: boolean } | null): Asset | undefined =>
+  assets.find((a) => assetKey(a.token) === want?.asset && a.token.network === want?.network) ?? (want?.only ? undefined : (assets.find((a) => assetKey(a.token) === want?.asset) ?? assets[0]));
 
 /**
  * The source that the form starts with. A given owner pays. For an asset (`assetKey`), the private

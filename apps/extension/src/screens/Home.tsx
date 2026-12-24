@@ -5,6 +5,7 @@ import { motion, usd, type WalletPalette } from '@ender/design';
 import { useStore } from '@ender/react';
 import { etaText } from '@ender/sdk';
 
+import { keepPublic, useKeepPublic } from '../keep-public';
 import { useNav } from '../nav';
 import { WebEndy } from './WebEndy';
 import { Amount, Button, Disc, FADE, Help, Icon, Menu, Notice, Num, Row, Segmented, Stages, TokenMark, Trace, Usd, Veiled, lessMotion, useCount, useFail, useLandscape, useWide } from '../ui';
@@ -108,14 +109,9 @@ const SavePhrase = ({ synced, onLater }: { synced: boolean; onLater: () => void 
   );
 };
 
-/** The user keeps the first deposit public: home does not ask again. A new wallet starts without it. */
-export const KEEP_PUBLIC = 'ender.keepPublic';
-
 /** The first deposit is public. This wallet's reason is to change that, and the user decides: both ways are here, with the cost and the wait. */
 const FirstDeposit = ({ deposit: { holding, token } }: { deposit: NonNullable<ReturnType<typeof firstPublic>> }) => {
   const nav = useNav();
-  const [kept, setKept] = useState(() => localStorage.getItem(KEEP_PUBLIC) === '1');
-  if (kept) return null;
   return (
     <section className="next-card" data-next-card="private" aria-label="Your deposit is public">
       <h2>
@@ -125,16 +121,10 @@ const FirstDeposit = ({ deposit: { holding, token } }: { deposit: NonNullable<Re
         </Veiled>{' '}
         is public
       </h2>
-      <p>Anyone can see it. To make it private, RAILGUN takes 0.25%, and its check can take an hour before you can spend it.</p>
+      <p>Anyone can see it. To make it private, RAILGUN takes a fee of about 0.25%, and its check can take an hour before you can spend it. You see the exact fee before you confirm.</p>
       <div>
-        <Button onClick={() => nav.go({ name: 'move', to: 'private', token: assetKey(token), address: holding.owner })}>Make it private</Button>
-        <Button
-          variant="secondary"
-          onClick={() => {
-            localStorage.setItem(KEEP_PUBLIC, '1');
-            setKept(true);
-          }}
-        >
+        <Button onClick={() => nav.go({ name: 'move', to: 'private', only: { token: assetKey(token), network: token.network, address: holding.owner } })}>Make it private</Button>
+        <Button variant="secondary" onClick={keepPublic}>
           Keep it public
         </Button>
       </div>
@@ -243,7 +233,8 @@ export const Home = ({
   const [later, setLater] = useState(false);
   // Only until the wallet has had something private: the user knows it then.
   const wasPrivate = pending.length > 0 || blocked.length > 0 || holdings.some((h) => h.owner === PRIVATE) || activity.some((a) => a.kind === 'shield');
-  const deposit = wasPrivate ? null : firstPublic(holdings, tokens, networks, accounts.map((a) => a.address));
+  const kept = useKeepPublic();
+  const deposit = wasPrivate || kept ? null : firstPublic(holdings, tokens, networks, accounts.map((a) => a.address));
   const nameOf = (key: string): string => networks.find((n) => n.key === key)?.shortName ?? key;
   // The networks whose public balances did not load. The mixnet can be the cause: then it is one problem, not one for each network.
   const failed = notRead.filter((u) => !network || u.network === network);
@@ -464,8 +455,8 @@ export const Home = ({
           Swap
         </Button>
       </div>
-      {/* One thing at a time: the phrase first, as it is what a user can lose. */}
-      {unsaved && hasFunds && !later ? <SavePhrase synced={passkey.synced} onLater={() => setLater(true)} /> : deposit ? <FirstDeposit deposit={deposit} /> : empty && !loading && activity.length === 0 ? <GetStarted phrase={unsaved} /> : null}
+      {/* One thing at a time: the phrase first, as it is what a user can lose. With a network that did not answer, the wallet cannot say that it is empty. */}
+      {unsaved && hasFunds && !later ? <SavePhrase synced={passkey.synced} onLater={() => setLater(true)} /> : deposit ? <FirstDeposit deposit={deposit} /> : empty && !loading && notRead.length === 0 && activity.length === 0 ? <GetStarted phrase={unsaved} /> : null}
       {/* The reads of the private balance, and the ones that failed, are in the notifications (the top bar). */}
       <div className="tabrow stag" style={nth(3)}>
         <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />

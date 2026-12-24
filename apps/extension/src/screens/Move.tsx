@@ -28,10 +28,10 @@ const STEPS = { 2: ['Approve', 'Make private'], 3: ['Approve 0', 'Approve', 'Mak
 
 /**
  * What the form has at its start: the direction, an asset (`token`: an `assetKey`), the public address of the move (the one
- * that pays into the private balance, or the one that receives from it), or a whole move to check
- * again (`again`).
+ * that pays into the private balance, or the one that receives from it), exactly one token at one
+ * address (`only`), or a whole move to check again (`again`, which is for exactly its token too).
  */
-export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, again }: { to: Side; token?: string; address?: string; again?: MoveDraft }) => {
+export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, only, again }: { to: Side; token?: string; address?: string; only?: { token: string; network: string; address: string }; again?: MoveDraft }) => {
   const wallet = useWallet();
   const nav = useNav();
   const { sources, addresses, addressOf, tokens, networks, networkName, inUse, busy } = useSources();
@@ -40,11 +40,14 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
   const publics = onPrivateNetworks(sources.filter((s) => s.owner !== PRIVATE), networks);
 
   const [to, setTo] = useState<Side>(again?.to ?? firstTo);
-  const [want] = useState(() => (again ? assetKey(tokenAt(tokens, again.network ?? '', again.token)) : wantToken));
+  const [want] = useState(() => (again ? assetKey(tokenAt(tokens, again.network ?? '', again.token)) : (only?.token ?? wantToken)));
   // The public address of each direction: the one that pays, and the one that receives.
-  const [payer, setPayer] = useState(() => sourceFor(publics, { owner: again?.address ?? wantAddress, asset: want })?.owner);
-  const [receiver, setReceiver] = useState(() => again?.address ?? wantAddress ?? inUse);
-  const [chosen, setChosen] = useState<Partial<Want> | undefined>({ asset: want, network: again?.network });
+  const exact = again?.network && again.address ? again : only;
+  const [payer, setPayer] = useState(() => exact?.address ?? sourceFor(publics, { owner: again?.address ?? wantAddress, asset: want })?.owner);
+  const [receiver, setReceiver] = useState(() => again?.address ?? only?.address ?? wantAddress ?? inUse);
+  // `only`: the form was opened for this token. If it goes while the form is open, nothing takes its
+  // place (another token, network or address) until the user chooses.
+  const [chosen, setChosen] = useState<(Partial<Want> & { only?: boolean }) | undefined>({ asset: want, network: exact?.network ?? again?.network, only: !!exact });
   const [sheet, setSheet] = useState<keyof typeof SHEETS | null>(null);
   const amountInput = useRef<HTMLInputElement>(null);
   const fail = useFail();
@@ -52,8 +55,9 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
   const [checked, setChecked] = useState<{ key: string; review?: Review; problem?: string } | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
 
-  const source: Source | undefined = to === 'private' ? (publics.find((s) => s.owner === payer) ?? publics.find((s) => s.assets.length > 0) ?? publics[0]) : secret;
+  const source: Source | undefined = to === 'private' ? (publics.find((s) => s.owner === payer) ?? (chosen?.only ? undefined : (publics.find((s) => s.assets.length > 0) ?? publics[0]))) : secret;
   const asset = assetOf(source?.assets ?? [], chosen);
+  const gone = !!chosen?.only && !asset;
   const value = useAmount(source?.owner, asset, again?.amount);
   // The public side of the move. The address that receives stays the choice when the list has it no more.
   const other = to === 'private' ? addresses.find((a) => a.address === source?.owner) : (addressOf(receiver) ?? addresses[0]);
@@ -70,15 +74,21 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
     if (reviewGone) setSheet(null);
   }, [reviewGone]);
 
+  // A move to try again, or the next step of a make private, opens at its review: once, and not after a choice of the user.
+  const checkAgain = useRef(!!again);
+
   // The amount is the one thing to type.
   useEffect(() => amountInput.current?.focus({ preventScroll: true }), []);
 
   const turn = (next: Side): void => {
+    checkAgain.current = false;
     // The other balance pays now: the amount was for what this one has.
     value.clear();
     setTo(next);
+    setChosen(chosen && { ...chosen, only: false });
   };
   const pickSource = (next: Source): void => {
+    checkAgain.current = false;
     // The new address keeps the token if it has it. If not, the amount was for another token. The
     // token of the form is the choice from now on: the next address must not go back to an older one.
     const has = assetOf(next.assets, wantOf(asset));
@@ -117,13 +127,19 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
     e.preventDefault();
     check();
   };
-  // A move to try again, or the next step of a make private, opens at its review.
-  const checkAgain = useRef(!!again);
   useEffect(() => {
     if (!checkAgain.current || !draft) return;
     checkAgain.current = false;
     check();
   });
+  /** The token that the form was for is gone: the user chooses from what there is. The amount was not for that. */
+  const chooseOther = (): void => {
+    checkAgain.current = false;
+    value.clear();
+    setChosen(undefined);
+    // An address with nothing has no token to choose: another address first.
+    setSheet(to === 'public' || source?.assets.length ? 'asset' : 'source');
+  };
   const confirm = (): void => {
     if (!review || busy) return;
     // The transaction has its own screen, and the form is over.
@@ -153,11 +169,25 @@ export const Move = ({ to: firstTo, token: wantToken, address: wantAddress, agai
           <Segmented label="Direction" options={DIRECTIONS} value={to} onChange={turn} />
         </div>
         <h2 className="send-label">From</h2>
-        <div className="send-card">
-          {source && <SourcePick source={source} onClick={to === 'private' && publics.length > 1 ? () => setSheet('source') : undefined} />}
-          {asset && <AssetPick asset={asset} onClick={() => setSheet('asset')} />}
-        </div>
-        {!asset && <p className="send-hint">{to === 'public' ? 'The private balance has nothing.' : publics.some((s) => s.assets.length > 0) ? 'This address has nothing. Choose another one.' : 'No public address has funds.'}</p>}
+        {source && (
+          <div className="send-card">
+            <SourcePick source={source} onClick={to === 'private' && publics.length > 1 ? () => setSheet('source') : undefined} />
+            {asset && <AssetPick asset={asset} onClick={() => setSheet('asset')} />}
+          </div>
+        )}
+        {gone && (
+          <div data-gone role="status">
+            <Notice tone="warning">
+              {tokens.find((t) => assetKey(t) === chosen?.asset && t.network === chosen.network)?.symbol ?? 'This token'} on {networkName(chosen?.network ?? '')} is not {to === 'private' ? 'at this address' : 'in the private balance'} any more.{' '}
+              {(to === 'private' ? publics : [secret]).some((s) => s?.assets.length) && (
+                <button type="button" className="link" onClick={chooseOther}>
+                  Choose another token
+                </button>
+              )}
+            </Notice>
+          </div>
+        )}
+        {!asset && !gone && <p className="send-hint">{to === 'public' ? 'The private balance has nothing.' : publics.some((s) => s.assets.length > 0) ? 'This address has nothing. Choose another one.' : 'No public address has funds.'}</p>}
         <h2 className="send-label">
           To
           {/* What the two balances are: an explanation, behind the "?". */}
