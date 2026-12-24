@@ -62,8 +62,6 @@ Steps:
 
 - **The web wallet's private balances use public RPCs.** Its build has no keyed RPC, and a RAILGUN scan needs `eth_getLogs` over 500 blocks. The first free RPC of each network's scan accepts that now (2026-12-16; each scan has one RPC: Tenderly's for Ethereum and Polygon, Arbitrum's own for Arbitrum, and since 2026-12-22 PublicNode's for BNB Smart Chain, which keeps the logs of about 75 minutes only, so the QuickSync copy must be newer than that), but such a limit can change: a network's private balance then fails to load. No check reads a real network's private balance in the web build.
 
-- [ ] **A passkey wallet does not remind the user to save the phrase.** Only a passkey that does not sync gets the offer, in the setup. Before a release, home must show a reminder (one that never blocks) when a passkey wallet has funds and the phrase was not saved: a deleted passkey is then a lost wallet.
-
 - [ ] **The extension's ID is not fixed.** Its passkeys are for its ID, and an unpacked build's ID comes from its folder. Before a release with passkey wallets, put the Chrome Web Store's public key for the item in the manifest (`key`) of the builds that are not from the store.
 
 - **A restore from a passkey scans the whole history.** The passkey's user handle has the time of its creation, but the private scan does not use it yet.

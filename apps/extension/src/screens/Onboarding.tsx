@@ -318,7 +318,8 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
           <Checkbox checked={written} onChange={setWritten}>
             I wrote the words down, in this order.
           </Checkbox>
-          <Button size="lg" block disabled={!written} onClick={() => (saved ? ready() : go('password'))}>
+          {error && <Notice tone="negative">{error}</Notice>}
+          <Button size="lg" block disabled={!written} onClick={() => (saved ? void wallet.vault.phraseSaved().then(ready, (err) => setError(message(err))) : go('password'))}>
             Continue
           </Button>
         </div>

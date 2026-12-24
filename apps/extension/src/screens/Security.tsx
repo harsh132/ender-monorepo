@@ -120,7 +120,9 @@ const ChangePassword = ({ onDone }: { onDone: (here: boolean) => void }) => {
  * (`secret`) takes the component off the page at once when it closes, and a lookup that ends later finds nothing to
  * give the phrase to.
  */
-const RevealPhrase = ({ onDone }: { onDone: () => void }) => {
+const RevealPhrase = ({ onDone, onSaved }: { onDone: () => void; onSaved: (here: boolean) => void }) => {
+  const onPage = useOnPage();
+  const [error, setError] = useState<string | null>(null);
   const wallet = useWallet();
   const { passkey } = useStore(wallet.vault);
   const [phrase, setPhrase] = useState<string | null>(null);
@@ -145,17 +147,31 @@ const RevealPhrase = ({ onDone }: { onDone: () => void }) => {
         ))}
       </ol>
       <CopyPhrase phrase={phrase} />
-      <Button size="lg" block onClick={onDone}>
-        Done
-      </Button>
+      {passkey && !passkey.saved ? (
+        // Home reminds the user of the phrase until this.
+        <>
+          {error && <Notice tone="negative">{error}</Notice>}
+          <Button size="lg" block onClick={() => void wallet.vault.phraseSaved().then(() => onSaved(onPage()), (err) => setError(message(err)))}>
+            I wrote them down
+          </Button>
+          <Button size="lg" variant="secondary" block onClick={onDone}>
+            Not yet
+          </Button>
+        </>
+      ) : (
+        <Button size="lg" block onClick={onDone}>
+          Done
+        </Button>
+      )}
     </div>
   );
 };
 
-export const Security = () => {
+/** `phrase`: the screen starts with the sheet of the recovery phrase open. */
+export const Security = ({ phrase }: { phrase?: true }) => {
   const wallet = useWallet();
   const vault = useStore(wallet.vault);
-  const [sheet, setSheet] = useState<'passkey' | 'password' | 'phrase' | 'delete' | null>(null);
+  const [sheet, setSheet] = useState<'passkey' | 'password' | 'phrase' | 'delete' | null>(phrase ? 'phrase' : null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [kept, setKept] = useState(false);
@@ -203,7 +219,7 @@ export const Security = () => {
         </>
       )}
       <SectionHeader title="Recovery" />
-      <Row title="Show the recovery phrase" meta={vault.passkey?.synced ? 'The way back if you lose your passkey' : 'The only way to get the wallet back'} onClick={() => open('phrase')} />
+      <Row title="Show the recovery phrase" meta={vault.passkey ? `${vault.passkey.saved ? '' : 'Not saved yet. '}The way back if you lose your passkey` : 'The only way to get the wallet back'} onClick={() => open('phrase')} />
       <div className="body" aria-live="polite">
         {note && <Notice>{note}</Notice>}
         {error && <Notice tone="negative">{error}</Notice>}
@@ -229,7 +245,7 @@ export const Security = () => {
       </Sheet>
 
       <Sheet title="Recovery phrase" open={sheet === 'phrase'} onClose={close} secret>
-        <RevealPhrase onDone={close} />
+        <RevealPhrase onDone={close} onSaved={(here) => finish(here, 'Your recovery phrase is marked as saved.')} />
       </Sheet>
 
       <Sheet title="Delete the wallet" open={sheet === 'delete'} onClose={close}>

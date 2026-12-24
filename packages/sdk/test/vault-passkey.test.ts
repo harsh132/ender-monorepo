@@ -67,7 +67,7 @@ test(
     expect(vault.getState().passkey).toBeNull();
     expect(await vault.createWithPasskey()).toBe(true);
     const phrase = vault.phrase();
-    expect(vault.getState()).toMatchObject({ status: 'unlocked', address: deriveAccount(phrase).address, passkey: { synced: true }, quickUnlock: false, busy: null, error: null });
+    expect(vault.getState()).toMatchObject({ status: 'unlocked', address: deriveAccount(phrase).address, passkey: { synced: true, saved: false }, quickUnlock: false, busy: null, error: null });
     expect(vault.takeNew()).toBe(true);
     // The store has the standard keystore and the passkey's name, and no secret in the clear.
     const { password } = passkeyKeys(p.keys[0]!.secret);
@@ -75,12 +75,12 @@ test(
     const stored = [...map.values()].join('\n');
     expect(stored).not.toContain(password);
     expect(stored).not.toContain(phrase);
-    expect(JSON.parse(map.get(WALLET_PASSKEY_KEY)!)).toEqual({ id: 'key-1', synced: true });
+    expect(JSON.parse(map.get(WALLET_PASSKEY_KEY)!)).toEqual({ id: 'key-1', synced: true, saved: false });
 
     // A new process.
     const again = createVault({ secrets: { ...store }, passkey: p.port });
     await again.load();
-    expect(again.getState()).toMatchObject({ status: 'locked', address: null, passkey: { synced: true } });
+    expect(again.getState()).toMatchObject({ status: 'locked', address: null, passkey: { synced: true, saved: false } });
     p.answers.push(null);
     expect(await again.unlockWithPasskey()).toBe(false);
     expect(again.getState()).toMatchObject({ status: 'locked', error: null });
@@ -93,6 +93,16 @@ test(
     expect(await again.revealPhraseWithPasskey()).toBeNull();
     expect(await again.revealPhraseWithPasskey()).toBe(phrase);
     expect(p.asked).toHaveLength(4);
+    // The user wrote the phrase down: this stays over a lock, a restart, and a change of the passkey's sync.
+    await again.phraseSaved();
+    expect(again.getState().passkey).toEqual({ synced: true, saved: true });
+    again.lock();
+    await expect(again.phraseSaved()).rejects.toThrow(/no open passkey wallet/);
+    p.keys[0]!.synced = false;
+    await again.unlockWithPasskey();
+    const third = createVault({ secrets: { ...store }, passkey: p.port });
+    await third.load();
+    expect(third.getState().passkey).toEqual({ synced: false, saved: true });
   },
   LONG,
 );
@@ -156,16 +166,16 @@ test(
     p.answers.push({ id: 'key-9', secret: new Uint8Array(32).fill(7), synced: false });
     await expect(vault.unlockWithPasskey()).rejects.toThrow(/does not open this wallet/);
     expect(new Map(map)).toEqual(before);
-    expect(vault.getState()).toMatchObject({ status: 'locked', passkey: { synced: true } });
+    expect(vault.getState()).toMatchObject({ status: 'locked', passkey: { synced: true, saved: false } });
     // A record that is damaged still opens: the prompt offers every passkey, and the record is written again.
     map.set(WALLET_PASSKEY_KEY, '{');
     await vault.load();
-    expect(vault.getState().passkey).toEqual({ synced: false });
+    expect(vault.getState().passkey).toEqual({ synced: false, saved: false });
     expect(await vault.unlockWithPasskey()).toBe(true);
     expect(p.asked.at(-1)).toBeNull();
     expect(vault.phrase()).toBe(phrase);
-    expect(JSON.parse(map.get(WALLET_PASSKEY_KEY)!)).toEqual({ id: 'key-1', synced: true });
-    expect(vault.getState().passkey).toEqual({ synced: true });
+    expect(JSON.parse(map.get(WALLET_PASSKEY_KEY)!)).toEqual({ id: 'key-1', synced: true, saved: false });
+    expect(vault.getState().passkey).toEqual({ synced: true, saved: false });
   },
   LONG,
 );
@@ -197,7 +207,7 @@ test(
       return create();
     };
     await expect(vault.createWithPasskey()).rejects.toThrow(/locked before it opened/);
-    expect(vault.getState()).toMatchObject({ status: 'locked', address: null, passkey: { synced: true } });
+    expect(vault.getState()).toMatchObject({ status: 'locked', address: null, passkey: { synced: true, saved: false } });
     expect(() => vault.phrase()).toThrow(/locked/);
     expect(await vault.unlockWithPasskey()).toBe(true);
   },

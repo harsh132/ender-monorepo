@@ -78,7 +78,7 @@ type Saved = {
   status: 'none' | 'locked' | 'unlocked';
   quickUnlock: boolean;
   /** A wallet that a passkey opens. Not in a wallet that an older build stored: then a password opens it. */
-  passkey?: { synced: boolean } | null;
+  passkey?: { synced: boolean; saved: boolean } | null;
   /** Not in a wallet that an older build stored: then the wallet has no name. */
   name?: string | null;
   accounts: Account[];
@@ -421,7 +421,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const withPasskey = (): Promise<boolean> =>
     run('create', 900, () => {
       if (saved.status !== 'none') throw new Error('A wallet already exists.');
-      save({ ...sample(), status: 'unlocked', passkey: { synced: true } });
+      save({ ...sample(), status: 'unlocked', passkey: { synced: true, saved: false } });
       return true;
     });
   const check = (password: string): void => {
@@ -597,6 +597,11 @@ export const createMockWallet = (pace = 1): Wallet => {
           mustExist();
           save({ status: 'unlocked' });
           return true;
+        }),
+      phraseSaved: () =>
+        run('phrase-saved', 100, () => {
+          mustExist();
+          if (saved.passkey) save({ passkey: { ...saved.passkey, saved: true } });
         }),
       revealPhraseWithPasskey: () =>
         run('reveal', 400, () => {

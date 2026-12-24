@@ -486,6 +486,7 @@ const registry = (page: Port) => ({
     createWithPasskey: () => fromPage(page, () => vault.createWithPasskey()),
     restoreWithPasskey: () => fromPage(page, () => vault.restoreWithPasskey()),
     unlockWithPasskey: () => fromPage(page, () => vault.unlockWithPasskey()),
+    phraseSaved: () => vault.phraseSaved(),
     revealPhraseWithPasskey: () => fromPage(page, () => vault.revealPhraseWithPasskey()),
     quickUnlock: () => fromPage(page, () => vault.quickUnlock()),
     enableQuickUnlock: (password: string) => fromPage(page, () => vault.enableQuickUnlock(password)),

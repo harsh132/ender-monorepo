@@ -187,8 +187,9 @@ try {
     await click('Show the phrase', 'button', sheet);
     await page.waitForSelector(`${sheet} [data-phrase="shown"]`, { timeout: 30_000 });
     const words = (await page.$$eval(`${sheet} .words li`, (items) => items.map((li) => li.textContent))).join(' ');
-    await click('Done', 'button', sheet);
+    await click('I wrote them down', 'button', sheet);
     await sheetGone();
+    check((await text('[data-screen="security"] .notice'))?.includes('marked as saved'), 'the phrase is not marked as saved');
     return words;
   };
   const words = await phraseShown();

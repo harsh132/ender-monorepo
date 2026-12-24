@@ -246,6 +246,7 @@ export const createRemoteWallet = (): Wallet => {
       restoreWithPasskey: () => vault.call('restoreWithPasskey'),
       unlock: (password) => vault.call('unlock', password),
       unlockWithPasskey: () => vault.call('unlockWithPasskey'),
+      phraseSaved: () => vault.call('phraseSaved'),
       revealPhraseWithPasskey: () => vault.call('revealPhraseWithPasskey'),
       quickUnlock: () => vault.call('quickUnlock'),
       enableQuickUnlock: (password) => vault.call('enableQuickUnlock', password),

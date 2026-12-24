@@ -44,8 +44,10 @@ export const VAULT_KEY = 'wallet.vault.v1';
  */
 export const QUICK_UNLOCK_KEY = 'wallet.quick-unlock.v1';
 
-/** Beside the keystore of a wallet that a passkey opens: which passkey, and if it syncs. No secret. */
+/** Beside the keystore of a wallet that a passkey opens: which passkey, if it syncs, and if the user saved the phrase. No secret. */
 export const WALLET_PASSKEY_KEY = 'wallet.passkey-wallet.v1';
+
+type PasskeyRecord = { id: string | null; synced: boolean; saved: boolean };
 
 const REFUSED: Record<WalletKeyRefusal, string> = {
   'no-secret': 'This passkey cannot hold a wallet. Try another place to save it, or use a recovery phrase.',
@@ -105,11 +107,12 @@ export type VaultState = {
   quickUnlock: boolean;
   /**
    * This wallet opens with a passkey and has no password. `synced`: false when the passkey is on this
-   * device only, so that a lost device is a lost wallet without the written phrase.
+   * device only, so that a lost device is a lost wallet without the written phrase. `saved`: the user
+   * said that the phrase is written down (`phraseSaved`); until then a deleted passkey loses the wallet.
    */
-  passkey: { synced: boolean } | null;
+  passkey: { synced: boolean; saved: boolean } | null;
   /** The operation that runs now, if any. */
-  busy: 'load' | 'create' | 'unlock' | 'change-password' | 'verify' | 'reveal' | 'destroy' | 'quick-unlock-on' | 'quick-unlock-off' | null;
+  busy: 'load' | 'create' | 'unlock' | 'change-password' | 'verify' | 'reveal' | 'phrase-saved' | 'destroy' | 'quick-unlock-on' | 'quick-unlock-off' | null;
   /** 0 to 1 while scrypt runs. */
   progress: number | null;
   error: string | null;
@@ -149,6 +152,8 @@ export type VaultService = Store<VaultState> & {
   revealPhrase(password: string): Promise<string>;
   /** The phrase of a wallet that a passkey opens, after a new prompt. Null when the user cancels. */
   revealPhraseWithPasskey(): Promise<string | null>;
+  /** The user wrote down the phrase of a wallet that a passkey opens: no more reminders on this device. */
+  phraseSaved(): Promise<void>;
   /** Deletes the keystore and the quick unlock copy. The phrase is gone unless the user wrote it down. */
   destroy(): Promise<void>;
   /** The phrase, for the other SDK services. Throws while locked. Never store or log it. */
@@ -321,16 +326,18 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
    * Which passkey opens this wallet, or null for a wallet with a password. A record that is damaged
    * names no passkey: the prompt then offers every one that the user has.
    */
-  const passkeyRecord = async (): Promise<{ id: string | null; synced: boolean } | null> => {
+  const passkeyRecord = async (): Promise<PasskeyRecord | null> => {
     const text = await secrets.get(WALLET_PASSKEY_KEY);
     if (text === null) return null;
     try {
-      const { id, synced } = JSON.parse(text) as { id?: unknown; synced?: unknown };
-      return { id: typeof id === 'string' ? id : null, synced: synced === true };
+      const { id, synced, saved } = JSON.parse(text) as { [K in keyof PasskeyRecord]?: unknown };
+      return { id: typeof id === 'string' ? id : null, synced: synced === true, saved: saved === true };
     } catch {
-      return { id: null, synced: false };
+      return { id: null, synced: false, saved: false };
     }
   };
+
+  const keepRecord = (record: PasskeyRecord): Promise<void> => secrets.set(WALLET_PASSKEY_KEY, JSON.stringify(record));
 
   /** The answer of a prompt: the key, or null for a cancel. */
   const keyOf = (answer: WalletKey | WalletKeyRefusal | null): WalletKey | null => {
@@ -366,10 +373,10 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
     const { json, address } = await encrypt(phrase, password);
     // The record goes first: a keystore without it would ask for a password that nobody knows. A
     // record without a keystore means nothing, and the next wallet writes or deletes it.
-    if (key) await secrets.set(WALLET_PASSKEY_KEY, JSON.stringify({ id: key.id, synced: key.synced }));
+    if (key) await keepRecord({ id: key.id, synced: key.synced, saved: false });
     else await secrets.delete(WALLET_PASSKEY_KEY);
     await secrets.set(VAULT_KEY, json);
-    set({ passkey: key && { synced: key.synced } });
+    set({ passkey: key && { synced: key.synced, saved: false } });
     // The keystore is written. A lock that came meanwhile leaves it locked.
     if (generation !== started) set({ status: 'locked', address: null });
     unlocked(phrase, address, started, isNew);
@@ -403,8 +410,8 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
     }
     if (key.id !== record.id || key.synced !== record.synced) {
       // A passkey can start to sync later. If the write fails, the next unlock tries again.
-      await secrets.set(WALLET_PASSKEY_KEY, JSON.stringify({ id: key.id, synced: key.synced })).catch(() => {});
-      set({ passkey: { synced: key.synced } });
+      await keepRecord({ ...record, id: key.id, synced: key.synced }).catch(() => {});
+      set({ passkey: { synced: key.synced, saved: record.saved } });
     }
     return opened;
   };
@@ -447,7 +454,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
             }
           }
         }
-        set({ status: json ? 'locked' : 'none', address: null, quickUnlock: quick, passkey: record && { synced: record.synced } });
+        set({ status: json ? 'locked' : 'none', address: null, quickUnlock: quick, passkey: record && { synced: record.synced, saved: record.saved } });
       }),
 
     create: (phrase, password, isNew) =>
@@ -552,6 +559,14 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
     revealPhrase: (password) => run('reveal', async () => (await decrypt(await keystore(), password)).phrase),
 
     revealPhraseWithPasskey: () => run('reveal', async () => (await openWithPasskey())?.phrase ?? null),
+
+    phraseSaved: () =>
+      run('phrase-saved', async () => {
+        const record = await passkeyRecord();
+        if (!record || state.status !== 'unlocked') throw new VaultError('There is no open passkey wallet.');
+        await keepRecord({ ...record, saved: true });
+        set({ passkey: { synced: record.synced, saved: true } });
+      }),
 
     destroy: () =>
       run('destroy', async () => {
