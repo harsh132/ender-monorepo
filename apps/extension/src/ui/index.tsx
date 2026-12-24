@@ -872,7 +872,8 @@ export const Sheet = ({ title, head, open, onClose, secret, children, palette }:
       dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     }
     if (open) return setKept(true);
-    if (!dialog.open) return;
+    // The browser closed it already, with no way down.
+    if (!dialog.open) return setKept(false);
     dialog.close();
     if (lessMotion()) return setKept(false);
     // `ui.css` moves the closed dialog down in this time.
@@ -895,7 +896,13 @@ export const Sheet = ({ title, head, open, onClose, secret, children, palette }:
         onClose();
       }}
       // A second Back or Escape with no touch between them closes the dialog with no `cancel` before it.
-      onClose={(e) => e.target === e.currentTarget && open && !e.currentTarget.open && onClose()}
+      // The owner can refuse (it saves something): the sheet opens again then, with what it has to say.
+      onClose={(e) => {
+        const dialog = e.currentTarget;
+        if (e.target !== dialog || !open || dialog.open) return;
+        onClose();
+        setTimeout(() => was.current && dialog.isConnected && !dialog.open && dialog.showModal(), 0);
+      }}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       {(open || (kept && !secret)) && (

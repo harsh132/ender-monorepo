@@ -816,6 +816,7 @@ export const createMockWallet = (pace = 1): Wallet => {
         return token;
       },
       setDecimals: async (key, address, decimals) => {
+        await sleep(300);
         reread();
         const current = tokenOf(key, address);
         const holdings = saved.holdings.map((h) => h.network === key && h.token === address

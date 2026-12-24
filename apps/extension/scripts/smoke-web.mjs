@@ -884,6 +884,12 @@ try {
     await click('Close', 'dialog[open]');
     await wait(500);
     check((await at('home', "a sheet's own way out")) === 0, "back: a sheet's own way out leaves a step");
+    // A close by the browser alone, with no question to the page: the sheet is over, and opens again later.
+    await sheet('Ether');
+    await page.evaluate(() => document.querySelector('dialog[open]').close());
+    await wait(300);
+    check((await at('home', "the browser's own close")) === 0, "back: the browser's own close of a sheet leaves a step");
+    check(!(await page.$('dialog .sheet-body')), "back: the browser's own close keeps the content of a sheet");
     // From a sheet to a screen: one step in all.
     await sheet('Ether');
     await click('Send', 'dialog[open]');
@@ -908,6 +914,30 @@ try {
     await at('networks', 'the networks again');
     await page.evaluate(() => { history.back(); history.back(); });
     check((await at('home', 'Back two times')) === 0, 'back: two Backs at once do not agree with the history');
+    // The browser closes a confirmation that saves: it refuses, so it shows again until the save is done.
+    await click('Settings', '.dock');
+    await click('Tokens', '[data-screen="settings"]');
+    await at('tokens', 'the tokens');
+    await page.click('[data-screen="tokens"] summary');
+    await click('USDC · Ethereum');
+    await page.locator('dialog[open] input[inputmode=numeric]').fill('8');
+    await click('Review change', 'dialog[open]');
+    await page.waitForSelector('dialog[open] [data-sheet="confirm-change"]');
+    await wait(400);
+    const again = await page.evaluate(async () => {
+      const dialog = document.querySelector('dialog[open]');
+      [...dialog.querySelectorAll('button')].find((el) => el.textContent.includes('Save change')).click();
+      await new Promise((done) => setTimeout(done, 50));
+      dialog.close();
+      await new Promise((done) => setTimeout(done, 100));
+      return dialog.isConnected && dialog.open;
+    });
+    check(again, 'back: a confirmation that saves is gone from view');
+    await page.waitForSelector('dialog[open]', { hidden: true, timeout: 5_000 }).catch(() => errors.push('back: the confirmation stays after the save'));
+    check((await at('tokens', 'after the save')) === 2, 'back: the confirmation leaves a step');
+    await press();
+    await press();
+    await at('home', 'Back from the tokens');
     await click('Swap', '.acts');
     await at('swap', 'Swap again');
     // A lock starts at the first step again, and so does a reload.
