@@ -289,7 +289,17 @@ test(
     p.answers.push({ id: 'key-9', secret: new Uint8Array(32).fill(9), synced: true });
     await expect(vault.unlockWithPasskey(true)).rejects.toThrow(/does not open this wallet/);
     expect(noteIn(map)).toMatchObject({ id: 'gone' });
+    // The store refuses the repair of the note: this session still knows which passkey opened the wallet.
+    const write = store.set;
+    store.set = async () => {
+      throw new Error('full');
+    };
     expect(await vault.unlockWithPasskey(true)).toBe(true);
+    expect(await vault.revealPhraseWithPasskey()).toBe(phrase);
+    expect(noteIn(map)).toMatchObject({ id: 'gone' });
+    store.set = write;
+    vault.lock();
+    expect(await vault.unlockWithPasskey()).toBe(true);
     expect(vault.phrase()).toBe(phrase);
     expect(noteIn(map)).toEqual({ id: 'key-1', synced: true, saved: true });
 

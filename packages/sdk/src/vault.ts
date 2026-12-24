@@ -218,6 +218,8 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
   };
   let mnemonic: string | null = null;
   let fresh = false;
+  /** The passkey that last opened this wallet here: right also when the note could not be written again. */
+  let opener: string | null = null;
   /** Moves on at each lock and destroy. An operation that began before cannot unlock afterwards. */
   let generation = 0;
 
@@ -369,6 +371,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
     const swept = await quickOff();
     const { json, address } = await encrypt(phrase, password);
     await secrets.set(VAULT_KEY, key ? withNote(json, { id: key.id, synced: key.synced, saved: false }) : json);
+    opener = key && key.id;
     set({ passkey: key && { synced: key.synced, saved: false } });
     // The keystore is written. A lock that came meanwhile leaves it locked.
     if (generation !== started) set({ status: 'locked', address: null });
@@ -391,7 +394,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
     const json = await keystore();
     const note = noteOf(json);
     if (!note) throw new VaultError('This wallet opens with its password.');
-    const key = await prompt((port) => port.get(any ? null : note.id));
+    const key = await prompt((port) => port.get(any ? null : (opener ?? note.id)));
     if (!key) return null;
     let opened: { phrase: string; address: string };
     try {
@@ -401,6 +404,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
       if (e instanceof IncorrectPasswordError) throw new VaultError('That passkey does not open this wallet. Choose the one that made it.');
       throw e;
     }
+    opener = key.id;
     if (key.id !== note.id || key.synced !== note.synced) {
       // A passkey can start to sync later. If the write fails, the next unlock tries again.
       await secrets.set(VAULT_KEY, withNote(json, { ...note, id: key.id, synced: key.synced })).catch(() => {});
@@ -442,6 +446,7 @@ const makeVault = (secrets: SecretStore, gate: PasswordGate | undefined, passkey
         // Locked before anything can fail, so that no failure leaves `unlocked` without a phrase.
         generation += 1;
         mnemonic = null;
+        opener = null;
         if (state.status === 'unlocked') set({ status: 'locked', address: null });
         const json = await secrets.get(VAULT_KEY);
         const flag = await secrets.get(QUICK_UNLOCK_KEY);

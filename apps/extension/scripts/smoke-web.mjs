@@ -271,10 +271,11 @@ try {
     await wait(350);
     check(await canvas() === homeCanvas && await page.$eval('.base', (el) => el.offsetWidth) === panel.width,
       `${theme}: Settings does not fill the panel with the Home background`);
-    check(await page.evaluate(() => {
+    // The place in the sidebar fades to its colour: the check waits for the end of the fade.
+    check(await page.waitForFunction(() => {
       const selected = getComputedStyle(document.querySelector('.side-nav [aria-current="page"]')).backgroundColor;
       return [...document.querySelectorAll('.setting .thumb')].every((pill) => getComputedStyle(pill).backgroundColor === selected);
-    }), `${theme}: Settings selections differ from the sidebar`);
+    }, { timeout: 5_000 }).then(() => true, () => false), `${theme}: Settings selections differ from the sidebar`);
     await shoot('settings');
     const ensSwitch = '[role="switch"][aria-label="Automatic ENS lookup"]';
     const ensEnabled = () => page.$eval(ensSwitch, (el) => el.getAttribute('aria-checked') === 'true');
