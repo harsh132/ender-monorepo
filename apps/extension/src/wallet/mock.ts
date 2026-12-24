@@ -77,6 +77,8 @@ const PRIVATE_ADDRESS = '0zk1qy8f3mpl0x7vd2c9h4ks6t5wajr8eun3zgq0y2x7lc5v9d4hm6t
 type Saved = {
   status: 'none' | 'locked' | 'unlocked';
   quickUnlock: boolean;
+  /** A wallet that a passkey opens. Not in a wallet that an older build stored: then a password opens it. */
+  passkey?: { synced: boolean } | null;
   /** Not in a wallet that an older build stored: then the wallet has no name. */
   name?: string | null;
   accounts: Account[];
@@ -312,7 +314,7 @@ export const createMockWallet = (pace = 1): Wallet => {
 
   // As the real vault: a locked vault gives no address.
   const address = (): string | null => (saved.status === 'unlocked' ? (saved.accounts[0]?.address ?? null) : null);
-  const vault = cell<VaultState>({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock, busy: null, progress: null, error: null });
+  const vault = cell<VaultState>({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock, passkey: saved.passkey ?? null, busy: null, progress: null, error: null });
   // The mock's data opens with the vault, at once.
   const sessionOf = (): SessionState => ({ status: saved.status === 'unlocked' ? 'open' : 'locked', error: null });
   const session = cell<SessionState>(sessionOf());
@@ -362,7 +364,7 @@ export const createMockWallet = (pace = 1): Wallet => {
   const setVault = (patch: Partial<VaultState>): void => vault.set({ ...vault.getState(), ...patch });
   /** Shows `saved` in every store. */
   const publish = (): void => {
-    setVault({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock });
+    setVault({ status: saved.status, address: address(), quickUnlock: saved.quickUnlock, passkey: saved.passkey ?? null });
     if (session.getState().status !== sessionOf().status) session.set(sessionOf());
     walletName.set({ name: saved.name ?? null });
     if (rpc.getState().autoEns !== !!saved.autoEns) rpc.set({ ...rpc.getState(), autoEns: !!saved.autoEns });
@@ -416,6 +418,12 @@ export const createMockWallet = (pace = 1): Wallet => {
       throw e;
     }
   };
+  const withPasskey = (): Promise<boolean> =>
+    run('create', 900, () => {
+      if (saved.status !== 'none') throw new Error('A wallet already exists.');
+      save({ ...sample(), status: 'unlocked', passkey: { synced: true } });
+      return true;
+    });
   const check = (password: string): void => {
     if (password === WRONG_PASSWORD) throw new Error('Incorrect password.');
   };
@@ -580,6 +588,20 @@ export const createMockWallet = (pace = 1): Wallet => {
           mustExist();
           check(password);
           save({ status: 'unlocked' });
+        }),
+      // No prompt: the mock's passkey always answers, and it is in the user's account.
+      createWithPasskey: () => withPasskey(),
+      restoreWithPasskey: () => withPasskey(),
+      unlockWithPasskey: () =>
+        run('unlock', 400, () => {
+          mustExist();
+          save({ status: 'unlocked' });
+          return true;
+        }),
+      revealPhraseWithPasskey: () =>
+        run('reveal', 400, () => {
+          mustExist();
+          return SAMPLE_PHRASE;
         }),
       quickUnlock: () =>
         run('unlock', 400, () => {

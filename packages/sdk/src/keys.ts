@@ -1,4 +1,4 @@
-import { HDNodeWallet, Mnemonic, keccak256, randomBytes, toUtf8Bytes } from 'ethers';
+import { HDNodeWallet, Mnemonic, computeHmac, concat, dataSlice, keccak256, randomBytes, toUtf8Bytes } from 'ethers';
 
 const derive = (label: string, mnemonic: string): string => keccak256(toUtf8Bytes(`${label}:${mnemonic}`)).slice(2);
 
@@ -23,6 +23,21 @@ export const appDbKeyFromPhrase = (mnemonic: string): string => derive('ender-ap
  * on React Native the host must install one (`react-native-get-random-values`).
  */
 export const generateMnemonic = (): string => Mnemonic.fromEntropy(randomBytes(16)).phrase;
+
+/** One block of HKDF-SHA256 (RFC 5869): 32 bytes, as hex. */
+const hkdf = (secret: Uint8Array, salt: string, info: string): string =>
+  computeHmac('sha256', computeHmac('sha256', toUtf8Bytes(salt), secret), concat([toUtf8Bytes(info), '0x01']));
+
+/**
+ * The wallet that a passkey's 32-byte secret (its PRF output) holds: a 12-word phrase, and the
+ * password of its keystore on this device. The same passkey gives the same phrase on each device that
+ * it syncs to, with no server. CAUTION: never change the labels: each wallet made with a passkey
+ * would open as another, empty one.
+ */
+export const passkeyKeys = (secret: Uint8Array): { phrase: string; password: string } => ({
+  phrase: Mnemonic.fromEntropy(dataSlice(hkdf(secret, 'ender-passkey-wallet-v1', 'phrase'), 0, 16)).phrase,
+  password: hkdf(secret, 'ender-passkey-wallet-v1', 'keystore').slice(2),
+});
 
 /** MetaMask's standard path. Account 0 is the one that the keystore names. */
 export const accountPath = (index: number): string => `m/44'/60'/0'/0/${index}`;

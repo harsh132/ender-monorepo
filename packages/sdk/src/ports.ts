@@ -79,6 +79,30 @@ export interface PasswordGate {
   delete(): Promise<void>;
 }
 
+/** What a passkey that holds a wallet gives. `secret`: its PRF output, 32 bytes, the same each time and on each device. */
+export type WalletKey = {
+  /** The credential, for the next prompts. */
+  id: string;
+  secret: Uint8Array;
+  /** The passkey is in the user's account with its provider, not on this device only. */
+  synced: boolean;
+};
+
+/** Why a passkey gave no wallet. `no-secret`: it has no PRF. `not-a-wallet`: another passkey of Ender, such as quick unlock's. */
+export type WalletKeyRefusal = 'no-secret' | 'not-a-wallet';
+
+/**
+ * A passkey that is the wallet: its secret gives the phrase (`passkeyKeys`). Not `PasswordGate`, whose
+ * passkey only keeps a password. Each prompt must check the user (fingerprint, face or PIN), and null
+ * is a cancel. A host with no passkeys gives no port.
+ */
+export interface WalletPasskey {
+  /** Makes a new passkey. */
+  create(): Promise<WalletKey | WalletKeyRefusal | null>;
+  /** Asks for this passkey; `null`: for any that holds a wallet, from this device or synced to it. */
+  get(id: string | null): Promise<WalletKey | WalletKeyRefusal | null>;
+}
+
 /** The RAILGUN engine host, `@ender/engine`: in a WebView on mobile, in the same document in the extension. */
 export interface Engine {
   send<T = unknown>(command: EngineCommand): Promise<T>;

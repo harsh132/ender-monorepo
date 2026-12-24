@@ -39,7 +39,7 @@ export { createSession } from './session';
 export { createWallet } from './wallet';
 export type { Wallet, WalletOptions } from './wallet';
 export type { AppService, SessionOptions, SessionService, SessionState, WalletService } from './session';
-export { createVault, IncorrectPasswordError, QUICK_UNLOCK_KEY, VAULT_KEY } from './vault';
+export { createVault, IncorrectPasswordError, QUICK_UNLOCK_KEY, VAULT_KEY, WALLET_PASSKEY_KEY } from './vault';
 export type { VaultService, VaultState } from './vault';
 export { MIN_PASSWORD_LENGTH, isAcceptablePassword, scorePassword, type PasswordStrength } from './password';
 export { accountPath, appDbKeyFromPhrase, deriveAccount, generateMnemonic, normaliseMnemonic } from './keys';
@@ -48,7 +48,7 @@ export type * from './engine/protocol';
 export { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, DEFAULT_NETWORK_KEY, RAILGUN_NETWORKS, RAILGUN_WRAPPED, SAME_ASSETS, colorForChainId, createNetworks, nativeAsset, nativeUnitPrice, probeRpc, supportsScanRpc, shownNetworks } from './networks';
 export type { NetworkDraft, NetworkInfo, NetworksService, NetworksState, TokenInfo } from './networks';
 export { unclosedOf, withUnclosed } from './ports';
-export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store } from './ports';
+export type { Closable, DeleteSql, Engine, OpenSql, PasswordGate, SecretStore, Sql, SqlValue, Store, WalletKey, WalletKeyRefusal, WalletPasskey } from './ports';
 export { createWalletConnect } from './walletconnect';
 export type { WalletConnectOptions, WalletConnectService, WalletConnectSession, WalletConnectState } from './walletconnect';
 export {

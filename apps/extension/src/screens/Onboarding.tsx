@@ -1,20 +1,23 @@
 /**
- * The first run: a new wallet (show the phrase, set a password) or an existing one
- * (type the phrase, set a password), then the offer of a passkey.
+ * The first run. A new wallet: a passkey alone, or a phrase to write down and a password. An existing
+ * one: its passkey, or its phrase and a password. A wallet with a password then gets the offer of a
+ * passkey to unlock it. Each way ends at "ready".
  *
  * The phrase and the password live in this component's state until the flow ends, and nowhere else.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { useStore } from '@ender/react';
 import { isAcceptablePassword, scorePassword } from '@ender/sdk';
 
-import { Button, Checkbox, Field, IconButton, Meter, Notice, useLandscape } from '../ui';
+import { Button, Checkbox, Disc, Field, Icon, IconButton, Meter, Notice, Segmented, useLandscape } from '../ui';
 import { useWallet } from '../wallet';
+import { canHoldWallet } from '../wallet/passkey';
 import { Valley } from './Valley';
+import { WebEndy } from './WebEndy';
 import { CopyPhrase } from './parts';
 
-type Step = 'welcome' | 'phrase' | 'import' | 'password' | 'quick';
+type Step = 'welcome' | 'choose' | 'open' | 'phrase' | 'import' | 'password' | 'quick' | 'device' | 'words' | 'ready';
 const STEPS: Record<'create' | 'import', Step[]> = { create: ['phrase', 'password', 'quick'], import: ['import', 'password', 'quick'] };
 
 /** The engine takes a block from well before this time as the wallet's first one (`PHRASE_BLOCKS` in `packages/engine/src/quick-sync-r2.ts`). */
@@ -45,6 +48,51 @@ const Frame = ({ step, steps, onBack, children, motion }: { motion: string; step
   );
 };
 
+/** What the chain shows of the same payment, from the public balance and between two private ones: the reason for this wallet, before it asks for anything. */
+const PaymentDemo = () => {
+  const [side, setSide] = useState<'private' | 'public'>('private');
+  const parts = side === 'private' ? ['Hidden', 'Hidden', 'Hidden'] : ['Your address', 'Their address', '0.05 ETH'];
+  return (
+    <section className="demo" aria-label="What anyone can see of a payment">
+      <Segmented label="Payment" options={[{ value: 'public', label: 'Public payment' }, { value: 'private', label: 'Private payment' }]} value={side} onChange={setSide} />
+      <p className="caption">What anyone can see</p>
+      <dl aria-live="polite">
+        {['From', 'To', 'Amount'].map((name, i) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd data-hidden={side === 'private' || undefined}>{parts[i]}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+};
+
+/** One way to make or to open a wallet. */
+const Way = ({ icon, title, tag, meta, busy, disabled, onClick }: { icon: 'fingerprint' | 'words'; title: string; tag?: string; meta: string; busy?: boolean; disabled?: boolean; onClick: () => void }) => (
+  <button type="button" className="way" data-main={tag ? '' : undefined} disabled={disabled} aria-busy={busy || undefined} onClick={onClick}>
+    <Disc icon={icon} />
+    <span className="row-main">
+      <span className="row-title">
+        {title}
+        {tag && <span className="way-tag">{tag}</span>}
+      </span>
+      <span className="way-meta">{meta}</span>
+    </span>
+    <Icon name="chevronRight" size={16} />
+  </button>
+);
+
+/** The wallet's own landscape, with Endy in it. The private address comes from RAILGUN's engine some seconds after the wallet is made: until then, the setup's landscape. */
+const ReadyLandscape = ({ address }: { address: string }) => {
+  const landscape = useLandscape(address || 'Ender valley', 'banner', address ? undefined : 'Lagoon');
+  return (
+    <div className="ready-landscape landscape" style={landscape}>
+      {__WEB__ ? <WebEndy valley /> : <img className="valley-endy" src="art/endy.svg" alt="" />}
+    </div>
+  );
+};
+
 /**
  * `onOffer(true)` comes before this flow makes the vault: the flow must stay on the page when the
  * vault exists, for the passkey offer. `onOffer(false)` ends that: the flow is done, or it failed.
@@ -52,6 +100,7 @@ const Frame = ({ step, steps, onBack, children, motion }: { motion: string; step
 export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) => {
   const wallet = useWallet();
   const vault = useStore(wallet.vault);
+  const { privateAddress } = useStore(wallet.accounts);
   const [mode, setMode] = useState<'create' | 'import'>('create');
   const [step, setStep] = useState<Step>('welcome');
   const [motion, setMotion] = useState('unlock');
@@ -63,6 +112,9 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   const [again, setAgain] = useState('');
   const [show, setShow] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // False: this browser says that no passkey can hold a wallet.
+  const [passkeys, setPasskeys] = useState(true);
+  useEffect(() => void canHoldWallet().then(setPasskeys), []);
 
   const steps = STEPS[mode];
   const words = wordsOf(phrase);
@@ -71,7 +123,12 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     setMotion(steps.indexOf(next) < steps.indexOf(step) ? 'back' : 'push');
     setStep(next);
   };
-  const back = (): void => go(steps[steps.indexOf(step) - 1] ?? 'welcome');
+  const back = (): void => go(steps[steps.indexOf(step) - 1] ?? (mode === 'create' ? 'choose' : 'open'));
+  const home = (): void => {
+    setError(null);
+    setMotion('back');
+    setStep('welcome');
+  };
 
   const startCreate = (): void => {
     setMode('create');
@@ -89,6 +146,36 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     setMode('import');
     setPhrase('');
     go('import');
+  };
+
+  /** The passkey's prompt, then the wallet. A cancel leaves the page as it is. */
+  const withPasskey = (which: 'create' | 'restore'): void => {
+    setError(null);
+    onOffer(true);
+    const made = which === 'create' ? wallet.vault.createWithPasskey() : wallet.vault.restoreWithPasskey();
+    made.then(
+      (done) => {
+        if (!done) return onOffer(false);
+        // A new passkey that does not sync is lost with this device: the phrase is offered at once.
+        go(which === 'create' && wallet.vault.getState().passkey?.synced === false ? 'device' : 'ready');
+      },
+      (err) => {
+        onOffer(false);
+        setError(message(err));
+      },
+    );
+  };
+  const showWords = (): void => {
+    setError(null);
+    wallet.vault.revealPhraseWithPasskey().then(
+      (words) => {
+        if (!words) return;
+        setPhrase(words);
+        setWritten(false);
+        go('words');
+      },
+      (err) => setError(message(err)),
+    );
   };
 
   const strength = scorePassword(password);
@@ -111,16 +198,17 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     );
   };
 
-  const finish = (): void => {
+  /** The wallet is made: the page forgets the phrase and the password. */
+  const ready = (): void => {
     setPhrase('');
     setPassword('');
     setAgain('');
-    onOffer(false);
+    go('ready');
   };
   const turnOnPasskey = (): void =>
     void wallet.vault.enableQuickUnlock(password).then(
       // False: the user closed the prompt. The offer stays.
-      (on) => on && finish(),
+      (on) => on && ready(),
       (err) => setError(message(err)),
     );
 
@@ -129,25 +217,95 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
       <main className="page welcome" data-screen="welcome" data-motion={motion}>
         <Valley awake />
         <h1 className="center">A wallet with a private balance</h1>
-        <p className="lead center">Hold, send and swap on Ethereum. You decide what the chain shows.</p>
+        <PaymentDemo />
         <div className="page-actions">
-          {error && <Notice tone="negative">{error}</Notice>}
-          <Button size="lg" block onClick={startCreate}>
-            Create a new wallet
+          <Button size="lg" block onClick={() => go('choose')}>
+            Create a wallet
           </Button>
-          <Button size="lg" variant="secondary" block onClick={startImport}>
-            I have a recovery phrase
+          <Button size="lg" variant="secondary" block onClick={() => go('open')}>
+            I already have a wallet
           </Button>
         </div>
       </main>
     );
   }
 
-  if (step === 'phrase') {
+  if (step === 'choose' || step === 'open') {
+    const isNew = step === 'choose';
+    const waiting = creating && vault.progress === null;
     return (
-      <Frame motion={motion} step={step} steps={steps} onBack={back}>
+      <main className="page" key={step} data-screen={step} data-motion={motion}>
+        <div className="steps">{creating ? <span style={{ height: 36 }} /> : <IconButton icon="back" label="Back" onClick={home} />}</div>
+        <h1>{isNew ? 'How do you want to secure your wallet?' : 'How do you open your wallet?'}</h1>
+        <div className="ways">
+          <Way
+            icon="fingerprint"
+            title="Passkey"
+            tag={isNew && passkeys ? 'Recommended' : undefined}
+            meta={!passkeys ? 'This browser cannot keep a wallet in a passkey.' : isNew ? 'Fingerprint, face or screen lock. Nothing to write down.' : __WEB__ ? 'For a wallet made on this website.' : 'For a wallet made in this extension.'}
+            busy={creating}
+            disabled={!passkeys || creating}
+            onClick={() => withPasskey(isNew ? 'create' : 'restore')}
+          />
+          <Way
+            icon="words"
+            title="Recovery phrase"
+            meta={isNew ? 'Write down 12 words and set a password.' : '12 or 24 words, from any wallet.'}
+            disabled={creating}
+            onClick={isNew ? startCreate : startImport}
+          />
+        </div>
+        <div className="page-actions" aria-live="polite">
+          {error && <Notice tone="negative">{error}</Notice>}
+          {creating && <p className="lead center">{waiting ? 'Waiting for your passkey…' : 'Locking the wallet…'}</p>}
+          {creating && !waiting && <Meter value={vault.progress ?? 0} label="Progress" />}
+        </div>
+      </main>
+    );
+  }
+
+  if (step === 'device') {
+    const showing = vault.busy === 'reveal';
+    return (
+      <main className="page" key={step} data-screen={step} data-motion={motion}>
+        <SetupLandscape />
+        <h1>Your passkey is on this device only</h1>
+        <p className="lead">It does not sync to your other devices. If you lose this device, only the recovery phrase gets your wallet back.</p>
+        <div className="page-actions">
+          {error && <Notice tone="negative">{error}</Notice>}
+          <Button size="lg" block busy={showing} onClick={showWords}>
+            Save the recovery phrase
+          </Button>
+          <Button size="lg" variant="secondary" block disabled={showing} onClick={ready}>
+            Not now
+          </Button>
+        </div>
+      </main>
+    );
+  }
+
+  if (step === 'ready') {
+    return (
+      <main className="page ready" key={step} data-screen={step} data-motion={motion}>
+        <ReadyLandscape address={privateAddress} />
+        <h1 className="center">Your wallet is ready</h1>
+        {privateAddress && <p className="lead center">This landscape is drawn from your private address. It greets you each time you unlock.</p>}
+        <div className="page-actions">
+          <Button size="lg" block onClick={() => onOffer(false)}>
+            Open the wallet
+          </Button>
+        </div>
+      </main>
+    );
+  }
+
+  if (step === 'phrase' || step === 'words') {
+    // `words`: the phrase of a wallet that a passkey made.
+    const saved = step === 'words';
+    const page = (
+      <>
         <h1>Write down your recovery phrase</h1>
-        <p className="lead">These words are the only way to get your wallet back. Ender cannot recover them. Keep them off this computer.</p>
+        <p className="lead">{saved ? 'These words open your wallet without the passkey. Ender cannot recover them.' : 'These words are the only way to get your wallet back. Ender cannot recover them.'} Keep them off this device.</p>
         <ol className="words" style={{ marginTop: 18 }}>
           {words.map((word, i) => (
             <li key={i}>{word}</li>
@@ -160,10 +318,19 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
           <Checkbox checked={written} onChange={setWritten}>
             I wrote the words down, in this order.
           </Checkbox>
-          <Button size="lg" block disabled={!written} onClick={() => go('password')}>
+          <Button size="lg" block disabled={!written} onClick={() => (saved ? ready() : go('password'))}>
             Continue
           </Button>
         </div>
+      </>
+    );
+    return saved ? (
+      <main className="page" key={step} data-screen={step} data-motion={motion}>
+        {page}
+      </main>
+    ) : (
+      <Frame motion={motion} step={step} steps={steps} onBack={back}>
+        {page}
       </Frame>
     );
   }
@@ -192,7 +359,7 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
     return (
       <Frame motion={motion} step={step} steps={steps} onBack={creating ? undefined : back}>
         <h1>Set a password</h1>
-        <p className="lead">For this computer only. It does not replace the recovery phrase.</p>
+        <p className="lead">For this device only. It does not replace the recovery phrase.</p>
         <form className="form" style={{ marginTop: 18 }} onSubmit={create}>
           <div className="stack" style={{ gap: 8 }}>
             <Field
@@ -225,13 +392,13 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean) => void }) 
   return (
     <Frame motion={motion} step="quick" steps={steps}>
       <h1>Unlock with a passkey</h1>
-      <p className="lead">Your fingerprint, your face or this computer's PIN opens the wallet. The password still works.</p>
+      <p className="lead">Your fingerprint, your face or this device's PIN opens the wallet. The password still works.</p>
       <div className="page-actions">
         {error && <Notice tone="negative">{error}</Notice>}
         <Button size="lg" block busy={turningOn} onClick={turnOnPasskey}>
           Turn on the passkey
         </Button>
-        <Button size="lg" variant="secondary" block disabled={turningOn} onClick={finish}>
+        <Button size="lg" variant="secondary" block disabled={turningOn} onClick={ready}>
           Not now
         </Button>
       </div>

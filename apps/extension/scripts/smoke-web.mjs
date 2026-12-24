@@ -91,7 +91,9 @@ try {
     await page.tap('.valley-endy');
     await reaction('wave');
     await settled();
-    await click('Create a new wallet');
+    await click('Create a wallet');
+    await screen('choose');
+    await click('Recovery phrase');
     await screen('phrase');
     await click('I wrote the words down', 'label');
     await click('Continue');
@@ -106,6 +108,8 @@ try {
     check(await visible('.setup-landscape'), 'Passkey landscape missing');
     await shoot('quick');
     await click('Not now');
+    await screen('ready');
+    await click('Open the wallet');
     await screen('home');
     await wait(2500);
 

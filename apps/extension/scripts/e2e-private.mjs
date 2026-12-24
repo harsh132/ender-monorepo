@@ -365,7 +365,9 @@ try {
   /** A new wallet, with a new phrase. The check reads the phrase from the screen, as a user does. */
   const newWallet = async () => {
     await screen('welcome');
-    await click('Create a new wallet');
+    await click('Create a wallet');
+    await screen('choose');
+    await click('Recovery phrase');
     await screen('phrase');
     const words = (await page.$$eval('.words li', (items) => items.map((li) => li.textContent))).join(' ');
     await click('I wrote the words down', 'label');
@@ -377,6 +379,8 @@ try {
     await click('Create the wallet');
     await screen('quick');
     await click('Not now');
+    await screen('ready');
+    await click('Open the wallet');
     await screen('home');
     // A new wallet shows no test network: this check runs on Sepolia (a fork), so it turns them on.
     await page.locator('.dock button[aria-label="Settings"]').click();

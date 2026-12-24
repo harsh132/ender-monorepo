@@ -1,7 +1,7 @@
 // A check of the web build (the wallet in a page of a site, `--web`) in Chromium, with the headers
 // of `web/_headers`. Its files hold no keyed RPC. It imports anvil's test phrase (no real funds),
 // and on a wide window: the sidebar, the search dialog (Ctrl+K), Nox, a local anvil chain that it
-// adds as a network, a public payment on it, quick unlock with a passkey (a virtual authenticator),
+// adds as a network, a public payment on it, a wallet with a passkey only and quick unlock with a passkey (a virtual authenticator),
 // a second tab that waits while the first one is open and starts when it closes, the wallet after
 // that (locked, with its network), and the phone's layout on a narrow window. No page breaks the
 // policy, and no page has an error. Every transaction is on the local chain.
@@ -74,7 +74,7 @@ for (const file of readdirSync(dist, { recursive: true, withFileTypes: true }).f
 }
 log(`no keyed RPC in the files (${RPC_NAMES.length} made up, ${keyed.length} in .env)`);
 
-const server = serveWeb(dist, 4622);
+const server = serveWeb(dist, 0);
 const origin = `http://localhost:${server.port}`;
 // Nox's frame, after the HTML redirect (`/nox-frame.html` to `/nox-frame`), has the sandbox's policy only.
 // The redirect has no origin, so it also works behind an HTTPS proxy, and never goes to another site.
@@ -153,9 +153,83 @@ try {
     await on.screenshot({ path: join(shots, `${name}.png`) });
   };
 
+  // A wallet with a passkey only: no phrase and no password on the way.
+  await screen('welcome');
+  // Another passkey of this site, as quick unlock's, holds no wallet: it must not open an empty one.
+  await page.evaluate(() => navigator.credentials.create({ publicKey: { rp: { name: 'x' }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'x', displayName: 'x' }, challenge: new Uint8Array(32), pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { residentKey: 'required' }, extensions: { prf: {} } } }).then(() => {}));
+  await click('I already have a wallet');
+  await screen('open');
+  await click('Passkey');
+  await page.waitForFunction(() => document.querySelector('[data-screen="open"] .notice')?.textContent.includes('does not hold a wallet'), { timeout: 30_000 });
+  await cdp.send('WebAuthn.clearCredentials', { authenticatorId });
+  await page.locator('button[aria-label="Back"]').click();
+  await click('Create a wallet');
+  await screen('choose');
+  await shoot('choose');
+  await click('Passkey');
+  // The virtual authenticator does not sync its passkeys: the setup offers the phrase at once.
+  await screen('device', 60_000);
+  await shoot('device');
+  await click('Not now');
+  await screen('ready');
+  await page.waitForFunction(() => document.querySelector('.ready .lead'), { timeout: 60_000 });
+  await shoot('ready');
+  await click('Open the wallet');
+  await screen('home', 60_000);
+  const [made] = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
+  check(made.rpId === 'localhost' && made.isResidentCredential, 'the passkey is not for this exact host, or a new device cannot find it');
+  /** The phrase, from Security: after the passkey's prompt, with no password. */
+  const phraseShown = async () => {
+    await side('Security');
+    await screen('security');
+    check(!(await page.$$eval('[data-screen="security"] .row', (rows) => rows.some((r) => r.textContent.includes('password')))), 'a wallet with no password offers a change of it');
+    await click('Show the recovery phrase');
+    await click('Show the phrase', 'button', sheet);
+    await page.waitForSelector(`${sheet} [data-phrase="shown"]`, { timeout: 30_000 });
+    const words = (await page.$$eval(`${sheet} .words li`, (items) => items.map((li) => li.textContent))).join(' ');
+    await click('Done', 'button', sheet);
+    await sheetGone();
+    return words;
+  };
+  const words = await phraseShown();
+  check(words.split(' ').length === 12, 'the passkey wallet has no phrase of 12 words');
+  const kept = await page.evaluate(() => JSON.stringify(localStorage));
+  check(!kept.includes(words), 'the phrase is in the storage in the clear');
+  await side('Home');
+  await page.locator('button[aria-label="Lock the wallet"]').click();
+  await screen('unlock');
+  check(!(await page.$('[data-screen="unlock"] input')), 'the lock screen of a passkey wallet asks for a password');
+  await shoot('unlock-passkey');
+  await click('Unlock with your passkey');
+  await screen('home', 60_000);
+  log('passkey wallet');
+  // Deleted here, then opened again by the passkey alone, as on a new device.
+  const removeWallet = async () => {
+    await side('Security');
+    await screen('security');
+    await click('Delete the wallet from this browser');
+    await click('I have my', 'label', sheet);
+    await click('Delete the wallet', 'button', sheet);
+    await screen('welcome', 60_000);
+  };
+  await removeWallet();
+  check(await page.evaluate(() => !Object.keys(localStorage).some((k) => k.startsWith('wallet.'))), 'the delete left the keystore or the passkey record');
+  await click('I already have a wallet');
+  await screen('open');
+  await click('Passkey');
+  await screen('ready', 60_000);
+  await click('Open the wallet');
+  await screen('home', 60_000);
+  check((await phraseShown()) === words, 'the passkey opened another wallet after the delete');
+  await removeWallet();
+  await cdp.send('WebAuthn.clearCredentials', { authenticatorId });
+  log('passkey restore');
+
   // Import anvil's test phrase.
   await screen('welcome');
-  await click('I have a recovery phrase');
+  await click('I already have a wallet');
+  await screen('open');
+  await click('Recovery phrase');
   await screen('import');
   await page.type('textarea', ANVIL_PHRASE);
   await click('Continue');
@@ -166,6 +240,8 @@ try {
   await click('Import the wallet');
   await screen('quick', 120_000);
   await click('Not now');
+  await screen('ready');
+  await click('Open the wallet');
   await screen('home', 120_000);
   log('imported');
 
