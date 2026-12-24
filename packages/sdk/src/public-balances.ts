@@ -338,6 +338,8 @@ export const createPublicBalances = ({
     };
     if (!quiet) r.rows = rows((ad, a) => fromCache(ad, a, null));
     show(s);
+    // A listener can lock or refresh at once: then this read sends nothing.
+    if (stopped || !current()) return;
 
     /** What the live read gave until now, by address and asset. None: no answer yet. */
     type Answer = { raw: string; at: number; saved: boolean } | { error: string };

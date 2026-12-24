@@ -399,3 +399,21 @@ test('a mixnet that did not start is the cause, and its networks are read again 
   await until(() => w.balances.getState().failed.length === 0);
   expect(w.raws('one')).toEqual(['1', '2', '3']);
 });
+
+test('a listener that locks or refreshes when the saved balances show leaves one read at most', async () => {
+  const node = rpc({ amounts: { native: 1n, [A]: 2n, [B]: 3n } });
+  for (const [act, asked] of [['refresh', 1], ['close', 0]] as const) {
+    node.calls.length = 0;
+    const w = await setUp([network('one', 101, node.url)], { limits: FAST, retryMs: 20 });
+    let acted = false;
+    w.balances.subscribe(() => {
+      if (acted || !w.balances.getState().balances.length) return;
+      acted = true;
+      void w.balances[act]();
+    });
+    await w.open();
+    await Bun.sleep(300);
+    expect(acted).toBe(true);
+    expect(node.calls).toHaveLength(asked);
+  }
+});
