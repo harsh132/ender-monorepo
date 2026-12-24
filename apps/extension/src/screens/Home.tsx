@@ -25,6 +25,9 @@ const TABS = [
 ] as const;
 export type HomeTab = (typeof TABS)[number]['value'];
 
+/** "BSC", "BSC and Polygon", "Ethereum, BSC, and Polygon". */
+const AND = new Intl.ListFormat('en');
+
 /** The network selector's value for every network. */
 const ALL = '';
 
@@ -110,7 +113,8 @@ export const Home = ({
 }) => {
   const wallet = useWallet();
   const nav = useNav();
-  const { tokens, allTokens, holdings, pending, blocked, loading, scans } = useStore(wallet.portfolio);
+  const { tokens, allTokens, holdings, pending, blocked, loading, scans, unread: notRead } = useStore(wallet.portfolio);
+  const { mode } = useStore(wallet.rpc);
   const activity = useStore(wallet.activity);
   const { networks } = useStore(wallet.networks);
   const { accounts, privateAddress } = useStore(wallet.accounts);
@@ -162,8 +166,12 @@ export const Home = ({
   }, [pending.length]);
 
   const empty = holdings.length === 0 && pending.length === 0 && blocked.length === 0;
-  // Before the first read ends, an empty wallet is not yet known to be empty.
-  const reading = empty && loading;
+  const nameOf = (key: string): string => networks.find((n) => n.key === key)?.shortName ?? key;
+  // The networks whose public balances did not load. The mixnet can be the cause: then it is one problem, not one for each network.
+  const failed = notRead.filter((u) => !network || u.network === network);
+  const silent = failed.filter((u) => !u.mixnet).map((u) => nameOf(u.network));
+  const offline = failed.some((u) => u.mixnet);
+  const mixnet = mode === 'nym' ? 'Nym' : 'Nox';
   const waiting = pending.filter((p) => !network || p.network === network);
   const refused = blocked.filter((b) => !network || b.network === network);
   // One row for each asset: a built-in token on several networks is one row, and a token that is not built in has its own.
@@ -197,25 +205,12 @@ export const Home = ({
 
   // An NFT is one row for each address that holds it: each address sends its own.
   const nfts = nftState.nfts.filter((x) => !network || x.network === network);
-  const nftsReading = nftState.nfts.length === 0 && nftState.loading;
   const holderOf = (owner: string): string => addresses.find((a) => a.address.toLowerCase() === owner)?.label ?? owner;
 
   const lists: Record<HomeTab, ReactNode> = {
-    tokens: empty ? (
-      <>
-        <div className="ghost">
-          <i />
-          {reading ? 'Reading your balances…' : 'Your tokens show here.'}
-        </div>
-        <div className="ghost">
-          <i />
-        </div>
-        <div className="ghost">
-          <i />
-        </div>
-      </>
-    ) : held.length === 0 && waiting.length === 0 ? (
-      <p className="list-note">No token on this network.</p>
+    // A list with nothing in it is one line, the same on each tab. It does not wait for the networks: what a read finds then shows.
+    tokens: held.length === 0 && waiting.length === 0 && refused.length === 0 ? (
+      !loading && <p className="list-note">{empty ? 'No tokens yet.' : 'No tokens on this network.'}</p>
     ) : (
       <>
         {held.map(({ key, token, held, worth, old, privatePart, publicPart }, i) => (
@@ -307,24 +302,8 @@ export const Home = ({
             <Notice tone="negative">{nftState.error}</Notice>
           </div>
         )}
-        {nftsReading ? (
-          <>
-            <div className="ghost">
-              <i />
-              Reading your NFTs…
-            </div>
-            <div className="ghost">
-              <i />
-            </div>
-          </>
-        ) : nftState.nfts.length === 0 ? (
-          <div className="void">
-            <img src="art/endy.svg" width="64" height="64" alt="" />
-            <h2>No NFTs yet</h2>
-            <p>An NFT that comes to your accounts shows here.</p>
-          </div>
-        ) : nfts.length === 0 ? (
-          <p className="list-note">No NFT on this network.</p>
+        {nfts.length === 0 ? (
+          !nftState.loading && !nftState.error && <p className="list-note">{nftState.nfts.length === 0 ? 'No NFTs yet.' : 'No NFTs on this network.'}</p>
         ) : (
           nfts.map((x, i) => (
             <div key={entryKey(x)} style={nth(i + 4)}>
@@ -336,7 +315,7 @@ export const Home = ({
     ),
     activity:
       days.size === 0 && !running && !unread.length ? (
-        <p className="list-note">{activity.length === 0 ? 'No activity yet.' : 'Nothing on this network yet.'}</p>
+        <p className="list-note">{activity.length === 0 ? 'No activity yet.' : 'No activity on this network.'}</p>
       ) : (
         <>
           {unread.length > 0 && (
@@ -382,7 +361,7 @@ export const Home = ({
         {/* `data-counts`: the total in view is not yet the total, because it counts. */}
         <p className="total-line" data-counts={counted !== total || undefined}>
           <span className="total-wrap" title={!hidden && total >= 1_000_000 ? usd(total, 'down', true) : undefined}>
-            <Amount className="total">{reading ? '…' : worthText(holdings, tokens) === null ? '—' : usd(counted, 'down')}</Amount>
+            <Amount className="total">{worthText(holdings, tokens) === null ? '—' : usd(counted, 'down')}</Amount>
             {/* What the total does not count: information, behind the "?" at its end. */}
             {notCounted(unpriced(holdings, tokens)) && (
               <span className="total-note">
@@ -407,17 +386,31 @@ export const Home = ({
           Swap
         </Button>
       </div>
-      {empty && !reading && <div className="total-none"><h2>Nothing here yet</h2><p>Receive a token to start.</p></div>}
       {/* The reads of the private balance, and the ones that failed, are in the notifications (the top bar). */}
       <div className="tabrow stag" style={nth(3)}>
         <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />
         <Menu label="Network" options={networkOptions} value={network} onChange={onNetwork} />
       </div>
+      {tab === 'tokens' && failed.length > 0 && (
+        <div className="scans" data-balances="failed">
+          {[
+            offline && `${mixnet} is not connected, so your public balances did not load.`,
+            silent.length > 0 && `${AND.format(silent)} ${silent.length > 1 ? 'are' : 'is'} not answering${mode === 'direct' ? '' : ` through ${mixnet}`}. Your public balances there can be missing or old.`,
+          ].map((text) => text && (
+            <Notice key={text} tone="negative">
+              {text}{' '}
+              <button type="button" className="link" onClick={() => void wallet.portfolio.refresh().catch(fail)}>
+                Try again
+              </button>
+            </Notice>
+          ))}
+        </div>
+      )}
       <div ref={list} data-list={tab}>
         {lists[tab]}
       </div>
-      {tab === 'tokens' && !reading && <Row leading={<Disc icon="plus" />} title="Add a token" meta="By its contract" onClick={() => nav.go({ name: 'add-token', ...(network && { network }) })} />}
-      {tab === 'nfts' && !nftsReading && <Row leading={<Disc icon="plus" />} title="Add an NFT" meta="By its contract and token ID" onClick={() => nav.go({ name: 'add-nft', ...(network && { network }) })} />}
+      {tab === 'tokens' && <Row leading={<Disc icon="plus" />} title="Add a token" meta="By its contract" onClick={() => nav.go({ name: 'add-token', ...(network && { network }) })} />}
+      {tab === 'nfts' && <Row leading={<Disc icon="plus" />} title="Add an NFT" meta="By its contract and token ID" onClick={() => nav.go({ name: 'add-nft', ...(network && { network }) })} />}
       <div className="tail" />
     </div>
   );

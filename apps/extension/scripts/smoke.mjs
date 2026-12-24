@@ -1755,7 +1755,7 @@ try {
     return saved.nfts;
   });
   await page.bringToFront();
-  await page.waitForSelector('[data-list="nfts"] .void', { visible: true });
+  await page.waitForSelector('[data-list="nfts"] .list-note', { visible: true });
   await shoot('nfts-empty');
   await writer.evaluate((nfts) => localStorage.setItem('ender.mock.v13', JSON.stringify({ ...JSON.parse(localStorage.getItem('ender.mock.v13')), nfts })), keptNfts);
   await page.waitForFunction(() => document.querySelectorAll('[data-list="nfts"] .row').length === 4);

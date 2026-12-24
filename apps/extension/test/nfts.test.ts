@@ -69,10 +69,10 @@ test("the SDK's NFTs as the screens show them: on the networks that show, one en
   expect(nftTitle(out.nfts[1]!)).toBe(`${'x'.repeat(64)} #7`);
   expect(nftTitle({ name: null, collection: null, tokenId: '1'.repeat(78) })).toBe('NFT #111111…1111');
   expect(entryKey(out.nfts[1]!)).not.toBe(entryKey(out.nfts[2]!));
-  // The first read: an empty list is not yet "none". A lock gives nothing. A list that did not open says why.
+  // Before the saved list, an empty list is not yet "none". A refresh does not hold it. A lock gives nothing. A list that did not open says why.
   expect(nftsOf({ phase: 'opening', nfts: [], refreshing: false, error: null }, networks)).toEqual({ nfts: [], loading: true, error: null });
-  expect(nftsOf({ ...state, refreshing: true }, networks).loading).toBe(true);
-  expect(nftsOf({ ...state, phase: 'locked' }, networks)).toEqual({ nfts: [], loading: false, error: null });
+  expect(nftsOf({ ...state, refreshing: true }, networks).loading).toBe(false);
+  expect(nftsOf({ ...state, phase: 'locked' }, networks)).toEqual({ nfts: [], loading: true, error: null });
   expect(nftsOf({ phase: 'error', nfts: [], refreshing: false, error: 'The NFT list did not open: no.' }, networks).error).toBe('The NFT list did not open: no.');
 });
 

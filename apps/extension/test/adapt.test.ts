@@ -1,7 +1,7 @@
 // `bun test` in apps/extension: the real wallet's mapping of the SDK's states, on fixtures of the SDK's shapes.
 import { expect, test } from 'bun:test';
 
-import { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, RAILGUN_WRAPPED, priceKey } from '@ender/sdk';
+import { BUILT_IN_NETWORKS, BUILT_IN_TOKENS, RAILGUN_WRAPPED, priceKey, shownNetworks } from '@ender/sdk';
 import type { AccountsState, AssetBalance, Balance, BalancesState, NetworksState, PricesState, PublicBalancesState, SitesState, TokensState } from '@ender/sdk';
 
 import { PRIVATE } from '../src/wallet';
@@ -16,6 +16,7 @@ const WETH = RAILGUN_WRAPPED.sepolia!;
 const FAKE_USDC = '0x7a3b5c9d1e2f4a6b8c0d2e4f6a8b0c1d3e5f7a9b';
 const ME = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 
+const read = { phase: 'ready' as const, balances: [], failed: [] };
 const networks: NetworksState = { phase: 'ready', networks: [...BUILT_IN_NETWORKS], active: BUILT_IN_NETWORKS.find((n) => n.key === 'sepolia')!, showTestnets: true, error: null };
 const tokens: TokensState = {
   phase: 'ready',
@@ -148,7 +149,7 @@ test('a row that was never read is not a holding, and a zero is not one either',
 });
 
 test('a row whose last read failed keeps its amount, with the reason', () => {
-  const p = portfolioOf({ ...states, publicBalances: { phase: 'ready', balances: [{ ...row(USDC, 6, '2500000'), error: 'The network was too slow. The balance can be old.' }] } });
+  const p = portfolioOf({ ...states, publicBalances: { ...read, balances: [{ ...row(USDC, 6, '2500000'), error: 'The network was too slow. The balance can be old.' }] } });
   expect(p.holdings.filter((h) => h.owner === ME)).toEqual([{ network: 'sepolia', token: USDC, owner: ME, amount: '2.5', old: 'The network was too slow. The balance can be old.' }]);
 });
 
@@ -191,10 +192,26 @@ test('the scans: a network says that it failed at its third failure in a row, an
   );
 });
 
-test('the lists load while the first read runs', () => {
-  expect(portfolioOf(states).loading).toBe(false);
-  expect(portfolioOf({ ...states, publicBalances: { phase: 'loading', balances: [] } }).loading).toBe(true);
-  expect(portfolioOf({ ...states, balances: { ...balances, phase: 'opening' } }).loading).toBe(true);
+test('the lists wait for the saved balances only, not for a network', () => {
+  const row = (network: string, raw: string | null) => ({ ...publicBalances.balances[0]!, network, raw });
+  const rows = (raw: string | null) => shownNetworks(networks).map((n) => row(n.key, raw));
+  const at = (state: Partial<PublicBalancesState>) => portfolioOf({ ...states, balances: { ...balances, balances: [] }, publicBalances: { ...read, phase: 'loading', ...state } });
+  // Just after an unlock, before the saved balances: an empty list says nothing.
+  expect(portfolioOf({ ...states, publicBalances: null })).toMatchObject({ loading: true });
+  expect(at({ phase: 'locked', balances: rows('0') })).toMatchObject({ loading: true });
+  expect(at({ balances: rows('0').slice(1) })).toMatchObject({ loading: true });
+  // A new wallet, with nothing read: no token yet, and a total of 0.
+  const fresh = at({ balances: rows(null) });
+  expect(fresh).toMatchObject({ loading: false, holdings: [] });
+  expect(worthText(fresh.holdings, fresh.tokens)).toBe('$0.00');
+  // Also while the private balance opens.
+  expect(portfolioOf({ ...states, publicBalances: { ...read, balances: rows('0') }, balances: { ...balances, phase: 'opening' } })).toMatchObject({ loading: false });
+});
+
+test('a network that did not answer is named', () => {
+  const failed = ['sepolia', 'not-shown'].map((network) => ({ network, error: 'The network was too slow. The balance can be old.', mixnet: false }));
+  const p = portfolioOf({ ...states, publicBalances: { ...read, failed } });
+  expect(p.unread).toEqual([failed[0]!]);
 });
 
 test('a locked wallet gives nothing', () => {
@@ -202,10 +219,10 @@ test('a locked wallet gives nothing', () => {
     networks,
     tokens: { ...tokens, phase: 'locked' },
     prices: { phase: 'locked', prices: {}, error: null },
-    publicBalances: { phase: 'locked', balances: [] },
+    publicBalances: { ...read, phase: 'locked' },
     balances: { ...balances, phase: 'locked' },
   });
-  expect(locked).toEqual({ tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: false, scans: [] });
+  expect(locked).toEqual({ tokens: [], allTokens: [], holdings: [], pending: [], blocked: [], loading: true, unread: [], scans: [] });
   // Before the core sends a state.
   expect(portfolioOf({ networks: null, tokens: null, prices: null, publicBalances: null, balances: null }).holdings).toEqual([]);
   const book: AccountsState = { phase: 'locked', accounts: [], next: null, error: null };
