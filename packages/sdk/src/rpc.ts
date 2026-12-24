@@ -1,4 +1,4 @@
-import { FallbackProvider, JsonRpcProvider, isError, type AbstractProvider } from 'ethers';
+import { FallbackProvider, FetchRequest, JsonRpcProvider, isError, type AbstractProvider } from 'ethers';
 
 import type { NetworkInfo } from './networks';
 
@@ -34,7 +34,12 @@ export type Reader = Pick<AbstractProvider, 'call' | 'getBalance'>;
  * tell the RPC that the addresses are one wallet's.
  */
 export const readerFor = (n: Pick<NetworkInfo, 'chainId' | 'rpcUrls'>, stallTimeout: number): Reader & { destroy(): void } => {
-  const list = n.rpcUrls.map((u) => new JsonRpcProvider(u, n.chainId, { staticNetwork: true, batchMaxCount: 3 }));
+  const list = n.rpcUrls.map((u) => {
+    const request = new FetchRequest(u);
+    // On a 429, ethers sends the request again by itself, also after `destroy`. Here the next RPC is asked, and the caller reads again later.
+    request.retryFunc = async () => false;
+    return new JsonRpcProvider(request, n.chainId, { staticNetwork: true, batchMaxCount: 3 });
+  });
   let destroyed = false;
   const first = <T>(ask: (p: AbstractProvider) => Promise<T>): Promise<T> =>
     new Promise((resolve, reject) => {

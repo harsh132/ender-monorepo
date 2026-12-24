@@ -24,10 +24,11 @@ type Script = {
   multicall?: boolean;
   /** Changes the results of the multicall. */
   tamper?: (results: Array<{ success: boolean; returnData: string }>) => Array<{ success: boolean; returnData: string }>;
-  /** Refuses each request that has this address. */
+  /** Refuses each request that has this address (or never answers it: `ignores`). */
   refuses?: string;
+  ignores?: string;
   /** `silent`: takes the request and never answers. */
-  mood?: 'ok' | 'silent' | 'refuses';
+  mood?: 'ok' | 'silent' | 'refuses' | 'limits';
 };
 const stops: Array<() => unknown> = [];
 afterEach(async () => {
@@ -67,6 +68,9 @@ const rpc = (script: Script) => {
       if (script.refuses && sent.toLowerCase().includes(script.refuses.slice(2))) return calls.push('refused'), new Response('no', { status: 403 });
       const body = JSON.parse(sent) as { id: number; method: string; params: never } | Array<{ id: number; method: string; params: never }>;
       if (script.mood === 'refuses') return calls.push('refused'), new Response('no', { status: 403 });
+      // ethers takes `retry-after` for milliseconds.
+      if (script.mood === 'limits') return calls.push('limited'), new Response('slow down', { status: 429, headers: { 'retry-after': '100' } });
+      if (script.ignores && sent.toLowerCase().includes(script.ignores.slice(2))) calls.push('silent'), await new Promise<void>((go) => held.push(go));
       if (script.mood === 'silent') calls.push('silent'), await new Promise<void>((go) => held.push(go));
       const reply = (r: { id: number; method: string; params: never }) => ({ jsonrpc: '2.0', id: r.id, result: answer(r.method, r.params) });
       return Response.json(Array.isArray(body) ? body.map(reply) : reply(body));
@@ -218,6 +222,53 @@ test('a lock stops a read before it asks the next RPC', async () => {
   silent.release();
   await Bun.sleep(300);
   expect(next.calls).toEqual([]);
+});
+
+test('a rate limit asks the next RPC at once, and a request that it refused is not sent again', async () => {
+  const limited = rpc({ amounts: {}, mood: 'limits' });
+  const good = rpc({ amounts: { native: 5n, [A]: 7n, [B]: 9n } });
+  const w = await setUp([network('one', 101, limited.url, good.url)], { limits: { direct: { stall: 4_000, read: 5_000 } } });
+  await w.open();
+  expect(w.raws('one')).toEqual(['5', '7', '9']);
+  const alone = await setUp([network('one', 101, limited.url)], { retryMs: 60_000 });
+  await alone.open();
+  expect(alone.balances.getState().failed).toHaveLength(1);
+  await alone.balances.close();
+  await Bun.sleep(300);
+  expect(limited.calls).toEqual(['limited', 'limited']);
+});
+
+test('a silent address does not hold back what was read, and that is saved', async () => {
+  const node = rpc({ amounts: { native: 5n, [A]: 7n, [B]: 9n } });
+  const w = await setUp([network('one', 101, node.url)], { limits: FAST, retryMs: 60_000 });
+  await w.open();
+  await w.accounts.create({ label: '' });
+  await w.accounts.create({ label: 'Two' });
+  await until(() => w.raws('one').length === 6 && w.balances.getState().phase === 'ready');
+  const two = w.balances.getState().balances[3]!.address;
+  node.script.amounts = { native: 6n, [A]: 8n, [B]: 10n };
+  node.script.ignores = two;
+  await w.balances.refresh();
+  expect(w.raws('one')).toEqual(['6', '8', '10', '5', '7', '9']);
+  expect(w.balances.getState().balances.map((b) => b.error !== null)).toEqual([false, false, false, true, true, true]);
+  expect(w.balances.getState()).toMatchObject({ phase: 'ready', failed: [{ network: 'one' }] });
+  // The next unlock shows what was saved, before any answer.
+  await w.balances.close();
+  node.script.mood = 'silent';
+  void w.open();
+  await until(() => w.raws('one').length === 6);
+  expect(w.raws('one')).toEqual(['6', '8', '10', '5', '7', '9']);
+  await w.balances.close();
+
+  // A late answer of a user's tokens still counts.
+  const token = rpc({ amounts: { native: 1n, [A]: 2n, [B]: 3n }, ignores: B });
+  const v = await setUp([network('one', 101, token.url)], { limits: FAST, retryMs: 60_000 }, [A, B], false);
+  // One HTTP request can have all three calls of the address: the silence of a token is then of all.
+  await v.open();
+  expect(v.balances.getState().failed).toHaveLength(1);
+  token.release();
+  await until(() => v.balances.getState().failed.length === 0);
+  expect(v.raws('one')).toEqual(['1', '2', '3']);
 });
 
 test('an address that was not read is not hidden by one that was', async () => {

@@ -104,14 +104,14 @@ const notRun = (e: unknown): boolean =>
   isError(e, 'CALL_EXCEPTION') || (isError(e, 'UNKNOWN_ERROR') && !/rate limit|too many requests|-32005|429/i.test(e.message));
 
 /**
- * The balances of one address, in the order of `assets`. The native currency and the built-in tokens
+ * The balances of one address, one promise for each of `assets`, in their order. The native currency and the built-in tokens
  * are one request (Multicall3); what that request does not give is read alone, so a network with no
  * Multicall3 works too.
  *
  * A token that the user added is always read alone. Multicall3 does not use STATICCALL, so in one
  * request the code of a hostile token can change what the tokens after it answer.
  */
-export const readAll = (provider: Reader, assets: Array<{ token: string | null; builtIn: boolean }>, address: string): Promise<Array<PromiseSettledResult<bigint>>> => {
+export const readAll = (provider: Reader, assets: Array<{ token: string | null; builtIn: boolean }>, address: string): Array<Promise<bigint>> => {
   const known = assets.filter((a) => !a.token || a.builtIn);
   const readKnown = async (): Promise<Array<bigint | null>> => {
     if (known.length < 2) return [];
@@ -135,10 +135,10 @@ export const readAll = (provider: Reader, assets: Array<{ token: string | null; 
     }
   };
   const together = readKnown();
-  return Promise.allSettled(assets.map(async (a) => {
+  return assets.map(async (a) => {
     const i = known.indexOf(a);
     return (i < 0 ? null : (await together)[i]) ?? read(provider, a.token, address);
-  }));
+  });
 };
 
 /** How long a network's read can take, by where the requests go: a mixnet is slower. In ms. */
@@ -339,16 +339,43 @@ export const createPublicBalances = ({
     if (!quiet) r.rows = rows((ad, a) => fromCache(ad, a, null));
     show(s);
 
-    /** The read gave nothing, or not all (`some`: the rows that it gave). The rows say it too, and the network is read again later. */
-    const fail = (error: string, some?: AssetBalance[]): void => {
+    /** What the live read gave until now, by address and asset. None: no answer yet. */
+    type Answer = { raw: string; at: number; saved: boolean } | { error: string };
+    const answers: Array<Array<Answer | undefined>> = addresses.map(() => []);
+    /** The read reached its limit: what comes after it shows at once. */
+    let late = false;
+    let retryAt: number | null = null;
+    /**
+     * Ends the wait: shows and saves each balance that was read. The others keep the last read that
+     * worked. `error`: why not all were read; the network is read again later.
+     */
+    const publish = (error: string | null): void => {
+      const fresh: AssetBalance[] = [];
+      r.rows = rows((ad, a, i, j) => {
+        const x = answers[i]![j];
+        if (!x || 'error' in x) return fromCache(ad, a, x?.error ?? error);
+        const row: AssetBalance = { network: n.key, chainId: n.chainId, address: ad, ...a, raw: x.raw, readAt: x.at, error: null };
+        if (!x.saved) fresh.push(row);
+        x.saved = true;
+        return row;
+      });
+      // A cache: a failed write loses nothing that the next read does not give again.
+      if (fresh.length) writes = writes.then(() => writeCache(s.db, n, fresh)).catch(() => {});
       r.done = true;
       r.error = error;
-      r.mixnet = mixed() && rpc!.getState().nox !== 'ready';
-      r.rows = some ?? r.rows.map((b) => ({ ...b, error }));
+      r.mixnet = error !== null && mixed() && rpc!.getState().nox !== 'ready';
       clearTimeout(timer);
-      timer = setTimeout(() => void r.again(true).catch(() => {}), Math.min(RETRY_MAX_MS, retryMs * 2 ** r.failures));
+      if (error === null) r.failures = 0;
+      else {
+        retryAt ??= Date.now() + Math.min(RETRY_MAX_MS, retryMs * 2 ** r.failures);
+        timer = setTimeout(() => void r.again(true).catch(() => {}), Math.max(0, retryAt - Date.now()));
+      }
       show(s);
       ended();
+    };
+    const expire = (error: string): void => {
+      late = true;
+      publish(error);
     };
     readers = addresses.map(() => readerFor(n, limit().stall));
     // The limit is asked at each step: the user can change the mode, and the mixnet can still connect.
@@ -358,42 +385,38 @@ export const createPublicBalances = ({
         const now = Date.now();
         if (connecting()) waited += now - last;
         else connected += now - last;
-        if (connected >= limit().read) fail('The network was too slow. The balance can be old.');
-        else if (waited >= CONNECT_MS) fail('The mixnet did not connect yet. The balance can be old.');
+        if (connected >= limit().read) expire('The network was too slow. The balance can be old.');
+        else if (waited >= CONNECT_MS) expire('The mixnet did not connect yet. The balance can be old.');
         else watch(now, waited, connected);
       }, step);
     };
     watch(Date.now(), 0, 0);
 
     const live = async (): Promise<void> => {
-      const results = await Promise.all(addresses.map((ad, i) => readAll(readers[i]!, assets, ad)));
-      if (stopped || !current()) return;
-      const at = Date.now();
-      const good: AssetBalance[] = [];
-      const answer = rows((ad, a, i, j) => {
-        const result = results[i]![j]!;
-        if (result.status === 'rejected') return fromCache(ad, a, describe(result.reason));
-        const row: AssetBalance = { network: n.key, chainId: n.chainId, address: ad, ...a, raw: result.value.toString(), readAt: at, error: null };
-        good.push(row);
-        return row;
-      });
-      // A cache: a failed write loses nothing that the next read does not give again.
-      if (good.length) writes = writes.then(() => writeCache(s.db, n, good)).catch(() => {});
-      // An address with no native balance (the first asset) was not read: the total can miss its funds.
-      // One token that fails says it in its own row.
-      const lost = results.map((x) => x[0]!).find((x) => x.status === 'rejected');
-      if (lost) return fail(describe(lost.reason), answer);
-      clearTimeout(timer);
-      r.rows = answer;
-      r.done = true;
-      r.error = null;
-      r.failures = 0;
-      show(s);
-      ended();
+      let left = addresses.length * assets.length;
+      const end = (): void => {
+        // An address with no native balance (the first asset) was not read: the total can miss its funds.
+        // One token that fails says it in its own row.
+        const lost = answers.map((x) => x[0]!).find((x) => 'error' in x);
+        publish(lost && 'error' in lost ? lost.error : null);
+      };
+      if (!left) return end();
+      const take = (i: number, j: number, x: Answer): void => {
+        if (stopped || !current()) return;
+        answers[i]![j] = x;
+        left--;
+        if (!left) end();
+        // One slow answer does not hold back the others, also when the next read replaces this one.
+        else if (late && 'raw' in x) publish(r.error);
+      };
+      await Promise.all(addresses.flatMap((ad, i) => readAll(readers[i]!, assets, ad).map((balance, j) => balance.then(
+        (value) => take(i, j, { raw: value.toString(), at: Date.now(), saved: false }),
+        (e) => take(i, j, { error: describe(e) }),
+      ))));
     };
     await new Promise<void>((resolve) => {
       ended = resolve;
-      // It can answer after its limit: `fail` ended the wait, and the answer still shows.
+      // It can answer after its limit: `expire` ended the wait, and the answer still shows.
       void live().finally(destroy);
     });
   };
