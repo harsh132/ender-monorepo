@@ -4,6 +4,8 @@
 // extension. A narrow window: the phone's layout. No network, no core. Both themes.
 //   CHROME=<a Chromium or Chrome for Testing binary> bun run smoke:web
 // `bun run smoke:web` builds first. Pictures go to .cache/smoke-web-shots.
+// `bun scripts/smoke-web.mjs dark`, `light`, `passkey` or `back` checks one part of an existing
+// build: they can run at the same time.
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +16,10 @@ import { serveWeb } from './serve-web.mjs';
 const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shots = join(app, '.cache', 'smoke-web-shots');
 if (!process.env.CHROME) throw new Error('Set CHROME to a Chromium binary.');
-rmSync(shots, { recursive: true, force: true });
+const PARTS = ['dark', 'light', 'passkey', 'back'];
+const parts = process.argv[2] ? [process.argv[2]] : PARTS;
+if (!PARTS.includes(parts[0])) throw new Error(`The parts are ${PARTS.join(', ')}.`);
+if (parts.length > 1) rmSync(shots, { recursive: true, force: true });
 mkdirSync(shots, { recursive: true });
 
 const errors = [];
@@ -22,10 +27,10 @@ const check = (ok, message) => {
   if (!ok) errors.push(message);
 };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-const server = serveWeb(join(app, 'dist-web-mock'), 4623);
+const server = serveWeb(join(app, 'dist-web-mock'), 0);
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME, headless: true, args: ['--no-first-run'] });
 try {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of parts.filter((p) => p === 'dark' || p === 'light')) {
     // Its own storage: the mock keeps its wallet in the page's storage.
     const context = await browser.createBrowserContext();
     const page = await context.newPage();
@@ -69,8 +74,9 @@ try {
       await found.asElement().click();
     };
     const shoot = async (name) => {
-      await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) =>
-        Number.isFinite(a.effect?.getComputedTiming().endTime) && a.playState === 'running').map((a) => a.finished)));
+      // What still moves, not each animation's `finished`: that promise can stay open for one that another change of style ended.
+      await page.waitForFunction(() => !document.getAnimations().some((a) =>
+        Number.isFinite(a.effect?.getComputedTiming().endTime) && a.playState === 'running'), { timeout: 10_000 });
       await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
     };
     const reaction = (name) => page.waitForSelector(`.endy-play [data-trick="${name}"]`, { timeout: 2000 });
@@ -109,7 +115,7 @@ try {
     await shoot('quick');
     await click('Not now');
     await screen('ready');
-    await click('Open the wallet');
+    await click('Look around first');
     await screen('home');
     await wait(2500);
 
@@ -271,10 +277,11 @@ try {
     await wait(350);
     check(await canvas() === homeCanvas && await page.$eval('.base', (el) => el.offsetWidth) === panel.width,
       `${theme}: Settings does not fill the panel with the Home background`);
-    check(await page.evaluate(() => {
+    // The place in the sidebar fades to its colour: the check waits for the end of the fade.
+    check(await page.waitForFunction(() => {
       const selected = getComputedStyle(document.querySelector('.side-nav [aria-current="page"]')).backgroundColor;
       return [...document.querySelectorAll('.setting .thumb')].every((pill) => getComputedStyle(pill).backgroundColor === selected);
-    }), `${theme}: Settings selections differ from the sidebar`);
+    }, { timeout: 5_000 }).then(() => true, () => false), `${theme}: Settings selections differ from the sidebar`);
     await shoot('settings');
     const ensSwitch = '[role="switch"][aria-label="Automatic ENS lookup"]';
     const ensEnabled = () => page.$eval(ensSwitch, (el) => el.getAttribute('aria-checked') === 'true');
@@ -676,51 +683,268 @@ try {
   }
 
   // A wallet with a passkey only (the mock asks for none): home reminds the user of the phrase until it is saved.
-  const context = await browser.createBrowserContext();
-  const page = await context.newPage();
-  page.on('pageerror', (e) => errors.push(`passkey page error: ${e.message}`));
-  await page.setViewport({ width: 390, height: 844 });
-  await page.goto(`http://localhost:${server.port}/`);
-  const screen = (name) => page.waitForSelector(`[data-screen="${name}"]`, { visible: true, timeout: 20_000 });
-  const click = async (label, within = 'body') => {
-    const found = await page.waitForFunction((label, within) => [...document.querySelectorAll(`${within} button`)].find((el) =>
-      el.textContent.trim().includes(label) && !el.disabled && !el.closest('[inert]') && el.checkVisibility()
-      && !document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) ?? false, { timeout: 20_000 }, label, within);
-    await found.asElement().click();
-  };
-  const reminder = () => page.$('.save-phrase').then(Boolean);
-  const relock = async () => {
-    await page.click('.bar-top [aria-label="Lock the wallet"]');
-    await screen('unlock');
-    await click('Unlock with your passkey');
+  if (parts.includes('passkey')) {
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
+    page.on('pageerror', (e) => errors.push(`passkey page error: ${e.message}`));
+    await page.setViewport({ width: 390, height: 844 });
+    await page.goto(`http://localhost:${server.port}/`);
+    const screen = (name) => page.waitForSelector(`[data-screen="${name}"]`, { visible: true, timeout: 20_000 });
+    const click = async (label, within = 'body') => {
+      const found = await page.waitForFunction((label, within) => [...document.querySelectorAll(`${within} button`)].find((el) =>
+        el.textContent.trim().includes(label) && !el.disabled && !el.closest('[inert]') && el.checkVisibility()
+        && !document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) ?? false, { timeout: 20_000 }, label, within);
+      await found.asElement().click();
+    };
+    const reminder = () => page.$('[data-next-card="phrase"]').then(Boolean);
+    const relock = async () => {
+      await page.click('.bar-top [aria-label="Lock the wallet"]');
+      await screen('unlock');
+      await click('Unlock with your passkey');
+      await screen('home');
+    };
+    await screen('welcome');
+    await click('Create a wallet');
+    await screen('choose');
+    await click('Passkey');
+    await screen('ready');
+    await click('Look around first');
     await screen('home');
-  };
-  await screen('welcome');
-  await click('Create a wallet');
-  await screen('choose');
-  await click('Passkey');
-  await screen('ready');
-  await click('Open the wallet');
-  await screen('home');
-  check(await reminder(), 'a passkey wallet with funds has no reminder of its phrase');
-  await wait(1200);
-  await page.screenshot({ path: join(shots, 'save-phrase.png') });
-  await click('Later', '.save-phrase');
-  check(!(await reminder()), '"Later" does not hide the reminder');
-  await relock();
-  check(await reminder(), 'the reminder does not come back after an unlock');
-  await click('Show the words', '.save-phrase');
-  await screen('security');
-  await click('Show the phrase', 'dialog[open]');
-  await page.waitForSelector('dialog[open] [data-phrase="shown"]', { timeout: 20_000 });
-  await click('I wrote them down', 'dialog[open]');
-  await page.waitForFunction(() => !document.querySelector('dialog[open]'), { timeout: 20_000 });
-  await page.click('[aria-label="Back"]');
-  await screen('home');
-  check(!(await reminder()), 'the reminder stays after the phrase is saved');
-  await relock();
-  check(!(await reminder()), 'the reminder comes back after the phrase is saved');
-  await context.close();
+    check(await reminder(), 'a passkey wallet with funds has no reminder of its phrase');
+    await wait(1200);
+    await page.screenshot({ path: join(shots, 'save-phrase.png') });
+    await click('Later', '[data-next-card="phrase"]');
+    check(!(await reminder()), '"Later" does not hide the reminder');
+    await relock();
+    check(await reminder(), 'the reminder does not come back after an unlock');
+    await click('Show the words', '[data-next-card="phrase"]');
+    await screen('security');
+    await click('Show the phrase', 'dialog[open]');
+    await page.waitForSelector('dialog[open] [data-phrase="shown"]', { timeout: 20_000 });
+    await click('I wrote them down', 'dialog[open]');
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'), { timeout: 20_000 });
+    await page.click('[aria-label="Back"]');
+    await screen('home');
+    check(!(await reminder()), 'the reminder stays after the phrase is saved');
+    await relock();
+    check(!(await reminder()), 'the reminder comes back after the phrase is saved');
+
+    // The sample wallet emptied, as a new one: what to do first, and an address that an exchange can pay.
+    const cards = () => page.$$eval('[data-next-card], .get-started', (els) => els.map((el) => el.dataset.nextCard ?? 'start'));
+    const change = async (patch) => {
+      await page.evaluate((patch) => {
+        const key = Object.keys(localStorage).find((k) => k.startsWith('ender.mock.'));
+        localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), ...patch, status: 'locked' }));
+      }, patch);
+      await page.reload();
+      await screen('unlock');
+      await click('Unlock with your passkey');
+      await screen('home');
+      await wait(1200);
+    };
+    await change({ holdings: [], activity: [], pending: [], blocked: [], nfts: [] });
+    check((await cards()).join() === 'start', `an empty wallet shows ${await cards()}, not what to do first`);
+    await page.screenshot({ path: join(shots, 'get-started.png') });
+    // With a network that did not answer, the wallet cannot say that it is empty.
+    await change({ unread: [{ network: 'ethereum', error: 'No answer.', mixnet: false }] });
+    check((await cards()).length === 0, `with a network that did not answer, home shows ${await cards()}`);
+    await change({ unread: [] });
+    await click('Add funds', '.acts');
+    await screen('add-funds');
+    await wait(400);
+    await page.screenshot({ path: join(shots, 'add-funds.png') });
+    await click('An exchange or another wallet');
+    await page.waitForSelector('code[data-address="public"]', { visible: true, timeout: 20_000 });
+    check(await page.$eval('[data-screen="receive"]', (el) => /Ethereum.+ or .+: the address is the same/.test(el.textContent)), 'Receive does not name the networks for an exchange');
+    await wait(400);
+    await page.screenshot({ path: join(shots, 'receive-public.png') });
+    // The first deposit: public, and the wallet offers to make it private until the user says no.
+    const owner = await page.$eval('code[data-address="public"]', (el) => el.textContent.trim());
+    await change({ holdings: [{ network: 'ethereum', token: null, owner, amount: '0.05' }] });
+    check((await cards()).join() === 'private', `the first deposit shows ${await cards()}`);
+    await page.screenshot({ path: join(shots, 'first-deposit.png') });
+    await click('Make it private', '[data-next-card]');
+    await screen('move');
+    check(await page.$eval('[data-screen="move"]', (el) => el.textContent.includes('0.05') && el.textContent.includes('Private balance')), 'the move does not start with the deposit');
+    // The deposit goes while the form is open, and another token and the same one on another network are left: nothing takes its place.
+    const live = (holdings) => page.evaluate((holdings) => {
+      const key = Object.keys(localStorage).find((k) => k.startsWith('ender.mock.'));
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), holdings }));
+      dispatchEvent(new StorageEvent('storage', { key }));
+    }, holdings);
+    const deposit = { network: 'ethereum', token: null, owner, amount: '0.05' };
+    await live([{ ...deposit, network: 'arbitrum', amount: '7' }]);
+    await page.waitForSelector('[data-screen="move"] [data-gone]', { visible: true, timeout: 5_000 }).catch(() => errors.push('the move does not say that the deposit is gone'));
+    check(await page.$eval('[data-screen="move"]', (el) => !el.querySelector('[data-pick="asset"], .actions button[type="submit"]')), 'another token took the place of the deposit');
+    await wait(400);
+    await page.screenshot({ path: join(shots, 'deposit-gone.png') });
+    await live([]);
+    await wait(200);
+    check(await page.$('[data-screen="move"] [data-gone]').then(Boolean), 'the move from an address with nothing goes to another address');
+    await live([deposit]);
+    await page.waitForFunction(() => !document.querySelector('[data-gone]'), { timeout: 5_000 }).catch(() => errors.push('the deposit does not come back to the move'));
+    await page.click('[aria-label="Back"]');
+    await screen('home');
+    // The answer of another page (the extension's panel and its tab): home follows it at once.
+    const answer = (value) => page.evaluate((value) => {
+      if (value) localStorage.setItem('ender.keepPublic', value);
+      else localStorage.removeItem('ender.keepPublic');
+      dispatchEvent(new StorageEvent('storage', { key: 'ender.keepPublic' }));
+    }, value);
+    await answer('1');
+    await wait(100);
+    check((await cards()).length === 0, '"Keep it public" of another page does not reach home');
+    await answer(null);
+    await wait(100);
+    check((await cards()).join() === 'private', 'the offer does not come back for a new answer');
+    await click('Keep it public', '[data-next-card]');
+    await relock();
+    check((await cards()).length === 0, 'home asks again about a deposit that the user keeps public');
+    await context.close();
+  }
+
+  // The browser's Back (Android's button): one step back in the wallet, and out of the page only from the first screen.
+  if (parts.includes('back')) {
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
+    page.on('pageerror', (e) => errors.push(`back: page error: ${e.message}`));
+    await page.setViewport({ width: 390, height: 844, hasTouch: true });
+    await page.goto(`http://localhost:${server.port}/`);
+    const now = () => page.evaluate(() => [...document.querySelectorAll('[data-screen]')].find((el) => el.checkVisibility() && !el.closest('[inert]'))?.dataset.screen ?? null).catch(() => null);
+    const at = async (name, what) => {
+      await page.waitForFunction((name) => [...document.querySelectorAll('[data-screen]')].find((el) => el.checkVisibility())?.dataset.screen === name, { timeout: 8_000 }, name).catch(() => {});
+      await wait(150);
+      const [shown, step] = [await now(), await page.evaluate(() => history.state?.step ?? 0)];
+      check(shown === name, `back: ${what}: ${shown}, not ${name}`);
+      return step;
+    };
+    const press = () => page.evaluate(() => history.back());
+    const click = async (label, within = 'body') => {
+      const found = await page.waitForFunction((label, within) => [...document.querySelectorAll(`${within} button`)].find((el) =>
+        (el.textContent.trim().includes(label) || el.ariaLabel === label) && !el.disabled && !el.closest('[inert]') && el.checkVisibility()
+        && !document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) ?? false, { timeout: 20_000 }, label, within);
+      await found.asElement().click();
+    };
+    await at('welcome', 'the start');
+    await click('Create a wallet');
+    await at('choose', 'the ways to make a wallet');
+    await press();
+    await at('welcome', 'Back from the ways to make a wallet');
+    await click('Create a wallet');
+    await click('Recovery phrase');
+    check((await at('phrase', 'the phrase')) === 2, 'back: the phrase is not 2 steps from the first page');
+    await press();
+    await at('choose', 'Back from the phrase');
+    // The page's own button takes its step out of the history too.
+    await click('Back');
+    check((await at('welcome', "the page's own Back")) === 0, "back: the page's own Back leaves a step in the history");
+    await click('Create a wallet');
+    await click('Passkey');
+    await at('ready', 'a new wallet');
+    await press();
+    check((await at('home', 'Back from the last page of the setup')) === 0, 'back: a step of the setup stays in the history of the wallet');
+    await click('Receive', '.acts');
+    await at('receive', 'Receive');
+    await press();
+    await at('home', 'Back from Receive');
+    await click('Settings', '.dock');
+    await at('settings', 'the settings');
+    await click('Networks');
+    check((await at('networks', 'the networks')) === 2, 'back: the networks are not 2 steps from home');
+    await press();
+    await at('settings', 'Back from the networks');
+    await press();
+    await at('home', 'Back from the settings');
+    // An open sheet is the top step, and the screen below it stays.
+    await click('Swap', '.acts');
+    await at('swap', 'Swap');
+    await wait(400);
+    await page.click('[data-screen="swap"] [data-pick="source"]');
+    if (await page.waitForSelector('dialog[open]', { timeout: 3_000 }).catch(() => null)) {
+      await press();
+      await wait(500);
+      check(!(await page.$('dialog[open]')), 'back: a sheet stays open');
+      check((await at('swap', 'Back from a sheet')) === 1, 'back: the sheet took the step of its screen');
+    } else errors.push('back: no sheet to check');
+    await press();
+    await at('home', 'Back from Swap');
+    // A sheet above the first screen: Back closes it and stays on the page. Its own button takes its step out too.
+    const sheet = async (label) => {
+      await click(label);
+      await page.waitForSelector('dialog[open]', { timeout: 3_000 }).catch(() => errors.push('back: no sheet above home'));
+      await wait(150);
+      check((await page.evaluate(() => history.state?.step)) === 1, 'back: a sheet above home is not a step');
+    };
+    await sheet('Ether');
+    await press();
+    await wait(500);
+    check(!(await page.$('dialog[open]')), 'back: a sheet above home stays open');
+    check((await at('home', 'Back from a sheet above home')) === 0, 'back: a sheet above home leaves a step');
+    await sheet('Ether');
+    await click('Close', 'dialog[open]');
+    await wait(500);
+    check((await at('home', "a sheet's own way out")) === 0, "back: a sheet's own way out leaves a step");
+    // A close by the browser alone, with no question to the page: the sheet is over, and opens again later.
+    await sheet('Ether');
+    await page.evaluate(() => document.querySelector('dialog[open]').close());
+    await wait(300);
+    check((await at('home', "the browser's own close")) === 0, "back: the browser's own close of a sheet leaves a step");
+    check(!(await page.$('dialog .sheet-body')), "back: the browser's own close keeps the content of a sheet");
+    // From a sheet to a screen: one step in all.
+    await sheet('Ether');
+    await click('Send', 'dialog[open]');
+    check((await at('send', 'Send from a sheet')) === 1, 'back: a sheet that opened a screen leaves its step');
+    await press();
+    await at('home', 'Back from Send');
+    // The search closes, and it does not keep its text.
+    await click('Search');
+    await page.waitForSelector('.search-open input[role="combobox"]', { visible: true });
+    await wait(400);
+    await page.keyboard.type('usdc');
+    await press();
+    await page.waitForFunction(() => !document.querySelector('.search-open'), { timeout: 3_000 }).catch(() => errors.push('back: the search stays open'));
+    await click('Search');
+    await wait(400);
+    check((await page.$eval('.search-open input[role="combobox"]', (el) => el.value)) === '', 'back: the search keeps its text');
+    await press();
+    await wait(400);
+    // Back two times at once, from two steps: both count.
+    await click('Settings', '.dock');
+    await click('Networks');
+    await at('networks', 'the networks again');
+    await page.evaluate(() => { history.back(); history.back(); });
+    check((await at('home', 'Back two times')) === 0, 'back: two Backs at once do not agree with the history');
+    // The browser closes a confirmation that saves: it refuses, so it shows again until the save is done.
+    await click('Settings', '.dock');
+    await click('Tokens', '[data-screen="settings"]');
+    await at('tokens', 'the tokens');
+    await page.click('[data-screen="tokens"] summary');
+    await click('USDC · Ethereum');
+    await page.locator('dialog[open] input[inputmode=numeric]').fill('8');
+    await click('Review change', 'dialog[open]');
+    await page.waitForSelector('dialog[open] [data-sheet="confirm-change"]');
+    await wait(400);
+    const again = await page.evaluate(async () => {
+      const dialog = document.querySelector('dialog[open]');
+      [...dialog.querySelectorAll('button')].find((el) => el.textContent.includes('Save change')).click();
+      await new Promise((done) => setTimeout(done, 50));
+      dialog.close();
+      await new Promise((done) => setTimeout(done, 100));
+      return dialog.isConnected && dialog.open;
+    });
+    check(again, 'back: a confirmation that saves is gone from view');
+    await page.waitForSelector('dialog[open]', { hidden: true, timeout: 5_000 }).catch(() => errors.push('back: the confirmation stays after the save'));
+    check((await at('tokens', 'after the save')) === 2, 'back: the confirmation leaves a step');
+    await press();
+    await press();
+    await at('home', 'Back from the tokens');
+    await click('Swap', '.acts');
+    await at('swap', 'Swap again');
+    // A lock starts at the first step again, and so does a reload.
+    await page.reload();
+    check((await at('home', 'a reload')) === 0, 'back: a reload keeps the steps');
+    await context.close();
+  }
 } finally {
   await browser.close();
   server.stop(true);

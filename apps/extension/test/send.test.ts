@@ -133,6 +133,10 @@ test('a source keeps the wanted token: on the same network first, then on anothe
   expect(assetOf(savings!.assets, { asset: 'USDC', network: 'ethereum' })?.token.symbol).toBe('DAI');
   expect(assetOf(secret!.assets)?.token).toBe(ETH_1);
   expect(assetOf([], { asset: 'ETH' })).toBeUndefined();
+  // Exactly one token: not the same one on another network, and not another token.
+  expect(assetOf(secret!.assets, { asset: 'ETH', network: 'arbitrum', only: true })?.token).toBe(ETH_42161);
+  expect(assetOf(savings!.assets, { asset: 'ETH', network: 'ethereum', only: true })).toBeUndefined();
+  expect(assetOf(savings!.assets, { asset: 'USDC', network: 'ethereum', only: true })).toBeUndefined();
 });
 
 test('the wallet knows whom it paid before', () => {

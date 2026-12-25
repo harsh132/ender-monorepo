@@ -380,7 +380,7 @@ try {
     await screen('quick');
     await click('Not now');
     await screen('ready');
-    await click('Open the wallet');
+    await click('Look around first');
     await screen('home');
     // A new wallet shows no test network: this check runs on Sepolia (a fork), so it turns them on.
     await page.locator('.dock button[aria-label="Settings"]').click();

@@ -7,8 +7,9 @@
  */
 import { short, sumAmounts, usd } from '@ender/design';
 import type { Side } from '@ender/design';
+import type { NetworkInfo } from '@ender/sdk';
 
-import { PRIVATE } from './index';
+import { PRIVATE, hasPrivate } from './index';
 import type { Holding, TokenInfo } from './index';
 
 /**
@@ -57,6 +58,18 @@ export const holdingsOf = (holdings: Holding[], tokens: TokenInfo[], { asset, ne
 /** The amount of one asset, as exact decimal text in whole tokens. "0" for none. */
 export const amountOf = (holdings: Holding[], tokens: TokenInfo[], where: Where & { asset: string }): string =>
   sumAmounts(holdingsOf(holdings, tokens, where).map((h) => h.amount));
+
+/**
+ * The deposit to offer to make private: the most valuable public holding of the user's own addresses,
+ * worth a dollar or more. A built-in token only: anyone can send a token of their own to an address,
+ * and the wallet must not ask the user to act on it. Not an old amount, which can be gone. `null`: none.
+ */
+export const firstPublic = (holdings: Holding[], tokens: TokenInfo[], networks: NetworkInfo[], owners: string[]): { holding: Holding; token: TokenInfo; worth: number } | null =>
+  holdings
+    .filter((h) => !h.old && owners.includes(h.owner) && hasPrivate(networks, h.network))
+    .map((holding) => ({ holding, token: tokenAt(tokens, holding.network, holding.token), worth: worthOf([holding], tokens) }))
+    .filter((x) => x.token.builtIn && !x.token.isTestnet && x.worth >= 1)
+    .sort((a, b) => b.worth - a.worth)[0] ?? null;
 
 /** The keys of the networks that the wallet has something on: a holding, or an activity. */
 export const networksUsed = (holdings: Holding[], activity: { network: string }[]): Set<string> => new Set([...holdings, ...activity].map((x) => x.network));

@@ -12,7 +12,7 @@ import { onPrivateNetworks, sourcesOf } from '../src/send';
 import { PRIVATE, hasPrivate } from '../src/wallet';
 import type { Holding, TokenInfo } from '../src/wallet';
 import { nativeTokenOf, networkDraftOf, networksOf, tokenInfoOf } from '../src/wallet/adapt';
-import { notCounted, unpriced, worthOf, worthText } from '../src/wallet/holdings';
+import { firstPublic, notCounted, unpriced, worthOf, worthText } from '../src/wallet/holdings';
 
 /** A made-up key, in the path and in the query: never a real one. */
 const KEYED = 'http://127.0.0.1:1/v3/made-up-key-0123456789?apikey=also-made-up';
@@ -141,4 +141,32 @@ test("a network that the user added offers no private balance and no swap: a mak
   ];
   const [, account] = onPrivateNetworks(sourcesOf(holdings, TOKENS, [{ address: ME, label: 'Account 1' }] as never), NETWORKS);
   expect(account!.assets.map((a) => `${a.token.network} ${a.token.symbol}`)).toEqual(['sepolia ETH']);
+});
+
+test('the deposit to make private: the most valuable built-in token of an own address, never one that somebody sent as bait', () => {
+  const ME = '0xme';
+  const token = (x: Partial<TokenInfo>): TokenInfo => ({ network: 'ethereum', address: null, symbol: 'ETH', name: 'Ether', decimals: 18, builtIn: true, price: 3000, ...x });
+  const tokens = [
+    token({}),
+    token({ address: '0xusdc', symbol: 'USDC', price: 1 }),
+    token({ address: '0xbait', symbol: 'USDC', builtIn: false, price: 1000 }),
+    token({ network: 'custom-31337' }),
+    token({ network: 'sepolia', isTestnet: true }),
+  ];
+  const has = (x: Partial<Holding>): Holding => ({ network: 'ethereum', token: null, owner: ME, amount: '1', ...x });
+  const first = (...holdings: Holding[]) => firstPublic(holdings, tokens, NETWORKS, [ME])?.holding;
+  const eth = has({ amount: '0.05' });
+  const usdc = has({ token: '0xusdc', amount: '20' });
+  expect(first(usdc, eth)).toBe(eth);
+  expect(first(usdc)).toBe(usdc);
+  // An old amount, which the last read did not confirm: it can be gone.
+  expect(first({ ...eth, old: 'No answer.' }, usdc)).toBe(usdc);
+  expect(first({ ...eth, old: 'No answer.' })).toBeUndefined();
+  // Bait, a site's address, a network with no private balance, test funds, what is private, and dust.
+  expect(first(has({ token: '0xbait' }))).toBeUndefined();
+  expect(first(has({ owner: '0xsite' }))).toBeUndefined();
+  expect(first(has({ network: 'custom-31337' }))).toBeUndefined();
+  expect(first(has({ network: 'sepolia' }))).toBeUndefined();
+  expect(first(has({ owner: PRIVATE }))).toBeUndefined();
+  expect(first(has({ token: '0xusdc', amount: '0.9' }))).toBeUndefined();
 });

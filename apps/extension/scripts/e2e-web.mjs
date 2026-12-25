@@ -176,7 +176,7 @@ try {
   await shoot('ready');
   // The restore that failed above must not leave its button, which deletes the wallet, on a new one.
   check(!(await text('.ready'))?.includes('Use another passkey'), 'a new wallet offers to delete itself for another passkey');
-  await click('Open the wallet');
+  await click('Look around first');
   await screen('home', 60_000);
   const [made] = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
   check(made.rpId === 'localhost' && made.isResidentCredential, 'the passkey is not for this exact host, or a new device cannot find it');

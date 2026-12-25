@@ -205,7 +205,7 @@ try {
   await toPasskeyOffer(false);
   await click('Not now');
   await screen('ready');
-  await click('Open the wallet');
+  await click('Look around first');
   await screen('home');
   // The first show of home: the eye opens, the total counts up, then the rest comes.
   await page.waitForSelector('.home.settled');

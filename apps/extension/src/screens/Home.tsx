@@ -5,17 +5,19 @@ import { motion, usd, type WalletPalette } from '@ender/design';
 import { useStore } from '@ender/react';
 import { etaText } from '@ender/sdk';
 
+import { keepPublic, useKeepPublic } from '../keep-public';
 import { useNav } from '../nav';
 import { WebEndy } from './WebEndy';
 import { Amount, Button, Disc, FADE, Help, Icon, Menu, Notice, Num, Row, Segmented, Stages, TokenMark, Trace, Usd, Veiled, lessMotion, useCount, useFail, useLandscape, useWide } from '../ui';
 import { NetworkIcon } from '../ui/NetworkIcon';
-import { useWallet } from '../wallet';
+import { PRIVATE, useWallet } from '../wallet';
 import type { Activity, Holding, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
-import { amountOf, assetKey, holdingsOf, networksUsed, notCounted, tokenAt, unpriced, worthOf, worthText } from '../wallet/holdings';
+import { amountOf, assetKey, firstPublic, holdingsOf, networksUsed, notCounted, tokenAt, unpriced, worthOf, worthText } from '../wallet/holdings';
 import { entryKey } from '../wallet/nfts';
 import { NftRow } from './Nfts';
 import { BlockedHelp, OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
+import { Way } from './Receive';
 import { ActivityRow, claimed, dayOf } from './rows';
 
 const TABS = [
@@ -91,19 +93,55 @@ const Running = ({ state, labelOf, tokens, onOpen }: { state: Live; labelOf: (ad
  * A wallet that a passkey opens, with something to lose and no written phrase. It blocks nothing:
  * "Later" hides it until the next unlock (home is new then).
  */
-const SavePhrase = ({ synced }: { synced: boolean }) => {
+const SavePhrase = ({ synced, onLater }: { synced: boolean; onLater: () => void }) => {
   const nav = useNav();
-  const [later, setLater] = useState(false);
-  if (later) return null;
   return (
-    <section className="save-phrase" aria-label="Save your recovery phrase">
+    <section className="next-card" data-next-card="phrase" aria-label="Save your recovery phrase">
       <h2>Save your recovery phrase</h2>
       <p>{synced ? 'If your passkey is deleted' : 'If you lose this device'}, these 12 words are the only way back to your funds.</p>
       <div>
         <Button onClick={() => nav.go({ name: 'security', phrase: true })}>Show the words</Button>
-        <Button variant="secondary" onClick={() => setLater(true)}>
+        <Button variant="secondary" onClick={onLater}>
           Later
         </Button>
+      </div>
+    </section>
+  );
+};
+
+/** The first deposit is public. This wallet's reason is to change that, and the user decides: both ways are here, with the cost and the wait. */
+const FirstDeposit = ({ deposit: { holding, token } }: { deposit: NonNullable<ReturnType<typeof firstPublic>> }) => {
+  const nav = useNav();
+  return (
+    <section className="next-card" data-next-card="private" aria-label="Your deposit is public">
+      <h2>
+        Your{' '}
+        <Veiled unit={token.symbol}>
+          <Num value={holding.amount} round="down" mark={false} />
+        </Veiled>{' '}
+        is public
+      </h2>
+      <p>Anyone can see it. To make it private, RAILGUN takes a fee of about 0.25%, and its check can take an hour before you can spend it. You see the exact fee before you confirm.</p>
+      <div>
+        <Button onClick={() => nav.go({ name: 'move', to: 'private', only: { token: assetKey(token), network: token.network, address: holding.owner } })}>Make it private</Button>
+        <Button variant="secondary" onClick={keepPublic}>
+          Keep it public
+        </Button>
+      </div>
+    </section>
+  );
+};
+
+/** What to do with a new, empty wallet. */
+const GetStarted = ({ phrase }: { phrase: boolean }) => {
+  const nav = useNav();
+  return (
+    <section className="get-started" aria-label="Get started">
+      <h2>Get started</h2>
+      <div className="ways">
+        <Way icon="receive" title="Add funds" meta="From an exchange or another wallet." onClick={() => nav.go({ name: 'add-funds' })} />
+        <Way icon="shield" title="Make them private" meta="After your first deposit." disabled onClick={() => {}} />
+        {phrase && <Way icon="words" title="Save your recovery phrase" meta="Your backup if you lose your passkey." onClick={() => nav.go({ name: 'security', phrase: true })} />}
       </div>
     </section>
   );
@@ -191,6 +229,12 @@ export const Home = ({
   const empty = holdings.length === 0 && pending.length === 0 && blocked.length === 0;
   // Test funds are nothing to lose.
   const hasFunds = [...holdings, ...pending, ...blocked, ...nftState.nfts].some((x) => !networks.find((n) => n.key === x.network)?.isTestnet);
+  const unsaved = !!passkey && !passkey.saved;
+  const [later, setLater] = useState(false);
+  // Only until the wallet has had something private: the user knows it then.
+  const wasPrivate = pending.length > 0 || blocked.length > 0 || holdings.some((h) => h.owner === PRIVATE) || activity.some((a) => a.kind === 'shield');
+  const kept = useKeepPublic();
+  const deposit = wasPrivate || kept ? null : firstPublic(holdings, tokens, networks, accounts.map((a) => a.address));
   const nameOf = (key: string): string => networks.find((n) => n.key === key)?.shortName ?? key;
   // The networks whose public balances did not load. The mixnet can be the cause: then it is one problem, not one for each network.
   const failed = notRead.filter((u) => !network || u.network === network);
@@ -404,14 +448,15 @@ export const Home = ({
           Send
         </Button>
         {/* An empty wallet has one thing to do. */}
-        <Button variant={empty ? 'primary' : 'secondary'} icon="receive" className="stag" style={nth(1)} onClick={() => nav.go({ name: 'receive' })}>
-          Receive
+        <Button variant={empty ? 'primary' : 'secondary'} icon="receive" className="stag" style={nth(1)} onClick={() => nav.go({ name: empty ? 'add-funds' : 'receive' })}>
+          {empty ? 'Add funds' : 'Receive'}
         </Button>
         <Button variant="secondary" icon="swap" className="stag" style={nth(2)} onClick={() => nav.go({ name: 'swap' })}>
           Swap
         </Button>
       </div>
-      {passkey && !passkey.saved && hasFunds && <SavePhrase synced={passkey.synced} />}
+      {/* One thing at a time: the phrase first, as it is what a user can lose. With a network that did not answer, the wallet cannot say that it is empty. */}
+      {unsaved && hasFunds && !later ? <SavePhrase synced={passkey.synced} onLater={() => setLater(true)} /> : deposit ? <FirstDeposit deposit={deposit} /> : empty && !loading && notRead.length === 0 && activity.length === 0 ? <GetStarted phrase={unsaved} /> : null}
       {/* The reads of the private balance, and the ones that failed, are in the notifications (the top bar). */}
       <div className="tabrow stag" style={nth(3)}>
         <Segmented label="Lists" options={tabs} value={tab} onChange={onTab} />
