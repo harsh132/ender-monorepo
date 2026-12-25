@@ -37,6 +37,7 @@ if (web) {
   if (!mock) for (const file of ['engine.html', 'nox-frame.html']) cpSync(join(app, 'public', file), join(dist, file));
 } else cpSync(join(app, 'public'), dist, { recursive: true });
 cpSync(join(app, 'src', 'ui', 'art'), join(dist, 'art'), { recursive: true });
+cpSync(join(app, 'logo.svg'), join(dist, 'art', 'iris.svg'));
 // Keep the portrait valley's pixel geometry (including the unlock transition).
 // The sun, moon and stars stay bright. Each page loads only its chosen artwork.
 for (const [mode, paints] of [

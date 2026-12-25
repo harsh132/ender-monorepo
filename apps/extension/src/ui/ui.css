@@ -599,23 +599,25 @@ button { cursor: pointer; }
 .unlock-card { display: contents; }
 .tinted .unlock .btn-secondary { background: var(--surface-2); }
 .tinted .unlock .btn-secondary:hover { background: var(--surface); }
-.welcome { padding-top: 0; }
-.welcome .valley { margin: 0 -20px 24px; }
-.welcome h1 { max-width: 18ch; margin-inline: auto; text-wrap: balance; }
-.welcome .page-actions { position: static; }
-/* The welcome's valley leaves room for the payment and both buttons in the toolbar icon's pop-up (600 px). */
-.welcome .valley { height: clamp(150px, 27vh, 260px); margin-bottom: 18px; }
-/* A low valley shows the art's lower part, unsquashed: its moon would lie behind the name. */
-@media (max-height: 640px) { .welcome .valley { background-position: bottom; background-size: 100% var(--valley-height); } }
-.demo { margin-top: 14px; padding: 8px 14px 4px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
-.demo .seg { margin: 0 -6px; }
-.demo .caption { margin-top: 10px; }
-.demo dl { margin: 0; }
-.demo dl div { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--line); }
-.demo dl div:last-child { border: 0; }
-.demo dt { color: var(--fg-2); font-weight: 400; }
-.demo dd { margin: 0; font-weight: 600; }
-.demo dd[data-hidden] { color: var(--success); }
+/* Draw the valley at its 180 × 166 pixel ratio. On short screens crop the
+   bottom first so the moon stays clear of the wordmark. */
+.welcome { padding: 0; container-type: inline-size; }
+.welcome .valley {
+  --art-height: calc(100cqw * 166 / 180);
+  height: var(--art-height);
+  flex-shrink: 1; min-height: 210px;
+  background-size: 100% var(--art-height);
+  background-position: center 15%;
+  margin-bottom: clamp(18px, 5dvh, 36px);
+}
+.welcome .valley-endy { top: 46%; width: min(43%, 24dvh, 184px); }
+.page.welcome h1 {
+  max-width: 18ch; margin-inline: auto; text-wrap: balance;
+  /* Split extra room on tall phones between the title and the buttons. */
+  margin-top: clamp(0px, (var(--screen) - 190cqw) / 2, 80px);
+  font-size: clamp(24px, 7.25cqw, 29px); line-height: 1.17; letter-spacing: -.036em;
+}
+.welcome .page-actions { position: static; padding: 18px 20px 22px; }
 /* The ways to make or to open a wallet. */
 .ways { display: grid; gap: 10px; margin-top: 20px; }
 .way { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px; text-align: left; border-radius: 18px; background: var(--surface); border: 1px solid var(--line-2); transition: background-color var(--time-quick); }
@@ -984,7 +986,6 @@ button.pick:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .side, .side-grip { display: none; }
 html.web .app { --screen: 100dvh; }
 html.web .app:has(.side), html.web .layer { background: var(--bg); }
-html.web .welcome :is(h1, .lead) { text-wrap: balance; }
 /* Give the standalone wallet a frame on tablets and during setup. Short
    windows keep the form scrollable, including when the keyboard is open. */
 @media (min-width: 560px) {
