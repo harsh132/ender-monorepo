@@ -22,6 +22,8 @@ bun install
 
 ## Extension (`apps/extension`)
 
+The web wallet and extension use `logo.svg` for the standalone eye. After replacing it, run `CHROME=<Chromium binary> bun scripts/icons.mjs` in `apps/extension` to refresh the PNGs in `public/logo/`, including the web favicon. Commit the SVG and PNGs together.
+
 The real extension. It has two builds:
 
 | Build | Command | Out folder | Wallet |

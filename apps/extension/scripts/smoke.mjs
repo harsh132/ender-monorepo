@@ -65,7 +65,9 @@ try {
   };
   /** A picture of the page in each theme. The blink can be in any frame: these are for people, not for a comparison. */
   const settle = (target) => target.evaluate(async () => {
-    await document.fonts.ready;
+    // In Chrome's toolbar popup the font set can stay "loading" even after
+    // every font in use is loaded. Wait for the individual faces instead.
+    await Promise.all([...document.fonts].filter((face) => face.status === 'loading').map((face) => face.loaded));
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     await Promise.allSettled(document.getAnimations().filter((a) =>
       a.playState === 'running' && a.effect?.getComputedTiming().endTime <= 650).map((a) => a.finished));

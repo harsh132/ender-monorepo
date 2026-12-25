@@ -11,7 +11,7 @@ import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 import { isAcceptablePassword, scorePassword } from '@ender/sdk';
 
-import { Button, Checkbox, Field, IconButton, Meter, Notice, Segmented, useLandscape } from '../ui';
+import { Button, Checkbox, Field, IconButton, Meter, Notice, useLandscape } from '../ui';
 import { useBrowserBack } from '../back';
 import type { Route } from '../nav';
 import { useWallet } from '../wallet';
@@ -52,26 +52,6 @@ const Frame = ({ step, steps, onBack, children, motion }: { motion: string; step
       {(step === 'password' || step === 'quick') && <SetupLandscape />}
       {children}
     </main>
-  );
-};
-
-/** What the chain shows of the same payment, from the public balance and between two private ones: the reason for this wallet, before it asks for anything. */
-const PaymentDemo = () => {
-  const [side, setSide] = useState<'private' | 'public'>('private');
-  const parts = side === 'private' ? ['Hidden', 'Hidden', 'Hidden'] : ['Your address', 'Their address', '0.05 ETH'];
-  return (
-    <section className="demo" aria-label="What anyone can see of a payment">
-      <Segmented label="Payment" options={[{ value: 'public', label: 'Public payment' }, { value: 'private', label: 'Private payment' }]} value={side} onChange={setSide} />
-      <p className="caption">What anyone can see</p>
-      <dl aria-live="polite">
-        {['From', 'To', 'Amount'].map((name, i) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd data-hidden={side === 'private' || undefined}>{parts[i]}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
   );
 };
 
@@ -240,7 +220,6 @@ export const Onboarding = ({ onOffer }: { onOffer: (active: boolean, then?: Rout
       <main className="page welcome" data-screen="welcome" data-motion={motion}>
         <Valley awake />
         <h1 className="center">A wallet with a private balance</h1>
-        <PaymentDemo />
         <div className="page-actions">
           <Button size="lg" block onClick={() => go('choose')}>
             Create a wallet

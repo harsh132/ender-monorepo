@@ -94,6 +94,21 @@ try {
       }
     });
     await shoot('welcome');
+    // Keep square pixels in the valley even when a short window crops the scene.
+    for (const [width, height] of [[390, 844], [380, 600], [320, 480]]) {
+      await page.setViewport({ width, height, hasTouch: true });
+      check(await page.evaluate(async () => {
+        await document.fonts.ready;
+        const welcome = document.querySelector('.welcome');
+        const valley = welcome.querySelector('.valley');
+        const artHeight = parseFloat(getComputedStyle(valley).backgroundSize.split(' ')[1]);
+        return Math.abs(artHeight - valley.clientWidth * 166 / 180) < 1
+          && welcome.scrollHeight <= welcome.clientHeight && welcome.scrollWidth <= welcome.clientWidth
+          && !welcome.querySelector('.demo') && welcome.querySelectorAll('.page-actions button').length === 2;
+      }), `${theme}: welcome artwork or actions at ${width}×${height}`);
+      if (width === 390) await shoot('welcome-phone');
+    }
+    await page.setViewport({ width: 1440, height: 900, hasTouch: true });
     await page.tap('.valley-endy');
     await reaction('wave');
     await settled();
