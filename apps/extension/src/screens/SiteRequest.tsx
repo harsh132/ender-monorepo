@@ -5,6 +5,7 @@ import { useStore } from '@ender/react';
 
 import { Button, Caution, Card, Checkbox, Disc, Disclosure, Fact, Help, KeyValue, Notice, Num, Usd } from '../ui';
 import { NetworkIcon } from '../ui/NetworkIcon';
+import { dappName } from '../registry';
 import { useWallet } from '../wallet';
 import type { SiteRequest, TxPreview } from '../wallet';
 import { tokenAt } from '../wallet/holdings';
@@ -65,7 +66,8 @@ const AGREE_PENDING = 'Send it before the check ends';
 const AGREE_DANGER = 'I read the warnings, and I want to send it';
 
 /**
- * The origin comes first: the browser gave it. The name is the site's own words. A question shows no
+ * The origin comes first: the browser gave it. The registry's name of the dapp on that host stands
+ * below it, and never in its place. "It calls itself" has the site's own words. A question shows no
  * icon of the site: a copy of a known site's logo is a tool of a fake site, and here the user decides
  * whether to trust it. The lists of the sites that the user connected show the icon (`SiteMark`).
  */
@@ -108,6 +110,7 @@ export const SiteRequestBody = ({ question }: { question: Question & { request: 
 const RequestDetails = ({ request, error }: { request: SiteRequest; error: string | null }) => {
   const { networks } = useStore(useWallet().networks);
   const network = sends(request) ? networks.find((n) => n.key === request.network) : undefined;
+  const known = dappName(request.origin);
   // The title says what the site asks: a connect and a signature need no line more.
   const meta =
     request.kind === 'connect' || request.kind === 'sign'
@@ -123,6 +126,7 @@ const RequestDetails = ({ request, error }: { request: SiteRequest; error: strin
           <span className="row-title" data-origin>
             {siteName(request.origin)}
           </span>
+          {known && <span className="row-meta" data-dapp>{known}, in Ender's registry</span>}
           {sends(request) && (
             <span className="request-network">
               {network && <NetworkIcon network={network} size={18} />}

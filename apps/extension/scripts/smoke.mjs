@@ -409,7 +409,7 @@ try {
   await view('Public addresses', 'public');
   await shoot('public');
   const addressRows = () => page.$$eval('[data-screen="public"] > .row .row-title:first-child', (titles) => titles.map((el) => el.textContent));
-  if ((await addressRows()).join() !== 'Account 1,NFT drops,Payroll,app.uniswap.org') errors.push(`the public addresses are ${await addressRows()}`);
+  if ((await addressRows()).join() !== 'Account 1,NFT drops,Payroll,Uniswap') errors.push(`the public addresses are ${await addressRows()}`);
   if ((await page.$$('[data-screen="public"] .marks [role="img"]')).length !== 2) errors.push('the list does not mark the address of the connected site and the address that makes incoming funds private');
   await click('Account 1');
   await sheetIs('address');
@@ -586,7 +586,7 @@ try {
   await click('USD Coin');
   await sheetIs('token');
   const usdc = await text('dialog[open]');
-  for (const part of ['Private', 'Public', 'Ethereum', 'Arbitrum', 'app.uniswap.org', '316.29 USDC', 'Make private']) if (!usdc.includes(part)) errors.push(`the sheet of USDC does not show "${part}"`);
+  for (const part of ['Private', 'Public', 'Ethereum', 'Arbitrum', 'Uniswap', '316.29 USDC', 'Make private']) if (!usdc.includes(part)) errors.push(`the sheet of USDC does not show "${part}"`);
   await shoot('token-sheet');
   await page.keyboard.press('Escape');
   await sheetGone();
@@ -755,10 +755,10 @@ try {
   await sheetGone();
   // A transaction that the wallet sent for a site: the site, its address, and the contract, which is
   // not shown as a receiver. The chain shows nothing that the wallet must explain: it is the site's address.
-  await click('app.uniswap.org');
+  await click('Uniswap', 'button', '[data-list="activity"]');
   await sheetIs('activity');
   const siteSheet = await text('dialog[open]');
-  for (const part of ['Sent for a site', 'Siteapp.uniswap.org', 'Addressapp.uniswap.org', 'To0x', 'Amount0.02 ETH', 'NetworkEthereum Mainnet'])
+  for (const part of ['Sent for a site', 'SiteUniswap · app.uniswap.org', 'AddressUniswap', 'To0x', 'Amount0.02 ETH', 'NetworkEthereum Mainnet'])
     if (!siteSheet.includes(part)) errors.push(`the details of a site's transaction do not show "${part}": ${siteSheet}`);
   // A confirmed transaction is the usual case: only another state has a line.
   if (siteSheet.includes('Status')) errors.push("the details of a confirmed transaction have a line \"Status\"");
@@ -1112,7 +1112,7 @@ try {
   // The sample wallet has one site from the start. Each site has its own address.
   await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] .row').length === 2);
   const siteRows = await page.$$eval('[data-screen="sites"] .row', (rows) => rows.map((row) => [row.querySelector('.row-title').textContent, row.querySelector('.row-meta').textContent]));
-  if (siteRows.map(([site]) => site).join() !== 'app.uniswap.org,app.example.org') errors.push(`the connected sites are ${siteRows.map(([site]) => site)}`);
+  if (siteRows.map(([site]) => site).join() !== 'Uniswap,app.example.org') errors.push(`the connected sites are ${siteRows.map(([site]) => site)}`);
   if (siteRows[0][1] === siteRows[1][1]) errors.push(`two sites show the same address: ${siteRows[0][1]}`);
   await shoot('sites');
 
@@ -1213,7 +1213,7 @@ try {
   // A site that is not connected keeps its address. The address is in the list while it has funds.
   await view('Public addresses', 'public');
   const afterDisconnect = await page.$$eval('[data-screen="public"] > .row .row-title:first-child', (titles) => titles.map((el) => el.textContent));
-  if (!afterDisconnect.includes('app.uniswap.org') || afterDisconnect.includes('app.example.org')) errors.push(`after the two disconnects, the public addresses are ${afterDisconnect}`);
+  if (!afterDisconnect.includes('Uniswap') || afterDisconnect.includes('app.example.org')) errors.push(`after the two disconnects, the public addresses are ${afterDisconnect}`);
   if (await page.$('[data-screen="public"] .marks [aria-label="The site is connected"]')) errors.push('a site that is not connected has the mark of a connected site');
 
   // A balance that is too small for the amount field: an address gets a very small amount, and
@@ -1403,7 +1403,7 @@ try {
     await screen('send');
     await click('Payroll', 'button', '[aria-label="Your addresses"]');
     await page.waitForSelector('.send-rest');
-    await payFrom('app.uniswap.org');
+    await payFrom('Uniswap');
     await page.locator('[data-tool="max"]').click();
     await click('Review');
     await sheetIs('review');
@@ -1729,7 +1729,7 @@ try {
   await list('nfts');
   await nftClick('Pool position #4021');
   await sheetIs('nft');
-  if (!(await text(sheet)).includes('Held byapp.uniswap.org')) errors.push(`the sheet of a site's NFT: ${await text(sheet)}`);
+  if (!(await text(sheet)).includes('Held byUniswap')) errors.push(`the sheet of a site's NFT: ${await text(sheet)}`);
   await click('Send', 'button', sheet);
   await page.waitForFunction(() => document.querySelector('.toast')?.textContent === 'Sends of an NFT from the address of a site are not available yet.', { timeout: 5_000 }).catch(() => errors.push("the send of a site's NFT gives no toast"));
   await page.keyboard.press('Escape');

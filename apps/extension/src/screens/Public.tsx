@@ -205,7 +205,7 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
           <div className="kvrow">
             <span className="k">
               <Icon name="link" size={15} />
-              The address of this site
+              {new URL(site.origin).host}
             </span>
             <span className={site.connected ? 'q' : 'zero'}>{site.connected ? 'Connected' : 'Not connected'}</span>
           </div>

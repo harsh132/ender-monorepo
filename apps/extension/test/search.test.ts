@@ -85,8 +85,8 @@ test('a token that the wallet has nothing of is not found', () => {
 });
 
 test('the search finds the addresses that the list shows, and no other', () => {
-  expect(listedAddresses(accounts, sites, holdings).map((a) => a.label)).toEqual(['Account 1', 'app.uniswap.org']);
-  expect(titles('public address')).toEqual(['Account 1', 'app.uniswap.org']);
+  expect(listedAddresses(accounts, sites, holdings).map((a) => a.label)).toEqual(['Account 1', 'Uniswap']);
+  expect(titles('public address')).toEqual(['Account 1', 'Uniswap']);
   // A whole address of the wallet finds itself. It is a receiver too.
   expect(titles(A1)).toEqual([`Send to ${A1.slice(0, 6)}…${A1.slice(-4)}`, 'Account 1']);
   expect(titles('savings')).toEqual([]);

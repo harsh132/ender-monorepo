@@ -1,6 +1,6 @@
 /**
  * What Ender's registry (https://github.com/ender-money/registry) says of the tokens: who is behind
- * each one, and which ones are versions of one asset. `registry.json` is a copy of one version, and
+ * each one, and which ones are versions of one asset. And the name of the dapp on a host. `registry.json` is a copy of one version, and
  * `scripts/registry.mjs` writes it: the wallet asks no server what the user's tokens are.
  */
 import type { TokenInfo } from '../wallet';
@@ -59,6 +59,17 @@ export const groupOf = (token: TokenInfo): Group | undefined =>
   token.listed?.group && !token.isTestnet && token.decimals === token.listed.decimals ? GROUPS.get(token.listed.group) : undefined;
 
 export const groupAt = (id: string): Group | undefined => GROUPS.get(id);
+
+const DAPPS = new Map(Object.values(data.dapps).flatMap(({ name, domains }) => domains.map((host): [string, string] => [host, name])));
+
+/**
+ * The name of the dapp at a site's origin, or none. Only its whole host over https names it, never what
+ * the site calls itself: a fake site can say that it is Uniswap, and `uniswap.example.org` is not.
+ */
+export const dappName = (origin: string): string | undefined => {
+  const url = new URL(origin);
+  return url.protocol === 'https:' && url.pathname === '/' ? DAPPS.get(url.host) : undefined;
+};
 
 /** Who a token depends on, in a few words. */
 export const standing = ({ kind, by }: Listing): string =>

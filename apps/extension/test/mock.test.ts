@@ -681,20 +681,20 @@ test('funds that reach an archived address are in the list of the public address
   const { wallet, settled } = await openWallet();
   const payroll = wallet.accounts.getState().accounts[2]!;
   const listed = (): string[] => listedAddresses(wallet.accounts.getState().accounts, wallet.sites.getState().sites, wallet.portfolio.getState().holdings).map((a) => a.label);
-  expect(listed()).toEqual(['Account 1', 'NFT drops', 'Payroll', 'app.uniswap.org']);
+  expect(listed()).toEqual(['Account 1', 'NFT drops', 'Payroll', 'Uniswap']);
   // A top-up of the address runs, and the address goes to the archive while it has nothing.
   await move(wallet, { to: 'public', token: T('USDC'), amount: '25', network: 'ethereum', address: payroll.address });
   await wallet.accounts.setArchived(payroll.index, true);
   expect(wallet.transfers.getState().phase).toBe('proving');
-  expect(listed()).toEqual(['Account 1', 'NFT drops', 'app.uniswap.org']);
+  expect(listed()).toEqual(['Account 1', 'NFT drops', 'Uniswap']);
   expect((await settled()).phase).toBe('done');
   // The funds are in a row, in the archive or not: the user sees them, and the address can pay.
   expect(wallet.accounts.getState().accounts[2]!.archived).toBe(true);
-  expect(listed()).toEqual(['Account 1', 'NFT drops', 'Payroll', 'app.uniswap.org']);
+  expect(listed()).toEqual(['Account 1', 'NFT drops', 'Payroll', 'Uniswap']);
   wallet.transfers.clear();
   await move(wallet, { to: 'private', token: T('USDC'), amount: '25', network: 'ethereum', address: payroll.address });
   expect((await settled()).phase).toBe('done');
-  expect(listed()).toEqual(['Account 1', 'NFT drops', 'app.uniswap.org']);
+  expect(listed()).toEqual(['Account 1', 'NFT drops', 'Uniswap']);
 });
 
 test('the wallet has no name until the user gives one, and the name is one short line', async () => {

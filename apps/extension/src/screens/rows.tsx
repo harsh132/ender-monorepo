@@ -9,6 +9,7 @@ import type { Activity, TokenInfo } from '../wallet';
 import { tokenAt } from '../wallet/holdings';
 import { sentTitle } from '../wallet/nfts';
 import { TokenNote } from './parts';
+import { dappName } from '../registry';
 import { siteName } from './SiteRequest';
 
 /** The tokens of an activity: the one that it paid or got, and a swap's other side. */
@@ -75,7 +76,7 @@ export const describe = (a: Activity, tokens: TokenInfo[]): { title: string; wha
     // Sent for a site, from its own address. Its receiver is not a title: most of the time it is a contract.
     case 'site':
       return {
-        title: a.site?.origin ? siteName(a.site.origin) : 'A site',
+        title: a.site?.origin ? (dappName(a.site.origin) ?? siteName(a.site.origin)) : 'A site',
         what: a.site?.calls ? 'Calls for a site' : 'For a site',
         value: Number(a.amount) > 0 ? <>−{worth}</> : worth,
         incoming: false,

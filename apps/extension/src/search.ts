@@ -107,7 +107,7 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
           lead: { token: t }, open: { token: key },
         };
       }),
-    ...addresses.map((a): Hit => ({ title: a.label, sub: short(a.address), mono: true, kind: 'Public address', keys: a.address, lead: { sigil: a.address }, open: { address: a.address } })),
+    ...addresses.map((a): Hit => ({ title: a.label, sub: short(a.address), mono: true, kind: 'Public address', keys: a.site ? `${a.address} ${new URL(a.site.origin).host}` : a.address, lead: { sigil: a.address }, open: { address: a.address } })),
     NETWORKS,
     TOKENS,
     ...(__WEB__ ? [] : [CONNECTED]),

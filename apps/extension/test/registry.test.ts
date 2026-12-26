@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { BUILT_IN_NETWORKS, BUILT_IN_TOKENS } from '@ender/sdk';
 import type { NetworkInfo } from '@ender/sdk';
 
-import { groupOf, listingOf } from '../src/registry';
+import { dappName, groupOf, listingOf } from '../src/registry';
 import data from '../src/registry/registry.json';
 import { assetOf, assetsOf } from '../src/send';
 import { PRIVATE } from '../src/wallet';
@@ -85,6 +85,15 @@ test('a listed token on a network that the user added is in its group, with no p
   expect(added({ ...base, chainId: 10 }, '0x7f5c764cbc14f9669b88837ca1490cca17c31607', 'USDC', 6)).toMatchObject({ symbol: 'USDC.e', builtIn: false });
   // The user says what the currency of a network is: another symbol is another currency.
   expect(onNetwork(base, { ...nativeTokenOf(base, null), symbol: 'FOO' }).listed).toBeUndefined();
+});
+
+test('a dapp has its name on its own host only', () => {
+  expect(dappName('https://app.uniswap.org')).toBe('Uniswap');
+  expect(dappName('https://app.uniswap.org/')).toBe('Uniswap');
+  for (const other of ['http://app.uniswap.org', 'https://app.uniswap.org:8443', 'https://uniswap.org', 'https://app.uniswap.org.example.org', 'https://app-uniswap.org', 'https://uniswap.example.org', 'https://ipfs.io/ipfs/app.uniswap.org', 'https://app.unіswap.org']) expect(dappName(other), other).toBeUndefined();
+  // A host that the dapp left: its next owner can be anyone.
+  expect(dappName('https://pancake.xyz')).toBe('Pancake');
+  expect(dappName('https://pancakeswap.finance')).toBeUndefined();
 });
 
 test('test funds and changed decimals are in no group', () => {
