@@ -213,8 +213,8 @@ try {
   await page.waitForSelector('.home.settled');
   const balance = await page.$eval('.total', (el) => el.textContent);
   if (!/^\$[\d,]+\.\d\d$/.test(balance)) errors.push(`the total reads "${balance}"`);
-  // Four built-in tokens, and the "USDC" that is not built in: a row of its own. "Add a token" is below the list.
-  if ((await page.$$('[data-list="tokens"] .row')).length !== 5) errors.push('home does not show the five tokens of the sample wallet');
+  // Ether with its wrapped form in one row, USDC, Dai, and the "USDC" that is not built in: a row of its own.
+  if ((await page.$$('[data-list="tokens"] .row')).length !== 4) errors.push('home does not show the four rows of the sample wallet');
   // That "USDC" has no price: the "?" after the total says that it does not count it. It is information: behind the click.
   if ((await text('.total-note .help-pop')) !== 'Not in the total: 1 token with no price.') errors.push(`the total's note reads "${await text('.total-note .help-pop').catch(() => null)}"`);
   if (await page.$('.total-note .help-pop:popover-open')) errors.push("the total's note is open before a click");
@@ -409,7 +409,7 @@ try {
   await view('Public addresses', 'public');
   await shoot('public');
   const addressRows = () => page.$$eval('[data-screen="public"] > .row .row-title:first-child', (titles) => titles.map((el) => el.textContent));
-  if ((await addressRows()).join() !== 'Account 1,NFT drops,Payroll,app.uniswap.org') errors.push(`the public addresses are ${await addressRows()}`);
+  if ((await addressRows()).join() !== 'Account 1,NFT drops,Payroll,Uniswap') errors.push(`the public addresses are ${await addressRows()}`);
   if ((await page.$$('[data-screen="public"] .marks [role="img"]')).length !== 2) errors.push('the list does not mark the address of the connected site and the address that makes incoming funds private');
   await click('Account 1');
   await sheetIs('address');
@@ -586,12 +586,25 @@ try {
   await click('USD Coin');
   await sheetIs('token');
   const usdc = await text('dialog[open]');
-  for (const part of ['Private', 'Public', 'Ethereum', 'Arbitrum', 'app.uniswap.org', '316.29 USDC', 'Make private']) if (!usdc.includes(part)) errors.push(`the sheet of USDC does not show "${part}"`);
+  for (const part of ['Private', 'Public', 'Ethereum', 'Arbitrum', 'Uniswap', '316.29 USDC', 'Make private']) if (!usdc.includes(part)) errors.push(`the sheet of USDC does not show "${part}"`);
   await shoot('token-sheet');
   await page.keyboard.press('Escape');
   await sheetGone();
   // A token with no public part has no way to make it private. Its Send goes to the Send screen with the token.
-  await click('Wrapped Ether');
+  // Its row is the group's. The group's sheet names each token, and has no payment of its own. Back from a token is the group again.
+  await click('Ether', 'button.row', '[data-list="tokens"]');
+  await sheetIs('group');
+  const ether = await text(sheet);
+  for (const part of ['Your balance', 'What you hold', 'Wrapped Ether', 'Ethereum, Arbitrum', 'About Ether', 'WETH is ether in the form of a token']) if (!ether.includes(part)) errors.push(`the sheet of a group does not show "${part}": ${ether}`);
+  if (await page.$(`${sheet} .sheet-acts`)) errors.push('the sheet of a group offers a payment');
+  await shoot('group-sheet');
+  await click('Wrapped Ether', 'button.row', sheet);
+  await sheetIs('token');
+  await shoot('group-token-sheet');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open] [data-sheet="token"]'));
+  await sheetIs('group');
+  await click('Wrapped Ether', 'button.row', sheet);
   await sheetIs('token');
   if ((await text('dialog[open] .sheet-acts')).includes('Make private')) errors.push('the sheet of a token with no public part offers "Make private"');
   await click('Send', 'button', 'dialog[open]');
@@ -622,8 +635,8 @@ try {
   await page.waitForFunction(() => !/\d/.test(document.querySelector('.total').textContent));
   await swept();
   const dots = (await page.$$('[data-screen="home"] [aria-label="Hidden"]')).length;
-  // The token that is not built in has no price: one amount, and no dollar value.
-  if (dots !== 11) errors.push(`the balance control hides ${dots} amounts of home, expected the total, private subtotal, the two amounts of each of the four built-in tokens and the amount of the other one`);
+  // Ether and its wrapped form are one row. The token that is not built in has no price: one amount, and no dollar value.
+  if (dots !== 9) errors.push(`the balance control hides ${dots} amounts of home, expected the total, private subtotal, the two amounts of each of the three listed rows and the amount of the other one`);
   await shoot('home-hidden');
   // The choice stays when the page opens again.
   await page.reload();
@@ -645,7 +658,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('dialog[data-check="motion"] .sheet-body'), { timeout: 2_000 }).catch(() => errors.push('the content of a closed sheet stays on the page'));
   // The eye hides the balances from the top of the screen to the bottom: at the end, each one is hidden.
   await page.locator('.balance-toggle').click();
-  await page.waitForFunction(() => document.querySelectorAll('[data-screen="home"] .mdots').length === 11, { timeout: 2_000 }).catch(() => errors.push('the eye did not hide each balance of home'));
+  await page.waitForFunction(() => document.querySelectorAll('[data-screen="home"] .mdots').length === 9, { timeout: 2_000 }).catch(() => errors.push('the eye did not hide each balance of home'));
   await page.locator('.balance-toggle').click();
   await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .mdots'), { timeout: 2_000 }).catch(() => errors.push('the eye did not show each balance of home again'));
   // A thumb goes to its place and not past it: the stretch of its landing does not move its middle. `to` is the choice that gets the click.
@@ -684,7 +697,7 @@ try {
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
   await page.locator('.balance-toggle').click();
   await pause(100);
-  if ((await hiddenAmounts()) !== 11) errors.push('with less motion, the eye does not hide each balance at once');
+  if ((await hiddenAmounts()) !== 9) errors.push('with less motion, the eye does not hide each balance at once');
   await page.locator('.balance-toggle').click();
   await page.waitForFunction(() => !document.querySelector('[data-screen="home"] .mdots'), { timeout: 2_000 });
   await click('Receive');
@@ -742,10 +755,10 @@ try {
   await sheetGone();
   // A transaction that the wallet sent for a site: the site, its address, and the contract, which is
   // not shown as a receiver. The chain shows nothing that the wallet must explain: it is the site's address.
-  await click('app.uniswap.org');
+  await click('Uniswap', 'button', '[data-list="activity"]');
   await sheetIs('activity');
   const siteSheet = await text('dialog[open]');
-  for (const part of ['Sent for a site', 'Siteapp.uniswap.org', 'Addressapp.uniswap.org', 'To0x', 'Amount0.02 ETH', 'NetworkEthereum Mainnet'])
+  for (const part of ['Sent for a site', 'SiteUniswap · app.uniswap.org', 'AddressUniswap', 'To0x', 'Amount0.02 ETH', 'NetworkEthereum Mainnet'])
     if (!siteSheet.includes(part)) errors.push(`the details of a site's transaction do not show "${part}": ${siteSheet}`);
   // A confirmed transaction is the usual case: only another state has a line.
   if (siteSheet.includes('Status')) errors.push("the details of a confirmed transaction have a line \"Status\"");
@@ -1099,7 +1112,7 @@ try {
   // The sample wallet has one site from the start. Each site has its own address.
   await page.waitForFunction(() => document.querySelectorAll('[data-screen="sites"] .row').length === 2);
   const siteRows = await page.$$eval('[data-screen="sites"] .row', (rows) => rows.map((row) => [row.querySelector('.row-title').textContent, row.querySelector('.row-meta').textContent]));
-  if (siteRows.map(([site]) => site).join() !== 'app.uniswap.org,app.example.org') errors.push(`the connected sites are ${siteRows.map(([site]) => site)}`);
+  if (siteRows.map(([site]) => site).join() !== 'Uniswap,app.example.org') errors.push(`the connected sites are ${siteRows.map(([site]) => site)}`);
   if (siteRows[0][1] === siteRows[1][1]) errors.push(`two sites show the same address: ${siteRows[0][1]}`);
   await shoot('sites');
 
@@ -1200,7 +1213,7 @@ try {
   // A site that is not connected keeps its address. The address is in the list while it has funds.
   await view('Public addresses', 'public');
   const afterDisconnect = await page.$$eval('[data-screen="public"] > .row .row-title:first-child', (titles) => titles.map((el) => el.textContent));
-  if (!afterDisconnect.includes('app.uniswap.org') || afterDisconnect.includes('app.example.org')) errors.push(`after the two disconnects, the public addresses are ${afterDisconnect}`);
+  if (!afterDisconnect.includes('Uniswap') || afterDisconnect.includes('app.example.org')) errors.push(`after the two disconnects, the public addresses are ${afterDisconnect}`);
   if (await page.$('[data-screen="public"] .marks [aria-label="The site is connected"]')) errors.push('a site that is not connected has the mark of a connected site');
 
   // A balance that is too small for the amount field: an address gets a very small amount, and
@@ -1301,9 +1314,9 @@ try {
   await list('tokens');
   const unlisted = await page.$$eval('[data-list="tokens"] .row', (rows, note) => rows.filter((row) => row.querySelector(note)).map((row) => row.textContent), note);
   if (unlisted.length !== 1 || !unlisted[0].includes('USD Coin') || !unlisted[0].includes(copy) || dollarValue.test(unlisted[0])) errors.push(`home marks these tokens as not built in: ${unlisted}`);
-  // Only a built-in token has its drawing: the other "USDC" has a letter, so that the two rows do not look the same.
-  const drawn = await page.$$eval('[data-list="tokens"] .row', (rows, note) => rows.map((row) => [!!row.querySelector(note), !!row.querySelector('.token-mark svg')]), note);
-  if (drawn.some(([marked, drawing]) => marked === drawing)) errors.push(`a token that is not built in has a built-in token's drawing, or a built-in token has none: ${JSON.stringify(drawn)}`);
+  // Only a token of the registry has its icon: the other "USDC" has a letter, so that the two rows do not look the same.
+  const drawn = await page.$$eval('[data-list="tokens"] .row', (rows, note) => rows.map((row) => [!!row.querySelector(note), !!row.querySelector('.token-mark img')]), note);
+  if (drawn.some(([marked, drawing]) => marked === drawing)) errors.push(`a token that is not listed has an icon, or a listed token has none: ${JSON.stringify(drawn)}`);
   // The row is at the end of the list, behind the dock: the picture shows it in the middle.
   await page.$eval(`[data-list="tokens"] .row:has(${note})`, (row) => row.scrollIntoView({ block: 'center' }));
   await shoot('home-unlisted');
@@ -1390,7 +1403,7 @@ try {
     await screen('send');
     await click('Payroll', 'button', '[aria-label="Your addresses"]');
     await page.waitForSelector('.send-rest');
-    await payFrom('app.uniswap.org');
+    await payFrom('Uniswap');
     await page.locator('[data-tool="max"]').click();
     await click('Review');
     await sheetIs('review');
@@ -1582,7 +1595,7 @@ try {
   await sheetGone();
   await page.waitForFunction((c) => ![...document.querySelectorAll('[data-list="tokens"] .row')].some((r) => r.textContent.includes(c)), {}, addedShort);
   // A token that the private balance holds is not offered for removal: it would come back.
-  await click('Ether', 'button.row', '[data-list="tokens"]');
+  await click('USD Coin', 'button.row', '[data-list="tokens"]');
   await sheetIs('token');
   if (await page.$(`${sheet} [data-part="remove"]`)) errors.push('a built-in token offers its removal');
   await page.keyboard.press('Escape');
@@ -1716,7 +1729,7 @@ try {
   await list('nfts');
   await nftClick('Pool position #4021');
   await sheetIs('nft');
-  if (!(await text(sheet)).includes('Held byapp.uniswap.org')) errors.push(`the sheet of a site's NFT: ${await text(sheet)}`);
+  if (!(await text(sheet)).includes('Held byUniswap')) errors.push(`the sheet of a site's NFT: ${await text(sheet)}`);
   await click('Send', 'button', sheet);
   await page.waitForFunction(() => document.querySelector('.toast')?.textContent === 'Sends of an NFT from the address of a site are not available yet.', { timeout: 5_000 }).catch(() => errors.push("the send of a site's NFT gives no toast"));
   await page.keyboard.press('Escape');
@@ -1852,10 +1865,14 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector(':popover-open'));
   await click('Ether', 'button.row', '[data-list="tokens"]');
+  await sheetIs('group');
+  await click('Ether', 'button.row', sheet);
   await sheetIs('token');
   const blockedLine = await text(`${sheet} [data-blocked]`);
   if (!blockedLine.includes('Blocked') || !blockedLine.includes('0.5')) errors.push(`the sheet of the token says of its blocked funds: ${blockedLine}`);
   await shoot('token-sheet-blocked');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open] [data-sheet="token"]'));
   await page.keyboard.press('Escape');
   await sheetGone();
   await writer.evaluate(() => localStorage.setItem('ender.mock.v13', JSON.stringify({ ...JSON.parse(localStorage.getItem('ender.mock.v13')), blocked: undefined })));
@@ -1866,20 +1883,19 @@ try {
   // in an <img>. Without one, the sigil of the site's address. The mock reads no site, so the walk stores
   // one. The walk disconnected its sites and moved their funds: it connects the first one again, for its row.
   const siteIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e8590c'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23fff'/%3E%3C/svg%3E";
-  /** Stores the first site as connected or not, with or without an icon. Returns its host. */
+  /** Stores the first site as connected or not, with or without an icon. Returns the name that its rows have. */
   const firstSite = async (connected, icon) => {
-    const host = await writer.evaluate(
+    await writer.evaluate(
       (connected, icon) => {
         const saved = JSON.parse(localStorage.getItem('ender.mock.v13'));
         const sites = saved.sites.map((s, i) => (i === 0 ? { ...s, connected } : s));
         localStorage.setItem('ender.mock.v13', JSON.stringify({ ...saved, sites, siteIcons: icon ? { [sites[0].origin]: icon } : undefined }));
-        return new URL(sites[0].origin).host;
       },
       connected,
       icon,
     );
     await page.bringToFront();
-    return host;
+    return 'Uniswap';
   };
   /** What the rows of a site show in the public addresses: `sigil`, or the address of the icon's image. */
   const marksOf = (host) => page.$$eval('[data-screen="public"] .row', (rows, host) => rows.filter((row) => row.textContent.includes(host)).map((row) => (row.querySelector('.sigil') ? 'sigil' : (row.querySelector('[data-site-icon] img')?.getAttribute('src') ?? 'none'))), host);

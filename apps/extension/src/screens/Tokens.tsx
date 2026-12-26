@@ -1,11 +1,13 @@
 /** The tokens that the wallet does not have built in: their list in the settings, and the form that adds one by its contract. */
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { short } from '@ender/design';
 import { useStore } from '@ender/react';
 
 import { useNav } from '../nav';
 import { Button, Caution, Field, Help, KeyValue, Notice, Num, Row, Sheet, TokenMark, Veiled, useFail } from '../ui';
 import { NetworkIcon } from '../ui/NetworkIcon';
+import { standing } from '../registry';
 import { useWallet } from '../wallet';
 import type { TokenInfo } from '../wallet';
 import { amountOf, assetKey } from '../wallet/holdings';
@@ -34,20 +36,20 @@ export const Tokens = () => {
     >
       <p className="caption" style={{ padding: '12px 24px 4px' }}>
         Not built in
-        <Help name="These tokens">The tokens that you added by their contract, and the tokens that the wallet found. The wallet does not know them: their names are their contracts' own words.</Help>
+        <Help name="These tokens">The tokens that you added by their contract, and the tokens that the wallet found. One with an icon is in Ender's registry, which says what it is. The wallet does not know the others: their names are their contracts' own words.</Help>
       </p>
       {added.map((t) => {
         const has = amountOf(holdings, tokens, { asset: assetKey(t) });
         return (
           <Row
             key={`${t.network} ${t.address}`}
-            leading={<TokenMark symbol={t.symbol} builtIn={false} />}
+            leading={<TokenMark token={t} />}
             title={t.name}
             meta={
               <>
                 {networks.find((n) => n.key === t.network)?.shortName ?? t.network}
                 <br />
-                <TokenNote token={t} />
+                {t.listed ? <span className="mono">{short(t.address!)}</span> : <TokenNote token={t} />}
               </>
             }
             trailing={
@@ -127,7 +129,7 @@ export const AddToken = ({ network: first }: { network?: string }) => {
       >
         <div data-added>
           <div className="send-card" style={{ marginTop: 12 }}>
-            <Pick name="token" picture={<TokenMark symbol={added.symbol} builtIn={false} size={36} />} title={added.name} meta={<TokenNote token={added} />} />
+            <Pick name="token" picture={<TokenMark token={added} size={36} />} title={added.name} meta={<TokenNote token={added} />} />
           </div>
           <div className="sheet-pad">
             {/* The name is the title above. */}
@@ -140,6 +142,9 @@ export const AddToken = ({ network: first }: { network?: string }) => {
               <span>Contract</span>
               <code className="address">{added.address}</code>
             </div>
+            {added.listed ? (
+              <p className="caption">This contract is in Ender's registry. {standing(added.listed)}.</p>
+            ) : (
             <Caution
               help={
                 <>
@@ -151,6 +156,7 @@ export const AddToken = ({ network: first }: { network?: string }) => {
             >
               {copies ? `Not the built-in ${added.symbol}. Check the contract.` : 'Not a built-in token. Check the contract.'}
             </Caution>
+            )}
           </div>
         </div>
       </Screen>

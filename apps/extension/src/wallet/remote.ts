@@ -17,6 +17,7 @@ import type { CoreServices, PasskeyAsk } from '../core/offscreen';
 import type { LockState } from '../core/lock';
 import { IDLE, recordOf } from '../core/payment';
 import { connect } from '../link';
+import { withListing } from '../registry';
 import { accountsOf, activityOf, historyOf, joinActivity, networkDraftOf, networksOf, nftDraftOf, nftsOf, payRequestOf, portfolioOf, siteOrigin, sitesOf, tokenInfoOf } from './adapt';
 import { NotYet } from './index';
 import type { Accounts, Networks, Nfts, Portfolio, RpcState, Sites, Transfer, TransferState, Transfers, Wallet, WalletName } from './index';
@@ -198,7 +199,10 @@ export const createRemoteWallet = (): Wallet => {
     ),
     // A new read of the private balance reads its activity again too.
     refresh: () => Promise.all([publicBalances.call('refresh'), balances.call('refresh'), prices.call('refresh')]).then(() => {}),
-    addToken: async (network, address) => tokenInfoOf(await tokens.call('add', chainOf(network), address), network),
+    addToken: async (network, address) => {
+      const chainId = chainOf(network);
+      return withListing(chainId, tokenInfoOf(await tokens.call('add', chainId, address), network));
+    },
     setDecimals: (network, address, decimals) => tokens.call('setDecimals', chainOf(network), address, decimals),
     removeToken: async (network, address) => tokens.call('remove', chainOf(network), address),
   };

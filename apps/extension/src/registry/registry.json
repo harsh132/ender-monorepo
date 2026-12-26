@@ -1,0 +1,305 @@
+{
+  "commit": "1437919808530a297b162cc84dc21259f4fe8869",
+  "groups": {
+    "avalanche": {"name":"Avalanche","symbol":"AVAX","description":"The currency of Avalanche. It pays the network fees there.","about":"WAVAX is AVAX in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/avalanche.svg"},
+    "berachain": {"name":"Berachain","symbol":"BERA","description":"The currency of Berachain. It pays the network fees there.","about":"WBERA is BERA in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/berachain.svg"},
+    "bitcoin": {"name":"Bitcoin","symbol":"BTC","description":"The first cryptocurrency. It lives on its own network, so on other networks a token stands for it, backed by bitcoin that someone else holds.","about":"All follow bitcoin's price, but each depends on whoever holds the bitcoin. BitGo and BiT Global hold it for WBTC, Coinbase for cbBTC, and Binance for BTCB. RBTC and cBTC stand for bitcoin that the bridges of Rootstock and Citrea lock. On most networks, WBTC also came over a bridge.","icon":"art/registry/groups/bitcoin.svg"},
+    "bnb": {"name":"BNB","symbol":"BNB","description":"The currency of BNB Smart Chain, which pays its network fees.","about":"WBNB is BNB in the form of a token, for apps that work only with tokens. Its contract swaps one for the other at any time, one for one.","icon":"art/registry/groups/bnb.svg"},
+    "cronos": {"name":"Cronos","symbol":"CRO","description":"The currency of Cronos. It pays the network fees there.","about":"WCRO is CRO in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/cronos.svg"},
+    "dai": {"name":"Dai","symbol":"DAI","description":"A stablecoin that follows the US dollar, backed by assets locked in the Sky protocol (formerly MakerDAO).","about":"Dai is made on Ethereum. On the other networks it came over a bridge, so it also depends on that bridge. USDS is a newer stablecoin from Sky and is a different token.","icon":"art/registry/groups/dai.svg"},
+    "ether": {"name":"Ether","symbol":"ETH","description":"The currency of Ethereum. It pays the network fees there, and on most of the networks that are built on it.","about":"WETH is ether in the form of a token, for apps that work only with tokens. Where ether pays the network fees, such as on Ethereum, Base and Arbitrum, the WETH contract swaps one for the other, one for one. On other networks, ether came over a bridge and also depends on that bridge.","icon":"art/registry/groups/ether.svg"},
+    "flare": {"name":"Flare","symbol":"FLR","description":"The currency of Flare. It pays the network fees there.","about":"WFLR is FLR in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/flare.svg"},
+    "flow": {"name":"Flow","symbol":"FLOW","description":"The currency of Flow. It pays the network fees there.","about":"WFLOW is FLOW in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/flow.svg"},
+    "frax": {"name":"Frax","symbol":"FRAX","description":"The currency of Fraxtal, once called FXS. Its price moves: it is not the dollar stablecoin that had the name FRAX before.","about":"WFRAX is FRAX in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/frax.svg"},
+    "hyperliquid": {"name":"Hyperliquid","symbol":"HYPE","description":"The currency of Hyperliquid. It pays the network fees on HyperEVM.","about":"WHYPE is HYPE in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/hyperliquid.svg"},
+    "immutable": {"name":"Immutable","symbol":"IMX","description":"The currency of Immutable. It pays the network fees there.","about":"WIMX is IMX in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/immutable.svg"},
+    "mantle": {"name":"Mantle","symbol":"MNT","description":"The currency of Mantle. It pays the network fees there.","about":"WMNT is MNT in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/mantle.svg"},
+    "monad": {"name":"Monad","symbol":"MON","description":"The currency of Monad. It pays the network fees there.","about":"WMON is MON in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/monad.svg"},
+    "pharos": {"name":"Pharos","symbol":"PROS","description":"The currency of Pharos. It pays the network fees there.","about":"WPROS is PROS in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/pharos.svg"},
+    "plasma": {"name":"Plasma","symbol":"XPL","description":"The currency of Plasma. It pays the network fees there.","about":"WXPL is XPL in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/plasma.svg"},
+    "pol": {"name":"POL","symbol":"POL","description":"The currency of Polygon, which pays its network fees. It replaced MATIC.","about":"WPOL is POL in the form of a token, for apps that work only with tokens. Its contract swaps one for the other at any time, one for one. It was called WMATIC before.","icon":"art/registry/groups/pol.svg"},
+    "ronin": {"name":"Ronin","symbol":"RON","description":"The currency of Ronin. It pays the network fees there.","about":"WRON is RON in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/ronin.svg"},
+    "sei": {"name":"Sei","symbol":"SEI","description":"The currency of Sei. It pays the network fees there.","about":"WSEI is SEI in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/sei.svg"},
+    "sonic": {"name":"Sonic","symbol":"S","description":"The currency of Sonic. It pays the network fees there. It replaced Fantom's FTM.","about":"wS is S in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/sonic.svg"},
+    "tether": {"name":"Tether","symbol":"USDT","description":"A stablecoin that follows the US dollar. Tether issues the original.","about":"Tether issues USDT on Ethereum, Avalanche and Celo. USDT0 stands for USDT that is locked on Ethereum, and moves between many networks. Other versions came over the bridge of their network. On BNB Smart Chain, USDT is Binance's version. Each token here says who is behind it.","icon":"art/registry/groups/tether.svg"},
+    "tezos": {"name":"Tez","symbol":"XTZ","description":"The currency of Tezos. On Etherlink it pays the network fees.","about":"WXTZ is XTZ in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/tezos.svg"},
+    "usd-coin": {"name":"USD Coin","symbol":"USDC","description":"A stablecoin that follows the US dollar. Circle issues the original.","about":"Circle issues USDC on Ethereum and most networks here, and pays out a dollar for each. The others came over a bridge, such as USDC.e and USDbC: Circle did not issue them and does not pay them out. On BNB Smart Chain, USDC is Binance's version. Each token here says who is behind it.","icon":"art/registry/groups/usd-coin.svg"},
+    "xdai": {"name":"xDAI","symbol":"xDAI","description":"The currency of Gnosis Chain. It follows the US dollar: a bridge makes it from dollar stablecoins that it locks on Ethereum. It pays the network fees.","about":"WXDAI is xDAI in the form of a token, for apps that work only with tokens. Its contract swaps one for the other, one for one.","icon":"art/registry/groups/xdai.svg"}
+  },
+  "dapps": {
+    "1inch": {"name":"1inch","domains":["1inch.com"]},
+    "aave": {"name":"Aave","domains":["app.aave.com"]},
+    "across": {"name":"Across","domains":["across.to"]},
+    "camelot": {"name":"Camelot","domains":["app.camelot.exchange"]},
+    "compound": {"name":"Compound","domains":["app.compound.xyz"]},
+    "cow-swap": {"name":"CoW Swap","domains":["swap.cow.fi"]},
+    "curve": {"name":"Curve","domains":["www.curve.finance"]},
+    "ens": {"name":"ENS","domains":["app.ens.domains"]},
+    "euler": {"name":"Euler","domains":["app.euler.finance"]},
+    "fluid": {"name":"Fluid","domains":["fluid.io"]},
+    "gmx": {"name":"GMX","domains":["app.gmx.io"]},
+    "jumper": {"name":"Jumper","domains":["jumper.xyz"]},
+    "kyberswap": {"name":"KyberSwap","domains":["kyberswap.com"]},
+    "lido": {"name":"Lido","domains":["stake.lido.fi"]},
+    "morpho": {"name":"Morpho","domains":["app.morpho.org"]},
+    "pancake": {"name":"Pancake","domains":["pancake.xyz"]},
+    "pendle": {"name":"Pendle","domains":["app.pendle.finance"]},
+    "quickswap": {"name":"QuickSwap","domains":["dapp.quickswap.exchange"]},
+    "rocket-pool": {"name":"Rocket Pool","domains":["stake.rocketpool.net"]},
+    "safe": {"name":"Safe","domains":["app.safe.global"]},
+    "spark": {"name":"Spark","domains":["app.spark.finance"]},
+    "stargate": {"name":"Stargate","domains":["stargate.finance"]},
+    "sushi": {"name":"Sushi","domains":["www.sushi.com"]},
+    "uniswap": {"name":"Uniswap","domains":["app.uniswap.org"]},
+    "venus": {"name":"Venus","domains":["venus.io"]},
+    "yearn": {"name":"Yearn","domains":["yearn.fi"]}
+  },
+  "tokens": {
+    "1": {
+      "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"issued","by":"BitGo and BiT Global","group":"bitcoin","icon":"art/registry/tokens/ethereum/0x2260fac5e5542a773aa44fbcfedf7c193bc2c599.svg"},
+      "0x6b175474e89094c44da98b954eedeac495271d0f": {"symbol":"DAI","name":"Dai Stablecoin","decimals":18,"kind":"issued","by":"Sky","group":"dai","icon":"art/registry/groups/dai.svg"},
+      "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0xdac17f958d2ee523a2206206994597c13d831ec7": {"symbol":"USDT","name":"Tether USD","decimals":6,"kind":"issued","by":"Tether","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "10": {
+      "0x01bff41798a0bcf287b996046ca68b395dbc1071": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0x0b2c639c533813f4aa9d7837caf62653d097ff85": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x4200000000000000000000000000000000000006": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0x68f180fcce6836688e9084f035309e29bf0a2095": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"Optimism's bridge","group":"bitcoin","icon":"art/registry/tokens/optimism/0x68f180fcce6836688e9084f035309e29bf0a2095.svg"},
+      "0x7f5c764cbc14f9669b88837ca1490cca17c31607": {"symbol":"USDC.e","name":"USD Coin (bridged)","decimals":6,"kind":"bridged","by":"Optimism's bridge","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58": {"symbol":"USDT","name":"Tether USD","decimals":6,"kind":"bridged","by":"Optimism's bridge","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0xda10009cbd5d07dd0cecc66161fc93d7c9000da1": {"symbol":"DAI","name":"Dai Stablecoin","decimals":18,"kind":"bridged","by":"Optimism's bridge","group":"dai","icon":"art/registry/groups/dai.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "14": {
+      "0x1d80c49bbbcd1c0911346656b529df9e5c2f783d": {"symbol":"WFLR","name":"Wrapped FLR","decimals":18,"kind":"wrapped","group":"flare","icon":"art/registry/groups/flare.svg"},
+      "0xe7cd86e13ac4309349f30b3435a9d337750fc82d": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "native": {"symbol":"FLR","name":"Flare","decimals":18,"kind":"native","group":"flare","icon":"art/registry/groups/flare.svg"}
+    },
+    "25": {
+      "0x3d7f2c478aafdb65542bcb44bceec05849999d2d": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x5c7f8a570d578ed84e63fdfa7b1ee72deae1ae23": {"symbol":"WCRO","name":"Wrapped CRO","decimals":18,"kind":"wrapped","group":"cronos","icon":"art/registry/groups/cronos.svg"},
+      "native": {"symbol":"CRO","name":"Cronos","decimals":18,"kind":"native","group":"cronos","icon":"art/registry/groups/cronos.svg"}
+    },
+    "30": {
+      "0x542fda317318ebf1d3deaf76e0b632741a7e677d": {"symbol":"WRBTC","name":"Wrapped RBTC","decimals":18,"kind":"wrapped","group":"bitcoin","icon":"art/registry/groups/bitcoin.svg"},
+      "0x779ded0c9e1022225f8e0630b35a9b54be713736": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "native": {"symbol":"RBTC","name":"Rootstock Bitcoin","decimals":18,"kind":"native","group":"bitcoin","icon":"art/registry/groups/bitcoin.svg"}
+    },
+    "56": {
+      "0x1af3f329e8be154074d8769d1ffa4ee058b1dbc3": {"symbol":"DAI","name":"Dai Token","decimals":18,"kind":"bridged","by":"Binance","group":"dai","icon":"art/registry/groups/dai.svg"},
+      "0x2170ed0880ac9a755fd29b2688956bd959f933f8": {"symbol":"ETH","name":"Ethereum Token","decimals":18,"kind":"bridged","by":"Binance","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0x55d398326f99059ff775485246999027b3197955": {"symbol":"USDT","name":"Tether USD","decimals":18,"kind":"bridged","by":"Binance","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0x7130d2a12b9bcbfae4f2634d864a1ee1ce3ead9c": {"symbol":"BTCB","name":"BTCB Token","decimals":18,"kind":"bridged","by":"Binance","group":"bitcoin","icon":"art/registry/groups/bitcoin.svg"},
+      "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d": {"symbol":"USDC","name":"USD Coin","decimals":18,"kind":"bridged","by":"Binance","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c": {"symbol":"WBNB","name":"Wrapped BNB","decimals":18,"kind":"wrapped","group":"bnb","icon":"art/registry/groups/bnb.svg"},
+      "native": {"symbol":"BNB","name":"BNB","decimals":18,"kind":"native","group":"bnb","icon":"art/registry/groups/bnb.svg"}
+    },
+    "100": {
+      "0x2a22f9c3b484c3629090feed35f17ff8f88f76f0": {"symbol":"USDC.e","name":"USD Coin (bridged)","decimals":6,"kind":"bridged","by":"Gnosis Chain's bridge","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x6a023ccd1ff6f2045c3309768ead9e68f978f6e1": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"bridged","by":"Gnosis Chain's bridge","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0x8e5bbbb09ed1ebde8674cda39a0c169401db4252": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"Gnosis Chain's bridge","group":"bitcoin","icon":"art/registry/tokens/gnosis/0x8e5bbbb09ed1ebde8674cda39a0c169401db4252.svg"},
+      "0xddafbb505ad214d7b80b1f830fccc89b60fb7a83": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"bridged","by":"Gnosis Chain's bridge","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xe91d153e0b41518a2ce8dd3d7944fa863463a97d": {"symbol":"WXDAI","name":"Wrapped xDAI","decimals":18,"kind":"wrapped","group":"xdai","icon":"art/registry/groups/xdai.svg"},
+      "native": {"symbol":"xDAI","name":"xDAI","decimals":18,"kind":"native","group":"xdai","icon":"art/registry/groups/xdai.svg"}
+    },
+    "130": {
+      "0x0555e30da8f98308edb960aa94c0db47230d2b9c": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"WBTC's bridge","group":"bitcoin","icon":"art/registry/tokens/unichain/0x0555e30da8f98308edb960aa94c0db47230d2b9c.svg"},
+      "0x078d782b760474a361dda0af3839290b0ef57ad6": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x4200000000000000000000000000000000000006": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "137": {
+      "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270": {"symbol":"WPOL","name":"Wrapped POL","decimals":18,"kind":"wrapped","group":"pol","icon":"art/registry/groups/pol.svg"},
+      "0x1bfd67037b42cf73acf2047067bd4f2c47d9bfd6": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"Polygon's bridge","group":"bitcoin","icon":"art/registry/tokens/polygon/0x1bfd67037b42cf73acf2047067bd4f2c47d9bfd6.svg"},
+      "0x2791bca1f2de4661ed88a30c99a7a9449aa84174": {"symbol":"USDC.e","name":"USD Coin (bridged)","decimals":6,"kind":"bridged","by":"Polygon's bridge","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"bridged","by":"Polygon's bridge","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0x8f3cf7ad23cd3cadbd9735aff958023239c6a063": {"symbol":"DAI","name":"Dai Stablecoin","decimals":18,"kind":"bridged","by":"Polygon's bridge","group":"dai","icon":"art/registry/groups/dai.svg"},
+      "0xc2132d05d31c914a87c6611c10748aeb04b58e8f": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "native": {"symbol":"POL","name":"POL","decimals":18,"kind":"native","group":"pol","icon":"art/registry/groups/pol.svg"}
+    },
+    "143": {
+      "0x0555e30da8f98308edb960aa94c0db47230d2b9c": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"WBTC's bridge","group":"bitcoin","icon":"art/registry/tokens/monad/0x0555e30da8f98308edb960aa94c0db47230d2b9c.svg"},
+      "0x3bd359c1119da7da1d913d1c4d2b7c461115433a": {"symbol":"WMON","name":"Wrapped MON","decimals":18,"kind":"wrapped","group":"monad","icon":"art/registry/groups/monad.svg"},
+      "0x754704bc059f8c67012fed69bc8a327a5aafb603": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xe7cd86e13ac4309349f30b3435a9d337750fc82d": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0xee8c0e9f1bffb4eb878d8f15f368a02a35481242": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"bridged","by":"Wormhole","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "native": {"symbol":"MON","name":"Monad","decimals":18,"kind":"native","group":"monad","icon":"art/registry/groups/monad.svg"}
+    },
+    "146": {
+      "0x039e2fb66102314ce7b64ce5ce3e5183bc94ad38": {"symbol":"wS","name":"Wrapped S","decimals":18,"kind":"wrapped","group":"sonic","icon":"art/registry/groups/sonic.svg"},
+      "0x29219dd400f2bf60e5a23d13be72b486d4038894": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x50c42deacd8fc9773493ed674b675be577f2634b": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"bridged","by":"Sonic's bridge","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "native": {"symbol":"S","name":"Sonic","decimals":18,"kind":"native","group":"sonic","icon":"art/registry/groups/sonic.svg"}
+    },
+    "252": {
+      "0xfc00000000000000000000000000000000000002": {"symbol":"WFRAX","name":"Wrapped FRAX","decimals":18,"kind":"wrapped","group":"frax","icon":"art/registry/groups/frax.svg"},
+      "native": {"symbol":"FRAX","name":"Frax","decimals":18,"kind":"native","group":"frax","icon":"art/registry/groups/frax.svg"}
+    },
+    "295": {
+      "0x000000000000000000000000000000000006f89a": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x00000000000000000000000000000000009ce723": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "native": {"symbol":"HBAR","name":"Hedera","decimals":18,"kind":"native","description":"The currency of Hedera. It pays the network fees there.","icon":"art/registry/tokens/hedera/native.svg"}
+    },
+    "324": {
+      "0x1d17cbcf0d6d143135ae902365d2e5e2a16538d4": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x3355df6d4c9c3035724fd0e3914de96a5a83aaf4": {"symbol":"USDC.e","name":"USD Coin (bridged)","decimals":6,"kind":"bridged","by":"ZKsync's bridge","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x493257fd37edb34451f62edf8d2a0c418852ba4c": {"symbol":"USDT","name":"Tether USD","decimals":6,"kind":"bridged","by":"ZKsync's bridge","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0x5aea5775959fbc2557cc8789bc1bf90a239d9a91": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0xbbeb516fb02a01611cbbe0453fe3c580d7281011": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"ZKsync's bridge","group":"bitcoin","icon":"art/registry/tokens/zksync/0xbbeb516fb02a01611cbbe0453fe3c580d7281011.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "480": {
+      "0x03c7054bcb39f7b2e5b2c7acb37583e32d70cfa3": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"World Chain's bridge","group":"bitcoin","icon":"art/registry/tokens/world-chain/0x03c7054bcb39f7b2e5b2c7acb37583e32d70cfa3.svg"},
+      "0x4200000000000000000000000000000000000006": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0x79a02482a880bce3f13e09da970dc34db4cd24d1": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "747": {
+      "0xd3bf53dac106a0290b0483ecbc89d40fcc961f3e": {"symbol":"WFLOW","name":"Wrapped FLOW","decimals":18,"kind":"wrapped","group":"flow","icon":"art/registry/groups/flow.svg"},
+      "native": {"symbol":"FLOW","name":"Flow","decimals":18,"kind":"native","group":"flow","icon":"art/registry/groups/flow.svg"}
+    },
+    "988": {
+      "native": {"symbol":"USDT0","name":"USDT0","decimals":18,"kind":"native","group":"tether","icon":"art/registry/groups/tether.svg"}
+    },
+    "999": {
+      "0x5555555555555555555555555555555555555555": {"symbol":"WHYPE","name":"Wrapped HYPE","decimals":18,"kind":"wrapped","group":"hyperliquid","icon":"art/registry/groups/hyperliquid.svg"},
+      "0xb88339cb7199b77e23db6e890353e22632ba630f": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "native": {"symbol":"HYPE","name":"Hyperliquid","decimals":18,"kind":"native","group":"hyperliquid","icon":"art/registry/groups/hyperliquid.svg"}
+    },
+    "1329": {
+      "0x0555e30da8f98308edb960aa94c0db47230d2b9c": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"WBTC's bridge","group":"bitcoin","icon":"art/registry/tokens/sei/0x0555e30da8f98308edb960aa94c0db47230d2b9c.svg"},
+      "0x9151434b16b9763660705744891fa906f660ecc5": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0xe15fc38f6d8c56af07bbcbe3baf5708a2bf42392": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xe30fedd158a2e3b13e9badaeabafc5516e95e8c7": {"symbol":"WSEI","name":"Wrapped SEI","decimals":18,"kind":"wrapped","group":"sei","icon":"art/registry/groups/sei.svg"},
+      "native": {"symbol":"SEI","name":"Sei","decimals":18,"kind":"native","group":"sei","icon":"art/registry/groups/sei.svg"}
+    },
+    "1672": {
+      "0x52c48d4213107b20bc583832b0d951fb9ca8f0b0": {"symbol":"WPROS","name":"Wrapped PROS","decimals":18,"kind":"wrapped","group":"pharos","icon":"art/registry/groups/pharos.svg"},
+      "0xc879c018db60520f4355c26ed1a6d572cdac1815": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "native": {"symbol":"PROS","name":"Pharos","decimals":18,"kind":"native","group":"pharos","icon":"art/registry/groups/pharos.svg"}
+    },
+    "1729": {
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "1868": {
+      "0x0555e30da8f98308edb960aa94c0db47230d2b9c": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"WBTC's bridge","group":"bitcoin","icon":"art/registry/tokens/soneium/0x0555e30da8f98308edb960aa94c0db47230d2b9c.svg"},
+      "0x4200000000000000000000000000000000000006": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "2020": {
+      "0x0b7007c13325c48911f73a2dad5fa5dcbf808adc": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"bridged","by":"Ronin's bridge","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xc99a6a985ed2cac1ef41640596c5a5f9f4e19ef5": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"bridged","by":"Ronin's bridge","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0xe514d9deb7966c8be0ca922de8a064264ea6bcd4": {"symbol":"WRON","name":"Wrapped RON","decimals":18,"kind":"wrapped","group":"ronin","icon":"art/registry/groups/ronin.svg"},
+      "native": {"symbol":"RON","name":"Ronin","decimals":18,"kind":"native","group":"ronin","icon":"art/registry/groups/ronin.svg"}
+    },
+    "4114": {
+      "native": {"symbol":"cBTC","name":"Citrea Bitcoin","decimals":18,"kind":"native","group":"bitcoin","icon":"art/registry/groups/bitcoin.svg"}
+    },
+    "4326": {
+      "0x4200000000000000000000000000000000000006": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "4663": {
+      "0x0bd7d308f8e1639fab988df18a8011f41eacad73": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "5000": {
+      "0x09bc4e0d864854c6afb6eb9a9cdf58ac190d0df9": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"bridged","by":"Mantle's bridge","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x201eba5cc46d216ce6dc03f6a759e8e766e956ae": {"symbol":"USDT","name":"Tether USD","decimals":6,"kind":"bridged","by":"Mantle's bridge","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0x779ded0c9e1022225f8e0630b35a9b54be713736": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0x78c1b0c915c4faa5fffa6cabf0219da63d7f4cb8": {"symbol":"WMNT","name":"Wrapped MNT","decimals":18,"kind":"wrapped","group":"mantle","icon":"art/registry/groups/mantle.svg"},
+      "0xdeaddeaddeaddeaddeaddeaddeaddeaddead1111": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"bridged","by":"Mantle's bridge","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "native": {"symbol":"MNT","name":"Mantle","decimals":18,"kind":"native","group":"mantle","icon":"art/registry/groups/mantle.svg"}
+    },
+    "5042": {
+      "native": {"symbol":"USDC","name":"USD Coin","decimals":18,"kind":"native","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"}
+    },
+    "8453": {
+      "0x0555e30da8f98308edb960aa94c0db47230d2b9c": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"WBTC's bridge","group":"bitcoin","icon":"art/registry/tokens/base/0x0555e30da8f98308edb960aa94c0db47230d2b9c.svg"},
+      "0x4200000000000000000000000000000000000006": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0x50c5725949a6f0c72e6c4a641f24049a917db0cb": {"symbol":"DAI","name":"Dai Stablecoin","decimals":18,"kind":"bridged","by":"Base's bridge","group":"dai","icon":"art/registry/groups/dai.svg"},
+      "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf": {"symbol":"cbBTC","name":"Coinbase Wrapped BTC","decimals":8,"kind":"issued","by":"Coinbase","group":"bitcoin","icon":"art/registry/tokens/base/0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf.svg"},
+      "0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca": {"symbol":"USDbC","name":"USD Coin (bridged)","decimals":6,"kind":"bridged","by":"Base's bridge","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2": {"symbol":"USDT","name":"Tether USD","decimals":6,"kind":"bridged","by":"Base's bridge","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "9745": {
+      "0x2d661c89d812261039af9764eceaaee884f5f67f": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x6100e367285b01f48d07953803a2d8dca5d19873": {"symbol":"WXPL","name":"Wrapped XPL","decimals":18,"kind":"wrapped","group":"plasma","icon":"art/registry/groups/plasma.svg"},
+      "0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "native": {"symbol":"XPL","name":"Plasma","decimals":18,"kind":"native","group":"plasma","icon":"art/registry/groups/plasma.svg"}
+    },
+    "13371": {
+      "0x3a0c2ba54d6cbd3121f01b96dfd20e99d1696c9d": {"symbol":"WIMX","name":"Wrapped IMX","decimals":18,"kind":"wrapped","group":"immutable","icon":"art/registry/groups/immutable.svg"},
+      "native": {"symbol":"IMX","name":"Immutable","decimals":18,"kind":"native","group":"immutable","icon":"art/registry/groups/immutable.svg"}
+    },
+    "25363": {
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "42161": {
+      "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"Arbitrum's bridge","group":"bitcoin","icon":"art/registry/tokens/arbitrum/0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f.svg"},
+      "0x82af49447d8a07e3bd95bd0d56f35241523fbab1": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0x912ce59144191c1204e64559fe8253a0e49e6548": {"symbol":"ARB","name":"Arbitrum","decimals":18,"kind":"issued","by":"Arbitrum Foundation","description":"The token that votes on Arbitrum's decisions.","icon":"art/registry/tokens/arbitrum/0x912ce59144191c1204e64559fe8253a0e49e6548.svg"},
+      "0xaf88d065e77c8cc2239327c5edb3a432268e5831": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xda10009cbd5d07dd0cecc66161fc93d7c9000da1": {"symbol":"DAI","name":"Dai Stablecoin","decimals":18,"kind":"bridged","by":"Arbitrum's bridge","group":"dai","icon":"art/registry/groups/dai.svg"},
+      "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8": {"symbol":"USDC.e","name":"USD Coin (bridged)","decimals":6,"kind":"bridged","by":"Arbitrum's bridge","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "42220": {
+      "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e": {"symbol":"USDT","name":"Tether USD","decimals":6,"kind":"issued","by":"Tether","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0xceba9300f2b948710d2653dd7b07f33a8b32118c": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xd221812de1bd094f35587ee8e174b07b6167d9af": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"bridged","by":"Celo's bridge","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "native": {"symbol":"CELO","name":"Celo","decimals":18,"kind":"native","description":"The currency of Celo. It pays the network fees there.","icon":"art/registry/tokens/celo/native.svg"}
+    },
+    "42793": {
+      "0xc9b53ab2679f573e480d01e0f49e2b5cfb7a3eab": {"symbol":"WXTZ","name":"Wrapped XTZ","decimals":18,"kind":"wrapped","group":"tezos","icon":"art/registry/groups/tezos.svg"},
+      "native": {"symbol":"XTZ","name":"Tez","decimals":18,"kind":"native","group":"tezos","icon":"art/registry/groups/tezos.svg"}
+    },
+    "43114": {
+      "0x49d5c2bdffac6ce2bfdb6640f4f80f226bc10bab": {"symbol":"WETH.e","name":"Wrapped Ether","decimals":18,"kind":"bridged","by":"Avalanche's bridge","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "0x50b7545627a5162f82a992c33b87adc75187b218": {"symbol":"WBTC.e","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"Avalanche's bridge","group":"bitcoin","icon":"art/registry/tokens/avalanche/0x50b7545627a5162f82a992c33b87adc75187b218.svg"},
+      "0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7": {"symbol":"USDT","name":"Tether USD","decimals":6,"kind":"issued","by":"Tether","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0xa7d7079b0fead91f3e65f86e8915cb59c1a4c664": {"symbol":"USDC.e","name":"USD Coin (bridged)","decimals":6,"kind":"bridged","by":"Avalanche's bridge","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7": {"symbol":"WAVAX","name":"Wrapped AVAX","decimals":18,"kind":"wrapped","group":"avalanche","icon":"art/registry/groups/avalanche.svg"},
+      "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0xc7198437980c041c805a1edcba50c1ce5db95118": {"symbol":"USDT.e","name":"Tether USD (bridged)","decimals":6,"kind":"bridged","by":"Avalanche's bridge","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0xd586e7f844cea2f87f50152665bcbc2c279d8d70": {"symbol":"DAI.e","name":"Dai Stablecoin","decimals":18,"kind":"bridged","by":"Avalanche's bridge","group":"dai","icon":"art/registry/groups/dai.svg"},
+      "native": {"symbol":"AVAX","name":"Avalanche","decimals":18,"kind":"native","group":"avalanche","icon":"art/registry/groups/avalanche.svg"}
+    },
+    "57073": {
+      "0x0200c29006150606b650577bbe7b6248f58470c1": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0x2d270e6886d130d724215a266106e6832161eaed": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x4200000000000000000000000000000000000006": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "59144": {
+      "0x176211869ca2b568f2a7d4ee941e073a821ee1ff": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","group":"usd-coin","icon":"art/registry/groups/usd-coin.svg"},
+      "0x3aab2285ddcddad8edf438c1bab47e1a9d05a9b4": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"Linea's bridge","group":"bitcoin","icon":"art/registry/tokens/linea/0x3aab2285ddcddad8edf438c1bab47e1a9d05a9b4.svg"},
+      "0xa219439258ca9da29e9cc4ce5596924745e12b93": {"symbol":"USDT","name":"Tether USD","decimals":6,"kind":"bridged","by":"Linea's bridge","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "0xe5d7c2a44ffddf6b295a15c148167daaaf5cf34f": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","group":"ether","icon":"art/registry/groups/ether.svg"},
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "80094": {
+      "0x0555e30da8f98308edb960aa94c0db47230d2b9c": {"symbol":"WBTC","name":"Wrapped BTC","decimals":8,"kind":"bridged","by":"WBTC's bridge","group":"bitcoin","icon":"art/registry/tokens/berachain/0x0555e30da8f98308edb960aa94c0db47230d2b9c.svg"},
+      "0x6969696969696969696969696969696969696969": {"symbol":"WBERA","name":"Wrapped BERA","decimals":18,"kind":"wrapped","group":"berachain","icon":"art/registry/groups/berachain.svg"},
+      "0x779ded0c9e1022225f8e0630b35a9b54be713736": {"symbol":"USDT0","name":"USDT0","decimals":6,"kind":"bridged","by":"USDT0","group":"tether","icon":"art/registry/groups/tether.svg"},
+      "native": {"symbol":"BERA","name":"Berachain","decimals":18,"kind":"native","group":"berachain","icon":"art/registry/groups/berachain.svg"}
+    },
+    "747474": {
+      "native": {"symbol":"ETH","name":"Ether","decimals":18,"kind":"native","group":"ether","icon":"art/registry/groups/ether.svg"}
+    },
+    "11155111": {
+      "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238": {"symbol":"USDC","name":"USD Coin","decimals":6,"kind":"issued","by":"Circle","description":"Test USDC from Circle, for trying things on Sepolia. It has no value.","icon":"art/registry/tokens/sepolia/0x1c7d4b196cb0c7b01d743fbc6116a902379c7238.svg"},
+      "0xfff9976782d46cc05630d1f6ebab18b2324d6b14": {"symbol":"WETH","name":"Wrapped Ether","decimals":18,"kind":"wrapped","description":"Test ether as a token, for apps that work with tokens only. It has no value.","icon":"art/registry/tokens/sepolia/0xfff9976782d46cc05630d1f6ebab18b2324d6b14.svg"},
+      "native": {"symbol":"ETH","name":"Sepolia Ether","decimals":18,"kind":"native","description":"Test ether, for trying things on Sepolia. It has no value, and websites called faucets give it away.","icon":"art/registry/tokens/sepolia/native.svg"}
+    }
+  }
+}

@@ -9,6 +9,7 @@ import type { Account, NetworkInfo, SessionState, Store, TransportState, VaultSe
 
 import type { Locker } from '../core/lock';
 import type { DirectoryNetwork } from '../network-directory';
+import type { Listing } from '../registry';
 
 /** The SDK's vault, without the parts that only the core calls. `destroy` deletes the whole wallet from this browser (the SDK's `session.reset`). */
 export type Vault = Store<VaultState> &
@@ -205,6 +206,8 @@ export type TokenInfo = {
    * contract gives its symbol and name, and they can copy another token's ("USDC").
    */
   builtIn: boolean;
+  /** What Ender's registry says of this contract (`withListing`). None: the registry does not have it. */
+  listed?: Listing;
   /** Inherited from the network when building the portfolio. */
   isTestnet?: boolean;
   /** Units differ across chains, so amounts cannot be summed by symbol. */

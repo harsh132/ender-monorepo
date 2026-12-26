@@ -85,8 +85,8 @@ test('a token that the wallet has nothing of is not found', () => {
 });
 
 test('the search finds the addresses that the list shows, and no other', () => {
-  expect(listedAddresses(accounts, sites, holdings).map((a) => a.label)).toEqual(['Account 1', 'app.uniswap.org']);
-  expect(titles('public address')).toEqual(['Account 1', 'app.uniswap.org']);
+  expect(listedAddresses(accounts, sites, holdings).map((a) => a.label)).toEqual(['Account 1', 'Uniswap']);
+  expect(titles('public address')).toEqual(['Account 1', 'Uniswap']);
   // A whole address of the wallet finds itself. It is a receiver too.
   expect(titles(A1)).toEqual([`Send to ${A1.slice(0, 6)}…${A1.slice(-4)}`, 'Account 1']);
   expect(titles('savings')).toEqual([]);
@@ -126,11 +126,8 @@ test('a token that is not built in is its own result, also with a built-in symbo
     ['USD Coin', '40', { token: 'USDC' }],
     ['USD Coin', '9', { token: `arbitrum:${copy}` }],
   ]);
-  // Only the built-in one gets the drawing of USDC.
-  expect(found.map((h) => h.lead)).toEqual([
-    { token: 'USDC', builtIn: true },
-    { token: 'USDC', builtIn: false },
-  ]);
+  // Each picture is the token's own: only a listed contract has an icon.
+  expect(found.map((h) => 'token' in h.lead && h.lead.token.address)).toEqual([tokens.find((t) => t.symbol === 'USDC')!.address, copy]);
   expect(find(searchIndex({ tokens: more, holdings: held, addresses: [], networks, activity }), copy.slice(0, 10)).map((h) => h.open)).toEqual([{ token: `arbitrum:${copy}` }]);
 });
 

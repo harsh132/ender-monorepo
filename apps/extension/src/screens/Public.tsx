@@ -205,7 +205,7 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
           <div className="kvrow">
             <span className="k">
               <Icon name="link" size={15} />
-              The address of this site
+              {new URL(site.origin).host}
             </span>
             <span className={site.connected ? 'q' : 'zero'}>{site.connected ? 'Connected' : 'Not connected'}</span>
           </div>
@@ -228,7 +228,7 @@ const Address = ({ entry, last, rows, onClose }: { entry: PublicAddress; last: b
         <div className="part-title">What it has</div>
         {rows.map((h) => (
           <div key={`${h.token.network} ${h.token.address}`} className="arow">
-            <TokenMark symbol={h.token.symbol} builtIn={h.token.builtIn} size={32} />
+            <TokenMark token={h.token} size={32} />
             <span className="row-main">
               <span className="row-title">{h.token.name}</span>
               <span className="row-meta">

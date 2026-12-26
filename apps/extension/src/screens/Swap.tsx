@@ -198,7 +198,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
               <h2 className="send-label">You receive</h2>
               <Pick
                 name="get"
-                picture={<TokenMark symbol={get.symbol} builtIn={get.builtIn} size={36} />}
+                picture={<TokenMark token={get} size={36} />}
                 title={get.name}
                 // The swap gives it where it takes the other one: the same source, on the same network.
                 meta={networkName(asset.token.network)}
@@ -236,7 +236,7 @@ export const Swap = ({ from: wantToken, again }: { from?: string; again?: SwapDr
             {others.map((t) => (
               <Row
                 key={t.address ?? 'native'}
-                leading={<TokenMark symbol={t.symbol} builtIn={t.builtIn} />}
+                leading={<TokenMark token={t} />}
                 title={t.name}
                 meta={t.symbol}
                 end={sameToken(t, get) ? chosenMark : undefined}

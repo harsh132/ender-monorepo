@@ -6,21 +6,19 @@ import { etaText } from '@ender/sdk';
 
 import { useNav } from '../nav';
 import type { Route } from '../nav';
-import { Button, Icon, Num, Sheet, SheetTop, Signed, TokenMark, Usd, Veiled, useFail, useHidden } from '../ui';
+import { Button, Icon, Sheet, SheetTop, Signed, TokenMark, Usd, Veiled, useFail } from '../ui';
 import { TokenUnits } from './TokenUnits';
 import { NetworkIcon } from '../ui/NetworkIcon';
+import { groupOf, standing } from '../registry';
 import { hasPrivate, useWallet } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
 import { amountOf, assetKey, tokenAt, worthOf } from '../wallet/holdings';
 import type { Where } from '../wallet/holdings';
 import { ActivityRow, tokensIn } from './rows';
-import { AddressMark, BlockedHelp, TokenNote } from './parts';
+import { AddressMark, BlockedHelp, Part, Sides, TokenNote } from './parts';
 
 /** No amount in a cell of the table. */
 const none = <span className="zero">–</span>;
-
-/** An amount of a row of the sheet: what the user has, rounded down, with the mark. The headline has all the digits. */
-const Part = ({ count }: { count: string }) => <Num value={count} round="down" />;
 
 /**
  * `asset`: the `assetKey` of the token to show, on every network. Null closes the sheet. A token with
@@ -34,7 +32,6 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
   const { accounts } = useStore(wallet.accounts);
   const { sites } = useStore(wallet.sites);
   const fail = useFail();
-  const hidden = useHidden();
   const activity = useStore(wallet.activity);
   // The removal asks first: the question replaces the actions.
   const [removing, setRemoving] = useState<'ask' | 'busy' | null>(null);
@@ -46,7 +43,6 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
   const worth = (where: Where = {}): number => worthOf(holdings, tokens, { ...where, asset });
   const priced = token.price !== null;
   const privately = count({ side: 'private' });
-  const publicly = count({ side: 'public' });
   const recent = activity.filter((entry) => {
     if (entry.kind === 'nft') return false;
     const pair = tokensIn(entry, tokens);
@@ -60,6 +56,12 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
   const holders = publicAddresses(accounts, sites)
     .map((a) => ({ ...a, has: count({ owner: a.address }) }))
     .filter((a) => a.has !== '0');
+  // Who each token that the wallet holds depends on: USDC is Circle's on Ethereum, and Binance's on BNB Chain.
+  const versions = tokens.filter((t) => t.listed && assetKey(t) === asset && count({ network: t.network }) !== '0');
+  // The group's first words are of the asset itself: WETH is not "the currency of Ethereum".
+  const group = groupOf(token);
+  const itself = token.listed?.kind === 'native' || token.listed?.kind === 'issued';
+  const about = token.listed?.description ?? (itself ? group?.description : group?.about);
   /** The sheet goes away before the screen comes. */
   const go = (route: Route): void => {
     onClose();
@@ -93,7 +95,7 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
       onClose={onClose}
       head={
         <SheetTop
-          leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} size={44} />}
+          leading={<TokenMark token={token} size={44} />}
           title={token.name}
           meta={
             <>
@@ -101,7 +103,7 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
               <Veiled unit={token.symbol}>
                 <Signed value={count()} />
               </Veiled>
-              {!token.builtIn && (
+              {!token.builtIn && !token.listed && (
                 <>
                   {' · '}
                   <TokenNote token={token} />
@@ -125,90 +127,38 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
           <h2>Your balance</h2>
           {token.price !== null && <span>1 {token.symbol} = <Usd value={token.price} /></span>}
         </div>
-        {!hidden && count() !== '0' && (
-          <div className="split-balance" aria-hidden="true">
-            <i style={{ flex: Number(privately) }} />
-            <i style={{ flex: Number(publicly) }} />
-          </div>
-        )}
-        <div className="kvrow">
-          <span className="k private">
-            <Icon name="shield" size={15} />
-            Private
-          </span>
-          {privately !== '0' ? (
-            <>
+        <Sides holdings={holdings} tokens={tokens} where={{ asset }} unit={token.symbol}>
+          {held.length > 0 && (
+            <div className="kvrow" data-pending>
+              <span className="k">
+                <Icon name="shield" size={15} />
+                Not spendable yet
+              </span>
               <span className="q">
                 <Veiled unit={token.symbol}>
-                  <Part count={privately} />
+                  <Part count={sumAmounts(held.map((p) => p.amount))} />
                 </Veiled>
               </span>
-              {priced && (
-                <span className="usd">
-                  <Veiled>
-                    <Usd value={worth({ side: 'private' })} round="down" />
-                  </Veiled>
-                </span>
-              )}
-            </>
-          ) : (
-            <span className="zero">None</span>
+              <span className="usd">{etaText(heldEta, Date.now()) ?? 'Waits for proof of innocence'}</span>
+            </div>
           )}
-        </div>
-        {held.length > 0 && (
-          <div className="kvrow" data-pending>
-            <span className="k">
-              <Icon name="shield" size={15} />
-              Not spendable yet
-            </span>
-            <span className="q">
-              <Veiled unit={token.symbol}>
-                <Part count={sumAmounts(held.map((p) => p.amount))} />
-              </Veiled>
-            </span>
-            <span className="usd">{etaText(heldEta, Date.now()) ?? 'Waits for proof of innocence'}</span>
-          </div>
-        )}
-        {refused.length > 0 && (
-          <div className="kvrow" data-blocked>
-            <span className="k">
-              <Icon name="shield" size={15} />
-              Blocked
-            </span>
-            <span className="q">
-              <Veiled unit={token.symbol}>
-                <Part count={sumAmounts(refused.map((b) => b.amount))} />
-              </Veiled>
-            </span>
-            <span className="usd">
-              <BlockedHelp label="Why?" />
-            </span>
-          </div>
-        )}
-        <div className="kvrow">
-          <span className="k">
-            <Icon name="globe" size={15} />
-            Public
-          </span>
-          {publicly !== '0' ? (
-            <>
+          {refused.length > 0 && (
+            <div className="kvrow" data-blocked>
+              <span className="k">
+                <Icon name="shield" size={15} />
+                Blocked
+              </span>
               <span className="q">
                 <Veiled unit={token.symbol}>
-                  <Part count={publicly} />
+                  <Part count={sumAmounts(refused.map((b) => b.amount))} />
                 </Veiled>
               </span>
-              {priced && (
-                <span className="usd">
-                  <Veiled>
-                    <Usd value={worth({ side: 'public' })} round="down" />
-                  </Veiled>
-                </span>
-              )}
-            </>
-          ) : (
-            <span className="zero">None</span>
+              <span className="usd">
+                <BlockedHelp label="Why?" />
+              </span>
+            </div>
           )}
-        </div>
+        </Sides>
       </div>
       {recent.length > 0 && !removing && (
         <section className="asset-activity">
@@ -285,6 +235,18 @@ export const TokenSheet = ({ asset, onClose }: { asset: string | null; onClose: 
                   <Part count={a.has} />
                 </Veiled>
               </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {about && !removing && (
+        <div className="part about">
+          <h2 className="part-title">About {token.symbol}</h2>
+          <p>{about}</p>
+          {versions.map((t) => (
+            <div key={t.network} className="kvrow">
+              <span className="k">{networks.find((n) => n.key === t.network)?.shortName ?? t.network}</span>
+              <span>{standing(t.listed!)}</span>
             </div>
           ))}
         </div>

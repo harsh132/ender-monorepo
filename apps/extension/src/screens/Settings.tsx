@@ -10,6 +10,7 @@ import { useNav } from '../nav';
 import { saveOpens, watchOpens, type Opens } from '../opens';
 import { homePalette, paletteStyle, setHomePalette, setTheme, useHomePalette, useTheme, type HomePalette } from '../theme';
 import { Button, Caution, Field, Help, Icon, Notice, Row, SectionHeader, Segmented, Sheet, Sigil, Switch, useFail, useLandscape } from '../ui';
+import { dappName } from '../registry';
 import { useWallet } from '../wallet';
 import { Screen, SiteMark } from './parts';
 
@@ -254,8 +255,13 @@ export const Sites = () => {
           key={s.origin}
           // The picture of the site, as in the list of the public addresses.
           leading={<SiteMark site={s} />}
-          title={new URL(s.origin).host}
-          meta={<span className="mono">{short(s.address)}</span>}
+          title={dappName(s.origin) ?? new URL(s.origin).host}
+          meta={
+            <>
+              {dappName(s.origin) && <>{new URL(s.origin).host} · </>}
+              <span className="mono">{short(s.address)}</span>
+            </>
+          }
           end={
             <button type="button" className="link" onClick={() => void wallet.sites.disconnect(s.origin).catch(fail)}>
               Disconnect

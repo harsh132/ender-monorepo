@@ -10,6 +10,7 @@ import { ReviewLine } from './form';
 import { sentTitle } from '../wallet/nfts';
 import { APPROVE_SHOWS, APPROVE_SWAP_SHOWS, CopyButton, NFT_SHOWS, TokenNote } from './parts';
 import { claimed, dayOf, describe, iconOf, statusOf, tokensIn } from './rows';
+import { dappName } from '../registry';
 import { siteName } from './SiteRequest';
 
 const KIND: Record<Activity['kind'], string> = { send: 'Sent', receive: 'Received', swap: 'Swap', shield: 'Made private', unshield: 'Made public', approve: 'Approve', site: 'Sent for a site', nft: 'NFT sent' };
@@ -93,7 +94,7 @@ export const ActivitySheet = ({ id, onClose }: { id: string | null; onClose: () 
         {/* A site's transaction: the site that asked, and where it went. Its receiver is never offered as one. */}
         {item.site && (
           <>
-            <ReviewLine label="Site">{item.site.origin ? siteName(item.site.origin) : 'Not in the sites list'}</ReviewLine>
+            <ReviewLine label="Site">{item.site.origin ? [dappName(item.site.origin), siteName(item.site.origin)].filter(Boolean).join(' · ') : 'Not in the sites list'}</ReviewLine>
             <ReviewLine label="To">
               {item.site.calls ? 'Its calls, through the address itself' : item.site.to ? <span className="mono">{short(item.site.to)}</span> : 'A new contract'}
             </ReviewLine>
