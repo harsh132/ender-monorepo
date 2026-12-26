@@ -13,6 +13,7 @@ import { BUILT_IN_NETWORKS, colorForChainId } from '@ender/sdk';
 import { nativeTokenOf, networksOf, onNetwork } from './adapt';
 import type { NetworkForm } from './index';
 import { fetchDirectory } from '../network-directory';
+import { withListing } from '../registry';
 import type { Account, SessionState, VaultState } from '@ender/sdk';
 
 import { createLocker } from '../core/lock';
@@ -813,7 +814,7 @@ export const createMockWallet = (pace = 1): Wallet => {
         const token: TokenInfo = { network: key, address, ...MOCK_READ, builtIn: false, price: null };
         const owner = saved.accounts[0]!.address;
         save({ tokens: [...saved.tokens, token], holdings: [...saved.holdings.filter((h) => !(h.network === key && h.token === address)), { network: key, token: address, owner, amount: MOCK_ADDED_AMOUNT }] });
-        return token;
+        return withListing(n.chainId, token);
       },
       setDecimals: async (key, address, decimals) => {
         await sleep(300);

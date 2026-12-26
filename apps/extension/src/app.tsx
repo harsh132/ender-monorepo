@@ -27,6 +27,7 @@ import { Search } from './screens/Search';
 import { Send } from './screens/Send';
 import { Sidebar } from './screens/Sidebar';
 import { Swap } from './screens/Swap';
+import { GroupSheet } from './screens/GroupSheet';
 import { TokenSheet } from './screens/TokenSheet';
 import { Transfer } from './screens/Transfer';
 import { Unlock } from './screens/Unlock';
@@ -103,10 +104,11 @@ const Wallet = ({ privateAddress, palette, first }: { privateAddress: string; pa
   const [scrolled, setScrolled] = useState(false);
   const scroller = useRef<HTMLElement>(null);
   // What the views show, and the search can change: home's list and its network (none: all of them),
-  // the token whose sheet is open, and the sheet of the public addresses.
+  // the token whose sheet is open and the group below it, and the sheet of the public addresses.
   const [tab, setTab] = useState<HomeTab>('tokens');
   const [network, setNetwork] = useState('');
   const [token, setToken] = useState<string | null>(null);
+  const [group, setGroup] = useState<string | null>(null);
   const [sheet, setSheet] = useState<PublicSheet>(null);
   // The activity whose details are open, and the NFT whose sheet is open.
   const [activity, setActivity] = useState<string | null>(null);
@@ -130,6 +132,8 @@ const Wallet = ({ privateAddress, palette, first }: { privateAddress: string; pa
     () => ({
       go: (route) => {
         setMotion('push');
+        // The sheet of a token closes itself. The group that it came from can still be open below it.
+        setGroup(null);
         setStack((s) => [...s, layer(route)]);
       },
       back: () => {
@@ -138,6 +142,7 @@ const Wallet = ({ privateAddress, palette, first }: { privateAddress: string; pa
       },
       home: (then) => {
         setMotion(then ? 'push' : 'back');
+        setGroup(null);
         setView('home');
         setStack(then ? [layer(then)] : []);
       },
@@ -157,6 +162,7 @@ const Wallet = ({ privateAddress, palette, first }: { privateAddress: string; pa
     if ('screen' in to) nav.go(to.screen);
     else if ('view' in to) show(to.view);
     else if ('token' in to) setToken(to.token);
+    else if ('group' in to) setGroup(to.group);
     else if ('activity' in to) setActivity(to.activity);
     else if ('nft' in to) setNft(to.nft);
     else if ('address' in to) {
@@ -254,6 +260,7 @@ const Wallet = ({ privateAddress, palette, first }: { privateAddress: string; pa
           {/* On a wide screen the search opens from a screen too, as the sidebar's search does: home under it. */}
           <Search open={search} ready={based || wide()} onOpen={openSearch} />
         </div>
+        <GroupSheet id={group} onClose={() => setGroup(null)} />
         <TokenSheet asset={token} onClose={() => setToken(null)} />
         <ActivitySheet id={activity} onClose={() => setActivity(null)} />
         <NftSheet entry={nft} onClose={() => setNft(null)} />

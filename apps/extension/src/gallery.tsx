@@ -5,9 +5,16 @@ import { createRoot } from 'react-dom/client';
 import { icons, text, themes } from '@ender/design';
 import type { IconName, ThemeName } from '@ender/design';
 
+import { listingOf } from './registry';
 import { Amount, Button, Caution, Card, Checkbox, Disc, Disclosure, Eye, Fact, Field, Help, HiddenProvider, Icon, IconButton, KeyValue, Menu, Meter, Notice, Num, OnChain, Qr, Row, SectionHeader, Segmented, Sheet, Sigil, Signed, Stages, Switch, TokenMark, ToastProvider, Usd, Veiled, useFail } from './ui';
 
 const kebab = (key: string): string => key.replace(/[A-Z0-9]+/g, (m) => `-${m.toLowerCase()}`);
+
+const MARKS = {
+  ETH: { symbol: 'ETH', listed: listingOf(1, null) },
+  WETH: { symbol: 'WETH', listed: listingOf(1, '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2') },
+  USDC: { symbol: 'USDC', listed: listingOf(1, '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48') },
+};
 
 const NETWORKS = [
   { value: '', label: 'All networks', short: 'All', leading: <Icon name="globe" size={16} /> },
@@ -66,8 +73,8 @@ const Components = ({ theme }: { theme: ThemeName }) => {
       </Section>
       <Section title="Token marks">
         <div className="gallery-row">
-          {['ETH', 'WETH', 'USDC', 'DAI', 'XYZ'].map((symbol) => (
-            <TokenMark key={symbol} symbol={symbol} />
+          {[...Object.values(MARKS), { symbol: 'XYZ' }].map((token) => (
+            <TokenMark key={token.symbol} token={token} />
           ))}
         </div>
       </Section>
@@ -182,7 +189,7 @@ const Components = ({ theme }: { theme: ThemeName }) => {
         <div style={{ margin: '0 -16px' }}>
           <SectionHeader title="Today" action={<Menu label="Network" options={NETWORKS} value={network} onChange={setNetwork} />} />
           <Row
-            leading={<TokenMark symbol="ETH" />}
+            leading={<TokenMark token={MARKS.ETH} />}
             title="Ether"
             meta={
               <>
@@ -221,8 +228,8 @@ const Components = ({ theme }: { theme: ThemeName }) => {
           </Button>
         </div>
         <Sheet title="Token" open={sheet} onClose={() => setSheet(false)}>
-          <Row leading={<TokenMark symbol="ETH" />} title="Ether" meta="ETH" trailing="1.842" trailingMeta="$6,285.83" onClick={() => setSheet(false)} />
-          <Row leading={<TokenMark symbol="USDC" />} title="USD Coin" meta="USDC" trailing="1,540" trailingMeta="$1,540.00" onClick={() => setSheet(false)} />
+          <Row leading={<TokenMark token={MARKS.ETH} />} title="Ether" meta="ETH" trailing="1.842" trailingMeta="$6,285.83" onClick={() => setSheet(false)} />
+          <Row leading={<TokenMark token={MARKS.USDC} />} title="USD Coin" meta="USDC" trailing="1,540" trailingMeta="$1,540.00" onClick={() => setSheet(false)} />
         </Sheet>
       </Section>
     </div>

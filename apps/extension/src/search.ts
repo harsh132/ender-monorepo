@@ -9,7 +9,8 @@ import type { NetworkInfo } from '@ender/sdk';
 import type { Target } from './nav';
 import type { Activity, Holding, TokenInfo } from './wallet';
 import type { PublicAddress } from './wallet/addresses';
-import { amountOf, assetKey, holdingsOf, networksUsed, tokenAt } from './wallet/holdings';
+import { groupOf } from './registry';
+import { amountOf, assetKey, assetsIn, holdingsOf, networksUsed, tokenAt } from './wallet/holdings';
 
 /** A site that the search offers. It opens in a tab of its own. */
 export type SiteLink = { name: string; host: string; color: string };
@@ -21,7 +22,7 @@ const SITES: SiteLink[] = [
 ];
 
 /** The picture of a result: an icon, a token's mark, the sigil of an address, a network's colour, or a site's mark. */
-export type Lead = { icon: IconName } | { token: string; builtIn: boolean } | { sigil: string } | { chainId: number; name: string } | { site: SiteLink };
+export type Lead = { icon: IconName } | { token: TokenInfo } | { sigil: string } | { chainId: number; name: string } | { site: SiteLink };
 
 export type Hit = {
   title: string;
@@ -91,18 +92,19 @@ export const searchIndex = ({ tokens, holdings, addresses, networks, activity }:
     ADD_NFT,
     ADD_NETWORK,
     LOCK,
-    // One result for each asset, as home's list has. A token that the wallet has nothing of has an
+    // One result for each asset, also where home shows a group of them as one row: a search names the
+    // exact token. The name of the group finds each of them. A token that the wallet has nothing of has an
     // empty sheet: the search does not find it. A token that is not built in is found by its contract too.
-    ...[...new Map(tokens.map((t) => [assetKey(t), t])).entries()]
-      .map(([key, t]) => ({ key, t, has: amountOf(holdings, tokens, { asset: key }) }))
-      .filter(({ has }) => has !== '0')
-      .map(({ key, t, has }): Hit => {
+    ...assetsIn(holdings, tokens)
+      .map(({ key, token: t }): Hit => {
+        const has = amountOf(holdings, tokens, { asset: key });
+        const group = groupOf(t);
         const held = new Set(holdingsOf(holdings, tokens, { asset: key }).map((h) => h.network));
         const networkNames = networks.filter((n) => held.has(n.key)).map((n) => n.shortName).join(', ');
         return {
           title: t.name, short: t.symbol, sub: has, unit: t.symbol, networkNames, kind: 'Token',
-          keys: t.builtIn ? t.symbol : `${t.symbol} ${t.address}`,
-          lead: { token: t.symbol, builtIn: t.builtIn }, open: { token: key },
+          keys: `${t.symbol} ${group ? `${group.name} ${group.symbol}` : ''} ${t.builtIn ? '' : (t.address ?? '')}`,
+          lead: { token: t }, open: { token: key },
         };
       }),
     ...addresses.map((a): Hit => ({ title: a.label, sub: short(a.address), mono: true, kind: 'Public address', keys: a.address, lead: { sigil: a.address }, open: { address: a.address } })),

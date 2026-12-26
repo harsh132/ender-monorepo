@@ -31,6 +31,7 @@ import type {
 } from '@ender/sdk';
 
 import type { SiteQuestions } from '../core/site';
+import { withListing } from '../registry';
 import { NotYet, PRIVATE } from './index';
 import { SITE_NFT } from './nfts';
 import type { AccountsState, Activity, Blocked, Holding, Network, NetworkForm, Nft, NftSendDraft, NftsState, NetworksState, Pending, PortfolioState, Scan, SiteRequest, SitesState, TokenInfo, Transfer } from './index';
@@ -100,7 +101,8 @@ export const nativeTokenOf = (n: NetworkInfo, price: number | null): TokenInfo =
 });
 
 /** Test funds have a known zero value, even with stale prices or user-added contracts. */
-export const onNetwork = (network: NetworkInfo, token: TokenInfo): TokenInfo => {
+export const onNetwork = (network: NetworkInfo, plain: TokenInfo): TokenInfo => {
+  const token = withListing(network.chainId, plain);
   if (network.isTestnet) return { ...token, isTestnet: true, price: 0 };
   if (!token.builtIn || !token.address) return token;
   const standard = BUILT_IN_TOKENS[network.chainId]?.find((t) => t.address === token.address);

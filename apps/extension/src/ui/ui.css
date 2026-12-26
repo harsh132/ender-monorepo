@@ -84,7 +84,10 @@ button { cursor: pointer; }
 .site-icon { overflow: hidden; }
 .site-icon img { display: block; width: 62%; height: 62%; object-fit: contain; border-radius: 3px; }
 .token-mark { overflow: hidden; border: 0; box-shadow: 0 0 0 1px var(--line); font-weight: 600; line-height: 1; color: var(--fg); }
-.token-mark svg { display: block; width: 100%; height: 100%; }
+.token-mark img { display: block; width: 100%; height: 100%; border-radius: 50%; }
+/* A wrapped currency: the icon of the currency in a ring. */
+.token-mark[data-kind=wrapped] { background: light-dark(#cfd5d9, #4a5259); }
+.token-mark[data-kind=wrapped] img { width: 78%; height: 78%; }
 .amount { font-family: var(--font-ui); font-weight: 600; letter-spacing: -.05em; white-space: nowrap; }
 .amount-cents { color: var(--fg-3); }
 /* An amount that the eye hides: dots in its place. */
@@ -795,6 +798,14 @@ button { cursor: pointer; }
 .split-balance i:first-child { background: var(--accent); }
 .split-balance i:last-child { background: color-mix(in srgb, var(--fg-2) 55%, var(--sheet)); }
 .sheet-body:has([data-sheet=token]) { scroll-padding-bottom: 80px; }
+.versions { padding: 0 0 8px; }
+.versions .part-title { margin: 0 20px; padding-top: 12px; border-top: 1px solid var(--line); }
+.versions .row { width: calc(100% - 16px); min-height: 70px; margin-inline: 8px; }
+.about { font: 400 var(--size-label)/19px var(--font-ui); color: var(--fg-2); }
+.about p + p { margin-top: 8px; }
+.about .kvrow { min-height: 30px; font: 400 var(--size-label)/18px var(--font-ui); }
+.about .kvrow:first-of-type { margin-top: 6px; }
+.about .kvrow .k { flex: none; min-width: 84px; }
 .asset-activity { padding-bottom: 8px; }
 .asset-activity h2 { padding: 8px 20px; }
 .asset-activity .row { padding-inline: 8px; }

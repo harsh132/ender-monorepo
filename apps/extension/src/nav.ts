@@ -50,6 +50,8 @@ export type Target =
   | { view: View }
   /** The sheet of a token, by its `assetKey`: the token on every network. */
   | { token: string }
+  /** The sheet of a group of the registry, by its ID: the assets in it that the wallet holds. */
+  | { group: string }
   /** The sheet of an NFT on the address that holds it, by its `entryKey`. */
   | { nft: string }
   /** The sheet of an activity: its details. */

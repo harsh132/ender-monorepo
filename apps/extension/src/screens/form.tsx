@@ -158,7 +158,7 @@ export const AssetPick = ({ asset, onClick }: { asset: Asset; onClick: () => voi
   return (
     <Pick
       name="asset"
-      picture={<TokenMark symbol={asset.token.symbol} builtIn={asset.token.builtIn} size={36} />}
+      picture={<TokenMark token={asset.token} size={36} />}
       title={asset.token.name}
       meta={<TokenWhere token={asset.token} />}
       // A picker is a list's row: rounded down, with no mark, and the exact amount on hover.
@@ -240,7 +240,7 @@ export const AssetList = ({ source, chosen, onPick }: { source: Source; chosen?:
         .map((a) => (
           <Row
             key={`${a.token.network} ${a.token.address}`}
-            leading={<TokenMark symbol={a.token.symbol} builtIn={a.token.builtIn} />}
+            leading={<TokenMark token={a.token} />}
             title={a.token.name}
             meta={<TokenWhere token={a.token} />}
             // A list: what the source has, rounded down, with no mark. The exact amount on hover.

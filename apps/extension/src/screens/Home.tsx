@@ -13,10 +13,10 @@ import { NetworkIcon } from '../ui/NetworkIcon';
 import { PRIVATE, useWallet } from '../wallet';
 import type { Activity, Holding, TokenInfo, TransferState } from '../wallet';
 import { publicAddresses } from '../wallet/addresses';
-import { amountOf, assetKey, firstPublic, holdingsOf, networksUsed, notCounted, tokenAt, unpriced, worthOf, worthText } from '../wallet/holdings';
+import { amountOf, assetKey, firstPublic, holdingsOf, networksUsed, notCounted, rowsOf, tokenAt, unpriced, worthOf, worthText } from '../wallet/holdings';
 import { entryKey } from '../wallet/nfts';
 import { NftRow } from './Nfts';
-import { BlockedHelp, OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
+import { BlockedHelp, HoldingKind, OldMark, TokenNote, labelIn, stagesOf, transferParts } from './parts';
 import { Way } from './Receive';
 import { ActivityRow, claimed, dayOf } from './rows';
 
@@ -243,18 +243,20 @@ export const Home = ({
   const mixnet = mode === 'nym' ? 'Nym' : 'Nox';
   const waiting = pending.filter((p) => !network || p.network === network);
   const refused = blocked.filter((b) => !network || b.network === network);
-  // One row for each asset: a built-in token on several networks is one row, and a token that is not built in has its own.
-  const held = [...new Map(tokens.map((t) => [assetKey(t), t])).entries()]
-    .map(([key, t]) => ({
-      key,
-      token: t,
-      held: amountOf(holdings, tokens, { asset: key, ...where }),
-      worth: worthOf(holdings, tokens, { asset: key, ...where }),
-      privatePart: amountOf(holdings, tokens, { asset: key, ...where, side: 'private' }) !== '0',
-      publicPart: amountOf(holdings, tokens, { asset: key, ...where, side: 'public' }) !== '0',
-      old: oldOf(holdingsOf(holdings, tokens, { asset: key, ...where })),
-    }))
-    .filter((t) => t.held !== '0')
+  // One row for each asset, and one for a group of the registry that the wallet holds two or more assets of.
+  const held = rowsOf(holdings, tokens, where)
+    .map((row) => {
+      const own = 'group' in row ? { group: row.group.id } : { asset: row.key };
+      const what = { ...own, ...where };
+      return {
+        row,
+        what,
+        id: 'group' in row ? `group ${row.group.id}` : row.key,
+        amount: amountOf(holdings, tokens, what),
+        worth: worthOf(holdings, tokens, what),
+        old: oldOf(holdingsOf(holdings, tokens, what)),
+      };
+    })
     .sort((a, b) => b.worth - a.worth);
   const days = new Map<string, Activity[]>();
   // The rows of an unknown time are last: their group is last too.
@@ -282,38 +284,37 @@ export const Home = ({
       !loading && <p className="list-note">{empty ? 'No tokens yet.' : 'No tokens on this network.'}</p>
     ) : (
       <>
-        {held.map(({ key, token, held, worth, old, privatePart, publicPart }, i) => (
-          <Trace key={key} of={held} style={nth(i + 4)}>
-            <Row
-              leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
-              title={token.isTestnet ? `${token.name} · Testnet` : token.name}
-              meta={
-                <>
-                  {/* A list: rounded down with no mark. The sheet has the exact amount. */}
-                  <Veiled unit={token.symbol}>
-                    <Num value={held} round="down" mark={false} />
-                  </Veiled>
-                  {old && <OldMark reason={old} />}
-                  {!token.builtIn && (
-                    <>
-                      <br />
-                      <TokenNote token={token} />
-                    </>
-                  )}
-                </>
-              }
-              // A token with no price has no dollar value.
-              trailing={token.price !== null && <Veiled><Usd value={worth} round="down" /></Veiled>}
-              trailingMeta={
-                <span className="holding-kind">
-                  <Icon name={privatePart ? 'shield' : 'globe'} size={12} />
-                  {privatePart ? (publicPart ? 'Mixed' : 'Private') : 'Public'}
-                </span>
-              }
-              onClick={() => nav.open({ token: key })}
-            />
-          </Trace>
-        ))}
+        {held.map(({ row, what, id, amount, worth, old }, i) => {
+          const token = 'group' in row ? null : row.token;
+          const { name, symbol } = 'group' in row ? row.group : row.token;
+          return (
+            <Trace key={id} of={amount} style={nth(i + 4)}>
+              <Row
+                leading={<TokenMark token={'group' in row ? { symbol, listed: row.group } : row.token} />}
+                title={token?.isTestnet ? `${name} · Testnet` : name}
+                meta={
+                  <>
+                    {/* A list: rounded down with no mark. The sheet has the exact amount. */}
+                    <Veiled unit={symbol}>
+                      <Num value={amount} round="down" mark={false} />
+                    </Veiled>
+                    {old && <OldMark reason={old} />}
+                    {token && !token.builtIn && !token.listed && (
+                      <>
+                        <br />
+                        <TokenNote token={token} />
+                      </>
+                    )}
+                  </>
+                }
+                // With no price at all, a row has no dollar value.
+                trailing={worthText(holdings, tokens, what) !== null && <Veiled><Usd value={worth} round="down" /></Veiled>}
+                trailingMeta={<HoldingKind holdings={holdings} tokens={tokens} where={what} />}
+                onClick={() => nav.open('group' in row ? { group: row.group.id } : { token: row.key })}
+              />
+            </Trace>
+          );
+        })}
         {waiting.length > 0 && (
           <section aria-label="Not spendable yet" data-pending>
             <div className="sec">
@@ -324,7 +325,7 @@ export const Home = ({
               return (
                 <Row
                   key={`${p.network} ${p.token}`}
-                  leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
+                  leading={<TokenMark token={token} />}
                   title={token.name}
                   meta={etaText(p.readyAt, now) ?? 'Waits for proof of innocence'}
                   trailing={
@@ -349,7 +350,7 @@ export const Home = ({
               return (
                 <Row
                   key={`${b.network} ${b.token}`}
-                  leading={<TokenMark symbol={token.symbol} builtIn={token.builtIn} />}
+                  leading={<TokenMark token={token} />}
                   title={token.name}
                   meta="Proof of innocence refused it"
                   trailing={

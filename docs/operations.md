@@ -24,6 +24,8 @@ bun install
 
 The web wallet and extension use `logo.svg` for the standalone eye. After replacing it, run `CHROME=<Chromium binary> bun scripts/icons.mjs` in `apps/extension` to refresh the PNGs in `public/logo/`, including the web favicon. Commit the SVG and PNGs together.
 
+The tokens' groups, icons and descriptions are a copy of one commit of [Ender's registry](https://github.com/ender-money/registry). To take a newer one, run `bun scripts/registry.mjs <the full hash of the commit>` in `apps/extension`, read the diff of `src/registry/registry.json` and `src/ui/art/registry/`, and run `bun test`, which fails when the registry and `BUILT_IN_TOKENS` do not agree. Do not edit the copy by hand.
+
 The real extension. It has two builds:
 
 | Build | Command | Out folder | Wallet |

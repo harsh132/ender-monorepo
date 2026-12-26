@@ -278,56 +278,17 @@ export const Disc = ({ icon, size = 40 }: { icon: IconName; size?: number }) => 
   </span>
 );
 
-const gem = (light: string, dark: string): ReactNode => (
-  <>
-    <path d="M20 6 11 20.5l9 5z" fill={light} />
-    <path d="M20 6l9 14.5-9 5z" fill={dark} />
-    <path d="M20 34 11 22.6l9 5z" fill={light} />
-    <path d="M20 34l9-11.4-9 5z" fill={dark} />
-  </>
-);
+/** What `TokenMark` draws: a token, or a group of the registry. */
+type Marked = { symbol: string; listed?: { icon: string; kind?: string } };
 /**
- * The marks of the tokens that the wallet knows, drawn for Ender on a 40-pixel square. They are in
- * the build: a wallet must not tell an image host which tokens it shows.
+ * A token's mark: its icon in Ender's registry, or its first letter for a token that is not there. A
+ * token that is not listed can call itself "USDC": with the icon of the real one, the user could not
+ * tell the two apart. The icons are in the build: a wallet must not tell an image host which tokens
+ * it shows. A wrapped currency has the icon of the currency, in a ring.
  */
-const TOKEN_MARKS: Record<string, ReactNode> = {
-  ETH: (
-    <>
-      <rect width="40" height="40" fill="#23272c" />
-      {gem('#f2f0e8', '#b9b7ad')}
-    </>
-  ),
-  WETH: (
-    <>
-      <rect width="40" height="40" fill="#e9e6db" />
-      {gem('#2b2f35', '#5b6068')}
-    </>
-  ),
-  USDC: (
-    <>
-      <rect width="40" height="40" fill="#2775ca" />
-      <path d="M15.5 9.6a11 11 0 0 0 0 20.8M24.5 9.6a11 11 0 0 1 0 20.8" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" />
-      <text x="20" y="26.6" textAnchor="middle" fontFamily="Geist" fontWeight="600" fontSize="18" fill="#fff">
-        $
-      </text>
-    </>
-  ),
-  DAI: (
-    <>
-      <rect width="40" height="40" fill="#f5ac37" />
-      <path d="M14 11.5h6.5a8.5 8.5 0 0 1 0 17H14zM10 17.6h20M10 22.4h20" fill="none" stroke="#fff" strokeWidth="2.3" strokeLinejoin="round" />
-    </>
-  ),
-};
-
-/**
- * A token's mark: its drawing, or its first letter for a token that has none. Only a built-in token
- * gets a drawing. Another token can call itself "USDC": with the drawing of the real one, the user
- * could not tell the two apart.
- */
-export const TokenMark = ({ symbol, size = 40, builtIn = true }: { symbol: string; size?: number; builtIn?: boolean }) => (
-  <span className="disc token-mark" style={{ width: size, height: size, fontSize: Math.round(size * 0.43) }} aria-hidden="true">
-    {builtIn && TOKEN_MARKS[symbol] ? <svg viewBox="0 0 40 40">{TOKEN_MARKS[symbol]}</svg> : symbol.slice(0, 1)}
+export const TokenMark = ({ token: { symbol, listed }, size = 40 }: { token: Marked; size?: number }) => (
+  <span className="disc token-mark" data-kind={listed?.kind} style={{ width: size, height: size, fontSize: Math.round(size * 0.43) }} aria-hidden="true">
+    {listed ? <img src={listed.icon} alt="" /> : symbol.slice(0, 1)}
   </span>
 );
 
